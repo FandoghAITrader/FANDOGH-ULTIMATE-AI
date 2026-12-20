@@ -1,107 +1,121 @@
+
 import logging
 import traceback
+import math
 
 from market_data import fetch_market_data
 from indicators import TechnicalIndicators
-from strategy_engine import StrategyEngine
-from risk_engine import RiskEngine
-from signal_engine import SignalEngine
-from signal_validator import SignalValidator
 from performance_engine import PerformanceEngine
 from telegram_bot import TelegramBot
 
 logging.basicConfig(level=logging.INFO)
 
-def run_tests():
 
+def format_value(value):
+    if value is None:
+        return "Unavailable"
+
+    try:
+        value = float(value)
+        if not math.isfinite(value):
+            return "Unavailable"
+        return f"{value:,.4f}"
+    except (TypeError, ValueError):
+        return "Unavailable"
+
+
+def build_market_report(market, data):
+    lines = [f"Market: {market}"]
+
+    if data.get("status") != "OK":
+        lines.append("Data status: ERROR")
+        lines.append(f"Reason: {data.get('error', 'Unknown error')}")
+        return "\n".join(lines)
+
+    lines.append("Data status: OK")
+    lines.append(f"Latest price: {format_value(data.get('price'))}")
+    lines.append(
+        f"Data age: {format_value(data.get('age_minutes'))} minutes"
+    )
+
+    candles = data.get("candles")
+
+    if candles is None:
+        lines.append("Indicators: Unavailable")
+        return "\n".join(lines)
+
+    try:
+        indicators = TechnicalIndicators.calculate(candles)
+
+        lines.extend([
+            "",
+            "Educational market indicators:",
+            f"EMA 20: {format_value(indicators.get('ema20'))}",
+            f"EMA 50: {format_value(indicators.get('ema50'))}",
+            f"EMA 100: {format_value(indicators.get('ema100'))}",
+            f"EMA 200: {format_value(indicators.get('ema200'))}",
+            f"RSI 14: {format_value(indicators.get('rsi'))}",
+            f"MACD: {format_value(indicators.get('macd'))}",
+            f"MACD histogram: {format_value(indicators.get('macd_hist'))}",
+            f"ATR 14: {format_value(indicators.get('atr'))}",
+            f"VWAP: {format_value(indicators.get('vwap'))}",
+        ])
+
+    except Exception as error:
+        logging.exception("Indicator calculation failed for %s", market)
+        lines.append(f"Indicator calculation: ERROR ({error})")
+
+    return "\n".join(lines)
+
+
+def run_tests():
     print("=" * 50)
     print("FANDOGH ULTIMATE AI")
-    print("ADVANCED INTEGRATION TEST")
-    print("PAPER TEST ONLY")
+    print("MARKET REPORT")
+    print("EDUCATIONAL PAPER MODE")
     print("=" * 50)
 
-    passed = 0
-    failed = 0
+    bot = TelegramBot()
+    results = fetch_market_data()
 
-    def check(name, function):
-        nonlocal passed, failed
+    if not isinstance(results, dict) or not results:
+        raise ValueError("No market data received")
 
-        try:
-            result = function()
-            print(f"[OK] {name}: {result}")
-            passed += 1
-
-        except Exception as error:
-            print(f"[FAILED] {name}: {error}")
-            logging.error(traceback.format_exc())
-            failed += 1
-
-    checks = [
-        ("Indicators", TechnicalIndicators),
-        ("Strategy Engine", StrategyEngine),
-        ("Risk Engine", RiskEngine),
-        ("Signal Engine", SignalEngine),
-        ("Signal Validator", SignalValidator),
+    sections = [
+        "FANDOGH ULTIMATE AI",
+        "Educational market report",
+        "No trade instructions are generated.",
+        ""
     ]
 
-    for name, component in checks:
-        check(name, lambda c=component: type(c()).__name__)
+    for market, data in results.items():
+        sections.append(build_market_report(market, data))
+        sections.append("")
 
-    market_results = {}
+    engine = PerformanceEngine(filename="performance.json")
+    stats = engine.statistics()
 
-    def test_market_data():
-        nonlocal market_results
+    sections.extend([
+        "Report statistics:",
+        f"Recorded events: {stats['total_signals']}",
+        "",
+        "Educational information only."
+    ])
 
-        market_results = fetch_market_data()
+    message = "\n".join(sections)
 
-        if not isinstance(market_results, dict):
-            raise ValueError("Invalid market data response")
+    bot.send_status(message)
 
-        for market, data in market_results.items():
-            print(f"{market}: {data.get('status')}")
-
-        if not market_results:
-            raise ValueError("No market data received")
-
-        return "Market data received"
-
-    check("Market Data", test_market_data)
-
-    def test_performance():
-        engine = PerformanceEngine(
-            filename="test_performance.json"
-        )
-        return engine.statistics()
-
-    check("Performance Engine", test_performance)
-
-    def test_telegram():
-        bot = TelegramBot()
-
-        bot.send_status(
-            "FANDOGH ULTIMATE AI\n"
-            "ADVANCED INTEGRATION TEST\n"
-            "PAPER TEST ONLY\n"
-            "NO REAL TRADES"
-        )
-
-        return "Telegram message sent"
-
-    check("Telegram Connection", test_telegram)
-
+    print(message)
     print("=" * 50)
-    print("FINAL REPORT")
-    print("PASSED:", passed)
-    print("FAILED:", failed)
-
-    if failed == 0:
-        print("SYSTEM CHECKS PASSED")
-    else:
-        print("SYSTEM NEEDS FIXES")
-
+    print("TELEGRAM REPORT SENT")
     print("NO REAL TRADES WERE PERFORMED")
     print("=" * 50)
 
 
 if __name__ == "__main__":
-    run_tests()
+    try:
+        run_tests()
+    except Exception:
+        logging.error(traceback.format_exc())
+        raise
