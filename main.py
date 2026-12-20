@@ -1,96 +1,162 @@
 
 import logging
-from datetime import datetime, timezone
-from dataclasses import dataclass, field
-from typing import Optional
+import time
+import json
+import os
+
+from market_data import fetch_market_data
+from indicators import TechnicalIndicators
+from signal_engine import SignalEngine
+from signal_validator import SignalValidator
+from telegram_bot import TelegramBot
+from performance_engine import PerformanceEngine
+
+PROJECT = "FANDOGH ULTIMATE AI"
+INTERVAL_SECONDS = 300
+ACCOUNT_BALANCE = 1000
+SENT_FILE = "sent_signals.json"
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s | %(levelname)s | %(message)s"
 )
 
-PROJECT_NAME = "FANDOGH ULTIMATE AI"
-VERSION = "1.0.0"
-MARKETS = ["BTC/USD", "XAU/USD"]
+
+def load_sent():
+    try:
+        with open(SENT_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return {}
 
 
-@dataclass
-class MarketAnalysis:
-    market: str
-    price: float
-    trend: str = "UNKNOWN"
-    signal: str = "WAIT"
-    entry: Optional[float] = None
-    stop_loss: Optional[float] = None
-    take_profits: list = field(default_factory=list)
-    confidence: float = 0.0
-    reasons: list = field(default_factory=list)
-    timestamp: str = field(
-        default_factory=lambda: datetime.now(
-            timezone.utc
-        ).isoformat()
+def save_sent(data):
+    temp = SENT_FILE + ".tmp"
+    with open(temp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    os.replace(temp, SENT_FILE)
+
+
+def format_persian(report):
+
+    market = (
+        "بیت‌کوین" if report["market"] == "BTC/USD"
+        else "طلا"
+    )
+
+    signal = (
+        "🟢 خرید (LONG)" if report["signal"] == "LONG"
+        else "🔴 فروش (SHORT)"
+    )
+
+    targets = report["take_profits"][:3]
+
+    return (
+        "💎 FANDOGH ULTIMATE AI\n"
+        "━━━━━━━━━━━━━━\n"
+        f"بازار: {market}\n"
+        f"نوع سیگنال: {signal}\n\n"
+        f"قیمت ورود: {report['entry']}\n"
+        f"حد ضرر: {report['stop_loss']}\n\n"
+        f"حد سود ۱: {targets[0]}\n"
+        f"حد سود ۲: {targets[1]}\n"
+        f"حد سود ۳: {targets[2]}\n\n"
+        f"ریسک محاسباتی: {report['risk_percent']}٪\n"
+        "وضعیت: آزمایشی (PAPER ONLY)\n"
+        "━━━━━━━━━━━━━━"
     )
 
 
-class UltimateAI:
+def run_cycle(bot, engine, performance, sent):
 
-    def __init__(self):
-        self.version = VERSION
-        self.markets = MARKETS
-        self.history = []
+    markets = fetch_market_data()
 
-    def validate_price(self, price):
-        return (
-            isinstance(price, (int, float))
-            and price > 0
-        )
+    for market, item in markets.items():
 
-    def analyze_market(self, market, price):
+        if item.get("status") != "OK":
+            logging.warning(
+                "%s unavailable: %s",
+                market,
+                item.get("error")
+            )
+            continue
 
-        if market not in self.markets:
-            raise ValueError("Unsupported market")
+        candles = item["candles"]
 
-        if not self.validate_price(price):
-            raise ValueError("Invalid market price")
+        try:
+            indicators = TechnicalIndicators.calculate(
+                candles
+            )
 
-        result = MarketAnalysis(
-            market=market,
-            price=float(price),
-            reasons=[
-                "Waiting for technical indicators",
-                "Waiting for strategy confirmation",
-                "Waiting for risk validation"
-            ]
-        )
+            report = engine.generate_signal(
+                market=market,
+                indicators=indicators,
+                candles=candles,
+                account_balance=ACCOUNT_BALANCE
+            )
 
-        self.history.append(result)
+            if report["signal"] == "WAIT":
+                logging.info("%s: WAIT", market)
+                continue
 
-        logging.info(
-            "%s analysis initialized at %.4f",
-            market,
-            price
-        )
+            validation = SignalValidator.validate(report)
 
-        return result
+            if not validation["valid"]:
+                logging.error(
+                    "%s invalid: %s",
+                    market,
+                    validation["errors"]
+                )
+                continue
 
-    def system_status(self):
+            key = (
+                f"{market}_{report['signal']}_"
+                f"{candles['time'].iloc[-1]}"
+            )
 
-        return {
-            "project": PROJECT_NAME,
-            "version": self.version,
-            "markets": self.markets,
-            "analyses": len(self.history),
-            "mode": "PAPER_ANALYSIS_ONLY"
-        }
+            if sent.get(market) == key:
+                logging.info("%s duplicate skipped", market)
+                continue
+
+            bot.send_message(format_persian(report))
+
+            performance.register_signal(report)
+
+            sent[market] = key
+            save_sent(sent)
+
+            logging.info("%s signal sent", market)
+
+        except Exception:
+            logging.exception("%s analysis failed", market)
+
+
+def main():
+
+    bot = TelegramBot()
+    engine = SignalEngine()
+    performance = PerformanceEngine()
+    sent = load_sent()
+
+    bot.send_status(
+        "ربات با موفقیت راه‌اندازی شد.\n"
+        "حالت: آزمایشی\n"
+        "بازه تحلیل: هر ۵ دقیقه"
+    )
+
+    while True:
+        try:
+            run_cycle(
+                bot,
+                engine,
+                performance,
+                sent
+            )
+        except Exception:
+            logging.exception("Analysis cycle failed")
+
+        time.sleep(INTERVAL_SECONDS)
 
 
 if __name__ == "__main__":
-
-    ai = UltimateAI()
-
-    print("=" * 45)
-    print(PROJECT_NAME)
-    print("VERSION:", VERSION)
-    print("=" * 45)
-
-    print(ai.system_status())
+    main()
