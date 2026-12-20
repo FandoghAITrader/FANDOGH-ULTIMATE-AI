@@ -9,6 +9,12 @@ class SignalValidator:
 
         errors = []
 
+        if not isinstance(report, dict):
+            return {
+                "valid": False,
+                "errors": ["Invalid report"]
+            }
+
         required = [
             "market",
             "signal",
@@ -22,83 +28,83 @@ class SignalValidator:
                 errors.append(f"Missing field: {key}")
 
         if errors:
-            return {
-                "valid": False,
-                "errors": errors
-            }
+            return {"valid": False, "errors": errors}
+
+        if report["market"] not in ("BTC/USD", "XAU/USD"):
+            errors.append("Unsupported market")
 
         direction = report["signal"]
 
         if direction not in ("LONG", "SHORT"):
-            return {
-                "valid": False,
-                "errors": ["Invalid signal direction"]
-            }
+            errors.append("Invalid signal direction")
+
+        if report.get("mode") != "PAPER_ONLY":
+            errors.append("Only PAPER_ONLY reports are accepted")
 
         try:
-            entry = float(report["entry"])
-            stop = float(report["stop_loss"])
-            targets = [
-                float(x) for x in report["take_profits"]
-            ]
+            raw_values = [
+                report["entry"],
+                report["stop_loss"]
+            ] + report["take_profits"]
 
-            values = [entry, stop] + targets
+            if len(report["take_profits"]) != 4:
+                errors.append("Exactly four targets required")
+
+            if any(isinstance(x, bool) for x in raw_values):
+                raise ValueError("Boolean price")
+
+            values = [float(x) for x in raw_values]
 
             if not all(math.isfinite(x) for x in values):
                 raise ValueError("Non-finite price")
 
+            entry, stop = values[:2]
+            targets = values[2:]
+
         except (ValueError, TypeError):
             return {
                 "valid": False,
-                "errors": ["Invalid price values"]
+                "errors": errors + ["Invalid price values"]
             }
 
         if entry <= 0 or stop <= 0:
             errors.append("Entry and stop must be positive")
 
-        if len(targets) != 4:
-            errors.append("Exactly four targets required")
+        if any(x <= 0 for x in targets):
+            errors.append("Targets must be positive")
 
-        if len(targets) == 4:
+        if direction == "LONG":
 
-            if direction == "LONG":
+            if stop >= entry:
+                errors.append("LONG stop must be below entry")
 
-                if stop >= entry:
-                    errors.append("LONG stop must be below entry")
+            if not all(x > entry for x in targets):
+                errors.append("LONG targets must exceed entry")
 
-                if not all(x > entry for x in targets):
-                    errors.append("LONG targets must exceed entry")
+            if targets != sorted(targets):
+                errors.append("LONG targets must increase")
 
-                if targets != sorted(targets):
-                    errors.append("LONG targets must increase")
+        elif direction == "SHORT":
 
-            else:
+            if stop <= entry:
+                errors.append("SHORT stop must be above entry")
 
-                if stop <= entry:
-                    errors.append("SHORT stop must be above entry")
+            if not all(x < entry for x in targets):
+                errors.append("SHORT targets must be below entry")
 
-                if not all(x < entry for x in targets):
-                    errors.append("SHORT targets must be below entry")
-
-                if targets != sorted(targets, reverse=True):
-                    errors.append("SHORT targets must decrease")
+            if targets != sorted(targets, reverse=True):
+                errors.append("SHORT targets must decrease")
 
         risk = abs(entry - stop)
-
-        if risk <= 0:
-            errors.append("Invalid risk distance")
-
         ratios = []
 
-        if risk > 0 and len(targets) == 4:
-
+        if risk > 0:
             for target in targets:
                 reward = (
                     target - entry
                     if direction == "LONG"
                     else entry - target
                 )
-
                 ratios.append(round(reward / risk, 2))
 
         return {
