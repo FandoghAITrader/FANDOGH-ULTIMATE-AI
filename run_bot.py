@@ -1,45 +1,76 @@
+
 import logging
-import os
 import time
 
 from market_data import fetch_market_data
-from indicators import calculate_indicators
+from indicators import TechnicalIndicators
 from signal_engine import SignalEngine
-from signal_validator import validate_signal
-from telegram_bot import send_message
+from signal_validator import SignalValidator
+from telegram_bot import TelegramBot
 
-logging.basicConfig(level=logging.INFO)
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(message)s"
+)
 
-BOT_TOKEN = os.getenv("BOT_TOKEN")
-CHAT_ID = os.getenv("CHAT_ID")
 
 def run():
-    if not BOT_TOKEN or not CHAT_ID:
-        raise RuntimeError("Telegram secrets are missing")
-
     logging.info("FANDOGH ULTIMATE AI started")
+
+    bot = TelegramBot()
+    indicator_engine = TechnicalIndicators()
+    signal_engine = SignalEngine()
+    validator = SignalValidator()
+
+    bot.send_status(
+        "FANDOGH ULTIMATE AI\n"
+        "Paper analysis system started.\n"
+        "No real trades."
+    )
 
     while True:
         try:
-            markets = ["BTC/USD", "XAU/USD"]
+            market_results = fetch_market_data()
 
-            for market in markets:
-                candles = fetch_market_data(market)
+            for market, result in market_results.items():
 
-                if candles is None or candles.empty:
+                if result.get("status") != "OK":
+                    logging.warning(
+                        "%s unavailable: %s",
+                        market,
+                        result.get("error")
+                    )
                     continue
 
-                data = calculate_indicators(candles)
-                signal = SignalEngine().analyze(market, data)
+                candles = result["candles"]
+                indicators = indicator_engine.calculate(candles)
 
-                if validate_signal(signal):
-                    message = SignalEngine.format_telegram(signal)
-                    send_message(BOT_TOKEN, CHAT_ID, message)
+                report = signal_engine.generate_signal(
+                    market,
+                    indicators,
+                    candles
+                )
+
+                if report.get("signal") in ("LONG", "SHORT"):
+                    if validator.validate(report):
+                        logging.info(
+                            "%s paper signal generated",
+                            market
+                        )
+                        bot.send_signal(report)
+                    else:
+                        logging.warning(
+                            "%s signal rejected",
+                            market
+                        )
+                else:
+                    logging.info("%s: WAIT", market)
 
         except Exception:
             logging.exception("Analysis cycle failed")
 
         time.sleep(300)
+
 
 if __name__ == "__main__":
     run()
