@@ -19,19 +19,13 @@ class SignalEngine:
         account_balance=1000
     ):
 
+        if market not in ("BTC/USD", "XAU/USD"):
+            raise ValueError("Unsupported market")
+
         required = [
-            "price",
-            "ema20",
-            "ema50",
-            "ema200",
-            "rsi",
-            "macd_hist",
-            "stoch_k",
-            "stoch_d",
-            "atr",
-            "vwap",
-            "bb_upper",
-            "bb_lower"
+            "price", "ema20", "ema50", "ema200",
+            "rsi", "macd_hist", "stoch_k", "stoch_d",
+            "atr", "vwap", "bb_upper", "bb_lower"
         ]
 
         if not isinstance(indicators, dict):
@@ -62,23 +56,26 @@ class SignalEngine:
         if indicators["atr"] <= 0:
             raise ValueError("Invalid ATR")
 
-        if not isinstance(candles, type(None)) and len(candles) < 21:
+        if candles is None or len(candles) < 21:
             raise ValueError("Insufficient candle history")
-
-        if candles is None:
-            raise ValueError("Candle data unavailable")
 
         strategy_result = self.strategy_engine.analyze(
             indicators,
             candles
         )
 
-        direction = strategy_result["signal"]
+        if not isinstance(strategy_result, dict):
+            raise ValueError("Invalid strategy result")
+
+        direction = strategy_result.get("signal")
+
+        if direction not in ("LONG", "SHORT", "WAIT"):
+            raise ValueError("Invalid signal direction")
 
         report = {
             "market": market,
             "signal": direction,
-            "price": indicators["price"],
+            "price": float(indicators["price"]),
             "strategies": strategy_result,
             "mode": "PAPER_ONLY"
         }
@@ -96,10 +93,28 @@ class SignalEngine:
             account_balance=account_balance
         )
 
-        report.update(risk_result)
+        if not isinstance(risk_result, dict):
+            raise ValueError("Invalid risk calculation")
 
-        report["market"] = market
-        report["signal"] = direction
+        required_risk = [
+            "entry",
+            "stop_loss",
+            "take_profits",
+            "risk_percent"
+        ]
+
+        for key in required_risk:
+            if key not in risk_result:
+                raise ValueError(
+                    f"Missing risk result: {key}"
+                )
+
+        targets = risk_result["take_profits"]
+
+        if not isinstance(targets, list) or len(targets) != 4:
+            raise ValueError("Four targets are required")
+
+        report.update(risk_result)
         report["mode"] = "PAPER_ONLY"
 
         return report
@@ -113,18 +128,22 @@ class SignalEngine:
 
         if signal == "WAIT":
             return (
-                f"💎 FANDOGH ULTIMATE AI\n"
+                "💎 FANDOGH ULTIMATE AI\n"
                 f"Market: {market}\n"
-                f"Signal: WAIT\n"
+                "Signal: WAIT\n"
                 f"Price: {price}\n"
-                f"Reason: {report.get('reason')}\n"
-                f"Mode: PAPER"
+                f"Reason: {report.get('reason', 'No confirmation')}\n"
+                "Mode: PAPER ONLY\n"
+                "Educational testing only."
             )
 
         targets = report["take_profits"]
 
+        if len(targets) != 4:
+            raise ValueError("Invalid take-profit targets")
+
         return (
-            f"💎 FANDOGH ULTIMATE AI\n"
+            "💎 FANDOGH ULTIMATE AI\n"
             f"Market: {market}\n"
             f"Signal: {signal}\n"
             f"Entry: {report['entry']}\n"
@@ -134,5 +153,6 @@ class SignalEngine:
             f"TP3: {targets[2]}\n"
             f"TP4: {targets[3]}\n"
             f"Risk: {report['risk_percent']}%\n"
-            f"Mode: PAPER ONLY"
+            "Mode: PAPER ONLY\n"
+            "Educational testing only."
         )
