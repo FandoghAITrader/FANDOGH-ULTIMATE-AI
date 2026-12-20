@@ -1,6 +1,7 @@
 
 import logging
 import time
+import math
 import requests
 import pandas as pd
 
@@ -8,42 +9,120 @@ logging.basicConfig(level=logging.INFO)
 
 TIMEOUT = 20
 MAX_DATA_AGE_MINUTES = 20
+MIN_CANDLES = 250
 
 SESSION = requests.Session()
 
+BTC_URL = "https://api.toobit.com/quote/v1/klines"
 
-def validate_data(df, market):
+INTERVALS = {
+    "1m": 60_000,
+    "5m": 300_000,
+    "15m": 900_000,
+    "30m": 1_800_000,
+    "1h": 3_600_000,
+    "4h": 14_400_000,
+    "1d": 86_400_000
+}
+
+COLUMNS = [
+    "time",
+    "open",
+    "high",
+    "low",
+    "close",
+    "volume",
+    "deprecated",
+    "quote_volume",
+    "trades",
+    "taker_buy_base",
+    "taker_buy_quote"
+]
+
+
+def validate_data(df, market, interval_ms):
 
     required = [
-        "time", "open", "high", "low", "close", "volume"
+        "time", "open", "high",
+        "low", "close", "volume"
     ]
+
+    if not isinstance(df, pd.DataFrame):
+        raise ValueError(f"{market}: invalid dataframe")
 
     for col in required:
         if col not in df.columns:
             raise ValueError(f"{market}: missing {col}")
 
-    df = df.dropna(subset=required).copy()
-    df = df.sort_values("time").reset_index(drop=True)
+    df = df.copy()
 
-    if len(df) < 200:
-        raise ValueError(f"{market}: insufficient candles")
+    df["time"] = pd.to_numeric(
+        df["time"], errors="coerce"
+    )
 
-    numeric = ["open", "high", "low", "close", "volume"]
+    numeric = [
+        "open", "high", "low",
+        "close", "volume"
+    ]
 
     for col in numeric:
-        df[col] = pd.to_numeric(df[col], errors="coerce")
+        df[col] = pd.to_numeric(
+            df[col], errors="coerce"
+        )
 
-    df = df.dropna(subset=numeric)
+    df = df.dropna(subset=required)
 
-    if (df[["open", "high", "low", "close"]] <= 0).any().any():
+    df["time"] = df["time"].astype("int64")
+
+    df = df.sort_values(
+        "time"
+    ).drop_duplicates(
+        subset=["time"],
+        keep="last"
+    ).reset_index(drop=True)
+
+    # Remove the currently forming candle.
+    now_ms = int(time.time() * 1000)
+
+    df = df[
+        df["time"] + interval_ms <= now_ms
+    ].copy()
+
+    if len(df) < MIN_CANDLES:
+        raise ValueError(
+            f"{market}: insufficient closed candles"
+        )
+
+    prices = df[
+        ["open", "high", "low", "close"]
+    ]
+
+    if (prices <= 0).any().any():
         raise ValueError(f"{market}: invalid price")
 
-    now_ms = int(time.time() * 1000)
-    latest_ms = int(df["time"].iloc[-1])
+    if (df["volume"] < 0).any():
+        raise ValueError(f"{market}: invalid volume")
 
+    if not all(
+        math.isfinite(float(value))
+        for value in df[numeric].to_numpy().flatten()
+    ):
+        raise ValueError(f"{market}: non-finite data")
+
+    if (
+        df["high"] < df[["open", "close", "low"]].max(axis=1)
+    ).any():
+        raise ValueError(f"{market}: invalid candle high")
+
+    if (
+        df["low"] > df[["open", "close", "high"]].min(axis=1)
+    ).any():
+        raise ValueError(f"{market}: invalid candle low")
+
+    latest_ms = int(df["time"].iloc[-1])
     age_minutes = (now_ms - latest_ms) / 60000
 
-    if age_minutes < -5:
+    if age_minutes < 0:
         raise ValueError(f"{market}: future candle detected")
 
     if age_minutes > MAX_DATA_AGE_MINUTES:
@@ -56,46 +135,59 @@ def validate_data(df, market):
 
 def fetch_btc(interval="5m", limit=500):
 
-    url = "https://api.toobit.com/quote/v1/klines"
+    if interval not in INTERVALS:
+        raise ValueError("Unsupported BTC interval")
+
+    if not isinstance(limit, int) or not 250 <= limit <= 1000:
+        raise ValueError("Limit must be between 250 and 1000")
+
+    interval_ms = INTERVALS[interval]
+
+    end_time = int(time.time() * 1000)
+    start_time = end_time - (interval_ms * limit)
 
     response = SESSION.get(
-        url,
+        BTC_URL,
         params={
             "symbol": "BTCUSDT",
             "interval": interval,
-            "limit": limit
+            "limit": limit,
+            "startTime": start_time,
+            "endTime": end_time
         },
         timeout=TIMEOUT
     )
 
     response.raise_for_status()
+
     raw = response.json()
 
-    if not isinstance(raw, list):
-        raise ValueError("Invalid BTC API response")
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("Invalid or empty BTC API response")
+
+    if any(
+        not isinstance(row, (list, tuple))
+        or len(row) != len(COLUMNS)
+        for row in raw
+    ):
+        raise ValueError("Unexpected BTC candle format")
 
     df = pd.DataFrame(
         raw,
-        columns=[
-            "time", "open", "high", "low",
-            "close", "volume", "close_time",
-            "quote_volume", "trades",
-            "taker_buy_base", "taker_buy_quote",
-            "ignored"
-        ]
+        columns=COLUMNS
     )
 
-    df["time"] = pd.to_numeric(df["time"])
-    df["time"] = df["time"].astype("int64")
-
-    return validate_data(df, "BTC/USD")
+    return validate_data(
+        df,
+        "BTC/USD",
+        interval_ms
+    )
 
 
 def fetch_gold():
 
     raise NotImplementedError(
-        "Configure a verified gold market data provider "
-        "before enabling XAU/USD signals."
+        "Gold data provider is not verified yet."
     )
 
 
@@ -103,26 +195,33 @@ def fetch_market_data():
 
     results = {}
 
-    for market, function in [
+    sources = [
         ("BTC/USD", fetch_btc),
         ("XAU/USD", fetch_gold)
-    ]:
+    ]
+
+    for market, function in sources:
 
         try:
             df = function()
+
+            latest_time = int(df["time"].iloc[-1])
+
+            age_minutes = (
+                time.time() * 1000 - latest_time
+            ) / 60000
 
             results[market] = {
                 "status": "OK",
                 "price": float(df["close"].iloc[-1]),
                 "candles": df,
-                "age_minutes": round(
-                    (
-                        time.time() * 1000 -
-                        int(df["time"].iloc[-1])
-                    ) / 60000,
-                    2
-                )
+                "age_minutes": round(age_minutes, 2)
             }
+
+            logging.info(
+                "%s data received successfully",
+                market
+            )
 
         except Exception as error:
 
