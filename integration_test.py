@@ -1,5 +1,5 @@
-
 import logging
+import traceback
 
 from market_data import fetch_market_data
 from indicators import TechnicalIndicators
@@ -12,68 +12,95 @@ from telegram_bot import TelegramBot
 
 logging.basicConfig(level=logging.INFO)
 
-
 def run_tests():
 
-    print("=" * 40)
+    print("=" * 50)
     print("FANDOGH ULTIMATE AI")
-    print("INTEGRATION TEST")
-    print("=" * 40)
+    print("ADVANCED INTEGRATION TEST")
+    print("PAPER TEST ONLY")
+    print("=" * 50)
+
+    passed = 0
+    failed = 0
+
+    def check(name, function):
+        nonlocal passed, failed
+
+        try:
+            result = function()
+            print(f"[OK] {name}: {result}")
+            passed += 1
+
+        except Exception as error:
+            print(f"[FAILED] {name}: {error}")
+            logging.error(traceback.format_exc())
+            failed += 1
 
     checks = [
         ("Indicators", TechnicalIndicators),
-        ("Strategy", StrategyEngine),
+        ("Strategy Engine", StrategyEngine),
         ("Risk Engine", RiskEngine),
         ("Signal Engine", SignalEngine),
         ("Signal Validator", SignalValidator),
     ]
 
     for name, component in checks:
-        try:
-            component()
-            print(name, "OK")
-        except Exception as error:
-            print(name, "FAILED:", str(error))
+        check(name, lambda c=component: type(c()).__name__)
 
-    try:
-        results = fetch_market_data()
+    market_results = {}
 
-        for market, data in results.items():
-            print(
-                market,
-                data.get("status"),
-                data.get("error", "")
-            )
+    def test_market_data():
+        nonlocal market_results
 
-    except Exception as error:
-        print("Market Data FAILED:", str(error))
+        market_results = fetch_market_data()
 
-    try:
+        if not isinstance(market_results, dict):
+            raise ValueError("Invalid market data response")
+
+        for market, data in market_results.items():
+            print(f"{market}: {data.get('status')}")
+
+        if not market_results:
+            raise ValueError("No market data received")
+
+        return "Market data received"
+
+    check("Market Data", test_market_data)
+
+    def test_performance():
         engine = PerformanceEngine(
             filename="test_performance.json"
         )
-        print("Performance Engine OK", engine.statistics())
+        return engine.statistics()
 
-    except Exception as error:
-        print("Performance Engine FAILED:", str(error))
+    check("Performance Engine", test_performance)
 
-    try:
+    def test_telegram():
         bot = TelegramBot()
 
         bot.send_status(
-            "Telegram connection test successful.\n"
             "FANDOGH ULTIMATE AI\n"
-            "PAPER TEST ONLY"
+            "ADVANCED INTEGRATION TEST\n"
+            "PAPER TEST ONLY\n"
+            "NO REAL TRADES"
         )
 
-        print("Telegram delivery OK")
+        return "Telegram message sent"
 
-    except Exception as error:
-        print("Telegram delivery FAILED:", str(error))
+    check("Telegram Connection", test_telegram)
 
-    print("=" * 40)
-    print("TEST FINISHED")
-    print("No real trades were performed.")
+    print("=" * 50)
+    print("FINAL REPORT")
+    print("PASSED:", passed)
+    print("FAILED:", failed)
+
+    if failed == 0:
+        print("SYSTEM CHECKS PASSED")
+    else:
+        print("SYSTEM NEEDS FIXES")
+
+    print("NO REAL TRADES WERE PERFORMED")
+    print("=" * 50)
 
 
 if __name__ == "__main__":
