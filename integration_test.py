@@ -8,8 +8,10 @@ from risk_engine import RiskEngine
 from signal_engine import SignalEngine
 from signal_validator import SignalValidator
 from performance_engine import PerformanceEngine
+from telegram_bot import TelegramBot
 
 logging.basicConfig(level=logging.INFO)
+
 
 def run_tests():
 
@@ -19,41 +21,60 @@ def run_tests():
     print("=" * 40)
 
     checks = [
-        ("Market Data", fetch_market_data),
         ("Indicators", TechnicalIndicators),
         ("Strategy", StrategyEngine),
         ("Risk Engine", RiskEngine),
         ("Signal Engine", SignalEngine),
         ("Signal Validator", SignalValidator),
-        ("Performance Engine", PerformanceEngine)
     ]
 
     for name, component in checks:
         try:
-            if name == "Market Data":
-                result = component()
-                print(name, "IMPORT OK")
-                for market, data in result.items():
-                    print(
-                        market,
-                        data.get("status"),
-                        data.get("error", "")
-                    )
-            elif name == "Performance Engine":
-                engine = component(
-                    filename="test_performance.json"
-                )
-                print(name, "OK", engine.statistics())
-            else:
-                instance = component()
-                print(name, "OK")
-
+            component()
+            print(name, "OK")
         except Exception as error:
             print(name, "FAILED:", str(error))
+
+    try:
+        results = fetch_market_data()
+
+        for market, data in results.items():
+            print(
+                market,
+                data.get("status"),
+                data.get("error", "")
+            )
+
+    except Exception as error:
+        print("Market Data FAILED:", str(error))
+
+    try:
+        engine = PerformanceEngine(
+            filename="test_performance.json"
+        )
+        print("Performance Engine OK", engine.statistics())
+
+    except Exception as error:
+        print("Performance Engine FAILED:", str(error))
+
+    try:
+        bot = TelegramBot()
+
+        bot.send_status(
+            "Telegram connection test successful.\n"
+            "FANDOGH ULTIMATE AI\n"
+            "PAPER TEST ONLY"
+        )
+
+        print("Telegram delivery OK")
+
+    except Exception as error:
+        print("Telegram delivery FAILED:", str(error))
 
     print("=" * 40)
     print("TEST FINISHED")
     print("No real trades were performed.")
+
 
 if __name__ == "__main__":
     run_tests()
