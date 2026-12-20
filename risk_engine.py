@@ -1,4 +1,7 @@
 
+import math
+
+
 class RiskEngine:
 
     def __init__(
@@ -7,9 +10,27 @@ class RiskEngine:
         atr_multiplier=1.5,
         max_risk_percent=1.0
     ):
-        self.ratios = risk_reward_ratios
-        self.atr_multiplier = atr_multiplier
-        self.max_risk_percent = max_risk_percent
+        self.ratios = tuple(risk_reward_ratios)
+        self.atr_multiplier = float(atr_multiplier)
+        self.max_risk_percent = float(max_risk_percent)
+
+        if len(self.ratios) != 4:
+            raise ValueError("Exactly four risk-reward ratios required")
+
+        if any(
+            not math.isfinite(float(r)) or float(r) <= 0
+            for r in self.ratios
+        ):
+            raise ValueError("Invalid risk-reward ratios")
+
+        if not math.isfinite(self.atr_multiplier) or self.atr_multiplier <= 0:
+            raise ValueError("Invalid ATR multiplier")
+
+        if not math.isfinite(self.max_risk_percent):
+            raise ValueError("Invalid risk percentage")
+
+        if not 0 < self.max_risk_percent <= 1:
+            raise ValueError("Risk percentage must be between 0 and 1")
 
     def calculate(
         self,
@@ -22,16 +43,30 @@ class RiskEngine:
         if direction not in ("LONG", "SHORT"):
             raise ValueError("Direction must be LONG or SHORT")
 
-        if entry <= 0 or atr <= 0:
-            raise ValueError("Entry and ATR must be positive")
+        values = {
+            "entry": entry,
+            "atr": atr,
+            "account_balance": account_balance
+        }
 
-        if account_balance <= 0:
-            raise ValueError("Invalid account balance")
+        for name, value in values.items():
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(value)
+                or value <= 0
+            ):
+                raise ValueError(f"Invalid {name}")
+
+        entry = float(entry)
+        atr = float(atr)
+        account_balance = float(account_balance)
 
         risk_distance = atr * self.atr_multiplier
 
         if direction == "LONG":
             stop_loss = entry - risk_distance
+
             take_profits = [
                 entry + risk_distance * ratio
                 for ratio in self.ratios
@@ -39,6 +74,7 @@ class RiskEngine:
 
         else:
             stop_loss = entry + risk_distance
+
             take_profits = [
                 entry - risk_distance * ratio
                 for ratio in self.ratios
@@ -47,12 +83,14 @@ class RiskEngine:
         if stop_loss <= 0:
             raise ValueError("Invalid stop loss")
 
-        risk_amount = (
-            account_balance *
-            self.max_risk_percent / 100
-        )
+        if any(tp <= 0 for tp in take_profits):
+            raise ValueError("Invalid take-profit price")
 
-        risk_percent = self.max_risk_percent
+        if not all(
+            math.isfinite(value)
+            for value in [stop_loss, *take_profits]
+        ):
+            raise ValueError("Non-finite risk calculation")
 
         return {
             "direction": direction,
@@ -64,7 +102,9 @@ class RiskEngine:
             "risk_distance": round(risk_distance, 4),
             "risk_reward_ratios": list(self.ratios),
             "account_balance": account_balance,
-            "risk_amount": round(risk_amount, 2),
-            "risk_percent": risk_percent,
+            "risk_amount": round(
+                account_balance * self.max_risk_percent / 100, 2
+            ),
+            "risk_percent": self.max_risk_percent,
             "mode": "PAPER_ONLY"
         }
