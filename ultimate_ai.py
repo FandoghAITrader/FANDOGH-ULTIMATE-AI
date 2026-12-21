@@ -20,13 +20,15 @@ class UltimateAI:
         self.strategy_engine = StrategyEngine()
         self.signal_engine = SignalEngine()
         self.validator = SignalValidator()
-
         self.markets = ["BTC/USD", "XAU/USD"]
 
     @staticmethod
     def format_number(value, decimals=4):
         try:
-            return f"{float(value):,.{decimals}f}"
+            number = float(value)
+            if number != number or abs(number) == float("inf"):
+                return "Unavailable"
+            return f"{number:,.{decimals}f}"
         except (TypeError, ValueError, OverflowError):
             return "Unavailable"
 
@@ -35,14 +37,11 @@ class UltimateAI:
         values = TechnicalIndicators.calculate(candles)
 
         strategy = self.strategy_engine.analyze(
-            values,
-            candles
+            values, candles
         )
 
         valid_data = self.validator.validate(
-            market,
-            values,
-            strategy
+            market, values, strategy
         )
 
         if not valid_data:
@@ -54,58 +53,66 @@ class UltimateAI:
             )
 
         analysis = self.signal_engine.analyze(
-            values,
-            strategy
+            values, strategy
         )
 
         direction = analysis.get("signal", "WAIT")
+
+        def metric(key, decimals=4):
+            return self.format_number(values.get(key), decimals)
 
         report = [
             "💎 FANDOGH ULTIMATE AI PRO",
             "",
             f"📊 Market: {market}",
-            f"💰 Price: {self.format_number(values['price'])}",
+            f"💰 Price: {metric('price')}",
             "",
             "📈 TREND ANALYSIS",
-            f"EMA20: {self.format_number(values['ema20'])}",
-            f"EMA50: {self.format_number(values['ema50'])}",
-            f"EMA100: {self.format_number(values['ema100'])}",
-            f"EMA200: {self.format_number(values['ema200'])}",
-            f"ADX14: {self.format_number(values['adx'], 2)}",
+            f"EMA20: {metric('ema20')}",
+            f"EMA50: {metric('ema50')}",
+            f"EMA100: {metric('ema100')}",
+            f"EMA200: {metric('ema200')}",
+            f"ADX14: {metric('adx', 2)}",
+            f"+DI: {metric('plus_di', 2)}",
+            f"-DI: {metric('minus_di', 2)}",
             "",
             "⚡ MOMENTUM ANALYSIS",
-            f"RSI14: {self.format_number(values['rsi'], 2)}",
-            f"MACD Histogram: {self.format_number(values['macd_hist'], 5)}",
-            f"Stochastic K: {self.format_number(values['stoch_k'], 2)}",
-            f"Stochastic D: {self.format_number(values['stoch_d'], 2)}",
-            f"CCI20: {self.format_number(values['cci'], 2)}",
-            f"ROC10: {self.format_number(values['roc'], 2)}%",
+            f"RSI14: {metric('rsi', 2)}",
+            f"MACD Histogram: {metric('macd_hist', 5)}",
+            f"Stochastic K: {metric('stoch_k', 2)}",
+            f"Stochastic D: {metric('stoch_d', 2)}",
+            f"CCI20: {metric('cci', 2)}",
+            f"ROC10: {metric('roc', 2)}%",
             "",
             "📊 VOLATILITY & VOLUME",
-            f"ATR14: {self.format_number(values['atr'])}",
-            f"VWAP: {self.format_number(values['vwap'])}",
-            f"OBV: {self.format_number(values['obv'], 2)}",
-            f"BB Upper: {self.format_number(values['bb_upper'])}",
-            f"BB Middle: {self.format_number(values['bb_middle'])}",
-            f"BB Lower: {self.format_number(values['bb_lower'])}",
+            f"ATR14: {metric('atr')}",
+            f"VWAP: {metric('vwap')}",
+            f"OBV: {metric('obv', 2)}",
+            f"BB Upper: {metric('bb_upper')}",
+            f"BB Middle: {metric('bb_middle')}",
+            f"BB Lower: {metric('bb_lower')}",
             "",
             "🧠 STRATEGY ENGINE",
-            f"Strategy classification: {strategy['signal']}",
+            f"Strategy result: {strategy.get('signal', 'WAIT')}",
             f"Analysis status: {analysis.get('status', 'Unavailable')}",
             f"Educational classification: {direction}",
-            f"Long score: {strategy['long_score']}",
-            f"Short score: {strategy['short_score']}",
-            f"Long votes: {strategy['long_votes']}",
-            f"Short votes: {strategy['short_votes']}",
+            f"Long score: {strategy.get('long_score', 0)}",
+            f"Short score: {strategy.get('short_score', 0)}",
+            f"Long votes: {strategy.get('long_votes', 0)}",
+            f"Short votes: {strategy.get('short_votes', 0)}",
             "",
             "🔍 STRATEGY DETAILS"
         ]
 
         for item in strategy.get("strategies", []):
 
+            if not isinstance(item, dict):
+                continue
+
             report.append(
-                f"{item['name']}: {item['direction']} "
-                f"(score: {item['score']})"
+                f"{item.get('name', 'Strategy')}: "
+                f"{item.get('direction', 'N/A')} "
+                f"(score: {item.get('score', 0)})"
             )
 
             for reason in item.get("reasons", []):
@@ -118,37 +125,59 @@ class UltimateAI:
             f"⏰ UTC: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}",
             "",
             "📚 EDUCATIONAL PAPER ANALYSIS ONLY",
-            "No real orders or trading instructions."
+            "No real orders. No live trading.",
+            "Market indicators are not guarantees."
         ])
+
+        if market == "XAU/USD":
+            report.extend([
+                "",
+                "ℹ️ Gold volume may represent tick volume,",
+                "not centralized exchange trading volume."
+            ])
 
         if direction == "WAIT":
             report.extend([
                 "",
                 "⏸ Insufficient confirmation.",
-                "No educational directional classification."
+                "No directional classification."
             ])
 
         return "\n".join(report)
 
     def run(self):
 
-        self.telegram.send_status(
-            "FANDOGH ULTIMATE AI PRO\n"
-            "Educational analysis started.\n"
-            "PAPER ONLY."
-        )
+        try:
+            self.telegram.send_status(
+                "FANDOGH ULTIMATE AI PRO\n"
+                "Educational analysis started.\n"
+                "PAPER ONLY."
+            )
+        except Exception:
+            logger.exception("Telegram start status failed")
 
-        markets = fetch_market_data()
+        try:
+            markets = fetch_market_data()
+        except Exception:
+            logger.exception("Market data collection failed")
+            self.telegram.send_message(
+                "⚠️ Market data collection failed."
+            )
+            return
+
+        if not isinstance(markets, dict):
+            self.telegram.send_message(
+                "⚠️ Invalid market data response."
+            )
+            return
 
         for market in self.markets:
 
             item = markets.get(market)
 
-            if not item or item.get("status") != "OK":
-
+            if not isinstance(item, dict) or item.get("status") != "OK":
                 self.telegram.send_message(
-                    f"⚠️ {market}\n"
-                    "Market data unavailable."
+                    f"⚠️ {market}\nMarket data unavailable."
                 )
                 continue
 
@@ -163,8 +192,7 @@ class UltimateAI:
 
             except Exception:
                 logger.exception(
-                    "%s analysis failed",
-                    market
+                    "%s analysis failed", market
                 )
 
                 self.telegram.send_message(
@@ -172,11 +200,14 @@ class UltimateAI:
                     "Analysis failed. Check GitHub Actions logs."
                 )
 
-        self.telegram.send_status(
-            "FANDOGH ULTIMATE AI PRO\n"
-            "Analysis cycle completed.\n"
-            "PAPER ONLY."
-        )
+        try:
+            self.telegram.send_status(
+                "FANDOGH ULTIMATE AI PRO\n"
+                "Analysis cycle completed.\n"
+                "PAPER ONLY."
+            )
+        except Exception:
+            logger.exception("Telegram completion status failed")
 
 
 if __name__ == "__main__":
