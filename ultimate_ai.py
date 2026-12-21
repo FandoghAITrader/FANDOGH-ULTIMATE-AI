@@ -23,6 +23,13 @@ class UltimateAI:
 
         self.markets = ["BTC/USD", "XAU/USD"]
 
+    @staticmethod
+    def format_number(value, decimals=4):
+        try:
+            return f"{float(value):,.{decimals}f}"
+        except (TypeError, ValueError, OverflowError):
+            return "Unavailable"
+
     def analyze_market(self, market, candles, age_minutes):
 
         values = TechnicalIndicators.calculate(candles)
@@ -40,7 +47,7 @@ class UltimateAI:
 
         if not valid_data:
             return (
-                "💎 FANDOGH ULTIMATE AI\n\n"
+                "💎 FANDOGH ULTIMATE AI PRO\n\n"
                 f"Market: {market}\n"
                 "Validation: FAILED\n"
                 "Educational report withheld."
@@ -54,42 +61,71 @@ class UltimateAI:
         direction = analysis.get("signal", "WAIT")
 
         report = [
-            "💎 FANDOGH ULTIMATE AI",
+            "💎 FANDOGH ULTIMATE AI PRO",
             "",
             f"📊 Market: {market}",
-            f"💰 Price: {values['price']:.4f}",
-            f"📈 RSI: {values['rsi']:.2f}",
-            f"📊 EMA20: {values['ema20']:.4f}",
-            f"📊 EMA50: {values['ema50']:.4f}",
-            f"📊 EMA100: {values['ema100']:.4f}",
-            f"📊 EMA200: {values['ema200']:.4f}",
+            f"💰 Price: {self.format_number(values['price'])}",
             "",
-            f"🧠 Strategy result: {strategy['signal']}",
-            f"🔎 Analysis status: {analysis.get('status')}",
-            f"📌 Educational classification: {direction}",
-            f"🟢 Long score: {strategy['long_score']}",
-            f"🔴 Short score: {strategy['short_score']}",
-            f"🟢 Long votes: {strategy['long_votes']}",
-            f"🔴 Short votes: {strategy['short_votes']}",
+            "📈 TREND ANALYSIS",
+            f"EMA20: {self.format_number(values['ema20'])}",
+            f"EMA50: {self.format_number(values['ema50'])}",
+            f"EMA100: {self.format_number(values['ema100'])}",
+            f"EMA200: {self.format_number(values['ema200'])}",
+            f"ADX14: {self.format_number(values['adx'], 2)}",
             "",
-            "✅ Data validation: PASSED",
-            f"🕒 Data age: {age_minutes:.1f} minutes",
-            f"⏰ UTC: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}",
+            "⚡ MOMENTUM ANALYSIS",
+            f"RSI14: {self.format_number(values['rsi'], 2)}",
+            f"MACD Histogram: {self.format_number(values['macd_hist'], 5)}",
+            f"Stochastic K: {self.format_number(values['stoch_k'], 2)}",
+            f"Stochastic D: {self.format_number(values['stoch_d'], 2)}",
+            f"CCI20: {self.format_number(values['cci'], 2)}",
+            f"ROC10: {self.format_number(values['roc'], 2)}%",
             "",
-            "📚 EDUCATIONAL PAPER ANALYSIS ONLY",
-            "No real orders or trading instructions."
+            "📊 VOLATILITY & VOLUME",
+            f"ATR14: {self.format_number(values['atr'])}",
+            f"VWAP: {self.format_number(values['vwap'])}",
+            f"OBV: {self.format_number(values['obv'], 2)}",
+            f"BB Upper: {self.format_number(values['bb_upper'])}",
+            f"BB Middle: {self.format_number(values['bb_middle'])}",
+            f"BB Lower: {self.format_number(values['bb_lower'])}",
+            "",
+            "🧠 STRATEGY ENGINE",
+            f"Strategy classification: {strategy['signal']}",
+            f"Analysis status: {analysis.get('status', 'Unavailable')}",
+            f"Educational classification: {direction}",
+            f"Long score: {strategy['long_score']}",
+            f"Short score: {strategy['short_score']}",
+            f"Long votes: {strategy['long_votes']}",
+            f"Short votes: {strategy['short_votes']}",
+            "",
+            "🔍 STRATEGY DETAILS"
         ]
 
         for item in strategy.get("strategies", []):
+
             report.append(
                 f"{item['name']}: {item['direction']} "
                 f"(score: {item['score']})"
             )
 
+            for reason in item.get("reasons", []):
+                report.append(f"  • {reason}")
+
+        report.extend([
+            "",
+            "✅ Data validation: PASSED",
+            f"🕒 Data age: {self.format_number(age_minutes, 1)} minutes",
+            f"⏰ UTC: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}",
+            "",
+            "📚 EDUCATIONAL PAPER ANALYSIS ONLY",
+            "No real orders or trading instructions."
+        ])
+
         if direction == "WAIT":
             report.extend([
                 "",
-                "⏸ Confirmation is insufficient."
+                "⏸ Insufficient confirmation.",
+                "No educational directional classification."
             ])
 
         return "\n".join(report)
@@ -97,8 +133,9 @@ class UltimateAI:
     def run(self):
 
         self.telegram.send_status(
-            "Market analysis started.\n"
-            "Educational paper mode only."
+            "FANDOGH ULTIMATE AI PRO\n"
+            "Educational analysis started.\n"
+            "PAPER ONLY."
         )
 
         markets = fetch_market_data()
@@ -108,8 +145,10 @@ class UltimateAI:
             item = markets.get(market)
 
             if not item or item.get("status") != "OK":
+
                 self.telegram.send_message(
-                    f"⚠️ {market}\nMarket data unavailable."
+                    f"⚠️ {market}\n"
+                    "Market data unavailable."
                 )
                 continue
 
@@ -130,10 +169,11 @@ class UltimateAI:
 
                 self.telegram.send_message(
                     f"⚠️ {market}\n"
-                    "Analysis failed. Check logs and market data."
+                    "Analysis failed. Check GitHub Actions logs."
                 )
 
         self.telegram.send_status(
+            "FANDOGH ULTIMATE AI PRO\n"
             "Analysis cycle completed.\n"
             "PAPER ONLY."
         )
