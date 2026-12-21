@@ -39,18 +39,12 @@ class MarketIntelligence:
             return result
 
         for col in required:
-            data[col] = pd.to_numeric(
-                data[col], errors="coerce"
-            )
+            data[col] = pd.to_numeric(data[col], errors="coerce")
 
-        data = data.dropna(
-            subset=required
-        ).reset_index(drop=True)
+        data = data.dropna(subset=required).reset_index(drop=True)
 
         if len(data) < 30:
-            result["reasons"].append(
-                "INSUFFICIENT_VALID_DATA"
-            )
+            result["reasons"].append("INSUFFICIENT_VALID_DATA")
             return result
 
         highs = data["high"].to_numpy()
@@ -68,14 +62,10 @@ class MarketIntelligence:
         for i in range(k, n - k):
 
             if highs[i] == max(highs[i-k:i+k+1]):
-                swing_highs.append(
-                    (i, float(highs[i]))
-                )
+                swing_highs.append((i, float(highs[i])))
 
             if lows[i] == min(lows[i-k:i+k+1]):
-                swing_lows.append(
-                    (i, float(lows[i]))
-                )
+                swing_lows.append((i, float(lows[i])))
 
         if swing_highs:
             result["swing_high"] = swing_highs[-1][1]
@@ -91,34 +81,22 @@ class MarketIntelligence:
             previous_low = swing_lows[-2][1]
             latest_low = swing_lows[-1][1]
 
-            if (
-                latest_high > previous_high
-                and latest_low > previous_low
-            ):
+            if latest_high > previous_high and latest_low > previous_low:
                 result["trend"] = "BULLISH"
 
-            elif (
-                latest_high < previous_high
-                and latest_low < previous_low
-            ):
+            elif latest_high < previous_high and latest_low < previous_low:
                 result["trend"] = "BEARISH"
 
             else:
                 result["trend"] = "RANGING"
 
-        if swing_highs:
-            last_high = swing_highs[-1][1]
+        if swing_highs and current_price > swing_highs[-1][1]:
+            result["structure"] = "BULLISH_BOS"
 
-            if current_price > last_high:
-                result["structure"] = "BULLISH_BOS"
+        elif swing_lows and current_price < swing_lows[-1][1]:
+            result["structure"] = "BEARISH_BOS"
 
-        if swing_lows:
-            last_low = swing_lows[-1][1]
-
-            if current_price < last_low:
-                result["structure"] = "BEARISH_BOS"
-
-        if result["structure"] == "UNKNOWN":
+        else:
             result["structure"] = result["trend"]
 
         if len(swing_highs) >= 2:
@@ -140,16 +118,10 @@ class MarketIntelligence:
         previous = data.iloc[-2]
         current = data.iloc[-1]
 
-        if (
-            current["high"] > previous["high"]
-            and current["close"] < previous["high"]
-        ):
+        if current["high"] > previous["high"] and current["close"] < previous["high"]:
             result["liquidity_sweep"] = "HIGH_SWEEP"
 
-        elif (
-            current["low"] < previous["low"]
-            and current["close"] > previous["low"]
-        ):
+        elif current["low"] < previous["low"] and current["close"] > previous["low"]:
             result["liquidity_sweep"] = "LOW_SWEEP"
 
         candle_1 = data.iloc[-3]
@@ -161,13 +133,8 @@ class MarketIntelligence:
         elif candle_3["high"] < candle_1["low"]:
             result["fvg"] = "BEARISH"
 
-        result["reasons"].append(
-            f"TREND_{result['trend']}"
-        )
-
-        result["reasons"].append(
-            f"STRUCTURE_{result['structure']}"
-        )
+        result["reasons"].append(f"TREND_{result['trend']}")
+        result["reasons"].append(f"STRUCTURE_{result['structure']}")
 
         if result["equal_highs"]:
             result["reasons"].append("EQUAL_HIGHS")
@@ -176,14 +143,10 @@ class MarketIntelligence:
             result["reasons"].append("EQUAL_LOWS")
 
         if result["liquidity_sweep"] != "NONE":
-            result["reasons"].append(
-                result["liquidity_sweep"]
-            )
+            result["reasons"].append(result["liquidity_sweep"])
 
         if result["fvg"] != "NONE":
-            result["reasons"].append(
-                f"FVG_{result['fvg']}"
-            )
+            result["reasons"].append(f"FVG_{result['fvg']}")
 
         result["status"] = "OK"
 
