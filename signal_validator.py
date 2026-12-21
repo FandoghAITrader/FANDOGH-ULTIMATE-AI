@@ -4,70 +4,75 @@ import math
 
 class SignalValidator:
 
-    def validate(self, signal):
-
-        if not isinstance(signal, dict):
-            return False
-
-        required_fields = [
-            "market",
-            "signal",
-            "entry",
-            "stop_loss",
-            "tp1",
-            "tp2",
-            "tp3",
-            "strategy",
-            "reasons",
-            "status"
-        ]
-
-        if not all(field in signal for field in required_fields):
-            return False
-
-        if signal["signal"] not in ("LONG", "SHORT"):
-            return False
-
-        if signal["status"] not in ("PAPER", "PAPER ONLY"):
-            return False
-
-        if not isinstance(signal["market"], str) or not signal["market"].strip():
-            return False
-
-        if not isinstance(signal["reasons"], list):
-            return False
-
-        if not isinstance(signal["strategy"], str):
+    @staticmethod
+    def valid_number(value):
+        if isinstance(value, bool):
             return False
 
         try:
-            entry = float(signal["entry"])
-            stop = float(signal["stop_loss"])
-            targets = [
-                float(signal["tp1"]),
-                float(signal["tp2"]),
-                float(signal["tp3"])
-            ]
-        except (TypeError, ValueError):
+            return math.isfinite(float(value))
+        except (TypeError, ValueError, OverflowError):
             return False
 
-        numbers = [entry, stop] + targets
+    def validate(self, market, indicators, strategy):
 
-        if not all(math.isfinite(x) and x > 0 for x in numbers):
+        if not isinstance(market, str) or not market.strip():
             return False
 
-        if signal["signal"] == "LONG":
-            if stop >= entry:
+        if not isinstance(indicators, dict):
+            return False
+
+        if not isinstance(strategy, dict):
+            return False
+
+        required_indicators = [
+            "price",
+            "rsi",
+            "ema20",
+            "ema50",
+            "ema100",
+            "ema200"
+        ]
+
+        for key in required_indicators:
+            if key not in indicators:
                 return False
 
-            if not (entry < targets[0] < targets[1] < targets[2]):
+            if not self.valid_number(indicators[key]):
                 return False
 
-        else:
-            if stop <= entry:
+        if float(indicators["price"]) <= 0:
+            return False
+
+        if not 0 <= float(indicators["rsi"]) <= 100:
+            return False
+
+        required_strategy = [
+            "signal",
+            "long_score",
+            "short_score",
+            "long_votes",
+            "short_votes",
+            "strategies"
+        ]
+
+        for key in required_strategy:
+            if key not in strategy:
                 return False
 
-            if not (entry > targets[0] > targets[1] > targets[2]):
+        if strategy["signal"] not in ("LONG", "SHORT", "WAIT"):
+            return False
+
+        for key in ("long_score", "short_score",
+                    "long_votes", "short_votes"):
+
+            if not self.valid_number(strategy[key]):
                 return False
+
+            if float(strategy[key]) < 0:
+                return False
+
+        if not isinstance(strategy["strategies"], list):
+            return False
 
         return True
