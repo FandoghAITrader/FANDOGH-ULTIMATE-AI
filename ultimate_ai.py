@@ -32,6 +32,20 @@ class UltimateAI:
             candles
         )
 
+        valid_data = self.validator.validate(
+            market,
+            values,
+            strategy
+        )
+
+        if not valid_data:
+            return (
+                "💎 FANDOGH ULTIMATE AI\n\n"
+                f"Market: {market}\n"
+                "Validation: FAILED\n"
+                "Educational report withheld."
+            )
+
         analysis = self.signal_engine.analyze(
             values,
             strategy
@@ -58,6 +72,7 @@ class UltimateAI:
             f"🟢 Long votes: {strategy['long_votes']}",
             f"🔴 Short votes: {strategy['short_votes']}",
             "",
+            "✅ Data validation: PASSED",
             f"🕒 Data age: {age_minutes:.1f} minutes",
             f"⏰ UTC: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}",
             "",
