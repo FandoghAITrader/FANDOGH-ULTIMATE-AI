@@ -24,6 +24,7 @@ BTC_COLUMNS = [
 
 
 def parse_gold_time(values):
+    """Parse provider timestamps without assuming pandas' internal time unit."""
     raw = values.astype("string").str.strip()
     numeric = pd.to_numeric(raw, errors="coerce")
 
@@ -93,7 +94,7 @@ def validate_data(df, market):
 
     now_ms = int(time.time() * 1000)
 
-    # Keep only closed candles.
+    # Keep only closed 5-minute candles.
     df = df[
         df["time"] + INTERVAL_MS <= now_ms
     ].copy()
@@ -210,7 +211,6 @@ def fetch_gold():
 
     df = pd.DataFrame(bars)
 
-    # Diagnostic log: keep this inside fetch_gold, after df exists.
     if "openTime" not in df.columns:
         raise ValueError(
             f"XAU/USD missing openTime; fields={list(df.columns)}"
@@ -249,12 +249,12 @@ def fetch_gold():
             "XAU/USD API returned no closed candles"
         )
 
-    timestamps = parse_gold_time(
-        df["openTime"]
-    )
+    timestamps = parse_gold_time(df["openTime"])
 
-    df["time"] = (
-        timestamps.astype("int64") // 1_000_000
+    # Convert each UTC timestamp to Unix milliseconds explicitly.
+    # This avoids relying on pandas' internal datetime resolution.
+    df["time"] = timestamps.map(
+        lambda value: int(value.timestamp() * 1000)
     )
 
     if "tickVolume" in df.columns:
