@@ -2,10 +2,7 @@
 import logging
 import time
 
-from market_data import fetch_market_data
-from indicators import TechnicalIndicators
-from signal_engine import SignalEngine
-from telegram_bot import TelegramBot
+from ultimate_ai import UltimateAI
 
 PROJECT = "FANDOGH ULTIMATE AI"
 INTERVAL_SECONDS = 300
@@ -16,67 +13,25 @@ logging.basicConfig(
 )
 
 
-def market_name(market):
-    return {
-        "BTC/USD": "بیت‌کوین",
-        "XAU/USD": "طلا"
-    }.get(market, market)
-
-
 def main():
 
-    bot = TelegramBot()
-    engine = SignalEngine()
+    logging.info("%s started", PROJECT)
 
-    bot.send_status(
-        "ربات فعال شد.\n"
-        "حالت: تحلیل آموزشی\n"
-        "بازه بررسی: هر ۵ دقیقه"
-    )
+    bot = UltimateAI()
 
     while True:
 
         try:
-            markets = fetch_market_data()
+            bot.run()
 
-            for market, item in markets.items():
-
-                if item.get("status") != "OK":
-                    logging.warning(
-                        "%s: %s",
-                        market,
-                        item.get("error")
-                    )
-                    continue
-
-                try:
-                    indicators = TechnicalIndicators.calculate(
-                        item["candles"]
-                    )
-
-                    report = engine.generate_signal(
-                        market=market,
-                        indicators=indicators,
-                        candles=item["candles"]
-                    )
-
-                    message = engine.format_telegram(report)
-
-                    bot.send_message(message)
-
-                    logging.info(
-                        "%s analysis sent",
-                        market
-                    )
-
-                except Exception:
-                    logging.exception(
-                        "%s analysis error",
-                        market
-                    )
+            logging.info(
+                "Market analysis completed"
+            )
 
         except Exception:
-            logging.exception("Main cycle error")
+            logging.exception(
+                "Market analysis failed"
+            )
 
         time.sleep(INTERVAL_SECONDS)
 
