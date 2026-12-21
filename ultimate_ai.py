@@ -14,29 +14,38 @@ class UltimateAI:
 
     def __init__(self):
         self.telegram = TelegramBot()
-        self.indicators = TechnicalIndicators()
+        self.markets = ["BTC/USD", "XAU/USD"]
 
-        self.markets = [
-            "BTC/USD",
-            "XAU/USD"
+    def classify_market(self, values):
+
+        required = [
+            "price", "ema20", "ema50", "ema100",
+            "ema200", "rsi", "macd", "macd_signal",
+            "bb_upper", "bb_lower"
         ]
 
-    def classify_market(self, data):
-
-        if data is None or len(data) < 200:
+        if not isinstance(values, dict):
             return {
                 "trend": "نامشخص",
                 "strength": 0,
-                "reason": "اطلاعات کافی نیست"
+                "reason": "داده معتبر نیست"
             }
 
-        close = data["close"]
+        if any(key not in values for key in required):
+            return {
+                "trend": "نامشخص",
+                "strength": 0,
+                "reason": "اندیکاتورهای ضروری موجود نیستند"
+            }
 
-        ema20 = close.ewm(span=20).mean().iloc[-1]
-        ema50 = close.ewm(span=50).mean().iloc[-1]
-        ema200 = close.ewm(span=200).mean().iloc[-1]
-
-        price = float(close.iloc[-1])
+        price = values["price"]
+        ema20 = values["ema20"]
+        ema50 = values["ema50"]
+        ema100 = values["ema100"]
+        ema200 = values["ema200"]
+        rsi = values["rsi"]
+        macd = values["macd"]
+        macd_signal = values["macd_signal"]
 
         if price <= 0:
             return {
@@ -45,50 +54,61 @@ class UltimateAI:
                 "reason": "قیمت معتبر نیست"
             }
 
-        bullish = (
-            price > ema20 > ema50 > ema200
-        )
+        bullish = sum([
+            price > ema20,
+            ema20 > ema50,
+            ema50 > ema100,
+            ema100 > ema200,
+            rsi > 55,
+            macd > macd_signal
+        ])
 
-        bearish = (
-            price < ema20 < ema50 < ema200
-        )
+        bearish = sum([
+            price < ema20,
+            ema20 < ema50,
+            ema50 < ema100,
+            ema100 < ema200,
+            rsi < 45,
+            macd < macd_signal
+        ])
 
-        if bullish:
+        if bullish >= 5:
             trend = "صعودی"
-            reason = "قیمت و میانگین‌ها آرایش صعودی دارند"
+            reason = "هم‌جهتی میانگین‌ها و مومنتوم مثبت"
 
-        elif bearish:
+        elif bearish >= 5:
             trend = "ریزشـی"
-            reason = "قیمت و میانگین‌ها آرایش نزولی دارند"
+            reason = "هم‌جهتی میانگین‌ها و مومنتوم منفی"
+
+        elif abs(bullish - bearish) <= 1:
+            trend = "رنج یا خنثی"
+            reason = "جهت مشخصی در اندیکاتورها دیده نمی‌شود"
 
         else:
-            trend = "رنج یا تغییر روند"
-            reason = "هم‌جهتی کافی بین قیمت و میانگین‌ها وجود ندارد"
+            trend = "در حال تغییر"
+            reason = "نشانه‌های بازار هنوز هم‌جهت نیستند"
 
-        strength = min(
-            100,
-            int(
-                abs(price - ema200)
-                / price * 1000
-            )
+        strength = int(
+            max(bullish, bearish) / 6 * 100
         )
 
         return {
             "trend": trend,
             "strength": strength,
             "reason": reason,
-            "price": round(price, 4)
+            "price": round(price, 4),
+            "rsi": round(rsi, 2),
+            "ema20": round(ema20, 4),
+            "ema50": round(ema50, 4),
+            "ema200": round(ema200, 4)
         }
 
-    def analyze_market(self, market):
+    def analyze_market(self, market, candles):
 
         try:
-            data = fetch_market_data(market)
+            values = TechnicalIndicators.calculate(candles)
 
-            if data is None:
-                return f"📊 {market}\nاطلاعات بازار در دسترس نیست"
-
-            result = self.classify_market(data)
+            result = self.classify_market(values)
 
             return f"""
 💎 FANDOGH ULTIMATE AI
@@ -99,7 +119,13 @@ class UltimateAI:
 
 📈 وضعیت بازار: {result['trend']}
 
-💪 شاخص فاصله روند: {result['strength']}/100
+💪 امتیاز هم‌جهتی: {result['strength']}/100
+
+📉 RSI: {result.get('rsi', 'نامشخص')}
+
+📊 EMA20: {result.get('ema20', 'نامشخص')}
+📊 EMA50: {result.get('ema50', 'نامشخص')}
+📊 EMA200: {result.get('ema200', 'نامشخص')}
 
 🧠 دلیل تحلیل:
 {result['reason']}
@@ -110,19 +136,43 @@ class UltimateAI:
 ⚙️ تحلیل آزمایشی و آموزشی
 """
 
-        except Exception as error:
-            logger.exception("Analysis failed")
-            return f"خطا در تحلیل {market}: {error}"
+        except Exception:
+            logger.exception("%s analysis failed", market)
+            return (
+                f"⚠️ {market}\n"
+                "تحلیل ناموفق بود؛ اطلاعات بررسی شود."
+            )
 
     def run(self):
 
         self.telegram.send_status(
-            "شروع تحلیل وضعیت بازار توسط FANDOGH ULTIMATE AI"
+            "شروع تحلیل وضعیت بازار FANDOGH ULTIMATE AI"
         )
+
+        try:
+            markets = fetch_market_data()
+
+        except Exception:
+            logger.exception("Market data error")
+            self.telegram.send_status(
+                "خطا در دریافت اطلاعات بازار"
+            )
+            return
 
         for market in self.markets:
 
-            report = self.analyze_market(market)
+            item = markets.get(market)
+
+            if not item or item.get("status") != "OK":
+                self.telegram.send_message(
+                    f"⚠️ {market}\nاطلاعات بازار در دسترس نیست."
+                )
+                continue
+
+            report = self.analyze_market(
+                market,
+                item["candles"]
+            )
 
             self.telegram.send_message(report)
 
