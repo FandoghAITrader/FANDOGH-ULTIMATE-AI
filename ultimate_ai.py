@@ -1,4 +1,3 @@
-
 import logging
 from datetime import datetime, timezone
 
@@ -7,7 +6,7 @@ from indicators import TechnicalIndicators
 from telegram_bot import TelegramBot
 
 logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("FANDOGH_ULTIMATE_AI")
 
 
 class UltimateAI:
@@ -25,34 +24,38 @@ class UltimateAI:
         ]
 
         if not isinstance(values, dict):
-            return {
-                "trend": "نامشخص",
-                "strength": 0,
-                "reason": "داده معتبر نیست"
-            }
+            raise ValueError("Invalid indicator data")
 
-        if any(key not in values for key in required):
-            return {
-                "trend": "نامشخص",
-                "strength": 0,
-                "reason": "اندیکاتورهای ضروری موجود نیستند"
-            }
+        for key in required:
+            if key not in values:
+                raise ValueError(f"Missing indicator: {key}")
 
-        price = values["price"]
-        ema20 = values["ema20"]
-        ema50 = values["ema50"]
-        ema100 = values["ema100"]
-        ema200 = values["ema200"]
-        rsi = values["rsi"]
-        macd = values["macd"]
-        macd_signal = values["macd_signal"]
+            if values[key] is None:
+                raise ValueError(f"Empty indicator: {key}")
 
-        if price <= 0:
-            return {
-                "trend": "نامشخص",
-                "strength": 0,
-                "reason": "قیمت معتبر نیست"
-            }
+        price = float(values["price"])
+        ema20 = float(values["ema20"])
+        ema50 = float(values["ema50"])
+        ema100 = float(values["ema100"])
+        ema200 = float(values["ema200"])
+        rsi = float(values["rsi"])
+        macd = float(values["macd"])
+        macd_signal = float(values["macd_signal"])
+
+        import math
+
+        numbers = [
+            price, ema20, ema50, ema100, ema200,
+            rsi, macd, macd_signal,
+            float(values["bb_upper"]),
+            float(values["bb_lower"])
+        ]
+
+        if not all(math.isfinite(x) for x in numbers):
+            raise ValueError("Non-finite indicator data")
+
+        if price <= 0 or not 0 <= rsi <= 100:
+            raise ValueError("Invalid price or RSI")
 
         bullish = sum([
             price > ema20,
@@ -77,20 +80,18 @@ class UltimateAI:
             reason = "هم‌جهتی میانگین‌ها و مومنتوم مثبت"
 
         elif bearish >= 5:
-            trend = "ریزشـی"
+            trend = "نزولی"
             reason = "هم‌جهتی میانگین‌ها و مومنتوم منفی"
 
         elif abs(bullish - bearish) <= 1:
-            trend = "رنج یا خنثی"
+            trend = "خنثی"
             reason = "جهت مشخصی در اندیکاتورها دیده نمی‌شود"
 
         else:
             trend = "در حال تغییر"
             reason = "نشانه‌های بازار هنوز هم‌جهت نیستند"
 
-        strength = int(
-            max(bullish, bearish) / 6 * 100
-        )
+        strength = int(max(bullish, bearish) / 6 * 100)
 
         return {
             "trend": trend,
@@ -100,83 +101,90 @@ class UltimateAI:
             "rsi": round(rsi, 2),
             "ema20": round(ema20, 4),
             "ema50": round(ema50, 4),
+            "ema100": round(ema100, 4),
             "ema200": round(ema200, 4)
         }
 
-    def analyze_market(self, market, candles):
+    def analyze_market(self, market, candles, age_minutes):
 
-        try:
-            values = TechnicalIndicators.calculate(candles)
+        values = TechnicalIndicators.calculate(candles)
+        result = self.classify_market(values)
 
-            result = self.classify_market(values)
-
-            return f"""
+        return f"""
 💎 FANDOGH ULTIMATE AI
 
-📊 بازار: {market}
+📊 Market: {market}
 
-💰 قیمت: {result.get('price', 'نامشخص')}
+💰 Price: {result['price']}
 
-📈 وضعیت بازار: {result['trend']}
+📈 Trend: {result['trend']}
 
-💪 امتیاز هم‌جهتی: {result['strength']}/100
+💪 Alignment Score: {result['strength']}/100
 
-📉 RSI: {result.get('rsi', 'نامشخص')}
+📉 RSI: {result['rsi']}
 
-📊 EMA20: {result.get('ema20', 'نامشخص')}
-📊 EMA50: {result.get('ema50', 'نامشخص')}
-📊 EMA200: {result.get('ema200', 'نامشخص')}
+📊 EMA20: {result['ema20']}
+📊 EMA50: {result['ema50']}
+📊 EMA100: {result['ema100']}
+📊 EMA200: {result['ema200']}
 
-🧠 دلیل تحلیل:
+🧠 Analysis:
 {result['reason']}
 
-🕒 زمان:
-{datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}
+🕒 Data age: {age_minutes:.1f} minutes
 
-⚙️ تحلیل آزمایشی و آموزشی
+⏰ UTC:
+{datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}
+
+⚙️ PAPER ANALYSIS ONLY
+No real orders.
 """
-
-        except Exception:
-            logger.exception("%s analysis failed", market)
-            return (
-                f"⚠️ {market}\n"
-                "تحلیل ناموفق بود؛ اطلاعات بررسی شود."
-            )
 
     def run(self):
 
         self.telegram.send_status(
-            "شروع تحلیل وضعیت بازار FANDOGH ULTIMATE AI"
+            "💎 FANDOGH ULTIMATE AI\n"
+            "Market analysis started."
         )
 
-        try:
-            markets = fetch_market_data()
-
-        except Exception:
-            logger.exception("Market data error")
-            self.telegram.send_status(
-                "خطا در دریافت اطلاعات بازار"
-            )
-            return
+        markets = fetch_market_data()
 
         for market in self.markets:
 
             item = markets.get(market)
 
             if not item or item.get("status") != "OK":
+
                 self.telegram.send_message(
-                    f"⚠️ {market}\nاطلاعات بازار در دسترس نیست."
+                    f"⚠️ {market}\n"
+                    "Market data unavailable."
                 )
                 continue
 
-            report = self.analyze_market(
-                market,
-                item["candles"]
-            )
+            try:
 
-            self.telegram.send_message(report)
+                report = self.analyze_market(
+                    market,
+                    item["candles"],
+                    item["age_minutes"]
+                )
+
+                self.telegram.send_message(report)
+
+            except Exception:
+
+                logger.exception(
+                    "%s analysis failed",
+                    market
+                )
+
+                self.telegram.send_message(
+                    f"⚠️ {market}\n"
+                    "Analysis failed. Data must be checked."
+                )
 
 
 if __name__ == "__main__":
+
     bot = UltimateAI()
     bot.run()
