@@ -1,7 +1,4 @@
-
-
 import pandas as pd
-import numpy as np
 
 
 class MarketIntelligence:
@@ -26,11 +23,13 @@ class MarketIntelligence:
         }
 
         if not isinstance(candles, pd.DataFrame):
+            result["reasons"].append("INVALID_CANDLE_DATA")
             return result
 
         required = ["open", "high", "low", "close"]
 
         if any(col not in candles.columns for col in required):
+            result["reasons"].append("MISSING_COLUMNS")
             return result
 
         data = candles.copy()
@@ -49,7 +48,9 @@ class MarketIntelligence:
         ).reset_index(drop=True)
 
         if len(data) < 30:
-            result["reasons"].append("INSUFFICIENT_VALID_DATA")
+            result["reasons"].append(
+                "INSUFFICIENT_VALID_DATA"
+            )
             return result
 
         highs = data["high"].to_numpy()
@@ -90,10 +91,16 @@ class MarketIntelligence:
             previous_low = swing_lows[-2][1]
             latest_low = swing_lows[-1][1]
 
-            if latest_high > previous_high and latest_low > previous_low:
+            if (
+                latest_high > previous_high
+                and latest_low > previous_low
+            ):
                 result["trend"] = "BULLISH"
 
-            elif latest_high < previous_high and latest_low < previous_low:
+            elif (
+                latest_high < previous_high
+                and latest_low < previous_low
+            ):
                 result["trend"] = "BEARISH"
 
             else:
