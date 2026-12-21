@@ -7,95 +7,113 @@ class SignalEngine:
     @staticmethod
     def valid_number(value):
         try:
-            return math.isfinite(float(value))
+            number = float(value)
+            return math.isfinite(number)
         except (TypeError, ValueError, OverflowError):
             return False
+
+    @staticmethod
+    def wait(status):
+        return {
+            "signal": "WAIT",
+            "status": status,
+            "educational_only": True
+        }
 
     def analyze(self, indicators, strategy):
 
         if not isinstance(indicators, dict):
-            return {
-                "signal": "WAIT",
-                "status": "INVALID_INPUT"
-            }
+            return self.wait("INVALID_INPUT")
 
         if not isinstance(strategy, dict):
-            return {
-                "signal": "WAIT",
-                "status": "INVALID_STRATEGY"
-            }
-
-        direction = strategy.get("signal")
-
-        long_score = strategy.get("long_score", 0)
-        short_score = strategy.get("short_score", 0)
-        long_votes = strategy.get("long_votes", 0)
-        short_votes = strategy.get("short_votes", 0)
-
-        values = [
-            long_score,
-            short_score,
-            long_votes,
-            short_votes
-        ]
-
-        if not all(self.valid_number(v) for v in values):
-            return {
-                "signal": "WAIT",
-                "status": "INVALID_SCORE"
-            }
+            return self.wait("INVALID_STRATEGY")
 
         required = [
-            "price",
-            "ema20",
-            "ema50",
-            "ema100",
-            "ema200",
-            "rsi",
-            "atr"
+            "price", "ema20", "ema50", "ema100",
+            "ema200", "rsi", "atr"
         ]
 
         for key in required:
             if key not in indicators:
-                return {
-                    "signal": "WAIT",
-                    "status": "MISSING_INDICATOR"
-                }
+                return self.wait("MISSING_INDICATOR")
 
             if not self.valid_number(indicators[key]):
-                return {
-                    "signal": "WAIT",
-                    "status": "INVALID_INDICATOR"
-                }
+                return self.wait("INVALID_INDICATOR")
 
-        if direction not in ("LONG", "SHORT"):
-            return {
-                "signal": "WAIT",
-                "status": "NO_DIRECTION"
-            }
+        price = float(indicators["price"])
+        rsi = float(indicators["rsi"])
+        atr = float(indicators["atr"])
+
+        if price <= 0 or atr <= 0:
+            return self.wait("INVALID_PRICE_OR_ATR")
+
+        if not 0 <= rsi <= 100:
+            return self.wait("INVALID_RSI")
+
+        direction = strategy.get("signal")
+
+        if direction not in ("LONG", "SHORT", "WAIT"):
+            return self.wait("NO_DIRECTION")
+
+        keys = [
+            "long_score", "short_score",
+            "long_votes", "short_votes"
+        ]
+
+        values = {}
+
+        for key in keys:
+            value = strategy.get(key)
+
+            if not self.valid_number(value):
+                return self.wait("INVALID_SCORE")
+
+            number = float(value)
+
+            if number < 0:
+                return self.wait("NEGATIVE_SCORE")
+
+            if not number.is_integer():
+                return self.wait("INVALID_INTEGER_VALUE")
+
+            values[key] = int(number)
+
+        long_score = values["long_score"]
+        short_score = values["short_score"]
+        long_votes = values["long_votes"]
+        short_votes = values["short_votes"]
+
+        strategies = strategy.get("strategies")
+
+        if not isinstance(strategies, list) or not strategies:
+            return self.wait("INVALID_STRATEGY_LIST")
+
+        if long_votes > len(strategies) or short_votes > len(strategies):
+            return self.wait("INVALID_VOTE_COUNT")
+
+        if direction == "WAIT":
+            return self.wait("STRATEGY_WAIT")
 
         if direction == "LONG":
-            valid = (
-                float(long_score) >= 5
-                and int(long_votes) >= 2
-            )
+            valid = long_score >= 5 and long_votes >= 2
+            opposing = short_score > long_score
+
         else:
-            valid = (
-                float(short_score) >= 5
-                and int(short_votes) >= 2
-            )
+            valid = short_score >= 5 and short_votes >= 2
+            opposing = long_score > short_score
+
+        if opposing:
+            return self.wait("CONFLICTING_SCORES")
 
         if not valid:
-            return {
-                "signal": "WAIT",
-                "status": "INSUFFICIENT_CONFIRMATION"
-            }
+            return self.wait("INSUFFICIENT_CONFIRMATION")
 
         return {
             "signal": direction,
-            "long_score": float(long_score),
-            "short_score": float(short_score),
-            "long_votes": int(long_votes),
-            "short_votes": int(short_votes),
-            "status": "EDUCATIONAL_ANALYSIS_ONLY"
+            "long_score": long_score,
+            "short_score": short_score,
+            "long_votes": long_votes,
+            "short_votes": short_votes,
+            "status": "EDUCATIONAL_ANALYSIS_ONLY",
+            "educational_only": True
         }
