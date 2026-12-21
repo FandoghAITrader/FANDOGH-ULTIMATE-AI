@@ -9,6 +9,7 @@ from strategy_engine import StrategyEngine
 from signal_engine import SignalEngine
 from signal_validator import SignalValidator
 from telegram_bot import TelegramBot
+from market_intelligence import MarketIntelligence
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("FANDOGH_TEST")
@@ -25,6 +26,7 @@ def format_value(value, decimals=4):
 
 
 def build_market_report(market, data):
+
     lines = [
         f"📊 Market: {market}",
         ""
@@ -43,6 +45,7 @@ def build_market_report(market, data):
         indicators = TechnicalIndicators.calculate(candles)
 
         strategy_engine = StrategyEngine()
+
         strategy = strategy_engine.analyze(
             indicators, candles
         )
@@ -61,6 +64,11 @@ def build_market_report(market, data):
                 "status": "VALIDATION_FAILED"
             }
         )
+
+        # MARKET STRUCTURE INTELLIGENCE
+        intelligence_engine = MarketIntelligence()
+
+        structure = intelligence_engine.analyze(candles)
 
         lines.extend([
             "Data status: OK",
@@ -88,11 +96,31 @@ def build_market_report(market, data):
             "STRATEGY ENGINE",
             f"Strategy: {strategy.get('signal', 'WAIT')}",
             f"Analysis: {analysis.get('status', 'Unavailable')}",
-            f"Educational classification: {analysis.get('signal', 'WAIT')}",
+            f"Classification: {analysis.get('signal', 'WAIT')}",
             f"Long score: {strategy.get('long_score', 0)}",
             f"Short score: {strategy.get('short_score', 0)}",
             "",
-            "Validation: PASSED" if valid else "Validation: FAILED"
+            "MARKET STRUCTURE INTELLIGENCE",
+            f"Structure status: {structure.get('status')}",
+            f"Market trend: {structure.get('trend')}",
+            f"Structure: {structure.get('structure')}",
+            f"Swing high: {format_value(structure.get('swing_high'))}",
+            f"Swing low: {format_value(structure.get('swing_low'))}",
+            f"Liquidity sweep: {structure.get('liquidity_sweep')}",
+            f"Equal highs: {structure.get('equal_highs')}",
+            f"Equal lows: {structure.get('equal_lows')}",
+            f"Fair Value Gap: {structure.get('fvg')}",
+            "",
+            "STRUCTURE REASONS"
+        ])
+
+        for reason in structure.get("reasons", []):
+            lines.append(f"- {reason}")
+
+        lines.extend([
+            "",
+            "VALIDATION",
+            "PASSED" if valid else "FAILED"
         ])
 
     except Exception:
@@ -103,7 +131,7 @@ def build_market_report(market, data):
     lines.extend([
         "",
         "EDUCATIONAL PAPER TEST ONLY",
-        "No real orders or trading instructions."
+        "No real orders. No automatic trading."
     ])
 
     return "\n".join(lines)
@@ -112,7 +140,7 @@ def build_market_report(market, data):
 def run_tests():
 
     print("=" * 45)
-    print("FANDOGH ULTIMATE AI PRO")
+    print("FANDOGH ULTIMATE AI")
     print("INTEGRATION TEST")
     print("PAPER ONLY")
     print("=" * 45)
@@ -126,19 +154,21 @@ def run_tests():
             raise ValueError("No market data received")
 
         reports = [
-            "💎 FANDOGH ULTIMATE AI PRO",
+            "💎 FANDOGH ULTIMATE AI",
             "INTEGRATION TEST REPORT",
             "EDUCATIONAL PAPER MODE",
             ""
         ]
 
         for market in ("BTC/USD", "XAU/USD"):
+
             reports.append(
                 build_market_report(
                     market,
                     results.get(market, {})
                 )
             )
+
             reports.append("")
 
         message = "\n".join(reports)
@@ -149,6 +179,7 @@ def run_tests():
             raise RuntimeError("Telegram delivery failed")
 
         print(message)
+
         print("=" * 45)
         print("INTEGRATION TEST COMPLETED")
         print("NO REAL TRADES PERFORMED")
@@ -159,8 +190,10 @@ def run_tests():
 
 
 if __name__ == "__main__":
+
     try:
         run_tests()
+
     except Exception:
         logger.error(traceback.format_exc())
         raise
