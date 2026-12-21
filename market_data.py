@@ -10,40 +10,99 @@ logger = logging.getLogger("market_data")
 TIMEOUT = 20
 MAX_DATA_AGE_MINUTES = 20
 MIN_CANDLES = 250
+INTERVAL_MS = 300_000
 
 SESSION = requests.Session()
 
 BTC_URL = "https://api.toobit.com/quote/v1/klines"
 GOLD_URL = "https://biquote.io/api/XAUUSD/ohlc"
 
-INTERVAL_MS = 300_000
-
-COLUMNS = [
+BTC_COLUMNS = [
     "time", "open", "high", "low", "close",
     "volume", "close_time", "quote_volume",
     "trades", "taker_buy_base", "taker_buy_quote"
 ]
 
 
+def parse_gold_time(values):
+    raw = values.astype("string").str.strip()
+    numeric = pd.to_numeric(raw, errors="coerce")
+
+    if numeric.notna().all():
+        sample = abs(float(numeric.iloc[-1]))
+
+        if 1e13 <= sample < 1e14:
+            timestamps = pd.to_datetime(
+                raw,
+                format="%Y%m%d%H%M%S",
+                utc=True,
+                errors="coerce"
+            )
+        elif sample >= 1e17:
+            timestamps = pd.to_datetime(
+                numeric, unit="ns", utc=True, errors="coerce"
+            )
+        elif sample >= 1e14:
+            timestamps = pd.to_datetime(
+                numeric, unit="us", utc=True, errors="coerce"
+            )
+        elif sample >= 1e11:
+            timestamps = pd.to_datetime(
+                numeric, unit="ms", utc=True, errors="coerce"
+            )
+        elif sample >= 1e8:
+            timestamps = pd.to_datetime(
+                numeric, unit="s", utc=True, errors="coerce"
+            )
+        else:
+            raise ValueError(
+                f"XAU/USD invalid numeric timestamp: {sample}"
+            )
+    else:
+        timestamps = pd.to_datetime(
+            raw, utc=True, errors="coerce"
+        )
+
+    if timestamps.isna().any():
+        bad_values = raw[timestamps.isna()].head(3).tolist()
+        raise ValueError(
+            f"Invalid XAU/USD openTime values: {bad_values}"
+        )
+
+    return timestamps
+
+
 def validate_data(df, market):
-    required = ["time", "open", "high", "low", "close", "volume"]
+    required = [
+        "time", "open", "high", "low", "close", "volume"
+    ]
 
     for col in required:
         if col not in df.columns:
             raise ValueError(f"{market}: missing {col}")
-        df[col] = pd.to_numeric(df[col], errors="coerce")
+
+        df[col] = pd.to_numeric(
+            df[col], errors="coerce"
+        )
 
     df = df.dropna(subset=required)
-    df = df.sort_values("time").drop_duplicates("time").reset_index(drop=True)
+    df = df.sort_values("time")
+    df = df.drop_duplicates("time").reset_index(drop=True)
+
+    if df.empty:
+        raise ValueError(f"{market}: no valid candles")
 
     now_ms = int(time.time() * 1000)
 
-    # Ignore unfinished candles
-    df = df[df["time"] + INTERVAL_MS <= now_ms].copy()
+    # فقط کندل‌های بسته‌شده
+    df = df[
+        df["time"] + INTERVAL_MS <= now_ms
+    ].copy()
 
     if len(df) < MIN_CANDLES:
         raise ValueError(
-            f"{market}: insufficient candles: {len(df)}"
+            f"{market}: insufficient closed candles: "
+            f"{len(df)} (need {MIN_CANDLES})"
         )
 
     invalid = (
@@ -54,18 +113,31 @@ def validate_data(df, market):
     )
 
     if invalid.any():
-        raise ValueError(f"{market}: invalid OHLCV data")
+        raise ValueError(
+            f"{market}: invalid OHLCV data"
+        )
 
-    age = (
-        now_ms - (float(df["time"].iloc[-1]) + INTERVAL_MS)
+    last_time_ms = float(df["time"].iloc[-1])
+
+    age_minutes = (
+        now_ms - (last_time_ms + INTERVAL_MS)
     ) / 60000
 
-    if age < -1:
-        raise ValueError(f"{market}: future candle timestamp")
+    last_time_text = pd.to_datetime(
+        last_time_ms,
+        unit="ms",
+        utc=True
+    ).isoformat()
 
-    if age > MAX_DATA_AGE_MINUTES:
+    if age_minutes < -1:
         raise ValueError(
-            f"{market}: stale data ({age:.1f} minutes)"
+            f"{market}: future candle time: {last_time_text}"
+        )
+
+    if age_minutes > MAX_DATA_AGE_MINUTES:
+        raise ValueError(
+            f"{market}: stale data ({age_minutes:.1f} minutes); "
+            f"latest candle openTime={last_time_text}"
         )
 
     return df
@@ -88,12 +160,23 @@ def fetch_btc():
     if not isinstance(raw, list) or not raw:
         raise ValueError("Invalid BTC API response")
 
-    df = pd.DataFrame(raw)
+    if isinstance(raw[0], dict):
+        df = pd.DataFrame(raw)
 
-    if not set(COLUMNS).issubset(df.columns):
-        if df.shape[1] >= len(COLUMNS):
-            df = df.iloc[:, :len(COLUMNS)].copy()
-            df.columns = COLUMNS
+        if "time" not in df.columns and "openTime" in df.columns:
+            df = df.rename(
+                columns={"openTime": "time"}
+            )
+    else:
+        df = pd.DataFrame(raw)
+
+        if df.shape[1] < len(BTC_COLUMNS):
+            raise ValueError(
+                "BTC API returned insufficient columns"
+            )
+
+        df = df.iloc[:, :len(BTC_COLUMNS)].copy()
+        df.columns = BTC_COLUMNS
 
     if "time" not in df.columns:
         raise ValueError("BTC timestamp missing")
@@ -106,7 +189,7 @@ def fetch_gold():
         GOLD_URL,
         params={
             "interval": "5m",
-            "limit": 500
+            "limit": 288
         },
         timeout=TIMEOUT
     )
@@ -115,12 +198,16 @@ def fetch_gold():
     data = response.json()
 
     if not isinstance(data, dict):
-        raise ValueError("Invalid XAU/USD API response")
+        raise ValueError(
+            "Invalid XAU/USD API response"
+        )
 
     bars = data.get("bars")
 
     if not isinstance(bars, list) or not bars:
-        raise ValueError("No gold candles returned")
+        raise ValueError(
+            "XAU/USD API returned no bars"
+        )
 
     df = pd.DataFrame(bars)
 
@@ -130,45 +217,58 @@ def fetch_gold():
 
     for col in required:
         if col not in df.columns:
-            raise ValueError(f"XAU/USD missing field: {col}")
+            raise ValueError(
+                f"XAU/USD missing field: {col}"
+            )
 
-    # Remove unfinished candle
     if "isOpen" in df.columns:
-        is_open = df["isOpen"].astype(str).str.lower()
-        df = df[~is_open.isin(["true", "1"])].copy()
+        is_open = (
+            df["isOpen"]
+            .astype(str)
+            .str.strip()
+            .str.lower()
+        )
+
+        df = df[
+            ~is_open.isin(["true", "1", "yes"])
+        ].copy()
 
     if df.empty:
-        raise ValueError("No closed gold candles")
+        raise ValueError(
+            "XAU/USD API returned no closed candles"
+        )
 
-    # Biquote openTime is an ISO 8601 UTC string
-    timestamps = pd.to_datetime(
-        df["openTime"],
-        utc=True,
-        errors="coerce"
+    # تشخیص خودکار قالب زمان طلا
+    timestamps = parse_gold_time(
+        df["openTime"]
     )
 
-    if timestamps.isna().any():
-        raise ValueError("Invalid XAU/USD ISO timestamps")
+    df["time"] = (
+        timestamps.astype("int64") // 1_000_000
+    )
 
-    df["time"] = timestamps.astype("int64") // 1_000_000
-
-    # Gold real volume may be zero; use tickVolume when available
     if "tickVolume" in df.columns:
         tick_volume = pd.to_numeric(
-            df["tickVolume"], errors="coerce"
+            df["tickVolume"],
+            errors="coerce"
         ).fillna(0)
     else:
         tick_volume = pd.Series(
-            0, index=df.index, dtype="float64"
+            0,
+            index=df.index,
+            dtype="float64"
         )
 
     if "volume" in df.columns:
         normal_volume = pd.to_numeric(
-            df["volume"], errors="coerce"
+            df["volume"],
+            errors="coerce"
         ).fillna(0)
     else:
         normal_volume = pd.Series(
-            0, index=df.index, dtype="float64"
+            0,
+            index=df.index,
+            dtype="float64"
         )
 
     df["volume"] = tick_volume.where(
@@ -178,7 +278,8 @@ def fetch_gold():
 
     for col in ["open", "high", "low", "close"]:
         df[col] = pd.to_numeric(
-            df[col], errors="coerce"
+            df[col],
+            errors="coerce"
         )
 
     df = df[
@@ -200,22 +301,30 @@ def fetch_market_data():
 
             now_ms = int(time.time() * 1000)
 
-            age = max(
+            age_minutes = max(
                 0,
                 (
                     now_ms -
-                    (float(candles["time"].iloc[-1]) + INTERVAL_MS)
+                    (
+                        float(candles["time"].iloc[-1])
+                        + INTERVAL_MS
+                    )
                 ) / 60000
             )
 
             results[market] = {
                 "status": "OK",
                 "candles": candles,
-                "price": float(candles["close"].iloc[-1]),
-                "age_minutes": age
+                "price": float(
+                    candles["close"].iloc[-1]
+                ),
+                "age_minutes": age_minutes
             }
 
-            logger.info("%s data received", market)
+            logger.info(
+                "%s data received",
+                market
+            )
 
         except Exception as error:
             results[market] = {
