@@ -1,116 +1,68 @@
 
-import math
-
-
 class SignalValidator:
 
-    @staticmethod
-    def validate(report):
+    def validate(self, signal):
 
-        errors = []
+        if not isinstance(signal, dict):
+            return False
 
-        if not isinstance(report, dict):
-            return {
-                "valid": False,
-                "errors": ["Invalid report"]
-            }
-
-        required = [
+        required_fields = [
             "market",
             "signal",
             "entry",
             "stop_loss",
-            "take_profits"
+            "tp1",
+            "tp2",
+            "tp3",
+            "strategy",
+            "reasons",
+            "status"
         ]
 
-        for key in required:
-            if key not in report:
-                errors.append(f"Missing field: {key}")
+        for field in required_fields:
+            if field not in signal:
+                return False
 
-        if errors:
-            return {"valid": False, "errors": errors}
+        direction = signal["signal"]
 
-        if report["market"] not in ("BTC/USD", "XAU/USD"):
-            errors.append("Unsupported market")
+        if direction not in ["LONG", "SHORT"]:
+            return False
 
-        direction = report["signal"]
+        entry = signal["entry"]
+        stop = signal["stop_loss"]
 
-        if direction not in ("LONG", "SHORT"):
-            errors.append("Invalid signal direction")
-
-        if report.get("mode") != "PAPER_ONLY":
-            errors.append("Only PAPER_ONLY reports are accepted")
-
-        try:
-            raw_values = [
-                report["entry"],
-                report["stop_loss"]
-            ] + report["take_profits"]
-
-            if len(report["take_profits"]) != 4:
-                errors.append("Exactly four targets required")
-
-            if any(isinstance(x, bool) for x in raw_values):
-                raise ValueError("Boolean price")
-
-            values = [float(x) for x in raw_values]
-
-            if not all(math.isfinite(x) for x in values):
-                raise ValueError("Non-finite price")
-
-            entry, stop = values[:2]
-            targets = values[2:]
-
-        except (ValueError, TypeError):
-            return {
-                "valid": False,
-                "errors": errors + ["Invalid price values"]
-            }
+        targets = [
+            signal["tp1"],
+            signal["tp2"],
+            signal["tp3"]
+        ]
 
         if entry <= 0 or stop <= 0:
-            errors.append("Entry and stop must be positive")
-
-        if any(x <= 0 for x in targets):
-            errors.append("Targets must be positive")
+            return False
 
         if direction == "LONG":
 
             if stop >= entry:
-                errors.append("LONG stop must be below entry")
+                return False
 
-            if not all(x > entry for x in targets):
-                errors.append("LONG targets must exceed entry")
+            if not (targets[0] < targets[1] < targets[2]):
+                return False
 
-            if targets != sorted(targets):
-                errors.append("LONG targets must increase")
+            if targets[0] <= entry:
+                return False
 
-        elif direction == "SHORT":
+        if direction == "SHORT":
 
             if stop <= entry:
-                errors.append("SHORT stop must be above entry")
+                return False
 
-            if not all(x < entry for x in targets):
-                errors.append("SHORT targets must be below entry")
+            if not (targets[0] > targets[1] > targets[2]):
+                return False
 
-            if targets != sorted(targets, reverse=True):
-                errors.append("SHORT targets must decrease")
+            if targets[0] >= entry:
+                return False
 
-        risk = abs(entry - stop)
-        ratios = []
+        if signal["status"] != "PAPER":
+            return False
 
-        if risk > 0:
-            for target in targets:
-                reward = (
-                    target - entry
-                    if direction == "LONG"
-                    else entry - target
-                )
-                ratios.append(round(reward / risk, 2))
-
-        return {
-            "valid": len(errors) == 0,
-            "errors": errors,
-            "risk_reward_ratios": ratios,
-            "market": report["market"],
-            "signal": direction
-        }
+        return True
