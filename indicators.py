@@ -1,3 +1,4 @@
+
 import pandas as pd
 import numpy as np
 
@@ -24,9 +25,7 @@ class TechnicalIndicators:
                 df[col], errors="coerce"
             )
 
-        df = df.dropna(
-            subset=required
-        ).reset_index(drop=True)
+        df = df.dropna(subset=required).reset_index(drop=True)
 
         if len(df) < 250:
             raise ValueError("At least 250 candles required")
@@ -60,21 +59,10 @@ class TechnicalIndicators:
         volume = df["volume"]
 
         # EMA
-        df["EMA20"] = close.ewm(
-            span=20, adjust=False
-        ).mean()
-
-        df["EMA50"] = close.ewm(
-            span=50, adjust=False
-        ).mean()
-
-        df["EMA100"] = close.ewm(
-            span=100, adjust=False
-        ).mean()
-
-        df["EMA200"] = close.ewm(
-            span=200, adjust=False
-        ).mean()
+        for period in [20, 50, 100, 200]:
+            df[f"EMA{period}"] = close.ewm(
+                span=period, adjust=False
+            ).mean()
 
         # RSI - Wilder smoothing
         delta = close.diff()
@@ -96,44 +84,31 @@ class TechnicalIndicators:
 
         rs = avg_gain / avg_loss.replace(0, np.nan)
 
-        rsi = 100 - (100 / (1 + rs))
+        df["RSI14"] = 100 - (100 / (1 + rs))
 
-        rsi = rsi.mask(
-            (avg_loss == 0) & (avg_gain > 0),
-            100
+        df["RSI14"] = df["RSI14"].mask(
+            (avg_loss == 0) & (avg_gain > 0), 100
         )
 
-        rsi = rsi.mask(
-            (avg_gain == 0) & (avg_loss > 0),
-            0
+        df["RSI14"] = df["RSI14"].mask(
+            (avg_gain == 0) & (avg_loss > 0), 0
         )
 
-        rsi = rsi.mask(
-            (avg_gain == 0) & (avg_loss == 0),
-            50
+        df["RSI14"] = df["RSI14"].mask(
+            (avg_gain == 0) & (avg_loss == 0), 50
         )
-
-        df["RSI14"] = rsi
 
         # MACD
-        ema12 = close.ewm(
-            span=12, adjust=False
-        ).mean()
-
-        ema26 = close.ewm(
-            span=26, adjust=False
-        ).mean()
+        ema12 = close.ewm(span=12, adjust=False).mean()
+        ema26 = close.ewm(span=26, adjust=False).mean()
 
         df["MACD"] = ema12 - ema26
 
         df["MACD_SIGNAL"] = df["MACD"].ewm(
-            span=9,
-            adjust=False
+            span=9, adjust=False
         ).mean()
 
-        df["MACD_HIST"] = (
-            df["MACD"] - df["MACD_SIGNAL"]
-        )
+        df["MACD_HIST"] = df["MACD"] - df["MACD_SIGNAL"]
 
         # Bollinger Bands
         middle = close.rolling(20).mean()
@@ -143,7 +118,7 @@ class TechnicalIndicators:
         df["BB_UPPER"] = middle + 2 * std
         df["BB_LOWER"] = middle - 2 * std
 
-        # ATR
+        # True Range
         previous_close = close.shift(1)
 
         tr = pd.concat([
@@ -152,6 +127,7 @@ class TechnicalIndicators:
             (low - previous_close).abs()
         ], axis=1).max(axis=1)
 
+        # ATR
         df["ATR14"] = tr.ewm(
             alpha=1 / 14,
             adjust=False,
@@ -162,31 +138,21 @@ class TechnicalIndicators:
         lowest = low.rolling(14).min()
         highest = high.rolling(14).max()
 
-        denominator = (
-            highest - lowest
-        ).replace(0, np.nan)
+        denominator = (highest - lowest).replace(0, np.nan)
 
         df["STOCH_K"] = (
             100 * (close - lowest) / denominator
         )
 
-        df["STOCH_D"] = (
-            df["STOCH_K"].rolling(3).mean()
-        )
+        df["STOCH_D"] = df["STOCH_K"].rolling(3).mean()
 
         # OBV
-        direction = np.sign(
-            close.diff()
-        ).fillna(0)
+        direction = np.sign(close.diff()).fillna(0)
 
-        df["OBV"] = (
-            direction * volume
-        ).cumsum()
+        df["OBV"] = (direction * volume).cumsum()
 
         # VWAP
-        typical_price = (
-            high + low + close
-        ) / 3
+        typical_price = (high + low + close) / 3
 
         cumulative_volume = volume.cumsum()
 
@@ -194,6 +160,76 @@ class TechnicalIndicators:
             (typical_price * volume).cumsum()
             / cumulative_volume.replace(0, np.nan)
         )
+
+        # ADX - trend strength
+        up_move = high.diff()
+        down_move = -low.diff()
+
+        plus_dm = pd.Series(
+            np.where(
+                (up_move > down_move) & (up_move > 0),
+                up_move, 0
+            ),
+            index=df.index
+        )
+
+        minus_dm = pd.Series(
+            np.where(
+                (down_move > up_move) & (down_move > 0),
+                down_move, 0
+            ),
+            index=df.index
+        )
+
+        atr_smooth = tr.ewm(
+            alpha=1 / 14,
+            adjust=False,
+            min_periods=14
+        ).mean()
+
+        plus_di = (
+            100 * plus_dm.ewm(
+                alpha=1 / 14,
+                adjust=False,
+                min_periods=14
+            ).mean() / atr_smooth.replace(0, np.nan)
+        )
+
+        minus_di = (
+            100 * minus_dm.ewm(
+                alpha=1 / 14,
+                adjust=False,
+                min_periods=14
+            ).mean() / atr_smooth.replace(0, np.nan)
+        )
+
+        dx = (
+            100 * (plus_di - minus_di).abs()
+            / (plus_di + minus_di).replace(0, np.nan)
+        )
+
+        df["ADX14"] = dx.ewm(
+            alpha=1 / 14,
+            adjust=False,
+            min_periods=14
+        ).mean()
+
+        # CCI
+        tp = typical_price
+        tp_mean = tp.rolling(20).mean()
+
+        mean_deviation = tp.rolling(20).apply(
+            lambda x: np.mean(np.abs(x - np.mean(x))),
+            raw=True
+        )
+
+        df["CCI20"] = (
+            (tp - tp_mean)
+            / (0.015 * mean_deviation.replace(0, np.nan))
+        )
+
+        # ROC
+        df["ROC10"] = close.pct_change(10) * 100
 
         # Latest indicators
         latest = df.iloc[-1]
@@ -215,7 +251,12 @@ class TechnicalIndicators:
             "stoch_k": latest["STOCH_K"],
             "stoch_d": latest["STOCH_D"],
             "obv": latest["OBV"],
-            "vwap": latest["VWAP"]
+            "vwap": latest["VWAP"],
+            "adx": latest["ADX14"],
+            "plus_di": plus_di.iloc[-1],
+            "minus_di": minus_di.iloc[-1],
+            "cci": latest["CCI20"],
+            "roc": latest["ROC10"]
         }
 
         for key, value in result.items():
