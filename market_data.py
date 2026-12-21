@@ -1,4 +1,3 @@
-
 import logging
 import time
 import requests
@@ -22,11 +21,7 @@ BTC_COLUMNS = [
     "volume", "close_time", "quote_volume",
     "trades", "taker_buy_base", "taker_buy_quote"
 ]
-logger.info(
-    "GOLD RAW openTime sample: %r | type: %s",
-    df["openTime"].tail(3).tolist(),
-    df["openTime"].dtype
-)
+
 
 def parse_gold_time(values):
     raw = values.astype("string").str.strip()
@@ -98,7 +93,7 @@ def validate_data(df, market):
 
     now_ms = int(time.time() * 1000)
 
-    # فقط کندل‌های بسته‌شده
+    # Keep only closed candles.
     df = df[
         df["time"] + INTERVAL_MS <= now_ms
     ].copy()
@@ -215,6 +210,18 @@ def fetch_gold():
 
     df = pd.DataFrame(bars)
 
+    # Diagnostic log: keep this inside fetch_gold, after df exists.
+    if "openTime" not in df.columns:
+        raise ValueError(
+            f"XAU/USD missing openTime; fields={list(df.columns)}"
+        )
+
+    logger.info(
+        "GOLD RAW openTime sample: %r | type: %s",
+        df["openTime"].tail(3).tolist(),
+        df["openTime"].dtype
+    )
+
     required = [
         "openTime", "open", "high", "low", "close"
     ]
@@ -242,7 +249,6 @@ def fetch_gold():
             "XAU/USD API returned no closed candles"
         )
 
-    # تشخیص خودکار قالب زمان طلا
     timestamps = parse_gold_time(
         df["openTime"]
     )
