@@ -8,6 +8,8 @@ class MultiTimeframeAnalyzer:
 
     def analyze(self, timeframe_data):
 
+        timeframe_data = timeframe_data or {}
+
         results = {}
         bullish = 0
         bearish = 0
@@ -17,7 +19,7 @@ class MultiTimeframeAnalyzer:
 
             candles = timeframe_data.get(timeframe)
 
-            if candles is None or len(candles) < 60:
+            if not isinstance(candles, (list, tuple)) or len(candles) < 60:
                 results[timeframe] = {
                     "trend": "INSUFFICIENT_DATA",
                     "price": None,
@@ -29,6 +31,9 @@ class MultiTimeframeAnalyzer:
 
             try:
                 df = pd.DataFrame(candles).copy()
+
+                if "close" not in df.columns:
+                    raise ValueError("Missing close column")
 
                 df["close"] = pd.to_numeric(
                     df["close"],
@@ -80,24 +85,21 @@ class MultiTimeframeAnalyzer:
 
         if bullish >= 3:
             overall = "BULLISH"
+            alignment = "BULLISH"
 
         elif bearish >= 3:
             overall = "BEARISH"
+            alignment = "BEARISH"
 
         else:
             overall = "MIXED"
+            alignment = "PARTIALLY_ALIGNED" if bullish or bearish else "NOT_ALIGNED"
 
         return {
             "overall_trend": overall,
             "bullish_timeframes": bullish,
             "bearish_timeframes": bearish,
             "neutral_timeframes": neutral,
-            "alignment": (
-                "ALIGNED"
-                if bullish == 4 or bearish == 4
-                else "PARTIALLY_ALIGNED"
-                if overall != "MIXED"
-                else "NOT_ALIGNED"
-            ),
+            "alignment": alignment,
             "timeframes": results
         }
