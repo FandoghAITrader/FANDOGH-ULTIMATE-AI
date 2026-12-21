@@ -4,14 +4,12 @@ import logging
 import requests
 
 logging.basicConfig(level=logging.INFO)
-
-TELEGRAM_API = "https://api.telegram.org"
+logger = logging.getLogger(__name__)
 
 
 class TelegramBot:
 
     def __init__(self):
-
         self.token = os.getenv("BOT_TOKEN")
         self.chat_id = os.getenv("CHAT_ID")
 
@@ -21,52 +19,78 @@ class TelegramBot:
         if not self.chat_id:
             raise ValueError("CHAT_ID is missing")
 
+        self.api_url = (
+            f"https://api.telegram.org/bot{self.token}"
+        )
+
         self.session = requests.Session()
-        self.session.headers.update({
-            "Content-Type": "application/json"
-        })
 
     def send_message(self, message):
 
-        if not isinstance(message, str) or not message.strip():
-            raise ValueError("Message cannot be empty")
+        if not message:
+            return False
 
-        url = (
-            f"{TELEGRAM_API}/bot"
-            f"{self.token}/sendMessage"
-        )
+        url = f"{self.api_url}/sendMessage"
 
-        response = self.session.post(
-            url,
-            json={
-                "chat_id": self.chat_id,
-                "text": message,
-                "disable_web_page_preview": True
-            },
-            timeout=20
-        )
+        payload = {
+            "chat_id": self.chat_id,
+            "text": str(message),
+            "disable_web_page_preview": True
+        }
 
-        response.raise_for_status()
+        try:
+            response = self.session.post(
+                url,
+                json=payload,
+                timeout=20
+            )
 
-        result = response.json()
+            response.raise_for_status()
+            result = response.json()
 
-        if not result.get("ok"):
-            raise RuntimeError("Telegram delivery failed")
+            if not result.get("ok"):
+                logger.error("Telegram rejected message")
+                return False
 
-        logging.info("Telegram message sent successfully")
+            logger.info("Telegram message sent")
+            return True
 
-        return result
+        except requests.RequestException as error:
+            logger.error("Telegram error: %s", error)
+            return False
 
-    def send_signal(self, report):
+    def send_signal(self, signal):
 
-        from signal_engine import SignalEngine
+        if not isinstance(signal, dict):
+            return False
 
-        message = SignalEngine.format_telegram(report)
+        message = f"""
+💎 FANDOGH ULTIMATE AI
+
+📊 بازار: {signal.get('market', 'N/A')}
+
+📍 سیگنال: {signal.get('signal', 'WAIT')}
+
+💰 ورود: {signal.get('entry', 'N/A')}
+
+🛑 حد ضرر: {signal.get('stop_loss', 'N/A')}
+
+🎯 حد سود اول: {signal.get('tp1', 'N/A')}
+🎯 حد سود دوم: {signal.get('tp2', 'N/A')}
+🎯 حد سود سوم: {signal.get('tp3', 'N/A')}
+
+🧠 استراتژی: {signal.get('strategy', 'N/A')}
+
+📈 دلایل تحلیل:
+{chr(10).join(signal.get('reasons', []))}
+
+⚙️ وضعیت: PAPER TRADING
+⚠️ آموزشی و آزمایشی
+"""
 
         return self.send_message(message)
 
-    def send_status(self, text):
-
+    def send_status(self, message):
         return self.send_message(
-            f"💎 FANDOGH ULTIMATE AI\n\n{text}"
+            f"💎 FANDOGH ULTIMATE AI\n\n{message}"
         )
