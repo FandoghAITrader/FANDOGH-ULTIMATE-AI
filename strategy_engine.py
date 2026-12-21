@@ -1,8 +1,8 @@
+
 from dataclasses import dataclass, field
 import math
 import logging
 import pandas as pd
-
 
 logger = logging.getLogger("FANDOGH_STRATEGY")
 
@@ -29,8 +29,24 @@ class StrategyEngine:
             "TREND_FOLLOWING",
             "MOMENTUM",
             "MEAN_REVERSION",
-            "BREAKOUT"
+            "BREAKOUT",
+            "VOLUME_CONFIRMATION"
         ]
+
+    @staticmethod
+    def number(value):
+        if isinstance(value, bool):
+            raise ValueError("Boolean is not numeric")
+
+        try:
+            result = float(value)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError("Invalid numeric value")
+
+        if not math.isfinite(result):
+            raise ValueError("Non-finite numeric value")
+
+        return result
 
     def validate(self, data, candles):
 
@@ -41,38 +57,58 @@ class StrategyEngine:
             if key not in data:
                 raise ValueError(f"Missing indicator: {key}")
 
-            value = float(data[key])
+            data[key] = self.number(data[key])
 
-            if not math.isfinite(value):
-                raise ValueError(f"Invalid indicator: {key}")
-
-        if data["price"] <= 0:
-            raise ValueError("Invalid price")
+        if data["price"] <= 0 or data["atr"] <= 0:
+            raise ValueError("Invalid price or ATR")
 
         if not 0 <= data["rsi"] <= 100:
             raise ValueError("Invalid RSI")
 
-        if candles is None or not isinstance(
-            candles, pd.DataFrame
-        ):
+        if not 0 <= data["stoch_k"] <= 100:
+            raise ValueError("Invalid stochastic K")
+
+        if not 0 <= data["stoch_d"] <= 100:
+            raise ValueError("Invalid stochastic D")
+
+        if data["bb_lower"] > data["bb_upper"]:
+            raise ValueError("Invalid Bollinger bands")
+
+        if candles is None or not isinstance(candles, pd.DataFrame):
             raise ValueError("Invalid candles")
 
         if len(candles) < 21:
             raise ValueError("Insufficient candles")
 
-        for column in ["high", "low", "close"]:
+        for column in ["high", "low", "close", "volume"]:
             if column not in candles.columns:
                 raise ValueError(f"Missing candle field: {column}")
 
+        for column in ["high", "low", "close", "volume"]:
+            candles[column] = pd.to_numeric(
+                candles[column], errors="coerce"
+            )
+
+        if not candles[["high", "low", "close", "volume"]].tail(21).notna().all().all():
+            raise ValueError("Invalid candle values")
+
+        if not all(
+            math.isfinite(float(x))
+            for x in candles[["high", "low", "close", "volume"]].tail(21).to_numpy().flatten()
+        ):
+            raise ValueError("Non-finite candle values")
+
+        recent = candles.tail(21)
+
+        if (recent["high"] < recent["low"]).any():
+            raise ValueError("Invalid candle high/low")
+
+        if (recent["volume"] < 0).any():
+            raise ValueError("Negative volume")
+
         return True
 
-    def _result(
-        self,
-        name,
-        long_score,
-        short_score,
-        reasons
-    ):
+    def _result(self, name, long_score, short_score, reasons):
 
         if long_score > short_score:
             direction = "LONG"
@@ -108,12 +144,12 @@ class StrategyEngine:
             reasons.append("EMA20 below EMA50")
 
         if data["ema50"] > data["ema200"]:
-            long_score += 1
-            reasons.append("EMA50 above EMA200")
+            long_score += 2
+            reasons.append("Medium-term trend positive")
 
         elif data["ema50"] < data["ema200"]:
-            short_score += 1
-            reasons.append("EMA50 below EMA200")
+            short_score += 2
+            reasons.append("Medium-term trend negative")
 
         if data["price"] > data["vwap"]:
             long_score += 1
@@ -136,11 +172,11 @@ class StrategyEngine:
         short_score = 0
         reasons = []
 
-        if data["rsi"] > 55:
+        if 55 < data["rsi"] < 75:
             long_score += 1
             reasons.append("Positive RSI momentum")
 
-        elif data["rsi"] < 45:
+        elif 25 < data["rsi"] < 45:
             short_score += 1
             reasons.append("Negative RSI momentum")
 
@@ -154,11 +190,11 @@ class StrategyEngine:
 
         if data["stoch_k"] > data["stoch_d"]:
             long_score += 1
-            reasons.append("Stochastic bullish")
+            reasons.append("Stochastic momentum positive")
 
         elif data["stoch_k"] < data["stoch_d"]:
             short_score += 1
-            reasons.append("Stochastic bearish")
+            reasons.append("Stochastic momentum negative")
 
         return self._result(
             "MOMENTUM",
@@ -178,14 +214,14 @@ class StrategyEngine:
             and data["rsi"] < 30
         ):
             long_score += 2
-            reasons.append("Oversold conditions")
+            reasons.append("Oversold statistical condition")
 
         elif (
             data["price"] > data["bb_upper"]
             and data["rsi"] > 70
         ):
             short_score += 2
-            reasons.append("Overbought conditions")
+            reasons.append("Overbought statistical condition")
 
         return self._result(
             "MEAN_REVERSION",
@@ -196,35 +232,73 @@ class StrategyEngine:
 
     def breakout(self, data, candles):
 
+        previous = candles.iloc[-21:-1]
+
+        previous_high = float(previous["high"].max())
+        previous_low = float(previous["low"].min())
+
+        price = data["price"]
+
         long_score = 0
         short_score = 0
         reasons = []
 
-        previous = candles.iloc[-21:-1]
-
-        previous_high = float(
-            previous["high"].max()
-        )
-
-        previous_low = float(
-            previous["low"].min()
-        )
-
-        price = float(data["price"])
-
         if price > previous_high:
             long_score += 2
-            reasons.append("Upside range breakout")
+            reasons.append("Price above previous range")
 
         elif price < previous_low:
             short_score += 2
-            reasons.append("Downside range breakout")
+            reasons.append("Price below previous range")
 
         else:
-            reasons.append("No confirmed range breakout")
+            reasons.append("Price remains inside previous range")
 
         return self._result(
             "BREAKOUT",
+            long_score,
+            short_score,
+            reasons
+        )
+
+    def volume_confirmation(self, candles):
+
+        recent = candles.iloc[-1]
+        previous = candles.iloc[-21:-1]
+
+        avg_volume = float(previous["volume"].mean())
+        current_volume = float(recent["volume"])
+
+        long_score = 0
+        short_score = 0
+        reasons = []
+
+        # Volume is only a supporting observation.
+        if avg_volume <= 0:
+            reasons.append("Volume unavailable")
+            return self._result(
+                "VOLUME_CONFIRMATION",
+                long_score,
+                short_score,
+                reasons
+            )
+
+        if current_volume >= avg_volume * 1.5:
+            reasons.append("Volume above recent average")
+
+            if float(recent["close"]) > float(recent["open"]):
+                long_score += 1
+                reasons.append("Positive candle direction")
+
+            elif float(recent["close"]) < float(recent["open"]):
+                short_score += 1
+                reasons.append("Negative candle direction")
+
+        else:
+            reasons.append("No significant volume expansion")
+
+        return self._result(
+            "VOLUME_CONFIRMATION",
             long_score,
             short_score,
             reasons
@@ -238,32 +312,28 @@ class StrategyEngine:
             self.trend_following(data),
             self.momentum(data),
             self.mean_reversion(data),
-            self.breakout(data, candles)
+            self.breakout(data, candles),
+            self.volume_confirmation(candles)
         ]
 
         long_score = sum(
-            r.score
-            for r in results
+            r.score for r in results
             if r.direction == "LONG"
         )
 
         short_score = sum(
-            abs(r.score)
-            for r in results
+            abs(r.score) for r in results
             if r.direction == "SHORT"
         )
 
         long_votes = sum(
-            r.direction == "LONG"
-            for r in results
+            r.direction == "LONG" for r in results
         )
 
         short_votes = sum(
-            r.direction == "SHORT"
-            for r in results
+            r.direction == "SHORT" for r in results
         )
 
-        # Conservative educational classification.
         if (
             long_score >= 5
             and long_score - short_score >= 2
