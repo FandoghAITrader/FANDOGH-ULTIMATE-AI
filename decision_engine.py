@@ -28,18 +28,19 @@ class DecisionEngine:
 
         def number(data, key, default=0):
             try:
-                return float(data.get(key, default))
+                value = float(data.get(key, default))
+                return value if value == value else default
             except (TypeError, ValueError):
                 return default
 
-        # 1. Strategy agreement
+        # 1. Strategy votes
         long_votes = number(strategy, "long_votes")
         short_votes = number(strategy, "short_votes")
 
         long_score += long_votes * 2
         short_score += short_votes * 2
 
-        # 2. Trend strength
+        # 2. Trend and EMA
         adx = number(indicators, "adx")
         ema20 = number(indicators, "ema20")
         ema50 = number(indicators, "ema50")
@@ -54,7 +55,9 @@ class DecisionEngine:
                 short_score += 3
                 reasons.append("Strong bearish EMA alignment")
         elif adx < 15:
-            reasons.append("Weak trend strength: ranging conditions possible")
+            reasons.append(
+                "Weak trend strength: ranging conditions possible"
+            )
 
         # 3. Momentum
         rsi = number(indicators, "rsi")
@@ -85,7 +88,7 @@ class DecisionEngine:
         elif "RANGING" in structure or "RANGING" in trend:
             reasons.append("Market structure is ranging")
 
-        # 5. Liquidity sweep: observation only, not a trade trigger
+        # 5. Liquidity observations
         sweep = str(
             market_structure.get("liquidity_sweep", "")
         ).upper()
@@ -94,49 +97,81 @@ class DecisionEngine:
             sweep = str(liquidity.get("sweep", "")).upper()
 
         if "LOW_SWEEP" in sweep:
-            reasons.append("Low-side liquidity sweep detected; confirmation required")
+            reasons.append(
+                "Low-side liquidity sweep detected; confirmation required"
+            )
         elif "HIGH_SWEEP" in sweep:
-            reasons.append("High-side liquidity sweep detected; confirmation required")
+            reasons.append(
+                "High-side liquidity sweep detected; confirmation required"
+            )
 
         # 6. Order block context
-        demand = order_blocks.get("nearest_demand")
-        supply = order_blocks.get("nearest_supply")
-
-        if demand:
+        if order_blocks.get("nearest_demand"):
             reasons.append("Demand order block available for context")
-        if supply:
+
+        if order_blocks.get("nearest_supply"):
             reasons.append("Supply order block available for context")
 
-        # 7. Multi-timeframe agreement
+        # 7. Multi-timeframe analysis
         alignment = str(
             multi_timeframe.get("alignment", "")
         ).upper()
 
+        bullish_tf = number(
+            multi_timeframe, "bullish_timeframes"
+        )
+        bearish_tf = number(
+            multi_timeframe, "bearish_timeframes"
+        )
+        neutral_tf = number(
+            multi_timeframe, "neutral_timeframes"
+        )
+
         if alignment in ("BULLISH", "FULL_BULLISH"):
             long_score += 3
-            reasons.append("Multi-timeframe bullish alignment")
+            reasons.append("Full bullish multi-timeframe alignment")
+
         elif alignment in ("BEARISH", "FULL_BEARISH"):
             short_score += 3
-            reasons.append("Multi-timeframe bearish alignment")
+            reasons.append("Full bearish multi-timeframe alignment")
+
+        elif bullish_tf > bearish_tf:
+            long_score += 1
+            reasons.append("Partial bullish timeframe majority")
+
+        elif bearish_tf > bullish_tf:
+            short_score += 1
+            reasons.append("Partial bearish timeframe majority")
+
         else:
-            reasons.append("Multi-timeframe confirmation unavailable or mixed")
+            reasons.append(
+                "Multi-timeframe confirmation unavailable or balanced"
+            )
+
+        if neutral_tf > 0:
+            reasons.append(
+                f"{int(neutral_tf)} neutral timeframe(s) detected"
+            )
 
         # 8. Final decision
         difference = abs(long_score - short_score)
         total = long_score + short_score
 
-        if total == 0:
-            confidence = 0
-        else:
+        if total > 0:
             confidence = round(
-                (max(long_score, short_score) / total) * 100,
+                max(long_score, short_score) / total * 100,
                 1
             )
+        else:
+            confidence = 0
 
         decision = "WAIT"
         direction = "NONE"
 
-        if difference >= 5 and max(long_score, short_score) >= 8:
+        if (
+            difference >= 5
+            and max(long_score, short_score) >= 8
+        ):
             if long_score > short_score:
                 decision = "BULLISH BIAS"
                 direction = "LONG"
@@ -144,10 +179,25 @@ class DecisionEngine:
                 decision = "BEARISH BIAS"
                 direction = "SHORT"
 
+        # Conflicting market evidence blocks directional bias
+        if (
+            ("BULLISH" in structure and bearish_tf > bullish_tf)
+            or
+            ("BEARISH" in structure and bullish_tf > bearish_tf)
+        ):
+            decision = "WAIT"
+            direction = "NONE"
+            reasons.append(
+                "Decision blocked: market structure conflicts with timeframe majority"
+            )
+
+        # Weak trend blocks directional bias
         if adx < 15:
             decision = "WAIT"
             direction = "NONE"
-            reasons.append("Decision blocked: ADX indicates weak trend")
+            reasons.append(
+                "Decision blocked: ADX indicates weak trend"
+            )
 
         return {
             "decision": decision,
