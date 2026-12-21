@@ -1,4 +1,7 @@
 
+import math
+
+
 class SignalValidator:
 
     def validate(self, signal):
@@ -19,50 +22,52 @@ class SignalValidator:
             "status"
         ]
 
-        for field in required_fields:
-            if field not in signal:
-                return False
-
-        direction = signal["signal"]
-
-        if direction not in ["LONG", "SHORT"]:
+        if not all(field in signal for field in required_fields):
             return False
 
-        entry = signal["entry"]
-        stop = signal["stop_loss"]
-
-        targets = [
-            signal["tp1"],
-            signal["tp2"],
-            signal["tp3"]
-        ]
-
-        if entry <= 0 or stop <= 0:
+        if signal["signal"] not in ("LONG", "SHORT"):
             return False
 
-        if direction == "LONG":
+        if signal["status"] not in ("PAPER", "PAPER ONLY"):
+            return False
 
+        if not isinstance(signal["market"], str) or not signal["market"].strip():
+            return False
+
+        if not isinstance(signal["reasons"], list):
+            return False
+
+        if not isinstance(signal["strategy"], str):
+            return False
+
+        try:
+            entry = float(signal["entry"])
+            stop = float(signal["stop_loss"])
+            targets = [
+                float(signal["tp1"]),
+                float(signal["tp2"]),
+                float(signal["tp3"])
+            ]
+        except (TypeError, ValueError):
+            return False
+
+        numbers = [entry, stop] + targets
+
+        if not all(math.isfinite(x) and x > 0 for x in numbers):
+            return False
+
+        if signal["signal"] == "LONG":
             if stop >= entry:
                 return False
 
-            if not (targets[0] < targets[1] < targets[2]):
+            if not (entry < targets[0] < targets[1] < targets[2]):
                 return False
 
-            if targets[0] <= entry:
-                return False
-
-        if direction == "SHORT":
-
+        else:
             if stop <= entry:
                 return False
 
-            if not (targets[0] > targets[1] > targets[2]):
+            if not (entry > targets[0] > targets[1] > targets[2]):
                 return False
-
-            if targets[0] >= entry:
-                return False
-
-        if signal["status"] != "PAPER":
-            return False
 
         return True
