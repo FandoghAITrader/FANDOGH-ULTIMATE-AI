@@ -8,7 +8,12 @@ from strategy_engine import StrategyEngine
 from signal_engine import SignalEngine
 from signal_validator import SignalValidator
 from market_intelligence import MarketIntelligence
+from liquidity_engine import LiquidityEngine
+from order_block_engine import OrderBlockEngine
+from multi_timeframe import MultiTimeframeAnalyzer
+from performance_engine import PerformanceEngine
 from telegram_bot import TelegramBot
+
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("FANDOGH_ULTIMATE_AI")
@@ -17,24 +22,73 @@ logger = logging.getLogger("FANDOGH_ULTIMATE_AI")
 class UltimateAI:
 
     def __init__(self):
+
         self.telegram = TelegramBot()
+
         self.strategy_engine = StrategyEngine()
         self.signal_engine = SignalEngine()
         self.validator = SignalValidator()
+
         self.market_intelligence = MarketIntelligence()
+        self.liquidity_engine = LiquidityEngine()
+        self.order_block_engine = OrderBlockEngine()
+        self.multi_timeframe = MultiTimeframeAnalyzer()
+
+        self.performance = PerformanceEngine()
+
         self.markets = ["BTC/USD", "XAU/USD"]
 
     @staticmethod
     def format_number(value, decimals=4):
+
         try:
             number = float(value)
+
             if number != number or abs(number) == float("inf"):
                 return "Unavailable"
+
             return f"{number:,.{decimals}f}"
+
         except (TypeError, ValueError, OverflowError):
             return "Unavailable"
 
-    def analyze_market(self, market, candles, age_minutes):
+    @staticmethod
+    def safe_analyze(engine, candles, name):
+
+        try:
+            return engine.analyze(candles)
+
+        except Exception:
+            logger.exception("%s analysis failed", name)
+            return {
+                "status": "ERROR",
+                "reasons": ["Analysis unavailable"]
+            }
+
+    def format_blocks(self, blocks):
+
+        if not blocks:
+            return ["No confirmed candidate zones available."]
+
+        lines = []
+
+        for index, block in enumerate(blocks[-3:], 1):
+
+            lines.append(
+                f"{index}. Low: {self.format_number(block.get('low'))} | "
+                f"High: {self.format_number(block.get('high'))} | "
+                f"Status: {block.get('status', 'UNKNOWN')}"
+            )
+
+        return lines
+
+    def analyze_market(
+        self,
+        market,
+        candles,
+        age_minutes,
+        timeframe_data=None
+    ):
 
         values = TechnicalIndicators.calculate(candles)
 
@@ -58,12 +112,37 @@ class UltimateAI:
             values, strategy
         )
 
-        structure = self.market_intelligence.analyze(candles)
+        structure = self.safe_analyze(
+            self.market_intelligence,
+            candles,
+            "Market Intelligence"
+        )
+
+        liquidity = self.safe_analyze(
+            self.liquidity_engine,
+            candles,
+            "Liquidity Engine"
+        )
+
+        order_blocks = self.safe_analyze(
+            self.order_block_engine,
+            candles,
+            "Order Block Engine"
+        )
+
+        if not isinstance(timeframe_data, dict):
+            timeframe_data = {}
+
+        mtf = self.multi_timeframe.analyze(
+            timeframe_data
+        )
 
         direction = analysis.get("signal", "WAIT")
 
         def metric(key, decimals=4):
-            return self.format_number(values.get(key), decimals)
+            return self.format_number(
+                values.get(key), decimals
+            )
 
         report = [
             "💎 FANDOGH ULTIMATE AI PRO",
@@ -143,6 +222,91 @@ class UltimateAI:
 
         report.extend([
             "",
+            "💧 LIQUIDITY ENGINE",
+            f"Status: {liquidity.get('status', 'Unavailable')}",
+            f"Buy-side liquidity: {liquidity.get('buy_side_liquidity', [])}",
+            f"Sell-side liquidity: {liquidity.get('sell_side_liquidity', [])}",
+            f"Equal highs: {liquidity.get('equal_highs', False)}",
+            f"Equal lows: {liquidity.get('equal_lows', False)}",
+            f"Buy-side sweep: {liquidity.get('buy_side_sweep', False)}",
+            f"Sell-side sweep: {liquidity.get('sell_side_sweep', False)}",
+            f"Volume expansion: {liquidity.get('volume_expansion', False)}",
+            "",
+            "Liquidity observations:"
+        ])
+
+        for reason in liquidity.get("reasons", []):
+            report.append(f"• {reason}")
+
+        report.extend([
+            "",
+            "📦 ORDER BLOCK ENGINE",
+            f"Status: {order_blocks.get('status', 'Unavailable')}",
+            "Bullish order blocks:"
+        ])
+
+        report.extend(
+            self.format_blocks(
+                order_blocks.get("bullish_order_blocks", [])
+            )
+        )
+
+        report.append("Bearish order blocks:")
+
+        report.extend(
+            self.format_blocks(
+                order_blocks.get("bearish_order_blocks", [])
+            )
+        )
+
+        demand = order_blocks.get("nearest_demand")
+        supply = order_blocks.get("nearest_supply")
+
+        report.extend([
+            "",
+            "Nearest demand: " + (
+                f"{self.format_number(demand.get('low'))} - "
+                f"{self.format_number(demand.get('high'))}"
+                if isinstance(demand, dict) else "Unavailable"
+            ),
+            "Nearest supply: " + (
+                f"{self.format_number(supply.get('low'))} - "
+                f"{self.format_number(supply.get('high'))}"
+                if isinstance(supply, dict) else "Unavailable"
+            ),
+            "",
+            "Order block observations:"
+        ])
+
+        for reason in order_blocks.get("reasons", []):
+            report.append(f"• {reason}")
+
+        report.extend([
+            "",
+            "🕒 MULTI-TIMEFRAME ANALYSIS",
+            f"Overall trend: {mtf.get('overall_trend', 'UNAVAILABLE')}",
+            f"Alignment: {mtf.get('alignment', 'UNAVAILABLE')}",
+            f"Bullish timeframes: {mtf.get('bullish_timeframes', 0)}",
+            f"Bearish timeframes: {mtf.get('bearish_timeframes', 0)}",
+            f"Neutral timeframes: {mtf.get('neutral_timeframes', 0)}"
+        ])
+
+        for timeframe, result in mtf.get("timeframes", {}).items():
+
+            report.append(
+                f"{timeframe}: {result.get('trend', 'UNKNOWN')}"
+            )
+
+        if not timeframe_data:
+            report.append(
+                "⚠️ Independent timeframe data not connected yet."
+            )
+
+        report.extend([
+            "",
+            "📚 PAPER PERFORMANCE",
+            f"Recorded signals: {self.performance.statistics()['total_signals']}",
+            "",
             "✅ Data validation: PASSED",
             f"🕒 Data age: {self.format_number(age_minutes, 1)} minutes",
             f"⏰ UTC: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}",
@@ -150,7 +314,8 @@ class UltimateAI:
             "📚 EDUCATIONAL PAPER ANALYSIS ONLY",
             "No real orders. No live trading.",
             "Market indicators are not guarantees.",
-            "Structure analysis is preliminary."
+            "Structure analysis is preliminary.",
+            "Order blocks and liquidity are candidate observations."
         ])
 
         if market == "XAU/USD":
@@ -167,6 +332,31 @@ class UltimateAI:
                 "No directional classification."
             ])
 
+        elif direction in ("LONG", "SHORT"):
+
+            try:
+                signal_id = self.performance.register_signal({
+                    "market": market,
+                    "signal": direction,
+                    "strategy": "MULTI_STRATEGY",
+                    "entry": values.get("price"),
+                    "timeframe": "5m"
+                })
+
+                report.extend([
+                    "",
+                    f"📝 Paper signal recorded: #{signal_id}",
+                    f"Direction: {direction}",
+                    f"Reference price: {metric('price')}",
+                    "Stop loss and take profit: Not generated."
+                ])
+
+            except Exception:
+                logger.exception("Performance registration failed")
+                report.append(
+                    "⚠️ Paper performance registration failed."
+                )
+
         return "\n".join(report)
 
     def run(self):
@@ -182,14 +372,17 @@ class UltimateAI:
 
         try:
             markets = fetch_market_data()
+
         except Exception:
             logger.exception("Market data collection failed")
+
             self.telegram.send_message(
                 "⚠️ Market data collection failed."
             )
             return
 
         if not isinstance(markets, dict):
+
             self.telegram.send_message(
                 "⚠️ Invalid market data response."
             )
@@ -199,22 +392,29 @@ class UltimateAI:
 
             item = markets.get(market)
 
-            if not isinstance(item, dict) or item.get("status") != "OK":
+            if (
+                not isinstance(item, dict)
+                or item.get("status") != "OK"
+            ):
+
                 self.telegram.send_message(
                     f"⚠️ {market}\nMarket data unavailable."
                 )
                 continue
 
             try:
+
                 report = self.analyze_market(
                     market,
                     item["candles"],
-                    item["age_minutes"]
+                    item["age_minutes"],
+                    item.get("timeframes", {})
                 )
 
                 self.telegram.send_message(report)
 
             except Exception:
+
                 logger.exception(
                     "%s analysis failed", market
                 )
@@ -230,10 +430,12 @@ class UltimateAI:
                 "Analysis cycle completed.\n"
                 "PAPER ONLY."
             )
+
         except Exception:
             logger.exception("Telegram completion status failed")
 
 
 if __name__ == "__main__":
+
     bot = UltimateAI()
     bot.run()
