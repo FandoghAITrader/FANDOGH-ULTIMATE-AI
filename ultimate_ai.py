@@ -12,6 +12,7 @@ from liquidity_engine import LiquidityEngine
 from order_block_engine import OrderBlockEngine
 from multi_timeframe import MultiTimeframeAnalyzer
 from performance_engine import PerformanceEngine
+from decision_engine import DecisionEngine
 from telegram_bot import TelegramBot
 
 
@@ -34,6 +35,7 @@ class UltimateAI:
         self.order_block_engine = OrderBlockEngine()
         self.multi_timeframe = MultiTimeframeAnalyzer()
 
+        self.decision_engine = DecisionEngine()
         self.performance = PerformanceEngine()
 
         self.markets = ["BTC/USD", "XAU/USD"]
@@ -133,11 +135,55 @@ class UltimateAI:
         if not isinstance(timeframe_data, dict):
             timeframe_data = {}
 
-        mtf = self.multi_timeframe.analyze(
-            timeframe_data
+        try:
+            mtf = self.multi_timeframe.analyze(timeframe_data)
+
+            if not isinstance(mtf, dict):
+                mtf = {"alignment": "UNAVAILABLE"}
+
+        except Exception:
+            logger.exception("Multi-timeframe analysis failed")
+            mtf = {"alignment": "UNAVAILABLE"}
+
+        # Prepare consistent inputs for the decision engine.
+        decision_indicators = {
+            "price": values.get("price"),
+            "adx": values.get("adx"),
+            "ema20": values.get("ema20"),
+            "ema50": values.get("ema50"),
+            "ema200": values.get("ema200"),
+            "rsi": values.get("rsi"),
+            "macd_histogram": values.get("macd_hist")
+        }
+
+        decision_structure = dict(structure)
+        decision_structure["market_trend"] = structure.get(
+            "trend", "UNKNOWN"
         )
 
+        try:
+            decision = self.decision_engine.analyze(
+                indicators=decision_indicators,
+                strategy=strategy,
+                market_structure=decision_structure,
+                liquidity=liquidity,
+                order_blocks=order_blocks,
+                multi_timeframe=mtf
+            )
+
+        except Exception:
+            logger.exception("Decision engine failed")
+            decision = {
+                "decision": "WAIT",
+                "direction": "NONE",
+                "long_score": 0,
+                "short_score": 0,
+                "confidence": 0,
+                "reasons": ["Decision engine unavailable"]
+            }
+
         direction = analysis.get("signal", "WAIT")
+        final_direction = decision.get("direction", "NONE")
 
         def metric(key, decimals=4):
             return self.format_number(
@@ -292,7 +338,6 @@ class UltimateAI:
         ])
 
         for timeframe, result in mtf.get("timeframes", {}).items():
-
             report.append(
                 f"{timeframe}: {result.get('trend', 'UNKNOWN')}"
             )
@@ -301,6 +346,22 @@ class UltimateAI:
             report.append(
                 "⚠️ Independent timeframe data not connected yet."
             )
+
+        # Final AI decision
+        report.extend([
+            "",
+            "🤖 AI DECISION ENGINE",
+            f"Decision: {decision.get('decision', 'WAIT')}",
+            f"Analytical direction: {final_direction}",
+            f"Long score: {decision.get('long_score', 0)}",
+            f"Short score: {decision.get('short_score', 0)}",
+            f"Confidence score: {decision.get('confidence', 0)}%",
+            "",
+            "Decision reasons:"
+        ])
+
+        for reason in decision.get("reasons", []):
+            report.append(f"• {reason}")
 
         report.extend([
             "",
@@ -313,6 +374,7 @@ class UltimateAI:
             "",
             "📚 EDUCATIONAL PAPER ANALYSIS ONLY",
             "No real orders. No live trading.",
+            "Confidence is not a probability of success.",
             "Market indicators are not guarantees.",
             "Structure analysis is preliminary.",
             "Order blocks and liquidity are candidate observations."
@@ -325,30 +387,30 @@ class UltimateAI:
                 "not centralized exchange trading volume."
             ])
 
-        if direction == "WAIT":
+        if final_direction == "NONE":
             report.extend([
                 "",
-                "⏸ Insufficient confirmation.",
-                "No directional classification."
+                "⏸ No confirmed directional bias.",
+                "Waiting for stronger agreement."
             ])
 
-        elif direction in ("LONG", "SHORT"):
+        elif final_direction in ("LONG", "SHORT"):
 
             try:
                 signal_id = self.performance.register_signal({
                     "market": market,
-                    "signal": direction,
-                    "strategy": "MULTI_STRATEGY",
+                    "signal": final_direction,
+                    "strategy": "AI_DECISION_ENGINE",
                     "entry": values.get("price"),
                     "timeframe": "5m"
                 })
 
                 report.extend([
                     "",
-                    f"📝 Paper signal recorded: #{signal_id}",
-                    f"Direction: {direction}",
+                    f"📝 Paper analysis recorded: #{signal_id}",
+                    f"Direction: {final_direction}",
                     f"Reference price: {metric('price')}",
-                    "Stop loss and take profit: Not generated."
+                    "No real order was placed."
                 ])
 
             except Exception:
@@ -367,6 +429,7 @@ class UltimateAI:
                 "Educational analysis started.\n"
                 "PAPER ONLY."
             )
+
         except Exception:
             logger.exception("Telegram start status failed")
 
@@ -375,14 +438,12 @@ class UltimateAI:
 
         except Exception:
             logger.exception("Market data collection failed")
-
             self.telegram.send_message(
                 "⚠️ Market data collection failed."
             )
             return
 
         if not isinstance(markets, dict):
-
             self.telegram.send_message(
                 "⚠️ Invalid market data response."
             )
@@ -396,14 +457,12 @@ class UltimateAI:
                 not isinstance(item, dict)
                 or item.get("status") != "OK"
             ):
-
                 self.telegram.send_message(
                     f"⚠️ {market}\nMarket data unavailable."
                 )
                 continue
 
             try:
-
                 report = self.analyze_market(
                     market,
                     item["candles"],
@@ -414,7 +473,6 @@ class UltimateAI:
                 self.telegram.send_message(report)
 
             except Exception:
-
                 logger.exception(
                     "%s analysis failed", market
                 )
@@ -436,6 +494,5 @@ class UltimateAI:
 
 
 if __name__ == "__main__":
-
     bot = UltimateAI()
     bot.run()
