@@ -7,6 +7,7 @@ from indicators import TechnicalIndicators
 from strategy_engine import StrategyEngine
 from signal_engine import SignalEngine
 from signal_validator import SignalValidator
+from market_intelligence import MarketIntelligence
 from telegram_bot import TelegramBot
 
 logging.basicConfig(level=logging.INFO)
@@ -20,6 +21,7 @@ class UltimateAI:
         self.strategy_engine = StrategyEngine()
         self.signal_engine = SignalEngine()
         self.validator = SignalValidator()
+        self.market_intelligence = MarketIntelligence()
         self.markets = ["BTC/USD", "XAU/USD"]
 
     @staticmethod
@@ -55,6 +57,8 @@ class UltimateAI:
         analysis = self.signal_engine.analyze(
             values, strategy
         )
+
+        structure = self.market_intelligence.analyze(candles)
 
         direction = analysis.get("signal", "WAIT")
 
@@ -120,13 +124,33 @@ class UltimateAI:
 
         report.extend([
             "",
+            "🏛 MARKET STRUCTURE INTELLIGENCE",
+            f"Status: {structure.get('status', 'Unavailable')}",
+            f"Market trend: {structure.get('trend', 'UNKNOWN')}",
+            f"Structure: {structure.get('structure', 'UNKNOWN')}",
+            f"Swing high: {self.format_number(structure.get('swing_high'))}",
+            f"Swing low: {self.format_number(structure.get('swing_low'))}",
+            f"Liquidity sweep: {structure.get('liquidity_sweep', 'NONE')}",
+            f"Equal highs: {structure.get('equal_highs', False)}",
+            f"Equal lows: {structure.get('equal_lows', False)}",
+            f"Fair Value Gap: {structure.get('fvg', 'NONE')}",
+            "",
+            "Structure observations:"
+        ])
+
+        for reason in structure.get("reasons", []):
+            report.append(f"• {reason}")
+
+        report.extend([
+            "",
             "✅ Data validation: PASSED",
             f"🕒 Data age: {self.format_number(age_minutes, 1)} minutes",
             f"⏰ UTC: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}",
             "",
             "📚 EDUCATIONAL PAPER ANALYSIS ONLY",
             "No real orders. No live trading.",
-            "Market indicators are not guarantees."
+            "Market indicators are not guarantees.",
+            "Structure analysis is preliminary."
         ])
 
         if market == "XAU/USD":
