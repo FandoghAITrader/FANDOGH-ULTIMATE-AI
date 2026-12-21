@@ -15,6 +15,10 @@ def fetch_gold():
     response.raise_for_status()
 
     data = response.json()
+
+    if not isinstance(data, dict):
+        raise ValueError("Invalid XAU/USD API response")
+
     bars = data.get("bars")
 
     if not isinstance(bars, list) or not bars:
@@ -29,9 +33,7 @@ def fetch_gold():
 
     for col in required:
         if col not in df.columns:
-            raise ValueError(
-                f"XAU/USD missing field: {col}"
-            )
+            raise ValueError(f"XAU/USD missing field: {col}")
 
     # حذف کندل در حال تشکیل
     if "isOpen" in df.columns:
@@ -47,9 +49,10 @@ def fetch_gold():
         errors="coerce"
     )
 
-    df["time"] = (
-        timestamps.astype("int64") // 1_000_000
-    )
+    if timestamps.isna().any():
+        raise ValueError("Invalid XAU/USD candle timestamps")
+
+    df["time"] = timestamps.astype("int64") // 1_000_000
 
     # استفاده از Tick Volume در صورت وجود
     if "tickVolume" in df.columns:
@@ -62,18 +65,20 @@ def fetch_gold():
             0, index=df.index, dtype="float64"
         )
 
-    normal_volume = pd.to_numeric(
-        df["volume"] if "volume" in df.columns else 0,
-        errors="coerce"
-    )
-
-    if isinstance(normal_volume, pd.Series):
-        df["volume"] = tick_volume.where(
-            tick_volume > 0,
-            normal_volume
+    if "volume" in df.columns:
+        normal_volume = pd.to_numeric(
+            df["volume"],
+            errors="coerce"
         )
     else:
-        df["volume"] = tick_volume
+        normal_volume = pd.Series(
+            0, index=df.index, dtype="float64"
+        )
+
+    df["volume"] = tick_volume.where(
+        tick_volume > 0,
+        normal_volume
+    )
 
     for col in ["open", "high", "low", "close"]:
         df[col] = pd.to_numeric(
