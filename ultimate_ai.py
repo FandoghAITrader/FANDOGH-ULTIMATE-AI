@@ -1,16 +1,13 @@
 
 import logging
-import math
 from datetime import datetime, timezone
 
 from market_data import fetch_market_data
 from indicators import TechnicalIndicators
 from strategy_engine import StrategyEngine
 from signal_engine import SignalEngine
-from risk_engine import RiskEngine
 from signal_validator import SignalValidator
 from telegram_bot import TelegramBot
-
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("FANDOGH_ULTIMATE_AI")
@@ -22,7 +19,6 @@ class UltimateAI:
         self.telegram = TelegramBot()
         self.strategy_engine = StrategyEngine()
         self.signal_engine = SignalEngine()
-        self.risk_engine = RiskEngine()
         self.validator = SignalValidator()
 
         self.markets = ["BTC/USD", "XAU/USD"]
@@ -31,12 +27,17 @@ class UltimateAI:
 
         values = TechnicalIndicators.calculate(candles)
 
-        strategy_result = self.strategy_engine.analyze(
+        strategy = self.strategy_engine.analyze(
             values,
             candles
         )
 
-        direction = strategy_result["signal"]
+        analysis = self.signal_engine.analyze(
+            values,
+            strategy
+        )
+
+        direction = analysis.get("signal", "WAIT")
 
         report = [
             "💎 FANDOGH ULTIMATE AI",
@@ -49,11 +50,13 @@ class UltimateAI:
             f"📊 EMA100: {values['ema100']:.4f}",
             f"📊 EMA200: {values['ema200']:.4f}",
             "",
-            f"🧠 Strategy result: {direction}",
-            f"🟢 Long score: {strategy_result['long_score']}",
-            f"🔴 Short score: {strategy_result['short_score']}",
-            f"🟢 Long votes: {strategy_result['long_votes']}",
-            f"🔴 Short votes: {strategy_result['short_votes']}",
+            f"🧠 Strategy result: {strategy['signal']}",
+            f"🔎 Analysis status: {analysis.get('status')}",
+            f"📌 Educational classification: {direction}",
+            f"🟢 Long score: {strategy['long_score']}",
+            f"🔴 Short score: {strategy['short_score']}",
+            f"🟢 Long votes: {strategy['long_votes']}",
+            f"🔴 Short votes: {strategy['short_votes']}",
             "",
             f"🕒 Data age: {age_minutes:.1f} minutes",
             f"⏰ UTC: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}",
@@ -62,7 +65,7 @@ class UltimateAI:
             "No real orders or trading instructions."
         ]
 
-        for item in strategy_result["strategies"]:
+        for item in strategy.get("strategies", []):
             report.append(
                 f"{item['name']}: {item['direction']} "
                 f"(score: {item['score']})"
@@ -71,8 +74,7 @@ class UltimateAI:
         if direction == "WAIT":
             report.extend([
                 "",
-                "⏸ Result: WAIT",
-                "Strategy agreement is insufficient."
+                "⏸ Confirmation is insufficient."
             ])
 
         return "\n".join(report)
