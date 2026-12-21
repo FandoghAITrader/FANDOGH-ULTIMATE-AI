@@ -22,7 +22,11 @@ BTC_COLUMNS = [
     "volume", "close_time", "quote_volume",
     "trades", "taker_buy_base", "taker_buy_quote"
 ]
-
+logger.info(
+    "GOLD RAW openTime sample: %r | type: %s",
+    df["openTime"].tail(3).tolist(),
+    df["openTime"].dtype
+)
 
 def parse_gold_time(values):
     raw = values.astype("string").str.strip()
