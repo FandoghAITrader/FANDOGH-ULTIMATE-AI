@@ -1,4 +1,3 @@
-
 import pandas as pd
 import numpy as np
 
@@ -8,7 +7,9 @@ class TechnicalIndicators:
     @staticmethod
     def calculate(df):
 
-        required = ["open", "high", "low", "close", "volume"]
+        required = [
+            "open", "high", "low", "close", "volume"
+        ]
 
         if df is None or not isinstance(df, pd.DataFrame):
             raise ValueError("Invalid candle data")
@@ -19,18 +20,39 @@ class TechnicalIndicators:
         df = df.copy()
 
         for col in required:
-            df[col] = pd.to_numeric(df[col], errors="coerce")
+            df[col] = pd.to_numeric(
+                df[col], errors="coerce"
+            )
 
-        df = df.dropna(subset=required).reset_index(drop=True)
+        df = df.dropna(
+            subset=required
+        ).reset_index(drop=True)
 
         if len(df) < 250:
-            raise ValueError("At least 250 valid candles required")
+            raise ValueError("At least 250 candles required")
 
-        if (df[["open", "high", "low", "close"]] <= 0).any().any():
+        prices = df[["open", "high", "low", "close"]]
+
+        if not np.isfinite(prices.to_numpy()).all():
+            raise ValueError("Non-finite price values")
+
+        if (prices <= 0).any().any():
             raise ValueError("Invalid price values")
 
-        if (df["volume"] < 0).any():
+        if not np.isfinite(df["volume"].to_numpy()).all():
             raise ValueError("Invalid volume values")
+
+        if (df["volume"] < 0).any():
+            raise ValueError("Negative volume")
+
+        invalid = (
+            (df["high"] < df["low"]) |
+            (df["high"] < df[["open", "close"]].max(axis=1)) |
+            (df["low"] > df[["open", "close"]].min(axis=1))
+        )
+
+        if invalid.any():
+            raise ValueError("Invalid OHLC candles")
 
         close = df["close"]
         high = df["high"]
@@ -38,13 +60,25 @@ class TechnicalIndicators:
         volume = df["volume"]
 
         # EMA
-        df["EMA20"] = close.ewm(span=20, adjust=False).mean()
-        df["EMA50"] = close.ewm(span=50, adjust=False).mean()
-        df["EMA100"] = close.ewm(span=100, adjust=False).mean()
-        df["EMA200"] = close.ewm(span=200, adjust=False).mean()
+        df["EMA20"] = close.ewm(
+            span=20, adjust=False
+        ).mean()
 
-        # RSI
+        df["EMA50"] = close.ewm(
+            span=50, adjust=False
+        ).mean()
+
+        df["EMA100"] = close.ewm(
+            span=100, adjust=False
+        ).mean()
+
+        df["EMA200"] = close.ewm(
+            span=200, adjust=False
+        ).mean()
+
+        # RSI - Wilder smoothing
         delta = close.diff()
+
         gain = delta.clip(lower=0)
         loss = -delta.clip(upper=0)
 
@@ -61,27 +95,53 @@ class TechnicalIndicators:
         ).mean()
 
         rs = avg_gain / avg_loss.replace(0, np.nan)
-        df["RSI14"] = 100 - (100 / (1 + rs))
+
+        rsi = 100 - (100 / (1 + rs))
+
+        rsi = rsi.mask(
+            (avg_loss == 0) & (avg_gain > 0),
+            100
+        )
+
+        rsi = rsi.mask(
+            (avg_gain == 0) & (avg_loss > 0),
+            0
+        )
+
+        rsi = rsi.mask(
+            (avg_gain == 0) & (avg_loss == 0),
+            50
+        )
+
+        df["RSI14"] = rsi
 
         # MACD
-        ema12 = close.ewm(span=12, adjust=False).mean()
-        ema26 = close.ewm(span=26, adjust=False).mean()
+        ema12 = close.ewm(
+            span=12, adjust=False
+        ).mean()
+
+        ema26 = close.ewm(
+            span=26, adjust=False
+        ).mean()
 
         df["MACD"] = ema12 - ema26
+
         df["MACD_SIGNAL"] = df["MACD"].ewm(
             span=9,
             adjust=False
         ).mean()
 
-        df["MACD_HIST"] = df["MACD"] - df["MACD_SIGNAL"]
+        df["MACD_HIST"] = (
+            df["MACD"] - df["MACD_SIGNAL"]
+        )
 
         # Bollinger Bands
         middle = close.rolling(20).mean()
         std = close.rolling(20).std()
 
         df["BB_MIDDLE"] = middle
-        df["BB_UPPER"] = middle + (2 * std)
-        df["BB_LOWER"] = middle - (2 * std)
+        df["BB_UPPER"] = middle + 2 * std
+        df["BB_LOWER"] = middle - 2 * std
 
         # ATR
         previous_close = close.shift(1)
@@ -102,20 +162,32 @@ class TechnicalIndicators:
         lowest = low.rolling(14).min()
         highest = high.rolling(14).max()
 
-        denominator = (highest - lowest).replace(0, np.nan)
+        denominator = (
+            highest - lowest
+        ).replace(0, np.nan)
 
         df["STOCH_K"] = (
             100 * (close - lowest) / denominator
         )
 
-        df["STOCH_D"] = df["STOCH_K"].rolling(3).mean()
+        df["STOCH_D"] = (
+            df["STOCH_K"].rolling(3).mean()
+        )
 
         # OBV
-        direction = np.sign(close.diff()).fillna(0)
-        df["OBV"] = (direction * volume).cumsum()
+        direction = np.sign(
+            close.diff()
+        ).fillna(0)
+
+        df["OBV"] = (
+            direction * volume
+        ).cumsum()
 
         # VWAP
-        typical_price = (high + low + close) / 3
+        typical_price = (
+            high + low + close
+        ) / 3
+
         cumulative_volume = volume.cumsum()
 
         df["VWAP"] = (
@@ -123,6 +195,7 @@ class TechnicalIndicators:
             / cumulative_volume.replace(0, np.nan)
         )
 
+        # Latest indicators
         latest = df.iloc[-1]
 
         result = {
@@ -146,7 +219,8 @@ class TechnicalIndicators:
         }
 
         for key, value in result.items():
-            if not np.isfinite(value):
+
+            if pd.isna(value) or not np.isfinite(value):
                 raise ValueError(
                     f"Invalid indicator value: {key}"
                 )
