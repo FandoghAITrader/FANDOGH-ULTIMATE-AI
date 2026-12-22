@@ -17,7 +17,6 @@ class DecisionEngine:
 
     SCORE_THRESHOLD = 62.0
 
-    # Total weights = 100
     WEIGHTS = {
         "strategy": 12.0,
         "adx": 8.0,
@@ -122,7 +121,10 @@ class DecisionEngine:
                 else "NONE"
             )
 
-        score = max(0.0, min(100.0, float(confirmation_score)))
+        score = max(
+            0.0,
+            min(100.0, float(confirmation_score))
+        )
 
         return {
             "decision": (
@@ -141,7 +143,13 @@ class DecisionEngine:
             ),
             "confidence": round(score, 1),
             "confirmation_score": round(score, 1),
-            "confidence_type": "WEIGHTED_QUALITY_SCORE_NOT_PROBABILITY",
+
+            # Backward-compatible field expected by existing tests.
+            "confidence_type": "CONFIRMATION_SCORE_NOT_PROBABILITY",
+
+            # Clarifies the new scoring method.
+            "score_method": "WEIGHTED_QUALITY_SCORE",
+
             "score_breakdown": score_breakdown or {},
             "reasons": reasons,
             "status": status,
@@ -292,8 +300,10 @@ class DecisionEngine:
 
         def blocked(reason, status):
             return self.output(
-                "NONE", 0,
-                long_score, short_score,
+                "NONE",
+                0,
+                long_score,
+                short_score,
                 reasons + [reason],
                 status,
                 analytical_direction=analytical_candidate
@@ -371,7 +381,6 @@ class DecisionEngine:
         # 4. Weighted score components.
         factors = {}
 
-        # Strategy strength.
         vote_factor = min(
             1.0,
             0.65 + max(0, votes - 1) * 0.15
@@ -389,9 +398,7 @@ class DecisionEngine:
             factors["adx"] = 1.0
         else:
             factors["adx"] = self.clamp(
-                0.35 + 0.65 * (
-                    (adx - 15.0) / 10.0
-                )
+                0.35 + 0.65 * ((adx - 15.0) / 10.0)
             )
 
         # EMA alignment.
@@ -445,7 +452,7 @@ class DecisionEngine:
 
         factors["rsi"] = 0.35 if overextended else 1.0
 
-        # Distance from EMA20: gradual penalty, not hard rejection.
+        # EMA distance.
         ema_distance = abs(price - ema20) / atr
 
         distance_factor = max(
@@ -520,6 +527,14 @@ class DecisionEngine:
                 "INSUFFICIENT_TIMEFRAMES"
             )
 
+        # Correct conflict classification:
+        # No aligned timeframe + at least one opposing timeframe.
+        if aligned_tf == 0 and opposing_tf > 0:
+            return blocked(
+                "Timeframes conflict with the proposed direction",
+                "TIMEFRAME_CONFLICT"
+            )
+
         if aligned_tf == 0:
             return blocked(
                 "No timeframe confirms the proposed direction",
@@ -530,7 +545,6 @@ class DecisionEngine:
             aligned_tf + neutral_tf * 0.5
         ) / valid_tf
 
-        # Opposing timeframes reduce the score.
         factors["mtf"] = self.clamp(mtf_factor)
 
         reasons.append(
