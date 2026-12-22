@@ -1,4 +1,3 @@
-
 import logging
 import math
 from datetime import datetime, timezone
@@ -310,19 +309,39 @@ class UltimateAI:
         if not isinstance(strategy, dict):
             raise ValueError("Invalid strategy result")
 
-        valid_data = self.validator.validate(
-            market, values, strategy
+        # Detailed input validation.
+        valid_data, validation_errors = (
+            self.validator.validate_with_reasons(
+                market, values, strategy
+            )
         )
 
         if not valid_data:
 
-            return (
-                "💎 FANDOGH ULTIMATE AI PRO\n\n"
-                f"Market: {market}\n"
-                "Input validation: FAILED\n"
-                "Analysis withheld.\n\n"
+            error_lines = [
+                f"• {error}"
+                for error in validation_errors[:10]
+            ]
+
+            if not error_lines:
+                error_lines = [
+                    "Unknown validation error"
+                ]
+
+            return "\n".join([
+                "💎 FANDOGH ULTIMATE AI PRO",
+                "",
+                f"📊 Market: {market}",
+                "❌ Input validation: FAILED",
+                "",
+                "🔍 VALIDATION ERRORS:",
+                *error_lines,
+                "",
+                "Analysis withheld.",
+                "No paper signal was registered.",
+                "",
                 "EDUCATIONAL PAPER ANALYSIS ONLY"
-            )
+            ])
 
         analysis = self.signal_engine.analyze(
             values, strategy
