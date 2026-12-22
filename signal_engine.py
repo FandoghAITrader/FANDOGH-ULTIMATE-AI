@@ -3,16 +3,23 @@ import math
 
 
 class SignalEngine:
+    """
+    Strategy integrity and directional analysis.
+    Final confirmation is handled by DecisionEngine.
+    Educational paper analysis only.
+    """
 
-    MIN_SCORE = 5
-    MIN_VOTES = 2
-    MIN_SCORE_MARGIN = 2
-    EXPECTED_STRATEGIES = 5
+    EXPECTED_STRATEGIES = {
+        "TREND_FOLLOWING",
+        "MOMENTUM",
+        "MEAN_REVERSION",
+        "BREAKOUT",
+        "VOLUME_CONFIRMATION"
+    }
 
     @staticmethod
     def valid_number(value):
-
-        if isinstance(value, bool):
+        if isinstance(value, bool) or value is None:
             return False
 
         try:
@@ -21,9 +28,11 @@ class SignalEngine:
             return False
 
     @staticmethod
-    def wait(status):
+    def wait(status, long_score=0, short_score=0):
         return {
             "signal": "WAIT",
+            "long_score": long_score,
+            "short_score": short_score,
             "status": status,
             "educational_only": True
         }
@@ -42,7 +51,6 @@ class SignalEngine:
         )
 
         for key in required:
-
             if key not in indicators:
                 return self.wait("MISSING_INDICATOR")
 
@@ -60,7 +68,6 @@ class SignalEngine:
             return self.wait("INVALID_RSI")
 
         for key in ("ema20", "ema50", "ema100", "ema200"):
-
             if float(indicators[key]) <= 0:
                 return self.wait("INVALID_EMA")
 
@@ -75,7 +82,6 @@ class SignalEngine:
             "long_score", "short_score",
             "long_votes", "short_votes"
         ):
-
             value = strategy.get(key)
 
             if not self.valid_number(value):
@@ -95,13 +101,25 @@ class SignalEngine:
 
         strategies = strategy.get("strategies")
 
-        if (
-            not isinstance(strategies, list)
-            or len(strategies) != self.EXPECTED_STRATEGIES
-        ):
-            return self.wait("INVALID_STRATEGY_LIST")
+        if not isinstance(strategies, list):
+            return self.wait(
+                "INVALID_STRATEGY_LIST",
+                long_score,
+                short_score
+            )
+
+        if len(strategies) != len(self.EXPECTED_STRATEGIES):
+            return self.wait(
+                "INVALID_STRATEGY_COUNT",
+                long_score,
+                short_score
+            )
 
         names = set()
+        calculated_long = 0
+        calculated_short = 0
+        calculated_long_votes = 0
+        calculated_short_votes = 0
 
         for item in strategies:
 
@@ -111,29 +129,35 @@ class SignalEngine:
             name = item.get("name")
             item_direction = item.get("direction")
 
-            if not isinstance(name, str) or not name.strip():
+            if not isinstance(name, str):
                 return self.wait("INVALID_STRATEGY_NAME")
 
-            if name in names:
-                return self.wait("DUPLICATE_STRATEGY")
+            name = name.strip().upper()
+
+            if not name or name in names:
+                return self.wait("DUPLICATE_OR_INVALID_STRATEGY")
 
             names.add(name)
 
             if item_direction not in ("LONG", "SHORT", "WAIT"):
                 return self.wait("INVALID_STRATEGY_DIRECTION")
 
-            for key in ("long_score", "short_score"):
+            item_values = []
 
+            for key in ("long_score", "short_score"):
                 value = item.get(key)
 
                 if not self.valid_number(value):
                     return self.wait("MISSING_DIRECTIONAL_SCORE")
 
-                if float(value) < 0:
+                number = float(value)
+
+                if number < 0 or not number.is_integer():
                     return self.wait("INVALID_DIRECTIONAL_SCORE")
 
-            item_long = float(item["long_score"])
-            item_short = float(item["short_score"])
+                item_values.append(int(number))
+
+            item_long, item_short = item_values
 
             expected_direction = (
                 "LONG" if item_long > item_short
@@ -144,30 +168,16 @@ class SignalEngine:
             if item_direction != expected_direction:
                 return self.wait("STRATEGY_DIRECTION_MISMATCH")
 
-        if names != {
-            "TREND_FOLLOWING",
-            "MOMENTUM",
-            "MEAN_REVERSION",
-            "BREAKOUT",
-            "VOLUME_CONFIRMATION"
-        }:
+            calculated_long += item_long
+            calculated_short += item_short
+
+            if item_direction == "LONG":
+                calculated_long_votes += 1
+            elif item_direction == "SHORT":
+                calculated_short_votes += 1
+
+        if names != self.EXPECTED_STRATEGIES:
             return self.wait("UNEXPECTED_STRATEGY_NAMES")
-
-        calculated_long = sum(
-            int(item["long_score"]) for item in strategies
-        )
-
-        calculated_short = sum(
-            int(item["short_score"]) for item in strategies
-        )
-
-        calculated_long_votes = sum(
-            item["direction"] == "LONG" for item in strategies
-        )
-
-        calculated_short_votes = sum(
-            item["direction"] == "SHORT" for item in strategies
-        )
 
         if (
             long_score != calculated_long
@@ -175,32 +185,32 @@ class SignalEngine:
             or long_votes != calculated_long_votes
             or short_votes != calculated_short_votes
         ):
-            return self.wait("STRATEGY_TOTAL_MISMATCH")
+            return self.wait(
+                "STRATEGY_TOTAL_MISMATCH",
+                long_score,
+                short_score
+            )
 
         if direction == "WAIT":
-            return self.wait("STRATEGY_WAIT")
+            return self.wait(
+                "STRATEGY_WAIT",
+                long_score,
+                short_score
+            )
 
-        if direction == "LONG":
+        if direction == "LONG" and long_score <= short_score:
+            return self.wait(
+                "LONG_DIRECTION_MISMATCH",
+                long_score,
+                short_score
+            )
 
-            if long_score < self.MIN_SCORE:
-                return self.wait("INSUFFICIENT_SCORE")
-
-            if long_votes < self.MIN_VOTES:
-                return self.wait("INSUFFICIENT_VOTES")
-
-            if long_score - short_score < self.MIN_SCORE_MARGIN:
-                return self.wait("INSUFFICIENT_SCORE_MARGIN")
-
-        elif direction == "SHORT":
-
-            if short_score < self.MIN_SCORE:
-                return self.wait("INSUFFICIENT_SCORE")
-
-            if short_votes < self.MIN_VOTES:
-                return self.wait("INSUFFICIENT_VOTES")
-
-            if short_score - long_score < self.MIN_SCORE_MARGIN:
-                return self.wait("INSUFFICIENT_SCORE_MARGIN")
+        if direction == "SHORT" and short_score <= long_score:
+            return self.wait(
+                "SHORT_DIRECTION_MISMATCH",
+                long_score,
+                short_score
+            )
 
         return {
             "signal": direction,
