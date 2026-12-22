@@ -3,6 +3,8 @@ import logging
 import math
 from datetime import datetime, timezone
 
+import pandas as pd
+
 from market_data import fetch_market_data
 from indicators import TechnicalIndicators
 from strategy_engine import StrategyEngine
@@ -25,6 +27,7 @@ logger = logging.getLogger("FANDOGH_ULTIMATE_AI")
 class UltimateAI:
 
     MAX_DATA_AGE_MINUTES = 20
+    REQUIRED_OHLCV = ["open", "high", "low", "close", "volume"]
 
     def __init__(self):
         self.telegram = TelegramBot()
@@ -99,6 +102,86 @@ class UltimateAI:
                 "reasons": ["Analysis unavailable"]
             }
 
+    def normalize_candles(self, candles):
+        """
+        Accept DataFrame, list, or tuple candle collections.
+        Return a validated DataFrame for the analysis engines.
+        """
+
+        if isinstance(candles, pd.DataFrame):
+            frame = candles.copy()
+
+        elif isinstance(candles, (list, tuple)):
+            if not candles:
+                raise ValueError("Empty candle collection")
+
+            if isinstance(candles[0], dict):
+                frame = pd.DataFrame(candles)
+
+            else:
+                frame = pd.DataFrame(
+                    candles,
+                    columns=[
+                        "timestamp",
+                        "open",
+                        "high",
+                        "low",
+                        "close",
+                        "volume"
+                    ]
+                )
+
+        else:
+            raise ValueError(
+                "Invalid candle collection type: "
+                + type(candles).__name__
+            )
+
+        frame.columns = [
+            str(column).strip().lower()
+            for column in frame.columns
+        ]
+
+        missing = [
+            column
+            for column in self.REQUIRED_OHLCV
+            if column not in frame.columns
+        ]
+
+        if missing:
+            raise ValueError(
+                "Missing OHLCV columns: "
+                + ", ".join(missing)
+            )
+
+        if len(frame) < 250:
+            raise ValueError(
+                f"Insufficient candle history: {len(frame)}"
+            )
+
+        for column in self.REQUIRED_OHLCV:
+            frame[column] = pd.to_numeric(
+                frame[column],
+                errors="coerce"
+            )
+
+        if frame[self.REQUIRED_OHLCV].isnull().any().any():
+            raise ValueError("Candle data contains missing values")
+
+        if not all(
+            math.isfinite(float(value))
+            for value in frame[self.REQUIRED_OHLCV].to_numpy().flatten()
+        ):
+            raise ValueError("Candle data contains invalid numbers")
+
+        if (frame["close"] <= 0).any():
+            raise ValueError("Invalid close prices")
+
+        if (frame["high"] < frame["low"]).any():
+            raise ValueError("Invalid high/low relationship")
+
+        return frame.reset_index(drop=True)
+
     def format_blocks(self, blocks):
         if not isinstance(blocks, list) or not blocks:
             return ["No candidate zones available."]
@@ -159,11 +242,6 @@ class UltimateAI:
         return "STRONG"
 
     def get_existing_open_signal(self, market):
-        """
-        Prevent multiple simultaneous paper records
-        for the same market.
-        """
-
         try:
             records = self.performance.open_signals()
 
@@ -187,8 +265,11 @@ class UltimateAI:
         timeframe_data=None
     ):
 
-        if not isinstance(candles, (list, tuple)):
-            raise ValueError("Invalid candle collection")
+        # -------------------------------------------------
+        # 0. CANDLE VALIDATION AND NORMALIZATION
+        # -------------------------------------------------
+
+        candles = self.normalize_candles(candles)
 
         if not self.valid_number(age_minutes):
             raise ValueError("Invalid market data age")
@@ -545,8 +626,8 @@ class UltimateAI:
             "",
             "💧 LIQUIDITY ENGINE",
             f"Status: {liquidity.get('status', 'Unavailable')}",
-            f"Buy-side levels: {liquidity.get('buy_side_levels', [])}",
-            f"Sell-side levels: {liquidity.get('sell_side_levels', [])}",
+            f"Buy-side levels: {liquidity.get('buy_side_levels', liquidity.get('buy_sweep_levels', []))}",
+            f"Sell-side levels: {liquidity.get('sell_side_levels', liquidity.get('sell_sweep_levels', []))}",
             f"Equal highs: {liquidity.get('equal_highs', False)}",
             f"Equal lows: {liquidity.get('equal_lows', False)}",
             f"Buy-side sweep: {liquidity.get('buy_side_sweep', False)}",
@@ -793,20 +874,9 @@ class UltimateAI:
         try:
             stats = self.performance.statistics()
 
-            total_signals = stats.get(
-                "total_signals",
-                0
-            )
-
-            open_signals = stats.get(
-                "open_signals",
-                0
-            )
-
-            closed_signals = stats.get(
-                "closed_signals",
-                0
-            )
+            total_signals = stats.get("total_signals", 0)
+            open_signals = stats.get("open_signals", 0)
+            closed_signals = stats.get("closed_signals", 0)
 
         except Exception:
             logger.exception("Performance statistics failed")
