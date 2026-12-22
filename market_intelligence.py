@@ -1,6 +1,6 @@
 
-import pandas as pd
 import math
+import pandas as pd
 
 
 class MarketIntelligence:
@@ -37,29 +37,50 @@ class MarketIntelligence:
             "reasons": []
         }
 
+        # 1. Input validation
+
         if not isinstance(candles, pd.DataFrame):
             result["reasons"].append("INVALID_CANDLE_DATA")
             return result
 
+        data = candles.copy()
+        data.columns = [
+            str(column).strip().lower()
+            for column in data.columns
+        ]
+
         required = ["open", "high", "low", "close"]
 
-        if any(col not in candles.columns for col in required):
+        if any(col not in data.columns for col in required):
             result["reasons"].append("MISSING_COLUMNS")
             return result
-
-        data = candles.copy()
 
         if len(data) < 30:
             result["reasons"].append("INSUFFICIENT_DATA")
             return result
 
         for col in required:
-            data[col] = pd.to_numeric(data[col], errors="coerce")
+            data[col] = pd.to_numeric(
+                data[col], errors="coerce"
+            )
 
-        data = data.dropna(subset=required).reset_index(drop=True)
+        data = data.dropna(
+            subset=required
+        ).reset_index(drop=True)
 
         if len(data) < 30:
-            result["reasons"].append("INSUFFICIENT_VALID_DATA")
+            result["reasons"].append(
+                "INSUFFICIENT_VALID_DATA"
+            )
+            return result
+
+        values = data[required].to_numpy().flatten()
+
+        if not all(
+            math.isfinite(float(value))
+            for value in values
+        ):
+            result["reasons"].append("NON_FINITE_OHLC")
             return result
 
         invalid = (
@@ -68,6 +89,7 @@ class MarketIntelligence:
             | (data["high"] < data["close"])
             | (data["low"] > data["open"])
             | (data["low"] > data["close"])
+            | (data["low"] <= 0)
         )
 
         data = data.loc[~invalid].reset_index(drop=True)
@@ -76,16 +98,22 @@ class MarketIntelligence:
             result["reasons"].append("INVALID_OHLC_DATA")
             return result
 
-        highs = data["high"].to_numpy()
-        lows = data["low"].to_numpy()
-        closes = data["close"].to_numpy()
+        highs = data["high"].to_numpy(dtype=float)
+        lows = data["low"].to_numpy(dtype=float)
+        closes = data["close"].to_numpy(dtype=float)
 
         n = len(data)
         current_price = float(closes[-1])
+        previous_price = float(closes[-2])
 
-        if current_price <= 0 or not math.isfinite(current_price):
+        if (
+            current_price <= 0
+            or not math.isfinite(current_price)
+        ):
             result["reasons"].append("INVALID_PRICE")
             return result
+
+        # 2. ATR
 
         previous_close = data["close"].shift(1)
 
@@ -98,7 +126,9 @@ class MarketIntelligence:
             axis=1
         ).max(axis=1)
 
-        atr = float(true_range.rolling(14).mean().iloc[-1])
+        atr = float(
+            true_range.rolling(14).mean().iloc[-1]
+        )
 
         if not math.isfinite(atr) or atr <= 0:
             result["reasons"].append("INVALID_ATR")
@@ -106,7 +136,10 @@ class MarketIntelligence:
 
         result["atr"] = round(atr, 6)
 
-        # Confirmed swing points
+        # 3. Confirmed swing points
+        # The newest lookback candles are excluded because
+        # they do not yet have enough candles for confirmation.
+
         swing_highs = []
         swing_lows = []
 
@@ -118,10 +151,14 @@ class MarketIntelligence:
             low_window = lows[i-k:i+k+1]
 
             if highs[i] == max(high_window):
-                swing_highs.append((i, float(highs[i])))
+                swing_highs.append(
+                    (i, float(highs[i]))
+                )
 
             if lows[i] == min(low_window):
-                swing_lows.append((i, float(lows[i])))
+                swing_lows.append(
+                    (i, float(lows[i]))
+                )
 
         if swing_highs:
             result["swing_high"] = swing_highs[-1][1]
@@ -129,7 +166,8 @@ class MarketIntelligence:
         if swing_lows:
             result["swing_low"] = swing_lows[-1][1]
 
-        # Trend from confirmed swing progression
+        # 4. Trend from swing progression
+
         if len(swing_highs) >= 2 and len(swing_lows) >= 2:
 
             previous_high = swing_highs[-2][1]
@@ -140,6 +178,7 @@ class MarketIntelligence:
 
             higher_high = latest_high > previous_high
             higher_low = latest_low > previous_low
+
             lower_high = latest_high < previous_high
             lower_low = latest_low < previous_low
 
@@ -152,25 +191,31 @@ class MarketIntelligence:
             else:
                 result["trend"] = "RANGING"
 
-        # Structure break: use the last confirmed swing
-        # and require a close beyond an ATR-based buffer.
+        # 5. BOS and CHOCH
+        # A break is counted only when the close crosses
+        # a previously confirmed swing level.
+
         buffer = atr * self.break_atr
 
         previous_swing_high = (
-            swing_highs[-1][1] if swing_highs else None
+            swing_highs[-1][1]
+            if swing_highs else None
         )
 
         previous_swing_low = (
-            swing_lows[-1][1] if swing_lows else None
+            swing_lows[-1][1]
+            if swing_lows else None
         )
 
         bullish_break = (
             previous_swing_high is not None
+            and previous_price <= previous_swing_high + buffer
             and current_price > previous_swing_high + buffer
         )
 
         bearish_break = (
             previous_swing_low is not None
+            and previous_price >= previous_swing_low - buffer
             and current_price < previous_swing_low - buffer
         )
 
@@ -178,26 +223,25 @@ class MarketIntelligence:
 
             result["structure"] = "BULLISH_BOS"
 
-            result["structure_event"] = (
-                "CHOCH_BULLISH"
-                if result["trend"] == "BEARISH"
-                else "BOS_BULLISH"
-            )
+            if result["trend"] == "BEARISH":
+                result["structure_event"] = "CHOCH_BULLISH"
+            else:
+                result["structure_event"] = "BOS_BULLISH"
 
         elif bearish_break and not bullish_break:
 
             result["structure"] = "BEARISH_BOS"
 
-            result["structure_event"] = (
-                "CHOCH_BEARISH"
-                if result["trend"] == "BULLISH"
-                else "BOS_BEARISH"
-            )
+            if result["trend"] == "BULLISH":
+                result["structure_event"] = "CHOCH_BEARISH"
+            else:
+                result["structure_event"] = "BOS_BEARISH"
 
         else:
             result["structure"] = result["trend"]
 
-        # Equal highs and lows
+        # 6. Equal highs and equal lows
+
         recent_highs = swing_highs[-5:]
         recent_lows = swing_lows[-5:]
 
@@ -221,32 +265,50 @@ class MarketIntelligence:
                 <= self.tolerance
             )
 
-        # Liquidity sweep against recent completed candles
-        lookback_start = max(0, n - self.liquidity_lookback - 1)
+        # 7. Liquidity sweep
+        # HIGH_SWEEP: price takes previous highs but closes below.
+        # LOW_SWEEP: price takes previous lows but closes above.
+
+        lookback_start = max(
+            0, n - self.liquidity_lookback - 1
+        )
 
         reference = data.iloc[lookback_start:-1]
 
         if not reference.empty:
 
-            reference_high = float(reference["high"].max())
-            reference_low = float(reference["low"].min())
+            reference_high = float(
+                reference["high"].max()
+            )
+
+            reference_low = float(
+                reference["low"].min()
+            )
 
             current = data.iloc[-1]
 
-            if (
-                current["high"] > reference_high
-                and current["close"] < reference_high
-            ):
+            high_sweep = (
+                float(current["high"]) > reference_high
+                and current_price < reference_high
+            )
+
+            low_sweep = (
+                float(current["low"]) < reference_low
+                and current_price > reference_low
+            )
+
+            if high_sweep and not low_sweep:
                 result["liquidity_sweep"] = "HIGH_SWEEP"
 
-            elif (
-                current["low"] < reference_low
-                and current["close"] > reference_low
-            ):
+            elif low_sweep and not high_sweep:
                 result["liquidity_sweep"] = "LOW_SWEEP"
 
-        # FVG: scan recent three-candle patterns
-        # and report the newest valid gap.
+            elif high_sweep and low_sweep:
+                result["liquidity_sweep"] = "BOTH_SWEEP"
+
+        # 8. Fair Value Gap
+        # Keep the newest valid three-candle gap.
+
         scan_start = max(2, n - 20)
 
         for i in range(scan_start, n):
@@ -256,7 +318,9 @@ class MarketIntelligence:
 
             if candle_3["low"] > candle_1["high"]:
 
-                gap = float(candle_3["low"] - candle_1["high"])
+                gap = float(
+                    candle_3["low"] - candle_1["high"]
+                )
 
                 if gap >= atr * self.min_fvg_atr:
                     result["fvg"] = "BULLISH"
@@ -264,13 +328,16 @@ class MarketIntelligence:
 
             elif candle_3["high"] < candle_1["low"]:
 
-                gap = float(candle_1["low"] - candle_3["high"])
+                gap = float(
+                    candle_1["low"] - candle_3["high"]
+                )
 
                 if gap >= atr * self.min_fvg_atr:
                     result["fvg"] = "BEARISH"
                     result["fvg_size"] = round(gap, 6)
 
-        # Observations
+        # 9. Observations
+
         result["reasons"].append(
             f"TREND_{result['trend']}"
         )
@@ -280,7 +347,9 @@ class MarketIntelligence:
         )
 
         if result["structure_event"] != "NONE":
-            result["reasons"].append(result["structure_event"])
+            result["reasons"].append(
+                result["structure_event"]
+            )
 
         if result["equal_highs"]:
             result["reasons"].append("EQUAL_HIGHS")
@@ -289,10 +358,14 @@ class MarketIntelligence:
             result["reasons"].append("EQUAL_LOWS")
 
         if result["liquidity_sweep"] != "NONE":
-            result["reasons"].append(result["liquidity_sweep"])
+            result["reasons"].append(
+                result["liquidity_sweep"]
+            )
 
         if result["fvg"] != "NONE":
-            result["reasons"].append(f"FVG_{result['fvg']}")
+            result["reasons"].append(
+                f"FVG_{result['fvg']}"
+            )
 
         result["status"] = "OK"
 
