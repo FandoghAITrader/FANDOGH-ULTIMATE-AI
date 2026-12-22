@@ -1,20 +1,41 @@
 
 import json
 import os
+import math
+import logging
+
 from datetime import datetime, timezone
 from collections import defaultdict
+
+
+logger = logging.getLogger("FANDOGH_PERFORMANCE")
 
 
 class PerformanceEngine:
 
     VALID_RESULTS = ("WIN", "LOSS", "BREAKEVEN")
+    VALID_DIRECTIONS = ("LONG", "SHORT")
 
     def __init__(self, filename="performance.json"):
+
         self.filename = filename
         self.records = []
         self.load()
 
-    def now(self):
+    @staticmethod
+    def valid_number(value):
+
+        if isinstance(value, bool):
+            return False
+
+        try:
+            return math.isfinite(float(value))
+        except (TypeError, ValueError, OverflowError):
+            return False
+
+    @staticmethod
+    def now():
+
         return datetime.now(timezone.utc).isoformat()
 
     def load(self):
@@ -24,34 +45,79 @@ class PerformanceEngine:
             return
 
         try:
-            with open(self.filename, "r", encoding="utf-8") as file:
+
+            with open(
+                self.filename,
+                "r",
+                encoding="utf-8"
+            ) as file:
+
                 data = json.load(file)
 
-            self.records = data if isinstance(data, list) else []
+            if not isinstance(data, list):
+                raise ValueError("Invalid performance data")
 
-        except (json.JSONDecodeError, OSError):
+            self.records = [
+                record for record in data
+                if isinstance(record, dict)
+                and isinstance(record.get("id"), int)
+                and record.get("status") in ("OPEN", "CLOSED")
+            ]
+
+            logger.info(
+                "Loaded %s performance records",
+                len(self.records)
+            )
+
+        except (json.JSONDecodeError, OSError, ValueError):
+
+            logger.exception("Performance data loading failed")
             self.records = []
 
     def save(self):
 
         temp_file = self.filename + ".tmp"
 
-        with open(temp_file, "w", encoding="utf-8") as file:
-            json.dump(
-                self.records,
-                file,
-                ensure_ascii=False,
-                indent=2
-            )
+        try:
 
-        os.replace(temp_file, self.filename)
+            with open(
+                temp_file,
+                "w",
+                encoding="utf-8"
+            ) as file:
+
+                json.dump(
+                    self.records,
+                    file,
+                    ensure_ascii=False,
+                    indent=2,
+                    allow_nan=False
+                )
+
+                file.flush()
+                os.fsync(file.fileno())
+
+            os.replace(temp_file, self.filename)
+
+        except OSError:
+
+            logger.exception("Performance data saving failed")
+
+            if os.path.exists(temp_file):
+                try:
+                    os.remove(temp_file)
+                except OSError:
+                    pass
+
+            raise
 
     def next_id(self):
 
         existing_ids = [
-            r.get("id", 0)
-            for r in self.records
-            if isinstance(r.get("id"), int)
+            record["id"]
+            for record in self.records
+            if isinstance(record.get("id"), int)
+            and not isinstance(record.get("id"), bool)
         ]
 
         return max(existing_ids, default=0) + 1
@@ -61,39 +127,141 @@ class PerformanceEngine:
         if not isinstance(report, dict):
             raise ValueError("Report must be a dictionary")
 
-        direction = str(report.get("signal", "")).upper()
+        direction = str(
+            report.get("signal", "")
+        ).upper()
 
-        if direction not in ("LONG", "SHORT", "BUY", "SELL"):
+        if direction not in self.VALID_DIRECTIONS:
             raise ValueError("Invalid signal direction")
+
+        risk = report.get("risk", {})
+
+        if not isinstance(risk, dict):
+            raise ValueError("Invalid risk information")
+
+        entry = risk.get(
+            "entry",
+            report.get("entry")
+        )
+
+        stop_loss = risk.get(
+            "stop_loss",
+            report.get("stop_loss")
+        )
+
+        targets = risk.get(
+            "take_profits",
+            report.get("take_profits", [])
+        )
+
+        if not self.valid_number(entry):
+            raise ValueError("Invalid entry price")
+
+        if not self.valid_number(stop_loss):
+            raise ValueError("Invalid stop loss")
+
+        entry = float(entry)
+        stop_loss = float(stop_loss)
+
+        if entry <= 0 or stop_loss <= 0:
+            raise ValueError("Prices must be positive")
+
+        if direction == "LONG" and stop_loss >= entry:
+            raise ValueError("Invalid LONG stop loss")
+
+        if direction == "SHORT" and stop_loss <= entry:
+            raise ValueError("Invalid SHORT stop loss")
+
+        if not isinstance(targets, (list, tuple)):
+            raise ValueError("Invalid take profit list")
+
+        if len(targets) != 3:
+            raise ValueError("Exactly three targets required")
+
+        targets = [float(tp) for tp in targets]
+
+        if not all(
+            math.isfinite(tp) and tp > 0
+            for tp in targets
+        ):
+            raise ValueError("Invalid target prices")
+
+        if direction == "LONG":
+            if not all(tp > entry for tp in targets):
+                raise ValueError("Invalid LONG targets")
+
+        else:
+            if not all(tp < entry for tp in targets):
+                raise ValueError("Invalid SHORT targets")
+
+        if targets != sorted(targets) and direction == "LONG":
+            raise ValueError("LONG targets must be ascending")
+
+        if targets != sorted(targets, reverse=True) and direction == "SHORT":
+            raise ValueError("SHORT targets must be descending")
 
         record = {
             "id": self.next_id(),
-            "market": report.get("market", "UNKNOWN"),
+            "market": str(report.get("market", "UNKNOWN")),
             "direction": direction,
-            "strategy": report.get("strategy", "UNKNOWN"),
-            "confidence": report.get("confidence"),
+            "strategy": str(report.get("strategy", "UNKNOWN")),
+            "confidence": report.get(
+                "quality_score",
+                report.get("confidence")
+            ),
             "timeframe": report.get("timeframe"),
-            "entry": report.get("entry"),
-            "stop_loss": report.get("stop_loss"),
-            "take_profits": report.get("take_profits", []),
+            "entry": entry,
+            "stop_loss": stop_loss,
+            "take_profits": targets,
             "status": "OPEN",
             "result": None,
             "exit_price": None,
             "created_at": self.now(),
-            "closed_at": None
+            "closed_at": None,
+            "mode": "PAPER_ONLY"
         }
 
         self.records.append(record)
-        self.save()
+
+        try:
+            self.save()
+        except OSError:
+            self.records.pop()
+            raise
+
+        logger.info(
+            "Paper signal registered: ID=%s",
+            record["id"]
+        )
 
         return record["id"]
 
-    def close_signal(self, signal_id, result, exit_price):
+    def close_signal(
+        self,
+        signal_id,
+        result,
+        exit_price
+    ):
+
+        if (
+            isinstance(signal_id, bool)
+            or not isinstance(signal_id, int)
+            or signal_id <= 0
+        ):
+            raise ValueError("Invalid signal ID")
 
         result = str(result).upper()
 
         if result not in self.VALID_RESULTS:
             raise ValueError("Invalid result")
+
+        if not self.valid_number(exit_price):
+            raise ValueError("Invalid exit price")
+
+        exit_price = float(exit_price)
+
+        if exit_price <= 0:
+            raise ValueError("Exit price must be positive")
 
         for record in self.records:
 
@@ -102,12 +270,26 @@ class PerformanceEngine:
                 if record.get("status") != "OPEN":
                     raise ValueError("Signal already closed")
 
+                old_record = record.copy()
+
                 record["status"] = "CLOSED"
                 record["result"] = result
-                record["exit_price"] = float(exit_price)
+                record["exit_price"] = exit_price
                 record["closed_at"] = self.now()
 
-                self.save()
+                try:
+                    self.save()
+                except OSError:
+                    record.clear()
+                    record.update(old_record)
+                    raise
+
+                logger.info(
+                    "Paper signal closed: ID=%s RESULT=%s",
+                    signal_id,
+                    result
+                )
+
                 return True
 
         raise ValueError("Signal not found")
@@ -119,26 +301,46 @@ class PerformanceEngine:
             if r.get("status") == "CLOSED"
         ]
 
-        wins = sum(r.get("result") == "WIN" for r in closed)
-        losses = sum(r.get("result") == "LOSS" for r in closed)
+        wins = sum(
+            r.get("result") == "WIN"
+            for r in closed
+        )
+
+        losses = sum(
+            r.get("result") == "LOSS"
+            for r in closed
+        )
+
         breakeven = sum(
             r.get("result") == "BREAKEVEN"
             for r in closed
         )
 
         total = len(closed)
+        decided = wins + losses
 
         return {
             "total_signals": len(records),
+
             "closed_signals": total,
+
             "open_signals": sum(
-                r.get("status") == "OPEN" for r in records
+                r.get("status") == "OPEN"
+                for r in records
             ),
+
             "wins": wins,
             "losses": losses,
             "breakeven": breakeven,
+
             "win_rate_percent": round(
-                wins / total * 100, 2
+                wins / decided * 100,
+                2
+            ) if decided else 0,
+
+            "breakeven_percent": round(
+                breakeven / total * 100,
+                2
             ) if total else 0
         }
 
@@ -156,7 +358,11 @@ class PerformanceEngine:
         groups = defaultdict(list)
 
         for record in self.records:
-            name = str(record.get(field) or "UNKNOWN")
+
+            name = str(
+                record.get(field) or "UNKNOWN"
+            )
+
             groups[name].append(record)
 
         return {
@@ -167,19 +373,38 @@ class PerformanceEngine:
     def open_signals(self):
 
         return [
-            record for record in self.records
+            record.copy()
+            for record in self.records
             if record.get("status") == "OPEN"
+        ]
+
+    def history(self, limit=50):
+
+        if (
+            isinstance(limit, bool)
+            or not isinstance(limit, int)
+            or limit < 1
+        ):
+            raise ValueError("Invalid history limit")
+
+        return [
+            record.copy()
+            for record in self.records[-limit:]
         ]
 
 
 if __name__ == "__main__":
 
+    logging.basicConfig(level=logging.INFO)
+
     engine = PerformanceEngine()
 
-    print("FANDOGH ULTIMATE AI")
+    print("💎 FANDOGH ULTIMATE AI")
     print("PERFORMANCE ENGINE")
-    print(json.dumps(
-        engine.statistics(),
-        ensure_ascii=False,
-        indent=2
-    ))
+    print(
+        json.dumps(
+            engine.statistics(),
+            ensure_ascii=False,
+            indent=2
+        )
+    )
