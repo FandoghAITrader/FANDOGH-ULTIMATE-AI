@@ -5,13 +5,21 @@ import math
 class SignalValidator:
     """
     FANDOGH ULTIMATE AI
-    Advanced signal validation.
+    Strict validation for strategy and indicator outputs.
     PAPER ANALYSIS ONLY.
     """
 
     MIN_SCORE = 5
     MIN_VOTES = 2
-    MIN_SCORE_MARGIN = 1
+    MIN_SCORE_MARGIN = 2
+
+    EXPECTED_STRATEGIES = {
+        "TREND_FOLLOWING",
+        "MOMENTUM",
+        "MEAN_REVERSION",
+        "BREAKOUT",
+        "VOLUME_CONFIRMATION",
+    }
 
     REQUIRED_INDICATORS = (
         "price", "rsi",
@@ -42,6 +50,14 @@ class SignalValidator:
             return False
 
     @staticmethod
+    def valid_integer(value):
+        if not SignalValidator.valid_number(value):
+            return False
+
+        number = float(value)
+        return number >= 0 and number.is_integer()
+
+    @staticmethod
     def number(data, key, default=None):
         value = data.get(key, default)
 
@@ -51,40 +67,29 @@ class SignalValidator:
         return float(value)
 
     @staticmethod
-    def valid_integer(value):
-        if not SignalValidator.valid_number(value):
-            return False
+    def expected_direction(long_score, short_score):
+        if long_score > short_score:
+            return "LONG"
 
-        number = float(value)
+        if short_score > long_score:
+            return "SHORT"
 
-        return number >= 0 and number.is_integer()
+        return "WAIT"
 
-    def validate(self, market, indicators, strategy):
-
-        # Basic input validation
-        if not isinstance(market, str) or not market.strip():
-            return False
+    def validate_indicators(self, indicators):
 
         if not isinstance(indicators, dict):
             return False
 
-        if not isinstance(strategy, dict):
-            return False
-
-        # Required indicators
         for key in self.REQUIRED_INDICATORS:
-
             if key not in indicators:
                 return False
 
             if not self.valid_number(indicators[key]):
                 return False
 
-        # Optional indicators
         for key in self.OPTIONAL_INDICATORS:
-
             if key in indicators and indicators[key] is not None:
-
                 if not self.valid_number(indicators[key]):
                     return False
 
@@ -98,24 +103,19 @@ class SignalValidator:
         if not 0 <= rsi <= 100:
             return False
 
-        # EMA validation
         for key in (
             "ema20", "ema50", "ema100",
             "ema200", "vwap"
         ):
-
             if float(indicators[key]) <= 0:
                 return False
 
-        # Stochastic validation
         for key in ("stoch_k", "stoch_d"):
-
             value = float(indicators[key])
 
             if not 0 <= value <= 100:
                 return False
 
-        # Bollinger Bands validation
         lower = float(indicators["bb_lower"])
         middle = float(indicators["bb_middle"])
         upper = float(indicators["bb_upper"])
@@ -126,21 +126,17 @@ class SignalValidator:
         if not lower <= middle <= upper:
             return False
 
-        # ADX validation
         adx = self.number(indicators, "adx")
 
         if adx is not None and not 0 <= adx <= 100:
             return False
 
-        # Directional indicators
         for key in ("plus_di", "minus_di"):
-
             value = self.number(indicators, key)
 
             if value is not None and not 0 <= value <= 100:
                 return False
 
-        # MACD consistency
         macd = float(indicators["macd"])
         macd_signal = float(indicators["macd_signal"])
         macd_hist = float(indicators["macd_hist"])
@@ -156,9 +152,14 @@ class SignalValidator:
         if abs(expected_hist - macd_hist) > tolerance:
             return False
 
-        # Strategy required fields
-        for key in self.REQUIRED_STRATEGY:
+        return True
 
+    def validate_strategy(self, strategy):
+
+        if not isinstance(strategy, dict):
+            return False
+
+        for key in self.REQUIRED_STRATEGY:
             if key not in strategy:
                 return False
 
@@ -167,37 +168,115 @@ class SignalValidator:
         if direction not in ("LONG", "SHORT", "WAIT"):
             return False
 
-        # Score validation
         for key in ("long_score", "short_score"):
-
             if not self.valid_integer(strategy[key]):
                 return False
 
-        # Vote validation
         for key in ("long_votes", "short_votes"):
-
             if not self.valid_integer(strategy[key]):
                 return False
 
         long_score = int(strategy["long_score"])
         short_score = int(strategy["short_score"])
-
         long_votes = int(strategy["long_votes"])
         short_votes = int(strategy["short_votes"])
 
-        # Strategy list validation
         strategies = strategy["strategies"]
 
         if not isinstance(strategies, list):
             return False
 
-        if len(strategies) == 0:
+        if len(strategies) != len(self.EXPECTED_STRATEGIES):
             return False
 
-        if long_votes + short_votes > len(strategies):
+        names = set()
+        calculated_long_score = 0
+        calculated_short_score = 0
+        calculated_long_votes = 0
+        calculated_short_votes = 0
+
+        for item in strategies:
+
+            if not isinstance(item, dict):
+                return False
+
+            required = (
+                "name", "direction",
+                "long_score", "short_score"
+            )
+
+            for key in required:
+                if key not in item:
+                    return False
+
+            name = item["name"]
+            item_direction = item["direction"]
+
+            if not isinstance(name, str):
+                return False
+
+            if name not in self.EXPECTED_STRATEGIES:
+                return False
+
+            if name in names:
+                return False
+
+            names.add(name)
+
+            if item_direction not in ("LONG", "SHORT", "WAIT"):
+                return False
+
+            if not self.valid_integer(item["long_score"]):
+                return False
+
+            if not self.valid_integer(item["short_score"]):
+                return False
+
+            item_long = int(item["long_score"])
+            item_short = int(item["short_score"])
+
+            expected = self.expected_direction(
+                item_long,
+                item_short
+            )
+
+            if item_direction != expected:
+                return False
+
+            calculated_long_score += item_long
+            calculated_short_score += item_short
+
+            if item_direction == "LONG":
+                calculated_long_votes += 1
+
+            elif item_direction == "SHORT":
+                calculated_short_votes += 1
+
+        if names != self.EXPECTED_STRATEGIES:
             return False
 
-        # LONG validation
+        # Verify aggregate scores and votes.
+        if calculated_long_score != long_score:
+            return False
+
+        if calculated_short_score != short_score:
+            return False
+
+        if calculated_long_votes != long_votes:
+            return False
+
+        if calculated_short_votes != short_votes:
+            return False
+
+        # Verify final strategy direction.
+        expected_final = self.expected_direction(
+            long_score,
+            short_score
+        )
+
+        if direction != expected_final:
+            return False
+
         if direction == "LONG":
 
             if long_score < self.MIN_SCORE:
@@ -209,7 +288,6 @@ class SignalValidator:
             if long_score - short_score < self.MIN_SCORE_MARGIN:
                 return False
 
-        # SHORT validation
         elif direction == "SHORT":
 
             if short_score < self.MIN_SCORE:
@@ -221,5 +299,17 @@ class SignalValidator:
             if short_score - long_score < self.MIN_SCORE_MARGIN:
                 return False
 
-        # WAIT is always acceptable as a safe decision
+        return True
+
+    def validate(self, market, indicators, strategy):
+
+        if not isinstance(market, str) or not market.strip():
+            return False
+
+        if not self.validate_indicators(indicators):
+            return False
+
+        if not self.validate_strategy(strategy):
+            return False
+
         return True
