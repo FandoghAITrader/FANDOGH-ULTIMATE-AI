@@ -5,8 +5,7 @@ import math
 class SignalValidator:
     """
     FANDOGH ULTIMATE AI
-    Strict validation for strategy and indicator outputs.
-    PAPER ANALYSIS ONLY.
+    Detailed validation for educational paper analysis.
     """
 
     MIN_SCORE = 5
@@ -39,6 +38,9 @@ class SignalValidator:
         "long_votes", "short_votes", "strategies"
     )
 
+    def __init__(self):
+        self.last_errors = []
+
     @staticmethod
     def valid_number(value):
         if isinstance(value, bool):
@@ -49,93 +51,127 @@ class SignalValidator:
         except (TypeError, ValueError, OverflowError):
             return False
 
-    @staticmethod
-    def valid_integer(value):
-        if not SignalValidator.valid_number(value):
-            return False
-
-        number = float(value)
-        return number >= 0 and number.is_integer()
-
-    @staticmethod
-    def number(data, key, default=None):
-        value = data.get(key, default)
-
-        if not SignalValidator.valid_number(value):
-            return default
-
-        return float(value)
+    @classmethod
+    def valid_integer(cls, value):
+        return (
+            cls.valid_number(value)
+            and float(value) >= 0
+            and float(value).is_integer()
+        )
 
     @staticmethod
     def expected_direction(long_score, short_score):
         if long_score > short_score:
             return "LONG"
-
         if short_score > long_score:
+            return "SHORT"
+        return "WAIT"
+
+    def expected_final_signal(
+        self,
+        long_score,
+        short_score,
+        long_votes,
+        short_votes
+    ):
+        difference = long_score - short_score
+
+        if (
+            long_score >= self.MIN_SCORE
+            and long_votes >= self.MIN_VOTES
+            and difference >= self.MIN_SCORE_MARGIN
+        ):
+            return "LONG"
+
+        if (
+            short_score >= self.MIN_SCORE
+            and short_votes >= self.MIN_VOTES
+            and -difference >= self.MIN_SCORE_MARGIN
+        ):
             return "SHORT"
 
         return "WAIT"
 
-    def validate_indicators(self, indicators):
+    def validate_indicators_detailed(self, indicators):
+
+        errors = []
 
         if not isinstance(indicators, dict):
-            return False
+            return ["Indicator output is not a dictionary"]
 
         for key in self.REQUIRED_INDICATORS:
-            if key not in indicators:
-                return False
 
-            if not self.valid_number(indicators[key]):
-                return False
+            if key not in indicators:
+                errors.append(f"Missing indicator: {key}")
+
+            elif not self.valid_number(indicators[key]):
+                errors.append(
+                    f"Invalid or non-finite indicator: {key}"
+                )
 
         for key in self.OPTIONAL_INDICATORS:
-            if key in indicators and indicators[key] is not None:
-                if not self.valid_number(indicators[key]):
-                    return False
+
+            if (
+                key in indicators
+                and indicators[key] is not None
+                and not self.valid_number(indicators[key])
+            ):
+                errors.append(
+                    f"Invalid optional indicator: {key}"
+                )
+
+        if errors:
+            return errors
 
         price = float(indicators["price"])
         rsi = float(indicators["rsi"])
         atr = float(indicators["atr"])
 
-        if price <= 0 or atr <= 0:
-            return False
+        if price <= 0:
+            errors.append("Price must be positive")
+
+        if atr <= 0:
+            errors.append("ATR must be positive")
 
         if not 0 <= rsi <= 100:
-            return False
+            errors.append(f"RSI out of range: {rsi}")
 
         for key in (
             "ema20", "ema50", "ema100",
             "ema200", "vwap"
         ):
             if float(indicators[key]) <= 0:
-                return False
+                errors.append(f"{key} must be positive")
 
         for key in ("stoch_k", "stoch_d"):
             value = float(indicators[key])
 
             if not 0 <= value <= 100:
-                return False
+                errors.append(
+                    f"{key} out of range: {value}"
+                )
 
         lower = float(indicators["bb_lower"])
         middle = float(indicators["bb_middle"])
         upper = float(indicators["bb_upper"])
 
-        if lower <= 0:
-            return False
+        if not 0 < lower <= middle <= upper:
+            errors.append(
+                "Invalid Bollinger Bands ordering"
+            )
 
-        if not lower <= middle <= upper:
-            return False
+        for key in ("adx", "plus_di", "minus_di"):
 
-        adx = self.number(indicators, "adx")
+            value = indicators.get(key)
 
-        if adx is not None and not 0 <= adx <= 100:
-            return False
-
-        for key in ("plus_di", "minus_di"):
-            value = self.number(indicators, key)
-
-            if value is not None and not 0 <= value <= 100:
-                return False
+            if value is not None:
+                if (
+                    self.valid_number(value)
+                    and not 0 <= float(value) <= 100
+                ):
+                    errors.append(
+                        f"{key} out of range: {value}"
+                    )
 
         macd = float(indicators["macd"])
         macd_signal = float(indicators["macd_signal"])
@@ -150,90 +186,142 @@ class SignalValidator:
         )
 
         if abs(expected_hist - macd_hist) > tolerance:
-            return False
+            errors.append(
+                "MACD histogram mismatch: "
+                f"received={macd_hist}, "
+                f"expected={expected_hist}"
+            )
 
-        return True
+        return errors
 
-    def validate_strategy(self, strategy):
+    def validate_strategy_detailed(self, strategy):
+
+        errors = []
 
         if not isinstance(strategy, dict):
-            return False
+            return ["Strategy output is not a dictionary"]
 
         for key in self.REQUIRED_STRATEGY:
             if key not in strategy:
-                return False
+                errors.append(
+                    f"Missing strategy field: {key}"
+                )
+
+        if errors:
+            return errors
 
         direction = strategy["signal"]
 
         if direction not in ("LONG", "SHORT", "WAIT"):
-            return False
+            errors.append(
+                f"Invalid strategy signal: {direction}"
+            )
 
-        for key in ("long_score", "short_score"):
-            if not self.valid_integer(strategy[key]):
-                return False
+        numeric_fields = (
+            "long_score", "short_score",
+            "long_votes", "short_votes"
+        )
 
-        for key in ("long_votes", "short_votes"):
+        for key in numeric_fields:
             if not self.valid_integer(strategy[key]):
-                return False
+                errors.append(
+                    f"{key} must be a non-negative integer"
+                )
+
+        strategies = strategy["strategies"]
+
+        if not isinstance(strategies, list):
+            errors.append("Strategies must be a list")
+            return errors
+
+        if len(strategies) != len(self.EXPECTED_STRATEGIES):
+            errors.append(
+                "Unexpected number of strategy results"
+            )
+
+        if errors:
+            return errors
 
         long_score = int(strategy["long_score"])
         short_score = int(strategy["short_score"])
         long_votes = int(strategy["long_votes"])
         short_votes = int(strategy["short_votes"])
 
-        strategies = strategy["strategies"]
-
-        if not isinstance(strategies, list):
-            return False
-
-        if len(strategies) != len(self.EXPECTED_STRATEGIES):
-            return False
-
         names = set()
-        calculated_long_score = 0
-        calculated_short_score = 0
-        calculated_long_votes = 0
-        calculated_short_votes = 0
 
-        for item in strategies:
+        total_long = 0
+        total_short = 0
+        total_long_votes = 0
+        total_short_votes = 0
+
+        for index, item in enumerate(strategies):
+
+            prefix = f"Strategy {index + 1}"
 
             if not isinstance(item, dict):
-                return False
+                errors.append(
+                    f"{prefix} is not a dictionary"
+                )
+                continue
 
             required = (
                 "name", "direction",
                 "long_score", "short_score"
             )
 
-            for key in required:
-                if key not in item:
-                    return False
+            missing = [
+                key for key in required
+                if key not in item
+            ]
+
+            if missing:
+                errors.append(
+                    f"{prefix} missing: {', '.join(missing)}"
+                )
+                continue
 
             name = item["name"]
             item_direction = item["direction"]
 
-            if not isinstance(name, str):
-                return False
-
             if name not in self.EXPECTED_STRATEGIES:
-                return False
+                errors.append(
+                    f"Unexpected strategy name: {name}"
+                )
+                continue
 
             if name in names:
-                return False
+                errors.append(
+                    f"Duplicate strategy: {name}"
+                )
+                continue
 
             names.add(name)
 
-            if item_direction not in ("LONG", "SHORT", "WAIT"):
-                return False
+            if item_direction not in (
+                "LONG", "SHORT", "WAIT"
+            ):
+                errors.append(
+                    f"{name}: invalid direction"
+                )
+                continue
 
-            if not self.valid_integer(item["long_score"]):
-                return False
+            item_long = item["long_score"]
+            item_short = item["short_score"]
 
-            if not self.valid_integer(item["short_score"]):
-                return False
+            if not self.valid_integer(item_long):
+                errors.append(
+                    f"{name}: invalid long_score"
+                )
+                continue
 
-            item_long = int(item["long_score"])
-            item_short = int(item["short_score"])
+            if not self.valid_integer(item_short):
+                errors.append(
+                    f"{name}: invalid short_score"
+                )
+                continue
+
+            item_long = int(item_long)
+            item_short = int(item_short)
 
             expected = self.expected_direction(
                 item_long,
@@ -241,75 +329,112 @@ class SignalValidator:
             )
 
             if item_direction != expected:
-                return False
+                errors.append(
+                    f"{name}: direction conflicts with scores"
+                )
 
-            calculated_long_score += item_long
-            calculated_short_score += item_short
+            total_long += item_long
+            total_short += item_short
 
             if item_direction == "LONG":
-                calculated_long_votes += 1
+                total_long_votes += 1
 
             elif item_direction == "SHORT":
-                calculated_short_votes += 1
+                total_short_votes += 1
 
-        if names != self.EXPECTED_STRATEGIES:
-            return False
+        missing_names = (
+            self.EXPECTED_STRATEGIES - names
+        )
 
-        # Verify aggregate scores and votes.
-        if calculated_long_score != long_score:
-            return False
+        if missing_names:
+            errors.append(
+                "Missing strategies: "
+                + ", ".join(sorted(missing_names))
+            )
 
-        if calculated_short_score != short_score:
-            return False
+        if total_long != long_score:
+            errors.append(
+                f"Long score mismatch: "
+                f"{total_long} != {long_score}"
+            )
 
-        if calculated_long_votes != long_votes:
-            return False
+        if total_short != short_score:
+            errors.append(
+                f"Short score mismatch: "
+                f"{total_short} != {short_score}"
+            )
 
-        if calculated_short_votes != short_votes:
-            return False
+        if total_long_votes != long_votes:
+            errors.append(
+                f"Long vote mismatch: "
+                f"{total_long_votes} != {long_votes}"
+            )
 
-        # Verify final strategy direction.
-        expected_final = self.expected_direction(
+        if total_short_votes != short_votes:
+            errors.append(
+                f"Short vote mismatch: "
+                f"{total_short_votes} != {short_votes}"
+            )
+
+        # IMPORTANT:
+        # WAIT is valid whenever signal thresholds
+        # are not fully satisfied.
+        expected_final = self.expected_final_signal(
             long_score,
-            short_score
+            short_score,
+            long_votes,
+            short_votes
         )
 
         if direction != expected_final:
-            return False
+            errors.append(
+                f"Final signal mismatch: "
+                f"received={direction}, "
+                f"expected={expected_final}"
+            )
 
-        if direction == "LONG":
+        return errors
 
-            if long_score < self.MIN_SCORE:
-                return False
+    def validate_with_reasons(
+        self,
+        market,
+        indicators,
+        strategy
+    ):
 
-            if long_votes < self.MIN_VOTES:
-                return False
+        errors = []
 
-            if long_score - short_score < self.MIN_SCORE_MARGIN:
-                return False
+        if not isinstance(market, str) or not market.strip():
+            errors.append("Invalid market symbol")
 
-        elif direction == "SHORT":
+        errors.extend(
+            self.validate_indicators_detailed(indicators)
+        )
 
-            if short_score < self.MIN_SCORE:
-                return False
+        errors.extend(
+            self.validate_strategy_detailed(strategy)
+        )
 
-            if short_votes < self.MIN_VOTES:
-                return False
+        self.last_errors = errors
 
-            if short_score - long_score < self.MIN_SCORE_MARGIN:
-                return False
+        return not errors, list(errors)
 
-        return True
+    def validate_indicators(self, indicators):
+        return not self.validate_indicators_detailed(
+            indicators
+        )
+
+    def validate_strategy(self, strategy):
+        return not self.validate_strategy_detailed(
+            strategy
+        )
 
     def validate(self, market, indicators, strategy):
 
-        if not isinstance(market, str) or not market.strip():
-            return False
+        valid, _ = self.validate_with_reasons(
+            market,
+            indicators,
+            strategy
+        )
 
-        if not self.validate_indicators(indicators):
-            return False
-
-        if not self.validate_strategy(strategy):
-            return False
-
-        return True
+        return valid
