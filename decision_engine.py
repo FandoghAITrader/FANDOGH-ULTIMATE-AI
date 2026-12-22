@@ -1,4 +1,3 @@
-
 import math
 import logging
 
@@ -45,12 +44,8 @@ class DecisionEngine:
     ):
         self.minimum_adx = float(minimum_adx)
         self.minimum_di_gap = float(minimum_di_gap)
-        self.minimum_strategy_votes = int(
-            minimum_strategy_votes
-        )
-        self.minimum_timeframe_votes = int(
-            minimum_timeframe_votes
-        )
+        self.minimum_strategy_votes = int(minimum_strategy_votes)
+        self.minimum_timeframe_votes = int(minimum_timeframe_votes)
         self.maximum_ema_distance_atr = float(
             maximum_ema_distance_atr
         )
@@ -80,14 +75,10 @@ class DecisionEngine:
             not math.isfinite(self.maximum_ema_distance_atr)
             or self.maximum_ema_distance_atr <= 0
         ):
-            raise ValueError(
-                "Invalid maximum_ema_distance_atr"
-            )
+            raise ValueError("Invalid maximum_ema_distance_atr")
 
         if self.minimum_score_difference < 0:
-            raise ValueError(
-                "Invalid minimum_score_difference"
-            )
+            raise ValueError("Invalid minimum_score_difference")
 
     @staticmethod
     def number(data, key, default=None):
@@ -231,6 +222,9 @@ class DecisionEngine:
             )
 
         reasons = []
+        long_score = 0
+        short_score = 0
+        analytical_candidate = "NONE"
 
         def blocked(reason, status):
             return self.output(
@@ -334,8 +328,6 @@ class DecisionEngine:
                 ["Invalid strategy direction"],
                 "INVALID_STRATEGY"
             )
-
-        analytical_candidate = "NONE"
 
         if strategy_direction == "WAIT":
             return self.output(
@@ -563,7 +555,11 @@ class DecisionEngine:
 
             trend = self.word(item, "trend")
 
-            if trend not in ("BULLISH", "BEARISH", "NEUTRAL"):
+            if trend not in (
+                "BULLISH",
+                "BEARISH",
+                "NEUTRAL"
+            ):
                 continue
 
             valid_tf += 1
@@ -581,16 +577,17 @@ class DecisionEngine:
                 "INSUFFICIENT_TIMEFRAMES"
             )
 
+        # Important: detect conflict BEFORE no-confirmation.
+        if opposing_tf > 0 and opposing_tf >= aligned_tf:
+            return blocked(
+                "Opposing timeframes equal or outnumber aligned timeframes",
+                "TIMEFRAME_CONFLICT"
+            )
+
         if aligned_tf == 0:
             return blocked(
                 "No timeframe confirms the proposed direction",
                 "TIMEFRAME_NOT_CONFIRMED"
-            )
-
-        if opposing_tf >= aligned_tf and opposing_tf > 0:
-            return blocked(
-                "Opposing timeframes equal or outnumber aligned timeframes",
-                "TIMEFRAME_CONFLICT"
             )
 
         mtf_factor = (
@@ -649,19 +646,11 @@ class DecisionEngine:
         )
 
         if candidate == "LONG":
-            structure_aligned = (
-                "BULLISH" in structure_text
-            )
-            structure_opposed = (
-                "BEARISH" in structure_text
-            )
+            structure_aligned = "BULLISH" in structure_text
+            structure_opposed = "BEARISH" in structure_text
         else:
-            structure_aligned = (
-                "BEARISH" in structure_text
-            )
-            structure_opposed = (
-                "BULLISH" in structure_text
-            )
+            structure_aligned = "BEARISH" in structure_text
+            structure_opposed = "BULLISH" in structure_text
 
         if structure_aligned:
             factors["structure"] = 1.0
@@ -721,24 +710,18 @@ class DecisionEngine:
             and aligned_distance <= atr * 0.5
         ):
             factors["order_block"] = 1.0
-            reasons.append(
-                "Nearby aligned order block detected"
-            )
+            reasons.append("Nearby aligned order block detected")
 
         elif (
             opposing_distance is not None
             and opposing_distance <= atr * 0.25
         ):
             factors["order_block"] = 0.20
-            reasons.append(
-                "Nearby opposing order block detected"
-            )
+            reasons.append("Nearby opposing order block detected")
 
         else:
             factors["order_block"] = 0.50
-            reasons.append(
-                "No nearby order block confirmation"
-            )
+            reasons.append("No nearby order block confirmation")
 
         # --------------------------------------------------
         # 15. Final weighted quality score
