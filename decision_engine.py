@@ -8,10 +8,29 @@ logger = logging.getLogger("FANDOGH_DECISION_ENGINE")
 class DecisionEngine:
     """
     Multi-factor educational paper decision engine.
-    Supports BTC and XAU.
-    No live trading.
-    Confirmation score is not a probability.
+    BTC and XAU compatible.
+    PAPER ONLY - no live trading.
+
+    Quality score is a weighted technical score,
+    NOT a probability of success.
     """
+
+    SCORE_THRESHOLD = 62.0
+
+    # Total weights = 100
+    WEIGHTS = {
+        "strategy": 12.0,
+        "adx": 8.0,
+        "ema": 10.0,
+        "di": 8.0,
+        "momentum": 10.0,
+        "rsi": 5.0,
+        "distance": 8.0,
+        "structure": 10.0,
+        "mtf": 15.0,
+        "liquidity": 7.0,
+        "order_block": 7.0,
+    }
 
     def __init__(
         self,
@@ -26,8 +45,12 @@ class DecisionEngine:
         self.minimum_di_gap = float(minimum_di_gap)
         self.minimum_strategy_votes = int(minimum_strategy_votes)
         self.minimum_timeframe_votes = int(minimum_timeframe_votes)
-        self.maximum_ema_distance_atr = float(maximum_ema_distance_atr)
-        self.minimum_score_difference = int(minimum_score_difference)
+        self.maximum_ema_distance_atr = float(
+            maximum_ema_distance_atr
+        )
+        self.minimum_score_difference = int(
+            minimum_score_difference
+        )
 
         if not math.isfinite(self.minimum_adx) or not 0 <= self.minimum_adx <= 100:
             raise ValueError("Invalid minimum_adx")
@@ -79,6 +102,10 @@ class DecisionEngine:
         return str(value).strip().upper()
 
     @staticmethod
+    def clamp(value, low=0.0, high=1.0):
+        return max(low, min(high, float(value)))
+
+    @staticmethod
     def output(
         direction,
         confirmation_score,
@@ -86,13 +113,16 @@ class DecisionEngine:
         short_score,
         reasons,
         status,
-        analytical_direction=None
+        analytical_direction=None,
+        score_breakdown=None
     ):
         if analytical_direction is None:
             analytical_direction = (
                 direction if direction in ("LONG", "SHORT")
                 else "NONE"
             )
+
+        score = max(0.0, min(100.0, float(confirmation_score)))
 
         return {
             "decision": (
@@ -109,22 +139,18 @@ class DecisionEngine:
             "score_difference": round(
                 float(long_score - short_score), 2
             ),
-            "confidence": round(float(confirmation_score), 1),
-            "confirmation_score": round(
-                float(confirmation_score), 1
-            ),
-            "confidence_type": "CONFIRMATION_SCORE_NOT_PROBABILITY",
+            "confidence": round(score, 1),
+            "confirmation_score": round(score, 1),
+            "confidence_type": "WEIGHTED_QUALITY_SCORE_NOT_PROBABILITY",
+            "score_breakdown": score_breakdown or {},
             "reasons": reasons,
             "status": status,
-            "educational_only": True
+            "educational_only": True,
+            "paper_only": True
         }
 
     @staticmethod
     def block_distance(block, price, side):
-        """
-        Distance from price to a directionally relevant order block.
-        Returns None when the block is on the wrong side of price.
-        """
         if not isinstance(block, dict):
             return None
 
@@ -164,7 +190,6 @@ class DecisionEngine:
         order_blocks=None,
         multi_timeframe=None
     ):
-
         inputs = (
             indicators,
             strategy,
@@ -267,16 +292,14 @@ class DecisionEngine:
 
         def blocked(reason, status):
             return self.output(
-                "NONE",
-                0,
-                long_score,
-                short_score,
+                "NONE", 0,
+                long_score, short_score,
                 reasons + [reason],
                 status,
                 analytical_direction=analytical_candidate
             )
 
-        # 1. Market structure filter.
+        # 1. Market structure hard filter.
         structure_trend = self.word(
             market_structure, "trend"
         )
@@ -284,28 +307,25 @@ class DecisionEngine:
             market_structure, "structure"
         )
 
+        structure_text = structure_trend + " " + structure_type
+
         if (
-            "RANGING" in structure_trend
-            or "RANGING" in structure_type
+            "RANGING" in structure_text
+            or "SIDEWAYS" in structure_text
         ):
             return blocked(
                 "Market structure is ranging",
                 "RANGE_STRUCTURE"
             )
 
-        # 2. Market activity filter.
+        # 2. Market activity hard filter.
         if adx < 15:
             return blocked(
                 "Market activity is too weak",
                 "RANGE_FILTER"
             )
 
-        if adx < self.minimum_adx:
-            reasons.append("Trend strength is relatively weak")
-        else:
-            reasons.append("Trend strength acceptable")
-
-        # 3. Strategy direction.
+        # 3. Strategy validation.
         if strategy_direction == "WAIT":
             return blocked(
                 "Strategy engine has no directional signal",
@@ -348,18 +368,33 @@ class DecisionEngine:
 
         reasons.append("Strategy direction confirmed")
 
-        # 4. Initial confirmation score.
-        confirmation = 35.0
-        confirmation += min(votes * 5.0, 15.0)
+        # 4. Weighted score components.
+        factors = {}
 
+        # Strategy strength.
+        vote_factor = min(
+            1.0,
+            0.65 + max(0, votes - 1) * 0.15
+        )
+
+        margin = candidate_score - opposite_score
+
+        if margin >= 3:
+            vote_factor += 0.15
+
+        factors["strategy"] = self.clamp(vote_factor)
+
+        # ADX strength.
         if adx >= 25:
-            confirmation += 12
-            reasons.append("Strong trend activity")
-        elif adx >= self.minimum_adx:
-            confirmation += 7
-            reasons.append("Acceptable trend activity")
+            factors["adx"] = 1.0
+        else:
+            factors["adx"] = self.clamp(
+                0.35 + 0.65 * (
+                    (adx - 15.0) / 10.0
+                )
+            )
 
-        # 5. EMA alignment.
+        # EMA alignment.
         bullish_ema = (
             price > ema200
             and ema20 > ema50
@@ -377,14 +412,9 @@ class DecisionEngine:
             else bearish_ema
         )
 
-        if ema_aligned:
-            confirmation += 12
-            reasons.append("EMA alignment supports direction")
-        else:
-            confirmation -= 7
-            reasons.append("EMA alignment is mixed")
+        factors["ema"] = 1.0 if ema_aligned else 0.25
 
-        # 6. Directional movement.
+        # Directional movement.
         di_gap = plus_di - minus_di
 
         di_aligned = (
@@ -393,52 +423,39 @@ class DecisionEngine:
             else di_gap <= -self.minimum_di_gap
         )
 
-        if di_aligned:
-            confirmation += 8
-            reasons.append("DI supports direction")
-        else:
-            confirmation -= 5
-            reasons.append("DI confirmation is mixed")
+        factors["di"] = 1.0 if di_aligned else 0.25
 
-        # 7. Momentum.
+        # Momentum.
         momentum_aligned = (
             rsi > 50 and macd > 0
             if candidate == "LONG"
             else rsi < 50 and macd < 0
         )
 
-        if momentum_aligned:
-            confirmation += 12
-            reasons.append("Momentum supports direction")
-        else:
-            confirmation -= 7
-            reasons.append("Momentum confirmation is mixed")
-
-        if candidate == "LONG" and rsi >= 78:
-            confirmation -= 10
-            reasons.append("Bullish market may be overextended")
-
-        if candidate == "SHORT" and rsi <= 22:
-            confirmation -= 10
-            reasons.append("Bearish market may be overextended")
-
-        # 8. Entry distance filter.
-        ema_distance = abs(price - ema20) / atr
-
-        if ema_distance > self.maximum_ema_distance_atr:
-            return blocked(
-                "Price is too far from EMA20 relative to ATR",
-                "LATE_ENTRY_FILTER"
-            )
-
-        confirmation += 8
-        reasons.append(
-            f"EMA distance accepted: {ema_distance:.2f} ATR"
+        factors["momentum"] = (
+            1.0 if momentum_aligned else 0.25
         )
 
-        # 9. Market structure support.
-        structure_text = structure_trend + " " + structure_type
+        # RSI overextension.
+        overextended = (
+            candidate == "LONG" and rsi >= 78
+        ) or (
+            candidate == "SHORT" and rsi <= 22
+        )
 
+        factors["rsi"] = 0.35 if overextended else 1.0
+
+        # Distance from EMA20: gradual penalty, not hard rejection.
+        ema_distance = abs(price - ema20) / atr
+
+        distance_factor = max(
+            0.20,
+            1.0 - max(0.0, ema_distance - 1.0) * 0.32
+        )
+
+        factors["distance"] = self.clamp(distance_factor)
+
+        # Market structure direction.
         if candidate == "LONG":
             structure_aligned = "BULLISH" in structure_text
             structure_opposed = "BEARISH" in structure_text
@@ -447,15 +464,13 @@ class DecisionEngine:
             structure_opposed = "BULLISH" in structure_text
 
         if structure_aligned:
-            confirmation += 10
-            reasons.append("Market structure supports direction")
+            factors["structure"] = 1.0
         elif structure_opposed:
-            confirmation -= 10
-            reasons.append("Market structure conflicts with direction")
+            factors["structure"] = 0.15
         else:
-            reasons.append("Market structure is neutral or unavailable")
+            factors["structure"] = 0.50
 
-        # 10. Multi-timeframe confirmation.
+        # 5. Multi-timeframe analysis.
         timeframe_results = multi_timeframe.get("timeframes")
 
         if not isinstance(timeframe_results, dict):
@@ -466,6 +481,7 @@ class DecisionEngine:
 
         aligned_tf = 0
         opposing_tf = 0
+        neutral_tf = 0
         valid_tf = 0
 
         expected_trend = (
@@ -486,24 +502,22 @@ class DecisionEngine:
 
             trend = self.word(item, "trend")
 
-            if trend in ("BULLISH", "BEARISH", "NEUTRAL"):
-                valid_tf += 1
+            if trend not in ("BULLISH", "BEARISH", "NEUTRAL"):
+                continue
 
-                if trend == expected_trend:
-                    aligned_tf += 1
-                elif trend == opposite_trend:
-                    opposing_tf += 1
+            valid_tf += 1
+
+            if trend == expected_trend:
+                aligned_tf += 1
+            elif trend == opposite_trend:
+                opposing_tf += 1
+            else:
+                neutral_tf += 1
 
         if valid_tf < self.minimum_timeframe_votes:
             return blocked(
                 "Insufficient valid timeframe data",
                 "INSUFFICIENT_TIMEFRAMES"
-            )
-
-        if aligned_tf == 0 and opposing_tf > 0:
-            return blocked(
-                "Timeframes conflict with the proposed direction",
-                "TIMEFRAME_CONFLICT"
             )
 
         if aligned_tf == 0:
@@ -512,61 +526,35 @@ class DecisionEngine:
                 "TIMEFRAME_NOT_CONFIRMED"
             )
 
-        confirmation += min(aligned_tf * 5, 15)
-        confirmation -= min(opposing_tf * 3, 9)
+        mtf_factor = (
+            aligned_tf + neutral_tf * 0.5
+        ) / valid_tf
+
+        # Opposing timeframes reduce the score.
+        factors["mtf"] = self.clamp(mtf_factor)
 
         reasons.append(
-            f"MTF: aligned={aligned_tf}, opposing={opposing_tf}"
+            f"MTF aligned={aligned_tf}, "
+            f"opposing={opposing_tf}, neutral={neutral_tf}"
         )
 
-        # 11. Validate supporting modules.
-        if not isinstance(liquidity, dict):
-            return blocked(
-                "Invalid liquidity data",
-                "INVALID_LIQUIDITY"
-            )
-
-        if not isinstance(order_blocks, dict):
-            return blocked(
-                "Invalid order block data",
-                "INVALID_ORDER_BLOCKS"
-            )
-
-        # 11A. Liquidity sweep confirmation.
+        # 6. Liquidity analysis.
         sweep = self.word(
             liquidity, "liquidity_sweep", "NONE"
         )
 
         if sweep == "LOW_SWEEP":
-            if candidate == "LONG":
-                confirmation += 6
-                reasons.append(
-                    "Sell-side liquidity sweep supports LONG"
-                )
-            else:
-                confirmation -= 6
-                reasons.append(
-                    "Sell-side liquidity sweep conflicts with SHORT"
-                )
-
-        elif sweep == "HIGH_SWEEP":
-            if candidate == "SHORT":
-                confirmation += 6
-                reasons.append(
-                    "Buy-side liquidity sweep supports SHORT"
-                )
-            else:
-                confirmation -= 6
-                reasons.append(
-                    "Buy-side liquidity sweep conflicts with LONG"
-                )
-
-        elif sweep == "BOTH_SWEEP":
-            reasons.append(
-                "Both-side liquidity sweep detected; no directional bonus"
+            factors["liquidity"] = (
+                1.0 if candidate == "LONG" else 0.20
             )
+        elif sweep == "HIGH_SWEEP":
+            factors["liquidity"] = (
+                1.0 if candidate == "SHORT" else 0.20
+            )
+        else:
+            factors["liquidity"] = 0.50
 
-        # 11B. Order block proximity.
+        # 7. Order block proximity.
         if candidate == "LONG":
             aligned_block = order_blocks.get("nearest_demand")
             opposing_block = order_blocks.get("nearest_supply")
@@ -590,52 +578,83 @@ class DecisionEngine:
             aligned_distance is not None
             and aligned_distance <= atr * 0.5
         ):
-            confirmation += 5
-            reasons.append(
-                "Price is near a direction-aligned order block"
-            )
+            factors["order_block"] = 1.0
+            reasons.append("Nearby aligned order block detected")
 
-        if (
+        elif (
             opposing_distance is not None
             and opposing_distance <= atr * 0.25
         ):
-            confirmation -= 4
+            factors["order_block"] = 0.20
+            reasons.append("Nearby opposing order block detected")
+
+        else:
+            factors["order_block"] = 0.50
+            reasons.append("No nearby order block confirmation")
+
+        # 8. Weighted final score.
+        weighted_score = sum(
+            self.WEIGHTS[name] * factors[name]
+            for name in self.WEIGHTS
+        )
+
+        weighted_score = max(
+            0.0, min(100.0, weighted_score)
+        )
+
+        breakdown = {
+            name: {
+                "factor": round(factors[name], 3),
+                "weight": self.WEIGHTS[name],
+                "points": round(
+                    factors[name] * self.WEIGHTS[name], 2
+                )
+            }
+            for name in self.WEIGHTS
+        }
+
+        reasons.append(
+            f"Weighted quality score: {weighted_score:.1f}/100"
+        )
+
+        reasons.append(
+            f"EMA distance: {ema_distance:.2f} ATR"
+        )
+
+        if opposing_tf:
             reasons.append(
-                "Price is near an opposing order block"
+                "Opposing timeframe evidence reduced the score"
             )
 
-        if (
-            aligned_distance is None
-            and opposing_distance is None
-        ):
+        if overextended:
             reasons.append(
-                "No nearby directional order block confirmation"
+                "RSI indicates possible momentum overextension"
             )
 
-        reasons.append("Liquidity and order block analysis completed")
-
-        # 12. Final quality threshold.
-        confirmation = max(0.0, min(100.0, confirmation))
-
-        if confirmation < 55:
+        # 9. Final decision threshold.
+        if weighted_score < self.SCORE_THRESHOLD:
             return self.output(
                 "NONE",
-                confirmation,
+                weighted_score,
                 long_score,
                 short_score,
-                reasons + ["Confirmation quality below threshold"],
+                reasons + [
+                    "Weighted quality score below threshold"
+                ],
                 "LOW_CONFIRMATION",
-                analytical_direction=candidate
+                analytical_direction=candidate,
+                score_breakdown=breakdown
             )
 
-        reasons.append("Decision filters passed")
+        reasons.append("Paper decision filters passed")
 
         return self.output(
             candidate,
-            confirmation,
+            weighted_score,
             long_score,
             short_score,
             reasons,
             "PAPER_SIGNAL_CANDIDATE",
-            analytical_direction=candidate
+            analytical_direction=candidate,
+            score_breakdown=breakdown
         )
