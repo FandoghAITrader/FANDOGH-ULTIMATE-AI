@@ -5,9 +5,13 @@ import math
 class SignalValidator:
     """
     FANDOGH ULTIMATE AI
-    Advanced educational signal validation.
+    Advanced signal validation.
     PAPER ANALYSIS ONLY.
     """
+
+    MIN_SCORE = 5
+    MIN_VOTES = 2
+    MIN_SCORE_MARGIN = 1
 
     REQUIRED_INDICATORS = (
         "price", "rsi",
@@ -46,8 +50,18 @@ class SignalValidator:
 
         return float(value)
 
+    @staticmethod
+    def valid_integer(value):
+        if not SignalValidator.valid_number(value):
+            return False
+
+        number = float(value)
+
+        return number >= 0 and number.is_integer()
+
     def validate(self, market, indicators, strategy):
 
+        # Basic input validation
         if not isinstance(market, str) or not market.strip():
             return False
 
@@ -57,17 +71,20 @@ class SignalValidator:
         if not isinstance(strategy, dict):
             return False
 
-        # Required indicator validation
+        # Required indicators
         for key in self.REQUIRED_INDICATORS:
+
             if key not in indicators:
                 return False
 
             if not self.valid_number(indicators[key]):
                 return False
 
-        # Optional indicator validation
+        # Optional indicators
         for key in self.OPTIONAL_INDICATORS:
+
             if key in indicators and indicators[key] is not None:
+
                 if not self.valid_number(indicators[key]):
                     return False
 
@@ -81,9 +98,20 @@ class SignalValidator:
         if not 0 <= rsi <= 100:
             return False
 
+        # EMA validation
+        for key in (
+            "ema20", "ema50", "ema100",
+            "ema200", "vwap"
+        ):
+
+            if float(indicators[key]) <= 0:
+                return False
+
         # Stochastic validation
         for key in ("stoch_k", "stoch_d"):
+
             value = float(indicators[key])
+
             if not 0 <= value <= 100:
                 return False
 
@@ -92,89 +120,106 @@ class SignalValidator:
         middle = float(indicators["bb_middle"])
         upper = float(indicators["bb_upper"])
 
+        if lower <= 0:
+            return False
+
         if not lower <= middle <= upper:
             return False
 
-        # Positive price-based indicators
-        for key in (
-            "ema20", "ema50", "ema100",
-            "ema200", "vwap"
-        ):
-            if float(indicators[key]) <= 0:
-                return False
-
-        # ADX and directional indicator validation
+        # ADX validation
         adx = self.number(indicators, "adx")
 
         if adx is not None and not 0 <= adx <= 100:
             return False
 
+        # Directional indicators
         for key in ("plus_di", "minus_di"):
+
             value = self.number(indicators, key)
 
             if value is not None and not 0 <= value <= 100:
                 return False
 
-        # MACD histogram consistency
+        # MACD consistency
         macd = float(indicators["macd"])
         macd_signal = float(indicators["macd_signal"])
         macd_hist = float(indicators["macd_hist"])
 
-        tolerance = max(0.000001, abs(macd) * 0.0001)
+        expected_hist = macd - macd_signal
 
-        if abs((macd - macd_signal) - macd_hist) > tolerance:
+        tolerance = max(
+            0.000001,
+            abs(macd) * 0.001,
+            abs(macd_signal) * 0.001
+        )
+
+        if abs(expected_hist - macd_hist) > tolerance:
             return False
 
-        # Strategy validation
+        # Strategy required fields
         for key in self.REQUIRED_STRATEGY:
+
             if key not in strategy:
                 return False
 
-        if strategy["signal"] not in ("LONG", "SHORT", "WAIT"):
+        direction = strategy["signal"]
+
+        if direction not in ("LONG", "SHORT", "WAIT"):
             return False
 
+        # Score validation
         for key in ("long_score", "short_score"):
-            if not self.valid_number(strategy[key]):
+
+            if not self.valid_integer(strategy[key]):
                 return False
 
-            if float(strategy[key]) < 0:
-                return False
-
+        # Vote validation
         for key in ("long_votes", "short_votes"):
-            if not self.valid_number(strategy[key]):
+
+            if not self.valid_integer(strategy[key]):
                 return False
 
-            value = float(strategy[key])
+        long_score = int(strategy["long_score"])
+        short_score = int(strategy["short_score"])
 
-            if value < 0 or not value.is_integer():
-                return False
+        long_votes = int(strategy["long_votes"])
+        short_votes = int(strategy["short_votes"])
 
+        # Strategy list validation
         strategies = strategy["strategies"]
 
         if not isinstance(strategies, list):
             return False
 
-        long_votes = int(float(strategy["long_votes"]))
-        short_votes = int(float(strategy["short_votes"]))
+        if len(strategies) == 0:
+            return False
 
         if long_votes + short_votes > len(strategies):
             return False
 
-        # Strategy signal consistency
-        long_score = float(strategy["long_score"])
-        short_score = float(strategy["short_score"])
+        # LONG validation
+        if direction == "LONG":
 
-        if strategy["signal"] == "LONG" and long_score <= short_score:
-            return False
-
-        if strategy["signal"] == "SHORT" and short_score <= long_score:
-            return False
-
-        if strategy["signal"] == "WAIT":
-            if long_score > short_score and long_votes == 0:
+            if long_score < self.MIN_SCORE:
                 return False
 
-            if short_score > long_score and short_votes == 0:
+            if long_votes < self.MIN_VOTES:
                 return False
 
+            if long_score - short_score < self.MIN_SCORE_MARGIN:
+                return False
+
+        # SHORT validation
+        elif direction == "SHORT":
+
+            if short_score < self.MIN_SCORE:
+                return False
+
+            if short_votes < self.MIN_VOTES:
+                return False
+
+            if short_score - long_score < self.MIN_SCORE_MARGIN:
+                return False
+
+        # WAIT is always acceptable as a safe decision
         return True
