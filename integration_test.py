@@ -1,4 +1,3 @@
-
 import logging
 import traceback
 import math
@@ -10,6 +9,7 @@ from signal_engine import SignalEngine
 from signal_validator import SignalValidator
 from telegram_bot import TelegramBot
 from market_intelligence import MarketIntelligence
+
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("FANDOGH_TEST")
@@ -28,54 +28,71 @@ def format_value(value, decimals=4):
 def build_market_report(market, data):
 
     lines = [
-        f"📊 Market: {market}",
+        f"📊 MARKET: {market}",
         ""
     ]
 
-    if not isinstance(data, dict) or data.get("status") != "OK":
-        lines.append("Data status: ERROR")
+    if not isinstance(data, dict):
+        lines.extend([
+            "DATA STATUS: ERROR",
+            "Invalid market data response."
+        ])
+        return "\n".join(lines)
+
+    if data.get("status") != "OK":
+        lines.extend([
+            "DATA STATUS: ERROR",
+            f"Reason: {data.get('error', 'Unknown data error')}"
+        ])
         return "\n".join(lines)
 
     candles = data.get("candles")
 
     if candles is None:
-        return f"Market: {market}\nCandles unavailable."
+        return (
+            f"📊 MARKET: {market}\n"
+            "CANDLE DATA UNAVAILABLE"
+        )
 
     try:
         indicators = TechnicalIndicators.calculate(candles)
 
         strategy_engine = StrategyEngine()
-
         strategy = strategy_engine.analyze(
-            indicators, candles
+            indicators,
+            candles
         )
 
         validator = SignalValidator()
-        signal_engine = SignalEngine()
 
-        valid = validator.validate(
-            market, indicators, strategy
+        valid, validation_errors = (
+            validator.validate_with_reasons(
+                market,
+                indicators,
+                strategy
+            )
         )
+
+        signal_engine = SignalEngine()
 
         analysis = (
             signal_engine.analyze(indicators, strategy)
-            if valid else {
+            if valid
+            else {
                 "signal": "WAIT",
                 "status": "VALIDATION_FAILED"
             }
         )
 
-        # MARKET STRUCTURE INTELLIGENCE
         intelligence_engine = MarketIntelligence()
-
         structure = intelligence_engine.analyze(candles)
 
         lines.extend([
-            "Data status: OK",
+            "DATA STATUS: OK",
             f"Price: {format_value(indicators.get('price'))}",
             f"Data age: {format_value(data.get('age_minutes'), 1)} minutes",
             "",
-            "TREND",
+            "TREND ANALYSIS",
             f"EMA20: {format_value(indicators.get('ema20'))}",
             f"EMA50: {format_value(indicators.get('ema50'))}",
             f"EMA100: {format_value(indicators.get('ema100'))}",
@@ -94,13 +111,15 @@ def build_market_report(market, data):
             f"VWAP: {format_value(indicators.get('vwap'))}",
             "",
             "STRATEGY ENGINE",
-            f"Strategy: {strategy.get('signal', 'WAIT')}",
-            f"Analysis: {analysis.get('status', 'Unavailable')}",
-            f"Classification: {analysis.get('signal', 'WAIT')}",
+            f"Strategy direction: {strategy.get('signal', 'WAIT')}",
+            f"Analysis status: {analysis.get('status', 'Unavailable')}",
+            f"Final classification: {analysis.get('signal', 'WAIT')}",
             f"Long score: {strategy.get('long_score', 0)}",
             f"Short score: {strategy.get('short_score', 0)}",
+            f"Long votes: {strategy.get('long_votes', 0)}",
+            f"Short votes: {strategy.get('short_votes', 0)}",
             "",
-            "MARKET STRUCTURE INTELLIGENCE",
+            "MARKET STRUCTURE",
             f"Structure status: {structure.get('status')}",
             f"Market trend: {structure.get('trend')}",
             f"Structure: {structure.get('structure')}",
@@ -114,8 +133,13 @@ def build_market_report(market, data):
             "STRUCTURE REASONS"
         ])
 
-        for reason in structure.get("reasons", []):
-            lines.append(f"- {reason}")
+        reasons = structure.get("reasons", [])
+
+        if isinstance(reasons, list) and reasons:
+            for reason in reasons[:8]:
+                lines.append(f"• {reason}")
+        else:
+            lines.append("No additional structure information.")
 
         lines.extend([
             "",
@@ -123,18 +147,42 @@ def build_market_report(market, data):
             "PASSED" if valid else "FAILED"
         ])
 
-    except Exception:
-        logger.exception("Market test failed: %s", market)
-        lines.append("Market test: FAILED")
-        lines.append("Check GitHub Actions logs.")
+        if not valid:
+            lines.append("")
+            lines.append("VALIDATION ERRORS:")
 
-    lines.extend([
-        "",
-        "EDUCATIONAL PAPER TEST ONLY",
-        "No real orders. No automatic trading."
-    ])
+            for error in validation_errors[:12]:
+                lines.append(f"• {error}")
 
-    return "\n".join(lines)
+            lines.extend([
+                "",
+                "Final signal withheld for safety."
+            ])
+
+        return "\n".join(lines)
+
+    except Exception as exc:
+
+        logger.exception(
+            "Market test failed: %s",
+            market
+        )
+
+        lines.extend([
+            "MARKET TEST: FAILED",
+            f"Error type: {type(exc).__name__}",
+            f"Error: {str(exc)[:500]}",
+            "Check GitHub Actions logs."
+        ])
+
+        return "\n".join(lines)
+
+    finally:
+        lines.extend([
+            "",
+            "EDUCATIONAL PAPER TEST ONLY",
+            "No real orders. No automatic trading."
+        ])
 
 
 def run_tests():
@@ -142,12 +190,13 @@ def run_tests():
     print("=" * 45)
     print("FANDOGH ULTIMATE AI")
     print("INTEGRATION TEST")
-    print("PAPER ONLY")
+    print("EDUCATIONAL PAPER ONLY")
     print("=" * 45)
 
     bot = TelegramBot()
 
     try:
+
         results = fetch_market_data()
 
         if not isinstance(results, dict) or not results:
@@ -162,13 +211,12 @@ def run_tests():
 
         for market in ("BTC/USD", "XAU/USD"):
 
-            reports.append(
-                build_market_report(
-                    market,
-                    results.get(market, {})
-                )
+            report = build_market_report(
+                market,
+                results.get(market, {})
             )
 
+            reports.append(report)
             reports.append("")
 
         message = "\n".join(reports)
@@ -176,7 +224,9 @@ def run_tests():
         sent = bot.send_status(message)
 
         if not sent:
-            raise RuntimeError("Telegram delivery failed")
+            raise RuntimeError(
+                "Telegram report delivery failed"
+            )
 
         print(message)
 
