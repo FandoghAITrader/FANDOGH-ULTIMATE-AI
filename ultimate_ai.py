@@ -26,7 +26,6 @@ class UltimateAI:
 
     def __init__(self):
         self.telegram = TelegramBot()
-
         self.strategy_engine = StrategyEngine()
         self.signal_engine = SignalEngine()
         self.validator = SignalValidator()
@@ -45,7 +44,7 @@ class UltimateAI:
 
     @staticmethod
     def valid_number(value):
-        if isinstance(value, bool):
+        if isinstance(value, bool) or value is None:
             return False
         try:
             return math.isfinite(float(value))
@@ -63,38 +62,6 @@ class UltimateAI:
             return "Unavailable"
 
     @staticmethod
-    def safe_analyze(engine, candles, name):
-        try:
-            result = engine.analyze(candles)
-            if not isinstance(result, dict):
-                raise ValueError("Invalid analysis result")
-            return result
-        except Exception:
-            logger.exception("%s analysis failed", name)
-            return {
-                "status": "ERROR",
-                "reasons": ["Analysis unavailable"]
-            }
-
-    def format_blocks(self, blocks):
-        if not isinstance(blocks, list) or not blocks:
-            return ["No confirmed candidate zones available."]
-
-        lines = []
-
-        for index, block in enumerate(blocks[-3:], 1):
-            if not isinstance(block, dict):
-                continue
-
-            lines.append(
-                f"{index}. Low: {self.format_number(block.get('low'))} | "
-                f"High: {self.format_number(block.get('high'))} | "
-                f"Status: {block.get('status', 'UNKNOWN')}"
-            )
-
-        return lines or ["No valid candidate zones available."]
-
-    @staticmethod
     def get_reasons(data):
         if not isinstance(data, dict):
             return []
@@ -105,6 +72,40 @@ class UltimateAI:
             return []
 
         return [str(reason) for reason in reasons[:10]]
+
+    @staticmethod
+    def safe_analyze(engine, candles, name):
+        try:
+            result = engine.analyze(candles)
+
+            if not isinstance(result, dict):
+                raise ValueError("Invalid analysis result")
+
+            return result
+
+        except Exception:
+            logger.exception("%s analysis failed", name)
+            return {
+                "status": "ERROR",
+                "reasons": ["Analysis unavailable"]
+            }
+
+    def format_blocks(self, blocks):
+        if not isinstance(blocks, list) or not blocks:
+            return ["No candidate zones available."]
+
+        lines = []
+
+        for index, block in enumerate(blocks[-3:], 1):
+            if not isinstance(block, dict):
+                continue
+
+            lines.append(
+                f"{index}. Low: {self.format_number(block.get('low'))} | "
+                f"High: {self.format_number(block.get('high'))}"
+            )
+
+        return lines or ["No valid candidate zones available."]
 
     @staticmethod
     def get_market_direction(structure, mtf):
@@ -156,13 +157,18 @@ class UltimateAI:
         if not isinstance(values, dict):
             raise ValueError("Invalid indicator calculation")
 
-        strategy = self.strategy_engine.analyze(values, candles)
+        strategy = self.strategy_engine.analyze(
+            values,
+            candles
+        )
 
         if not isinstance(strategy, dict):
             raise ValueError("Invalid strategy result")
 
         valid_data = self.validator.validate(
-            market, values, strategy
+            market,
+            values,
+            strategy
         )
 
         if not valid_data:
@@ -170,11 +176,14 @@ class UltimateAI:
                 "💎 FANDOGH ULTIMATE AI PRO\n\n"
                 f"Market: {market}\n"
                 "Validation: FAILED\n"
-                "Educational report withheld.\n"
+                "Analysis withheld.\n"
                 "PAPER ONLY."
             )
 
-        analysis = self.signal_engine.analyze(values, strategy)
+        analysis = self.signal_engine.analyze(
+            values,
+            strategy
+        )
 
         if not isinstance(analysis, dict):
             raise ValueError("Invalid signal engine result")
@@ -201,13 +210,15 @@ class UltimateAI:
             timeframe_data = {}
 
         try:
-            mtf = self.multi_timeframe.analyze(timeframe_data)
+            mtf = self.multi_timeframe.analyze(
+                timeframe_data
+            )
 
             if not isinstance(mtf, dict):
-                raise ValueError("Invalid multi-timeframe result")
+                raise ValueError("Invalid MTF result")
 
         except Exception:
-            logger.exception("Multi-timeframe analysis failed")
+            logger.exception("MTF analysis failed")
 
             mtf = {
                 "status": "ERROR",
@@ -219,20 +230,58 @@ class UltimateAI:
                 "neutral_timeframes": 0
             }
 
+        # Complete indicator mapping for DecisionEngine.
+        # Missing values remain None and are rejected safely.
+
         decision_indicators = {
             "price": values.get("price"),
             "adx": values.get("adx"),
             "ema20": values.get("ema20"),
             "ema50": values.get("ema50"),
+            "ema100": values.get("ema100"),
             "ema200": values.get("ema200"),
             "rsi": values.get("rsi"),
-            "macd_histogram": values.get("macd_hist")
+            "macd_histogram": values.get(
+                "macd_histogram",
+                values.get("macd_hist")
+            ),
+            "atr": values.get("atr"),
+            "plus_di": values.get(
+                "plus_di",
+                values.get("plusDI")
+            ),
+            "minus_di": values.get(
+                "minus_di",
+                values.get("minusDI")
+            )
         }
+
+        # Log missing required fields for easier debugging.
+        required_fields = (
+            "price", "adx", "ema20", "ema50",
+            "ema200", "rsi", "macd_histogram",
+            "atr", "plus_di", "minus_di"
+        )
+
+        missing_fields = [
+            key for key in required_fields
+            if not self.valid_number(
+                decision_indicators.get(key)
+            )
+        ]
+
+        if missing_fields:
+            logger.warning(
+                "%s missing decision indicators: %s",
+                market,
+                ", ".join(missing_fields)
+            )
 
         decision_structure = dict(structure)
 
         decision_structure["market_trend"] = structure.get(
-            "trend", "UNKNOWN"
+            "trend",
+            "UNKNOWN"
         )
 
         try:
@@ -262,20 +311,26 @@ class UltimateAI:
                 "status": "ERROR"
             }
 
-        final_direction = decision.get("direction", "NONE")
+        final_direction = decision.get(
+            "direction",
+            "NONE"
+        )
 
         if final_direction not in ("LONG", "SHORT"):
             final_direction = "NONE"
 
-        signal_direction = analysis.get("signal", "WAIT")
+        signal_direction = analysis.get(
+            "signal",
+            "WAIT"
+        )
 
         if signal_direction not in ("LONG", "SHORT"):
             signal_direction = "NONE"
 
-        # Both independent engines must agree.
+        # Independent engine agreement is required.
         if final_direction != signal_direction:
             logger.warning(
-                "%s direction conflict: decision=%s signal=%s",
+                "%s engine disagreement: decision=%s signal=%s",
                 market,
                 final_direction,
                 signal_direction
@@ -346,7 +401,6 @@ class UltimateAI:
 
         if isinstance(strategies, list):
             for item in strategies:
-
                 if not isinstance(item, dict):
                     continue
 
@@ -461,7 +515,6 @@ class UltimateAI:
 
         if isinstance(timeframe_results, dict):
             for timeframe, result in timeframe_results.items():
-
                 if isinstance(result, dict):
                     report.append(
                         f"{timeframe}: {result.get('trend', 'UNKNOWN')}"
@@ -484,12 +537,12 @@ class UltimateAI:
 
         if final_direction in ("LONG", "SHORT"):
             report.append(
-                "Directional score balance: "
+                "Confirmation score: "
                 f"{decision.get('confidence', 0)}%"
             )
         else:
             report.append(
-                "Directional score balance: Not applicable"
+                "Confirmation score: Not applicable"
             )
 
         report.append("")
@@ -500,8 +553,12 @@ class UltimateAI:
             for reason in self.get_reasons(decision)
         )
 
-        risk = None
-        signal_id = None
+        if missing_fields:
+            report.append("")
+            report.append(
+                "Missing indicator fields: "
+                + ", ".join(missing_fields)
+            )
 
         if final_direction in ("LONG", "SHORT"):
 
@@ -571,7 +628,7 @@ class UltimateAI:
                     f"TP3: {self.format_number(take_profits[2])}",
                     f"Risk Amount (paper): {risk['risk_amount']}",
                     f"Risk Percentage: {risk['risk_percent']}%",
-                    f"📝 Paper signal recorded: #{signal_id}",
+                    f"Paper signal recorded: #{signal_id}",
                     "No real order was placed."
                 ])
 
@@ -579,7 +636,6 @@ class UltimateAI:
                 logger.exception("Paper signal creation failed")
 
                 final_direction = "NONE"
-                risk = None
 
                 report.extend([
                     "",
@@ -596,11 +652,10 @@ class UltimateAI:
 
         try:
             stats = self.performance.statistics()
-
             total_signals = stats.get(
-                "total_signals", 0
+                "total_signals",
+                0
             )
-
         except Exception:
             logger.exception("Performance statistics failed")
             total_signals = "Unavailable"
@@ -610,22 +665,20 @@ class UltimateAI:
             "📚 PAPER PERFORMANCE",
             f"Recorded signals: {total_signals}",
             "",
-            "✅ Data validation: PASSED",
-            f"🕒 Data age: {self.format_number(age_minutes, 1)} minutes",
-            f"⏰ UTC: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}",
+            "Data validation: PASSED",
+            f"Data age: {self.format_number(age_minutes, 1)} minutes",
+            f"UTC: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}",
             "",
-            "📚 EDUCATIONAL PAPER ANALYSIS ONLY",
+            "EDUCATIONAL PAPER ANALYSIS ONLY",
             "No real orders. No live trading.",
-            "Confidence is not a probability of success.",
-            "Market indicators are not guarantees.",
-            "Structure analysis is preliminary.",
-            "Order blocks and liquidity are candidate observations."
+            "Confirmation score is not a probability of success.",
+            "Indicators are not guarantees."
         ])
 
         if market == "XAU/USD":
             report.extend([
                 "",
-                "ℹ️ Gold volume may represent tick volume,",
+                "Gold volume may represent tick volume,",
                 "not centralized exchange trading volume."
             ])
 
@@ -639,24 +692,21 @@ class UltimateAI:
                 "Educational analysis started.\n"
                 "PAPER ONLY."
             )
-
         except Exception:
             logger.exception("Telegram start status failed")
 
         try:
             markets = fetch_market_data()
-
         except Exception:
             logger.exception("Market data collection failed")
-
             self.telegram.send_message(
-                "⚠️ Market data collection failed."
+                "Market data collection failed."
             )
             return
 
         if not isinstance(markets, dict):
             self.telegram.send_message(
-                "⚠️ Invalid market data response."
+                "Invalid market data response."
             )
             return
 
@@ -669,7 +719,7 @@ class UltimateAI:
                 or item.get("status") != "OK"
             ):
                 self.telegram.send_message(
-                    f"⚠️ {market}\nMarket data unavailable."
+                    f"{market}\nMarket data unavailable."
                 )
                 continue
 
@@ -690,7 +740,7 @@ class UltimateAI:
                 )
 
                 self.telegram.send_message(
-                    f"⚠️ {market}\n"
+                    f"{market}\n"
                     "Analysis failed. Check GitHub Actions logs."
                 )
 
@@ -700,7 +750,6 @@ class UltimateAI:
                 "Analysis cycle completed.\n"
                 "PAPER ONLY."
             )
-
         except Exception:
             logger.exception(
                 "Telegram completion status failed"
@@ -708,5 +757,4 @@ class UltimateAI:
 
 
 if __name__ == "__main__":
-    bot = UltimateAI()
-    bot.run()
+    UltimateAI().run()
