@@ -1,4 +1,3 @@
-
 import unittest
 
 from decision_engine import DecisionEngine
@@ -24,6 +23,8 @@ class DecisionEngineTests(unittest.TestCase):
 
         self.strategy = {
             "signal": "LONG",
+            "long_score": 6,
+            "short_score": 0,
             "long_votes": 3,
             "short_votes": 0,
         }
@@ -64,7 +65,10 @@ class DecisionEngineTests(unittest.TestCase):
         result = self.analyze()
 
         self.assertEqual(result["direction"], "LONG")
-        self.assertEqual(result["status"], "PAPER_SIGNAL_CANDIDATE")
+        self.assertEqual(
+            result["status"],
+            "PAPER_SIGNAL_CANDIDATE"
+        )
         self.assertEqual(
             result["confidence_type"],
             "CONFIRMATION_SCORE_NOT_PROBABILITY"
@@ -116,7 +120,10 @@ class DecisionEngineTests(unittest.TestCase):
 
         result = self.analyze(multi_timeframe=timeframes)
 
-        self.assertEqual(result["status"], "TIMEFRAME_CONFLICT")
+        self.assertEqual(
+            result["status"],
+            "TIMEFRAME_CONFLICT"
+        )
 
 
 if __name__ == "__main__":
