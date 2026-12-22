@@ -12,6 +12,8 @@ class StrategyResult:
     name: str
     direction: str
     score: float
+    long_score: float = 0.0
+    short_score: float = 0.0
     reasons: list = field(default_factory=list)
 
 
@@ -27,6 +29,10 @@ class StrategyEngine:
     CANDLE_COLUMNS = [
         "open", "high", "low", "close", "volume"
     ]
+
+    MIN_SCORE = 5
+    MIN_SCORE_MARGIN = 2
+    MIN_VOTES = 2
 
     def __init__(self):
         self.strategies = [
@@ -57,6 +63,9 @@ class StrategyEngine:
         if not isinstance(data, dict):
             raise ValueError("Invalid indicator data")
 
+        # Copy to avoid modifying caller's dictionary.
+        data = dict(data)
+
         for key in self.REQUIRED:
             if key not in data:
                 raise ValueError(f"Missing indicator: {key}")
@@ -86,6 +95,9 @@ class StrategyEngine:
         if len(candles) < 21:
             raise ValueError("Insufficient candles")
 
+        # Work on a copy; do not mutate the original DataFrame.
+        candles = candles.copy()
+
         for column in self.CANDLE_COLUMNS:
             if column not in candles.columns:
                 raise ValueError(f"Missing candle field: {column}")
@@ -107,10 +119,16 @@ class StrategyEngine:
         if (recent["high"] < recent["low"]).any():
             raise ValueError("Invalid candle high/low")
 
-        if (recent["high"] < recent[["open", "close"]].max(axis=1)).any():
+        if (
+            recent["high"]
+            < recent[["open", "close"]].max(axis=1)
+        ).any():
             raise ValueError("Candle high inconsistent with OHLC")
 
-        if (recent["low"] > recent[["open", "close"]].min(axis=1)).any():
+        if (
+            recent["low"]
+            > recent[["open", "close"]].min(axis=1)
+        ).any():
             raise ValueError("Candle low inconsistent with OHLC")
 
         if (recent["volume"] < 0).any():
@@ -120,13 +138,16 @@ class StrategyEngine:
 
     def _result(self, name, long_score, short_score, reasons):
 
+        long_score = float(long_score)
+        short_score = float(short_score)
+
         if long_score > short_score:
             direction = "LONG"
-            score = float(long_score)
+            score = long_score
 
         elif short_score > long_score:
             direction = "SHORT"
-            score = -float(short_score)
+            score = -short_score
 
         else:
             direction = "WAIT"
@@ -140,6 +161,8 @@ class StrategyEngine:
             name=name,
             direction=direction,
             score=score,
+            long_score=long_score,
+            short_score=short_score,
             reasons=reasons
         )
 
@@ -151,39 +174,27 @@ class StrategyEngine:
 
         if data["ema20"] > data["ema50"]:
             long_score += 1
-            reasons.append(
-                "BULLISH: EMA20 above EMA50 (+1)"
-            )
+            reasons.append("BULLISH: EMA20 above EMA50 (+1)")
 
         elif data["ema20"] < data["ema50"]:
             short_score += 1
-            reasons.append(
-                "BEARISH: EMA20 below EMA50 (+1)"
-            )
+            reasons.append("BEARISH: EMA20 below EMA50 (+1)")
 
         if data["ema50"] > data["ema200"]:
             long_score += 2
-            reasons.append(
-                "BULLISH: EMA50 above EMA200 (+2)"
-            )
+            reasons.append("BULLISH: EMA50 above EMA200 (+2)")
 
         elif data["ema50"] < data["ema200"]:
             short_score += 2
-            reasons.append(
-                "BEARISH: EMA50 below EMA200 (+2)"
-            )
+            reasons.append("BEARISH: EMA50 below EMA200 (+2)")
 
         if data["price"] > data["vwap"]:
             long_score += 1
-            reasons.append(
-                "BULLISH: Price above VWAP (+1)"
-            )
+            reasons.append("BULLISH: Price above VWAP (+1)")
 
         elif data["price"] < data["vwap"]:
             short_score += 1
-            reasons.append(
-                "BEARISH: Price below VWAP (+1)"
-            )
+            reasons.append("BEARISH: Price below VWAP (+1)")
 
         return self._result(
             "TREND_FOLLOWING",
@@ -321,9 +332,7 @@ class StrategyEngine:
 
         if current_volume >= avg_volume * 1.5:
 
-            reasons.append(
-                "Volume above recent average"
-            )
+            reasons.append("Volume above recent average")
 
             if float(recent["close"]) > float(recent["open"]):
                 long_score += 1
@@ -341,9 +350,7 @@ class StrategyEngine:
                 reasons.append("NEUTRAL: Candle has no direction")
 
         else:
-            reasons.append(
-                "No significant volume expansion"
-            )
+            reasons.append("No significant volume expansion")
 
         return self._result(
             "VOLUME_CONFIRMATION",
@@ -356,6 +363,17 @@ class StrategyEngine:
 
         self.validate(data, candles)
 
+        data = dict(data)
+        candles = candles.copy()
+
+        for key in self.REQUIRED:
+            data[key] = self.number(data[key])
+
+        for column in self.CANDLE_COLUMNS:
+            candles[column] = pd.to_numeric(
+                candles[column], errors="coerce"
+            )
+
         results = [
             self.trend_following(data),
             self.momentum(data),
@@ -364,35 +382,32 @@ class StrategyEngine:
             self.volume_confirmation(candles)
         ]
 
-        long_score = sum(
-            r.score for r in results
-            if r.direction == "LONG"
-        )
+        # Preserve evidence from BOTH directions.
+        long_score = sum(r.long_score for r in results)
+        short_score = sum(r.short_score for r in results)
 
-        short_score = sum(
-            abs(r.score) for r in results
-            if r.direction == "SHORT"
-        )
-
+        # Votes count only the winning direction of each strategy.
         long_votes = sum(
-            r.direction == "LONG" for r in results
+            1 for r in results if r.direction == "LONG"
         )
 
         short_votes = sum(
-            r.direction == "SHORT" for r in results
+            1 for r in results if r.direction == "SHORT"
         )
 
+        score_difference = long_score - short_score
+
         if (
-            long_score >= 5
-            and long_score - short_score >= 2
-            and long_votes >= 2
+            long_score >= self.MIN_SCORE
+            and score_difference >= self.MIN_SCORE_MARGIN
+            and long_votes >= self.MIN_VOTES
         ):
             final_signal = "LONG"
 
         elif (
-            short_score >= 5
-            and short_score - long_score >= 2
-            and short_votes >= 2
+            short_score >= self.MIN_SCORE
+            and -score_difference >= self.MIN_SCORE_MARGIN
+            and short_votes >= self.MIN_VOTES
         ):
             final_signal = "SHORT"
 
@@ -401,15 +416,18 @@ class StrategyEngine:
 
         return {
             "signal": final_signal,
-            "long_score": long_score,
-            "short_score": short_score,
-            "long_votes": long_votes,
-            "short_votes": short_votes,
+            "long_score": int(long_score),
+            "short_score": int(short_score),
+            "score_difference": int(score_difference),
+            "long_votes": int(long_votes),
+            "short_votes": int(short_votes),
             "strategies": [
                 {
                     "name": r.name,
                     "direction": r.direction,
                     "score": r.score,
+                    "long_score": r.long_score,
+                    "short_score": r.short_score,
                     "reasons": r.reasons
                 }
                 for r in results
