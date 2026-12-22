@@ -1,4 +1,3 @@
-
 import logging
 import math
 from datetime import datetime, timezone
@@ -482,6 +481,7 @@ class UltimateAI:
             decision = {
                 "decision": "WAIT",
                 "direction": "NONE",
+                "analytical_direction": "NONE",
                 "long_score": 0,
                 "short_score": 0,
                 "score_difference": 0,
@@ -493,6 +493,13 @@ class UltimateAI:
         decision_direction = str(
             decision.get("direction", "NONE")
         ).upper()
+
+        analytical_direction = str(
+            decision.get("analytical_direction", "NONE")
+        ).upper()
+
+        if analytical_direction not in ("LONG", "SHORT"):
+            analytical_direction = "NONE"
 
         signal_direction = str(
             analysis.get("signal", "WAIT")
@@ -732,25 +739,18 @@ class UltimateAI:
                 "⚠️ Independent timeframe data unavailable."
             )
 
+        # Corrected AI decision report.
         report.extend([
             "",
             "🤖 AI DECISION ENGINE",
             f"Decision: {decision.get('decision', 'WAIT')}",
-            f"Analytical direction: {final_direction}",
+            f"Analytical direction: {analytical_direction}",
+            f"Confirmed paper direction: {final_direction}",
             f"Long score: {decision.get('long_score', 0)}",
             f"Short score: {decision.get('short_score', 0)}",
-            f"Score difference: {decision.get('score_difference', 0)}"
+            f"Score difference: {decision.get('score_difference', 0)}",
+            f"Confirmation score: {decision.get('confidence', 0)}"
         ])
-
-        if final_direction in ("LONG", "SHORT"):
-            report.append(
-                "Confirmation score: "
-                f"{decision.get('confidence', 0)}%"
-            )
-        else:
-            report.append(
-                "Confirmation score: Not applicable"
-            )
 
         report.append("")
         report.append("Decision reasons:")
