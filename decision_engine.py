@@ -82,8 +82,15 @@ class DecisionEngine:
         long_score,
         short_score,
         reasons,
-        status
+        status,
+        analytical_direction=None
     ):
+        if analytical_direction is None:
+            analytical_direction = (
+                direction if direction in ("LONG", "SHORT")
+                else "NONE"
+            )
+
         return {
             "decision": (
                 "LONG" if direction == "LONG"
@@ -91,7 +98,7 @@ class DecisionEngine:
                 else "WAIT"
             ),
             "direction": direction,
-            "analytical_direction": direction,
+            "analytical_direction": analytical_direction,
             "long_score": round(float(long_score), 2),
             "short_score": round(float(short_score), 2),
             "strategy_long_score": round(float(long_score), 2),
@@ -217,12 +224,17 @@ class DecisionEngine:
                 "INVALID_STRATEGY"
             )
 
+        analytical_candidate = "NONE"
+
         def blocked(reason, status):
             return self.output(
-                "NONE", 0,
-                long_score, short_score,
+                "NONE",
+                0,
+                long_score,
+                short_score,
                 reasons + [reason],
-                status
+                status,
+                analytical_direction=analytical_candidate
             )
 
         # 1. Reject ranging market structure.
@@ -262,6 +274,7 @@ class DecisionEngine:
             )
 
         candidate = strategy_direction
+        analytical_candidate = candidate
 
         votes = (
             long_votes if candidate == "LONG"
@@ -448,7 +461,6 @@ class DecisionEngine:
                 "INSUFFICIENT_TIMEFRAMES"
             )
 
-        # Explicitly detect opposing timeframe signals.
         if aligned_tf == 0 and opposing_tf > 0:
             return blocked(
                 "Timeframes conflict with the proposed direction",
@@ -493,7 +505,8 @@ class DecisionEngine:
                 long_score,
                 short_score,
                 reasons + ["Confirmation quality below threshold"],
-                "LOW_CONFIRMATION"
+                "LOW_CONFIRMATION",
+                analytical_direction=candidate
             )
 
         reasons.append("Decision filters passed")
@@ -504,5 +517,6 @@ class DecisionEngine:
             long_score,
             short_score,
             reasons,
-            "PAPER_SIGNAL_CANDIDATE"
+            "PAPER_SIGNAL_CANDIDATE",
+            analytical_direction=candidate
         )
