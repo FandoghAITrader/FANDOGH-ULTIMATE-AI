@@ -1,0 +1,123 @@
+
+import unittest
+
+from decision_engine import DecisionEngine
+
+
+class DecisionEngineTests(unittest.TestCase):
+
+    def setUp(self):
+        self.engine = DecisionEngine()
+
+        self.indicators = {
+            "price": 100.0,
+            "ema20": 99.0,
+            "ema50": 98.0,
+            "ema200": 95.0,
+            "atr": 1.0,
+            "adx": 25.0,
+            "rsi": 58.0,
+            "macd_histogram": 0.5,
+            "plus_di": 30.0,
+            "minus_di": 15.0,
+        }
+
+        self.strategy = {
+            "signal": "LONG",
+            "long_votes": 3,
+            "short_votes": 0,
+        }
+
+        self.structure = {
+            "trend": "BULLISH",
+            "structure": "BULLISH",
+        }
+
+        self.timeframes = {
+            "timeframes": {
+                "5m": {"trend": "BULLISH"},
+                "15m": {"trend": "BULLISH"},
+                "1h": {"trend": "BULLISH"},
+                "4h": {"trend": "NEUTRAL"},
+            }
+        }
+
+    def analyze(self, **overrides):
+        args = {
+            "indicators": dict(self.indicators),
+            "strategy": dict(self.strategy),
+            "market_structure": dict(self.structure),
+            "liquidity": {},
+            "order_blocks": {},
+            "multi_timeframe": {
+                "timeframes": {
+                    key: dict(value)
+                    for key, value in self.timeframes["timeframes"].items()
+                }
+            },
+        }
+
+        args.update(overrides)
+        return self.engine.analyze(**args)
+
+    def test_aligned_bullish_setup_passes(self):
+        result = self.analyze()
+
+        self.assertEqual(result["direction"], "LONG")
+        self.assertEqual(result["status"], "PAPER_SIGNAL_CANDIDATE")
+        self.assertEqual(
+            result["confidence_type"],
+            "CONFIRMATION_SCORE_NOT_PROBABILITY"
+        )
+
+    def test_very_weak_adx_is_blocked(self):
+        indicators = dict(self.indicators, adx=8.64)
+        result = self.analyze(indicators=indicators)
+
+        self.assertEqual(result["direction"], "NONE")
+        self.assertEqual(result["status"], "RANGE_FILTER")
+
+    def test_missing_indicator_is_rejected(self):
+        indicators = dict(self.indicators)
+        indicators.pop("plus_di")
+
+        result = self.analyze(indicators=indicators)
+
+        self.assertEqual(result["status"], "INVALID_DATA")
+
+    def test_insufficient_strategy_votes_are_blocked(self):
+        strategy = dict(self.strategy, long_votes=1)
+        result = self.analyze(strategy=strategy)
+
+        self.assertEqual(
+            result["status"],
+            "INSUFFICIENT_STRATEGY_VOTES"
+        )
+
+    def test_ranging_structure_is_blocked(self):
+        structure = {
+            "trend": "RANGING",
+            "structure": "RANGING",
+        }
+
+        result = self.analyze(market_structure=structure)
+
+        self.assertEqual(result["status"], "RANGE_STRUCTURE")
+
+    def test_timeframe_conflict_is_blocked(self):
+        timeframes = {
+            "timeframes": {
+                "5m": {"trend": "BEARISH"},
+                "15m": {"trend": "BEARISH"},
+                "1h": {"trend": "NEUTRAL"},
+                "4h": {"trend": "NEUTRAL"},
+            }
+        }
+
+        result = self.analyze(multi_timeframe=timeframes)
+
+        self.assertEqual(result["status"], "TIMEFRAME_CONFLICT")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
