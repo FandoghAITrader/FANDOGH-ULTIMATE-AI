@@ -16,7 +16,7 @@ class DecisionEngine:
         self,
         minimum_adx=18.0,
         minimum_di_gap=3.0,
-        minimum_strategy_votes=1,
+        minimum_strategy_votes=2,
         minimum_timeframe_votes=2,
         maximum_ema_distance_atr=2.0,
         minimum_score_difference=1
@@ -229,6 +229,12 @@ class DecisionEngine:
             )
 
         # 1. Trend strength
+        if adx < 15:
+            return blocked(
+                "ADX indicates a very weak or ranging market",
+                "RANGE_FILTER"
+            )
+
         if adx < self.minimum_adx:
             return blocked(
                 "Trend strength below required threshold",
@@ -504,8 +510,6 @@ class DecisionEngine:
         reasons.append("Supporting modules validated")
         reasons.append("All decision filters passed")
 
-        # This is a technical confirmation score,
-        # not a probability of success.
         confirmation_score = 85.0
 
         return self.output(
