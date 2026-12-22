@@ -8,12 +8,8 @@ logger = logging.getLogger("FANDOGH_DECISION_ENGINE")
 class DecisionEngine:
     """
     Conservative multi-factor paper decision engine.
-
-    Strategy scores remain visible even when a confirmation
-    filter blocks the candidate.
-
-    Confirmation score is NOT probability of success.
     Educational analysis only. No live trading.
+    Confirmation score is NOT probability of success.
     """
 
     def __init__(
@@ -32,12 +28,30 @@ class DecisionEngine:
             maximum_ema_distance_atr
         )
 
+        if not math.isfinite(self.minimum_adx) or not 0 <= self.minimum_adx <= 100:
+            raise ValueError("Invalid minimum_adx")
+
+        if not math.isfinite(self.minimum_di_gap) or self.minimum_di_gap < 0:
+            raise ValueError("Invalid minimum_di_gap")
+
+        if self.minimum_strategy_votes < 1:
+            raise ValueError("minimum_strategy_votes must be positive")
+
+        if not 1 <= self.minimum_timeframe_votes <= 4:
+            raise ValueError("minimum_timeframe_votes must be between 1 and 4")
+
+        if (
+            not math.isfinite(self.maximum_ema_distance_atr)
+            or self.maximum_ema_distance_atr <= 0
+        ):
+            raise ValueError("Invalid maximum_ema_distance_atr")
+
     @staticmethod
     def number(data, key, default=None):
         if not isinstance(data, dict):
             return default
 
-        value = data.get(key)
+        value = data.get(key, default)
 
         if isinstance(value, bool) or value is None:
             return default
@@ -84,7 +98,7 @@ class DecisionEngine:
             "strategy_long_score": long_score,
             "strategy_short_score": short_score,
             "score_difference": round(
-                abs(long_score - short_score), 2
+                long_score - short_score, 2
             ),
             "confidence": round(float(confirmation_score), 1),
             "confirmation_score": round(
@@ -122,16 +136,9 @@ class DecisionEngine:
                 "INVALID_DATA"
             )
 
-        indicators = indicators or {}
-        strategy = strategy or {}
-        market_structure = market_structure or {}
-        liquidity = liquidity or {}
-        order_blocks = order_blocks or {}
-        multi_timeframe = multi_timeframe or {}
-
         reasons = []
 
-        # 1. Validate essential indicators
+        # 1. Essential indicators
 
         price = self.number(indicators, "price")
         ema20 = self.number(indicators, "ema20")
@@ -140,7 +147,14 @@ class DecisionEngine:
         atr = self.number(indicators, "atr")
         adx = self.number(indicators, "adx")
         rsi = self.number(indicators, "rsi")
-        macd = self.number(indicators, "macd_histogram")
+
+        # Support both indicator naming conventions.
+        macd = self.number(
+            indicators,
+            "macd_histogram",
+            self.number(indicators, "macd_hist")
+        )
+
         plus_di = self.number(indicators, "plus_di")
         minus_di = self.number(indicators, "minus_di")
 
@@ -164,8 +178,8 @@ class DecisionEngine:
             or atr <= 0
             or not 0 <= adx <= 100
             or not 0 <= rsi <= 100
-            or plus_di < 0
-            or minus_di < 0
+            or not 0 <= plus_di <= 100
+            or not 0 <= minus_di <= 100
         ):
             return self.output(
                 "NONE", 0, 0, 0,
@@ -173,21 +187,21 @@ class DecisionEngine:
                 "INVALID_DATA"
             )
 
-        # 2. Preserve original strategy scores.
-        # These scores are analytical inputs, not probabilities.
+        # 2. Strategy scores and votes
 
-        long_score = self.number(strategy, "long_score", 0)
-        short_score = self.number(strategy, "short_score", 0)
+        long_score = self.number(strategy, "long_score")
+        short_score = self.number(strategy, "short_score")
+        long_votes = self.number(strategy, "long_votes")
+        short_votes = self.number(strategy, "short_votes")
 
-        long_votes = self.number(strategy, "long_votes", 0)
-        short_votes = self.number(strategy, "short_votes", 0)
+        values = (
+            long_score, short_score,
+            long_votes, short_votes
+        )
 
         if any(
-            value is None or value < 0
-            for value in (
-                long_score, short_score,
-                long_votes, short_votes
-            )
+            value is None or value < 0 or not value.is_integer()
+            for value in values
         ):
             return self.output(
                 "NONE", 0, 0, 0,
@@ -195,9 +209,21 @@ class DecisionEngine:
                 "INVALID_STRATEGY"
             )
 
+        long_score = int(long_score)
+        short_score = int(short_score)
+        long_votes = int(long_votes)
+        short_votes = int(short_votes)
+
         strategy_direction = self.word(
             strategy, "signal", "WAIT"
         )
+
+        if strategy_direction not in ("LONG", "SHORT", "WAIT"):
+            return self.output(
+                "NONE", 0, long_score, short_score,
+                ["Invalid strategy direction"],
+                "INVALID_STRATEGY"
+            )
 
         def blocked(reason, status):
             return self.output(
@@ -209,7 +235,7 @@ class DecisionEngine:
                 status
             )
 
-        # 3. Detect market regime
+        # 3. Market regime
 
         if adx < 15:
             reasons.append(
@@ -232,15 +258,18 @@ class DecisionEngine:
 
         if strategy_direction not in ("LONG", "SHORT"):
             return blocked(
-                "Blocked: strategy engine has no directional signal",
+                "Strategy engine has no directional signal",
                 "STRATEGY_NOT_CONFIRMED"
             )
 
         if strategy_direction == "LONG":
 
-            if long_votes < self.minimum_strategy_votes:
+            if (
+                long_votes < self.minimum_strategy_votes
+                or long_score < short_score
+            ):
                 return blocked(
-                    "Blocked: insufficient bullish strategy votes",
+                    "Insufficient bullish strategy confirmation",
                     "INSUFFICIENT_STRATEGY_VOTES"
                 )
 
@@ -248,9 +277,12 @@ class DecisionEngine:
 
         else:
 
-            if short_votes < self.minimum_strategy_votes:
+            if (
+                short_votes < self.minimum_strategy_votes
+                or short_score < long_score
+            ):
                 return blocked(
-                    "Blocked: insufficient bearish strategy votes",
+                    "Insufficient bearish strategy confirmation",
                     "INSUFFICIENT_STRATEGY_VOTES"
                 )
 
@@ -274,31 +306,31 @@ class DecisionEngine:
 
         if candidate == "LONG" and not bullish_ema:
             return blocked(
-                "Blocked: bullish EMA alignment missing",
+                "Bullish EMA alignment missing",
                 "EMA_CONFLICT"
             )
 
         if candidate == "SHORT" and not bearish_ema:
             return blocked(
-                "Blocked: bearish EMA alignment missing",
+                "Bearish EMA alignment missing",
                 "EMA_CONFLICT"
             )
 
         reasons.append("EMA trend alignment confirmed")
 
-        # 6. Directional strength confirmation
+        # 6. Directional strength
 
         di_gap = plus_di - minus_di
 
         if candidate == "LONG" and di_gap < self.minimum_di_gap:
             return blocked(
-                "Blocked: bullish DI confirmation missing",
+                "Bullish DI confirmation missing",
                 "DI_CONFLICT"
             )
 
         if candidate == "SHORT" and di_gap > -self.minimum_di_gap:
             return blocked(
-                "Blocked: bearish DI confirmation missing",
+                "Bearish DI confirmation missing",
                 "DI_CONFLICT"
             )
 
@@ -310,13 +342,13 @@ class DecisionEngine:
 
             if rsi < 52 or macd <= 0:
                 return blocked(
-                    "Blocked: bullish momentum not confirmed",
+                    "Bullish momentum not confirmed",
                     "MOMENTUM_CONFLICT"
                 )
 
             if rsi >= 70:
                 return blocked(
-                    "Blocked: bullish momentum may be overextended",
+                    "Bullish momentum may be overextended",
                     "MOMENTUM_OVEREXTENDED"
                 )
 
@@ -324,31 +356,31 @@ class DecisionEngine:
 
             if rsi > 48 or macd >= 0:
                 return blocked(
-                    "Blocked: bearish momentum not confirmed",
+                    "Bearish momentum not confirmed",
                     "MOMENTUM_CONFLICT"
                 )
 
             if rsi <= 30:
                 return blocked(
-                    "Blocked: bearish momentum may be overextended",
+                    "Bearish momentum may be overextended",
                     "MOMENTUM_OVEREXTENDED"
                 )
 
         reasons.append("RSI and MACD momentum confirmed")
 
-        # 8. Avoid chasing an extended move
+        # 8. Avoid chasing extended moves
 
         ema_distance = abs(price - ema20) / atr
 
         if ema_distance > self.maximum_ema_distance_atr:
             return blocked(
-                "Blocked: price is too far from EMA20 relative to ATR",
+                "Price is too far from EMA20 relative to ATR",
                 "LATE_ENTRY_FILTER"
             )
 
         reasons.append("Price distance from EMA20 is acceptable")
 
-        # 9. Market structure confirmation
+        # 9. Market structure
 
         structure_trend = self.word(
             market_structure, "trend"
@@ -358,23 +390,22 @@ class DecisionEngine:
             market_structure, "structure"
         )
 
+        # Support both known event key names.
         structure_event = self.word(
-            market_structure, "structure_event", "NONE"
+            market_structure,
+            "structure_event",
+            self.word(market_structure, "event", "NONE")
         )
 
-        if structure_trend in (
-            "UNKNOWN", "RANGING", "SIDEWAYS"
-        ):
+        if structure_trend in ("UNKNOWN", "RANGING", "SIDEWAYS"):
             return blocked(
-                "Blocked: market trend is unknown or ranging",
+                "Market trend is unknown or ranging",
                 "RANGE_STRUCTURE"
             )
 
-        if structure_type in (
-            "UNKNOWN", "RANGING", "SIDEWAYS"
-        ):
+        if structure_type in ("UNKNOWN", "RANGING", "SIDEWAYS"):
             return blocked(
-                "Blocked: market structure is unknown or ranging",
+                "Market structure is unknown or ranging",
                 "RANGE_STRUCTURE"
             )
 
@@ -385,7 +416,7 @@ class DecisionEngine:
                 or "BEARISH" in structure_type
             ):
                 return blocked(
-                    "Blocked: bearish structure conflict",
+                    "Bearish structure conflict",
                     "STRUCTURE_CONFLICT"
                 )
 
@@ -394,13 +425,13 @@ class DecisionEngine:
                 or "BULLISH" in structure_type
             ):
                 return blocked(
-                    "Blocked: bullish structure not confirmed",
+                    "Bullish structure not confirmed",
                     "STRUCTURE_NOT_CONFIRMED"
                 )
 
             if structure_event == "CHOCH_BEARISH":
                 return blocked(
-                    "Blocked: bearish change of character",
+                    "Bearish change of character detected",
                     "STRUCTURE_CONFLICT"
                 )
 
@@ -411,7 +442,7 @@ class DecisionEngine:
                 or "BULLISH" in structure_type
             ):
                 return blocked(
-                    "Blocked: bullish structure conflict",
+                    "Bullish structure conflict",
                     "STRUCTURE_CONFLICT"
                 )
 
@@ -420,13 +451,13 @@ class DecisionEngine:
                 or "BEARISH" in structure_type
             ):
                 return blocked(
-                    "Blocked: bearish structure not confirmed",
+                    "Bearish structure not confirmed",
                     "STRUCTURE_NOT_CONFIRMED"
                 )
 
             if structure_event == "CHOCH_BULLISH":
                 return blocked(
-                    "Blocked: bullish change of character",
+                    "Bullish change of character detected",
                     "STRUCTURE_CONFLICT"
                 )
 
@@ -438,7 +469,7 @@ class DecisionEngine:
 
         if not isinstance(timeframe_results, dict):
             return blocked(
-                "Blocked: invalid timeframe structure",
+                "Invalid timeframe structure",
                 "INVALID_TIMEFRAMES"
             )
 
@@ -470,7 +501,7 @@ class DecisionEngine:
 
         if valid_tf < self.minimum_timeframe_votes:
             return blocked(
-                "Blocked: insufficient valid timeframe data",
+                "Insufficient valid timeframe data",
                 "INSUFFICIENT_TIMEFRAMES"
             )
 
@@ -478,7 +509,7 @@ class DecisionEngine:
 
             if bullish_tf < self.minimum_timeframe_votes:
                 return blocked(
-                    "Blocked: bullish timeframe agreement missing",
+                    "Bullish timeframe agreement missing",
                     "TIMEFRAME_CONFLICT"
                 )
 
@@ -486,7 +517,7 @@ class DecisionEngine:
 
             if bearish_tf < self.minimum_timeframe_votes:
                 return blocked(
-                    "Blocked: bearish timeframe agreement missing",
+                    "Bearish timeframe agreement missing",
                     "TIMEFRAME_CONFLICT"
                 )
 
@@ -495,7 +526,7 @@ class DecisionEngine:
             f"bearish={bearish_tf}, neutral={neutral_tf}"
         )
 
-        # 11. Validate informational modules
+        # 11. Validate supporting modules
 
         if not isinstance(liquidity, dict):
             return blocked(
@@ -509,13 +540,14 @@ class DecisionEngine:
                 "INVALID_ORDER_BLOCKS"
             )
 
+        # These modules are validated but are not yet
+        # used as directional confirmation filters.
+
         # 12. All confirmation checks passed
 
         confirmation_score = 100.0
 
-        reasons.append(
-            "All confirmation checks passed"
-        )
+        reasons.append("All confirmation checks passed")
 
         return self.output(
             candidate,
