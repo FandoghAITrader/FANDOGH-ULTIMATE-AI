@@ -103,11 +103,6 @@ class UltimateAI:
             }
 
     def normalize_candles(self, candles):
-        """
-        Accept DataFrame, list, or tuple candle collections.
-        Return a validated DataFrame for the analysis engines.
-        """
-
         if isinstance(candles, pd.DataFrame):
             frame = candles.copy()
 
@@ -117,7 +112,6 @@ class UltimateAI:
 
             if isinstance(candles[0], dict):
                 frame = pd.DataFrame(candles)
-
             else:
                 frame = pd.DataFrame(
                     candles,
@@ -265,10 +259,6 @@ class UltimateAI:
         timeframe_data=None
     ):
 
-        # -------------------------------------------------
-        # 0. CANDLE VALIDATION AND NORMALIZATION
-        # -------------------------------------------------
-
         candles = self.normalize_candles(candles)
 
         if not self.valid_number(age_minutes):
@@ -282,19 +272,13 @@ class UltimateAI:
         if age_minutes > self.MAX_DATA_AGE_MINUTES:
             raise ValueError("Market data is too old")
 
-        # -------------------------------------------------
-        # 1. INDICATORS
-        # -------------------------------------------------
-
+        # 1. Indicators
         values = TechnicalIndicators.calculate(candles)
 
         if not isinstance(values, dict):
             raise ValueError("Invalid indicator calculation")
 
-        # -------------------------------------------------
-        # 2. STRATEGY
-        # -------------------------------------------------
-
+        # 2. Strategy
         strategy = self.strategy_engine.analyze(
             values,
             candles
@@ -303,10 +287,7 @@ class UltimateAI:
         if not isinstance(strategy, dict):
             raise ValueError("Invalid strategy result")
 
-        # -------------------------------------------------
-        # 3. INPUT VALIDATION
-        # -------------------------------------------------
-
+        # 3. Input validation
         valid_data = self.validator.validate(
             market,
             values,
@@ -322,10 +303,7 @@ class UltimateAI:
                 "EDUCATIONAL PAPER ANALYSIS ONLY"
             )
 
-        # -------------------------------------------------
-        # 4. SIGNAL ENGINE
-        # -------------------------------------------------
-
+        # 4. Signal engine
         analysis = self.signal_engine.analyze(
             values,
             strategy
@@ -334,10 +312,7 @@ class UltimateAI:
         if not isinstance(analysis, dict):
             raise ValueError("Invalid signal engine result")
 
-        # -------------------------------------------------
-        # 5. MARKET INTELLIGENCE
-        # -------------------------------------------------
-
+        # 5. Market intelligence
         structure = self.safe_analyze(
             self.market_intelligence,
             candles,
@@ -356,10 +331,7 @@ class UltimateAI:
             "Order Block Engine"
         )
 
-        # -------------------------------------------------
-        # 6. MULTI-TIMEFRAME
-        # -------------------------------------------------
-
+        # 6. Multi-timeframe
         if not isinstance(timeframe_data, dict):
             timeframe_data = {}
 
@@ -384,10 +356,7 @@ class UltimateAI:
                 "neutral_timeframes": 0
             }
 
-        # -------------------------------------------------
-        # 7. DECISION INDICATORS
-        # -------------------------------------------------
-
+        # 7. Decision indicators
         decision_indicators = {
             "price": values.get("price"),
             "adx": values.get("adx"),
@@ -396,19 +365,15 @@ class UltimateAI:
             "ema100": values.get("ema100"),
             "ema200": values.get("ema200"),
             "rsi": values.get("rsi"),
-
             "macd_histogram": values.get(
                 "macd_histogram",
                 values.get("macd_hist")
             ),
-
             "atr": values.get("atr"),
-
             "plus_di": values.get(
                 "plus_di",
                 values.get("plusDI")
             ),
-
             "minus_di": values.get(
                 "minus_di",
                 values.get("minusDI")
@@ -450,10 +415,7 @@ class UltimateAI:
             "UNKNOWN"
         )
 
-        # -------------------------------------------------
-        # 8. DECISION ENGINE
-        # -------------------------------------------------
-
+        # 8. Decision engine
         try:
             decision = self.decision_engine.analyze(
                 indicators=decision_indicators,
@@ -481,10 +443,7 @@ class UltimateAI:
                 "status": "ERROR"
             }
 
-        # -------------------------------------------------
-        # 9. ENGINE AGREEMENT
-        # -------------------------------------------------
-
+        # 9. Engine agreement
         decision_direction = str(
             decision.get("direction", "NONE")
         ).upper()
@@ -511,13 +470,10 @@ class UltimateAI:
                 signal_direction
             )
 
-        # -------------------------------------------------
-        # 10. REPORT PREPARATION
-        # -------------------------------------------------
-
-        adx = values.get("adx")
-
-        trend_strength = self.get_trend_strength(adx)
+        # 10. Report preparation
+        trend_strength = self.get_trend_strength(
+            values.get("adx")
+        )
 
         market_direction = self.get_market_direction(
             structure,
@@ -591,10 +547,7 @@ class UltimateAI:
                 for reason in self.get_reasons(item):
                     report.append(f"  • {reason}")
 
-        # -------------------------------------------------
-        # 11. MARKET STRUCTURE
-        # -------------------------------------------------
-
+        # 11. Market structure
         report.extend([
             "",
             "🏛 MARKET STRUCTURE INTELLIGENCE",
@@ -618,20 +571,33 @@ class UltimateAI:
             for reason in self.get_reasons(structure)
         )
 
-        # -------------------------------------------------
-        # 12. LIQUIDITY
-        # -------------------------------------------------
+        # 12. Liquidity
+        # Read the exact keys returned by LiquidityEngine.
+        buy_levels = liquidity.get(
+            "buy_side_liquidity", []
+        )
+
+        sell_levels = liquidity.get(
+            "sell_side_liquidity", []
+        )
+
+        if not isinstance(buy_levels, (list, tuple)):
+            buy_levels = []
+
+        if not isinstance(sell_levels, (list, tuple)):
+            sell_levels = []
 
         report.extend([
             "",
             "💧 LIQUIDITY ENGINE",
             f"Status: {liquidity.get('status', 'Unavailable')}",
-            f"Buy-side levels: {liquidity.get('buy_side_levels', liquidity.get('buy_sweep_levels', []))}",
-            f"Sell-side levels: {liquidity.get('sell_side_levels', liquidity.get('sell_sweep_levels', []))}",
+            f"Buy-side levels: {buy_levels}",
+            f"Sell-side levels: {sell_levels}",
             f"Equal highs: {liquidity.get('equal_highs', False)}",
             f"Equal lows: {liquidity.get('equal_lows', False)}",
             f"Buy-side sweep: {liquidity.get('buy_side_sweep', False)}",
             f"Sell-side sweep: {liquidity.get('sell_side_sweep', False)}",
+            f"Liquidity sweep: {liquidity.get('liquidity_sweep', 'NONE')}",
             f"Volume expansion: {liquidity.get('volume_expansion', False)}",
             "",
             "Liquidity observations:"
@@ -642,10 +608,7 @@ class UltimateAI:
             for reason in self.get_reasons(liquidity)
         )
 
-        # -------------------------------------------------
-        # 13. ORDER BLOCKS
-        # -------------------------------------------------
-
+        # 13. Order blocks
         report.extend([
             "",
             "📦 ORDER BLOCK ENGINE",
@@ -693,10 +656,7 @@ class UltimateAI:
             for reason in self.get_reasons(order_blocks)
         )
 
-        # -------------------------------------------------
-        # 14. MULTI-TIMEFRAME REPORT
-        # -------------------------------------------------
-
+        # 14. Multi-timeframe report
         report.extend([
             "",
             "🕒 MULTI-TIMEFRAME ANALYSIS",
@@ -722,10 +682,7 @@ class UltimateAI:
                 "⚠️ Independent timeframe data unavailable."
             )
 
-        # -------------------------------------------------
-        # 15. FINAL DECISION
-        # -------------------------------------------------
-
+        # 15. Final decision
         report.extend([
             "",
             "🤖 AI DECISION ENGINE",
@@ -761,10 +718,7 @@ class UltimateAI:
                 + ", ".join(missing_fields)
             ])
 
-        # -------------------------------------------------
-        # 16. PAPER SIGNAL
-        # -------------------------------------------------
-
+        # 16. Paper signal
         if final_direction in ("LONG", "SHORT"):
 
             try:
@@ -867,10 +821,7 @@ class UltimateAI:
                 "No paper signal was registered."
             ])
 
-        # -------------------------------------------------
-        # 17. PERFORMANCE
-        # -------------------------------------------------
-
+        # 17. Performance
         try:
             stats = self.performance.statistics()
 
@@ -911,10 +862,6 @@ class UltimateAI:
             ])
 
         return "\n".join(report)
-
-    # -----------------------------------------------------
-    # MAIN RUNNER
-    # -----------------------------------------------------
 
     def run(self):
 
