@@ -17,7 +17,7 @@ class DecisionEngine:
         self,
         minimum_adx=16.0,
         minimum_di_gap=1.5,
-        minimum_strategy_votes=1,
+        minimum_strategy_votes=2,
         minimum_timeframe_votes=1,
         maximum_ema_distance_atr=2.5,
         minimum_score_difference=1
@@ -225,7 +225,24 @@ class DecisionEngine:
                 status
             )
 
-        # 1. Basic market activity filter
+        # 1. Reject ranging market structure.
+        structure_trend = self.word(
+            market_structure, "trend"
+        )
+        structure_type = self.word(
+            market_structure, "structure"
+        )
+
+        if (
+            "RANGING" in structure_trend
+            or "RANGING" in structure_type
+        ):
+            return blocked(
+                "Market structure is ranging",
+                "RANGE_STRUCTURE"
+            )
+
+        # 2. Basic market activity filter.
         if adx < 15:
             return blocked(
                 "Market activity is too weak",
@@ -237,7 +254,7 @@ class DecisionEngine:
         else:
             reasons.append("Trend strength acceptable")
 
-        # 2. Strategy direction
+        # 3. Strategy direction.
         if strategy_direction == "WAIT":
             return blocked(
                 "Strategy engine has no directional signal",
@@ -246,9 +263,20 @@ class DecisionEngine:
 
         candidate = strategy_direction
 
-        votes = long_votes if candidate == "LONG" else short_votes
-        candidate_score = long_score if candidate == "LONG" else short_score
-        opposite_score = short_score if candidate == "LONG" else long_score
+        votes = (
+            long_votes if candidate == "LONG"
+            else short_votes
+        )
+
+        candidate_score = (
+            long_score if candidate == "LONG"
+            else short_score
+        )
+
+        opposite_score = (
+            short_score if candidate == "LONG"
+            else long_score
+        )
 
         if votes < self.minimum_strategy_votes:
             return blocked(
@@ -268,11 +296,8 @@ class DecisionEngine:
 
         reasons.append("Strategy direction confirmed")
 
-        # 3. Build confirmation score.
-        # Supporting indicators contribute points instead of
-        # independently forcing WAIT for every disagreement.
+        # 4. Build confirmation score.
         confirmation = 35.0
-
         confirmation += min(votes * 5.0, 15.0)
 
         if adx >= 25:
@@ -282,7 +307,7 @@ class DecisionEngine:
             confirmation += 7
             reasons.append("Acceptable trend activity")
 
-        # 4. EMA alignment
+        # 5. EMA alignment.
         bullish_ema = (
             price > ema200
             and ema20 > ema50
@@ -307,7 +332,7 @@ class DecisionEngine:
             confirmation -= 7
             reasons.append("EMA alignment is mixed")
 
-        # 5. Directional movement
+        # 6. Directional movement.
         di_gap = plus_di - minus_di
 
         di_aligned = (
@@ -323,7 +348,7 @@ class DecisionEngine:
             confirmation -= 5
             reasons.append("DI confirmation is mixed")
 
-        # 6. Momentum
+        # 7. Momentum.
         momentum_aligned = (
             rsi > 50 and macd > 0
             if candidate == "LONG"
@@ -345,7 +370,7 @@ class DecisionEngine:
             confirmation -= 10
             reasons.append("Bearish market may be overextended")
 
-        # 7. Entry distance
+        # 8. Entry distance.
         ema_distance = abs(price - ema20) / atr
 
         if ema_distance > self.maximum_ema_distance_atr:
@@ -359,14 +384,7 @@ class DecisionEngine:
             f"EMA distance accepted: {ema_distance:.2f} ATR"
         )
 
-        # 8. Market structure: supporting evidence
-        structure_trend = self.word(
-            market_structure, "trend"
-        )
-        structure_type = self.word(
-            market_structure, "structure"
-        )
-
+        # 9. Market structure support.
         structure_text = structure_trend + " " + structure_type
 
         if candidate == "LONG":
@@ -385,7 +403,7 @@ class DecisionEngine:
         else:
             reasons.append("Market structure is neutral or unavailable")
 
-        # 9. Multi-timeframe confirmation
+        # 10. Multi-timeframe confirmation.
         timeframe_results = multi_timeframe.get("timeframes")
 
         if not isinstance(timeframe_results, dict):
@@ -399,10 +417,13 @@ class DecisionEngine:
         valid_tf = 0
 
         expected_trend = (
-            "BULLISH" if candidate == "LONG" else "BEARISH"
+            "BULLISH" if candidate == "LONG"
+            else "BEARISH"
         )
+
         opposite_trend = (
-            "BEARISH" if candidate == "LONG" else "BULLISH"
+            "BEARISH" if candidate == "LONG"
+            else "BULLISH"
         )
 
         for timeframe in ("5m", "15m", "1h", "4h"):
@@ -427,6 +448,13 @@ class DecisionEngine:
                 "INSUFFICIENT_TIMEFRAMES"
             )
 
+        # Explicitly detect opposing timeframe signals.
+        if aligned_tf == 0 and opposing_tf > 0:
+            return blocked(
+                "Timeframes conflict with the proposed direction",
+                "TIMEFRAME_CONFLICT"
+            )
+
         if aligned_tf == 0:
             return blocked(
                 "No timeframe confirms the proposed direction",
@@ -440,7 +468,7 @@ class DecisionEngine:
             f"MTF: aligned={aligned_tf}, opposing={opposing_tf}"
         )
 
-        # 10. Supporting modules
+        # 11. Supporting modules.
         if not isinstance(liquidity, dict):
             return blocked(
                 "Invalid liquidity data",
@@ -455,7 +483,7 @@ class DecisionEngine:
 
         reasons.append("Supporting modules validated")
 
-        # Final quality threshold
+        # 12. Final quality threshold.
         confirmation = max(0.0, min(100.0, confirmation))
 
         if confirmation < 55:
