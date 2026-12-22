@@ -1,16 +1,15 @@
-
 import math
 
 
 class SignalValidator:
     """
     FANDOGH ULTIMATE AI
-    Detailed validation for educational paper analysis.
-    """
+    Data integrity validation for educational paper analysis.
 
-    MIN_SCORE = 5
-    MIN_VOTES = 2
-    MIN_SCORE_MARGIN = 2
+    This validator checks data consistency.
+    It does not impose signal-strength thresholds.
+    Final signal quality is handled by DecisionEngine.
+    """
 
     EXPECTED_STRATEGIES = {
         "TREND_FOLLOWING",
@@ -25,17 +24,17 @@ class SignalValidator:
         "ema20", "ema50", "ema100", "ema200",
         "atr", "macd", "macd_signal", "macd_hist",
         "bb_upper", "bb_middle", "bb_lower",
-        "stoch_k", "stoch_d", "vwap"
+        "stoch_k", "stoch_d", "vwap",
     )
 
     OPTIONAL_INDICATORS = (
         "adx", "plus_di", "minus_di",
-        "cci", "roc", "obv"
+        "cci", "roc", "obv",
     )
 
     REQUIRED_STRATEGY = (
         "signal", "long_score", "short_score",
-        "long_votes", "short_votes", "strategies"
+        "long_votes", "short_votes", "strategies",
     )
 
     def __init__(self):
@@ -63,59 +62,47 @@ class SignalValidator:
     def expected_direction(long_score, short_score):
         if long_score > short_score:
             return "LONG"
+
         if short_score > long_score:
             return "SHORT"
+
         return "WAIT"
 
     def expected_final_signal(
         self,
         long_score,
         short_score,
-        long_votes,
-        short_votes
+        long_votes=0,
+        short_votes=0,
     ):
-        difference = long_score - short_score
-
-        if (
-            long_score >= self.MIN_SCORE
-            and long_votes >= self.MIN_VOTES
-            and difference >= self.MIN_SCORE_MARGIN
-        ):
-            return "LONG"
-
-        if (
-            short_score >= self.MIN_SCORE
-            and short_votes >= self.MIN_VOTES
-            and -difference >= self.MIN_SCORE_MARGIN
-        ):
-            return "SHORT"
-
-        return "WAIT"
+        """
+        Compatibility method.
+        Votes and minimum thresholds do not block
+        the raw strategy direction anymore.
+        """
+        return self.expected_direction(
+            long_score,
+            short_score,
+        )
 
     def validate_indicators_detailed(self, indicators):
-
         errors = []
 
         if not isinstance(indicators, dict):
             return ["Indicator output is not a dictionary"]
 
         for key in self.REQUIRED_INDICATORS:
-
             if key not in indicators:
                 errors.append(f"Missing indicator: {key}")
-
             elif not self.valid_number(indicators[key]):
                 errors.append(
                     f"Invalid or non-finite indicator: {key}"
                 )
 
         for key in self.OPTIONAL_INDICATORS:
+            value = indicators.get(key)
 
-            if (
-                key in indicators
-                and indicators[key] is not None
-                and not self.valid_number(indicators[key])
-            ):
+            if value is not None and not self.valid_number(value):
                 errors.append(
                     f"Invalid optional indicator: {key}"
                 )
@@ -138,7 +125,7 @@ class SignalValidator:
 
         for key in (
             "ema20", "ema50", "ema100",
-            "ema200", "vwap"
+            "ema200", "vwap",
         ):
             if float(indicators[key]) <= 0:
                 errors.append(f"{key} must be positive")
@@ -161,14 +148,10 @@ class SignalValidator:
             )
 
         for key in ("adx", "plus_di", "minus_di"):
-
             value = indicators.get(key)
 
-            if value is not None:
-                if (
-                    self.valid_number(value)
-                    and not 0 <= float(value) <= 100
-                ):
+            if value is not None and self.valid_number(value):
+                if not 0 <= float(value) <= 100:
                     errors.append(
                         f"{key} out of range: {value}"
                     )
@@ -182,7 +165,7 @@ class SignalValidator:
         tolerance = max(
             0.000001,
             abs(macd) * 0.001,
-            abs(macd_signal) * 0.001
+            abs(macd_signal) * 0.001,
         )
 
         if abs(expected_hist - macd_hist) > tolerance:
@@ -195,7 +178,6 @@ class SignalValidator:
         return errors
 
     def validate_strategy_detailed(self, strategy):
-
         errors = []
 
         if not isinstance(strategy, dict):
@@ -219,7 +201,7 @@ class SignalValidator:
 
         numeric_fields = (
             "long_score", "short_score",
-            "long_votes", "short_votes"
+            "long_votes", "short_votes",
         )
 
         for key in numeric_fields:
@@ -255,7 +237,6 @@ class SignalValidator:
         total_short_votes = 0
 
         for index, item in enumerate(strategies):
-
             prefix = f"Strategy {index + 1}"
 
             if not isinstance(item, dict):
@@ -266,7 +247,7 @@ class SignalValidator:
 
             required = (
                 "name", "direction",
-                "long_score", "short_score"
+                "long_score", "short_score",
             )
 
             missing = [
@@ -298,7 +279,7 @@ class SignalValidator:
             names.add(name)
 
             if item_direction not in (
-                "LONG", "SHORT", "WAIT"
+                "LONG", "SHORT", "WAIT",
             ):
                 errors.append(
                     f"{name}: invalid direction"
@@ -325,7 +306,7 @@ class SignalValidator:
 
             expected = self.expected_direction(
                 item_long,
-                item_short
+                item_short,
             )
 
             if item_direction != expected:
@@ -338,13 +319,10 @@ class SignalValidator:
 
             if item_direction == "LONG":
                 total_long_votes += 1
-
             elif item_direction == "SHORT":
                 total_short_votes += 1
 
-        missing_names = (
-            self.EXPECTED_STRATEGIES - names
-        )
+        missing_names = self.EXPECTED_STRATEGIES - names
 
         if missing_names:
             errors.append(
@@ -376,14 +354,11 @@ class SignalValidator:
                 f"{total_short_votes} != {short_votes}"
             )
 
-        # IMPORTANT:
-        # WAIT is valid whenever signal thresholds
-        # are not fully satisfied.
         expected_final = self.expected_final_signal(
             long_score,
             short_score,
             long_votes,
-            short_votes
+            short_votes,
         )
 
         if direction != expected_final:
@@ -399,9 +374,8 @@ class SignalValidator:
         self,
         market,
         indicators,
-        strategy
+        strategy,
     ):
-
         errors = []
 
         if not isinstance(market, str) or not market.strip():
@@ -430,11 +404,10 @@ class SignalValidator:
         )
 
     def validate(self, market, indicators, strategy):
-
         valid, _ = self.validate_with_reasons(
             market,
             indicators,
-            strategy
+            strategy,
         )
 
         return valid
