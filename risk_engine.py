@@ -1,3 +1,4 @@
+
 import math
 
 
@@ -5,9 +6,10 @@ class RiskEngine:
 
     def __init__(
         self,
-        risk_reward_ratios=(1.0, 1.5, 2.0, 3.0),
+        risk_reward_ratios=(1.5, 2.0, 3.0),
         atr_multiplier=1.5,
-        max_risk_percent=1.0
+        max_risk_percent=1.0,
+        price_precision=4
     ):
 
         self.ratios = tuple(
@@ -16,9 +18,10 @@ class RiskEngine:
 
         self.atr_multiplier = float(atr_multiplier)
         self.max_risk_percent = float(max_risk_percent)
+        self.price_precision = price_precision
 
-        if len(self.ratios) != 4:
-            raise ValueError("Exactly four ratios required")
+        if len(self.ratios) != 3:
+            raise ValueError("Exactly three targets required")
 
         if not all(
             math.isfinite(r) and r > 0
@@ -39,9 +42,25 @@ class RiskEngine:
             raise ValueError("Invalid risk percentage")
 
         if not 0 < self.max_risk_percent <= 1:
-            raise ValueError(
-                "Risk percentage must be between 0 and 1"
-            )
+            raise ValueError("Risk must be between 0 and 1 percent")
+
+        if (
+            isinstance(price_precision, bool)
+            or not isinstance(price_precision, int)
+            or not 0 <= price_precision <= 10
+        ):
+            raise ValueError("Invalid price precision")
+
+    @staticmethod
+    def valid_number(value):
+
+        if isinstance(value, bool):
+            return False
+
+        try:
+            return math.isfinite(float(value))
+        except (TypeError, ValueError, OverflowError):
+            return False
 
     def calculate(
         self,
@@ -62,15 +81,12 @@ class RiskEngine:
 
         for name, value in values.items():
 
-            if isinstance(value, bool):
+            if not self.valid_number(value):
                 raise ValueError(f"Invalid {name}")
 
-            try:
-                number = float(value)
-            except (TypeError, ValueError, OverflowError):
-                raise ValueError(f"Invalid {name}")
+            number = float(value)
 
-            if not math.isfinite(number) or number <= 0:
+            if number <= 0:
                 raise ValueError(f"Invalid {name}")
 
             values[name] = number
@@ -102,27 +118,21 @@ class RiskEngine:
                 for ratio in self.ratios
             ]
 
-        calculated_prices = [
-            stop_loss,
-            *take_profits
-        ]
+        levels = [stop_loss, *take_profits]
 
         if not all(
-            math.isfinite(price) and price > 0
-            for price in calculated_prices
+            math.isfinite(level) and level > 0
+            for level in levels
         ):
-            raise ValueError(
-                "Invalid calculated price levels"
-            )
+            raise ValueError("Invalid calculated price levels")
 
+        # Validate price direction
         if direction == "LONG":
 
             if not stop_loss < entry:
                 raise ValueError("Invalid LONG stop loss")
 
-            if not all(
-                tp > entry for tp in take_profits
-            ):
+            if not all(tp > entry for tp in take_profits):
                 raise ValueError("Invalid LONG targets")
 
         else:
@@ -130,11 +140,42 @@ class RiskEngine:
             if not stop_loss > entry:
                 raise ValueError("Invalid SHORT stop loss")
 
-            if not all(
-                tp < entry for tp in take_profits
-            ):
+            if not all(tp < entry for tp in take_profits):
                 raise ValueError("Invalid SHORT targets")
 
+        # Round price levels
+        stop_loss = round(
+            stop_loss,
+            self.price_precision
+        )
+
+        take_profits = [
+            round(tp, self.price_precision)
+            for tp in take_profits
+        ]
+
+        # Validate rounded prices
+        if direction == "LONG":
+
+            if not 0 < stop_loss < entry:
+                raise ValueError("Invalid rounded stop loss")
+
+            if not all(
+                tp > entry for tp in take_profits
+            ):
+                raise ValueError("Invalid rounded targets")
+
+        else:
+
+            if not stop_loss > entry:
+                raise ValueError("Invalid rounded stop loss")
+
+            if not all(
+                0 < tp < entry for tp in take_profits
+            ):
+                raise ValueError("Invalid rounded targets")
+
+        # Paper risk calculation
         risk_amount = (
             account_balance *
             self.max_risk_percent / 100
@@ -142,15 +183,15 @@ class RiskEngine:
 
         return {
             "direction": direction,
-            "entry": round(entry, 4),
-            "stop_loss": round(stop_loss, 4),
+            "entry": round(entry, self.price_precision),
+            "stop_loss": stop_loss,
 
-            "take_profits": [
-                round(tp, 4)
-                for tp in take_profits
-            ],
+            "take_profits": take_profits,
 
-            "risk_distance": round(risk_distance, 4),
+            "risk_distance": round(
+                risk_distance,
+                self.price_precision
+            ),
 
             "risk_reward_ratios": list(self.ratios),
 
@@ -164,5 +205,8 @@ class RiskEngine:
 
             "risk_percent": self.max_risk_percent,
 
-            "mode": "PAPER_ONLY"
+            "price_precision": self.price_precision,
+
+            "mode": "PAPER_ONLY",
+            "educational_only": True
         }
