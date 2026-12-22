@@ -27,10 +27,15 @@ logger = logging.getLogger("FANDOGH_ULTIMATE_AI")
 class UltimateAI:
 
     MAX_DATA_AGE_MINUTES = 20
-    REQUIRED_OHLCV = ["open", "high", "low", "close", "volume"]
+
+    REQUIRED_OHLCV = [
+        "open", "high", "low", "close", "volume"
+    ]
 
     def __init__(self):
+
         self.telegram = TelegramBot()
+
         self.strategy_engine = StrategyEngine()
         self.signal_engine = SignalEngine()
         self.validator = SignalValidator()
@@ -45,12 +50,11 @@ class UltimateAI:
         self.performance = PerformanceEngine()
 
         self.markets = ["BTC/USD", "XAU/USD"]
-
-        # Educational simulation only.
         self.paper_balance = 1000.0
 
     @staticmethod
     def valid_number(value):
+
         if isinstance(value, bool) or value is None:
             return False
 
@@ -61,6 +65,7 @@ class UltimateAI:
 
     @staticmethod
     def format_number(value, decimals=4):
+
         try:
             number = float(value)
 
@@ -74,6 +79,7 @@ class UltimateAI:
 
     @staticmethod
     def get_reasons(data):
+
         if not isinstance(data, dict):
             return []
 
@@ -86,15 +92,20 @@ class UltimateAI:
 
     @staticmethod
     def safe_analyze(engine, candles, name):
+
         try:
             result = engine.analyze(candles)
 
             if not isinstance(result, dict):
                 raise ValueError("Invalid analysis result")
 
+            if result.get("status") == "ERROR":
+                raise ValueError("Analysis returned ERROR")
+
             return result
 
         except Exception:
+
             logger.exception("%s analysis failed", name)
 
             return {
@@ -103,10 +114,12 @@ class UltimateAI:
             }
 
     def normalize_candles(self, candles):
+
         if isinstance(candles, pd.DataFrame):
             frame = candles.copy()
 
         elif isinstance(candles, (list, tuple)):
+
             if not candles:
                 raise ValueError("Empty candle collection")
 
@@ -116,20 +129,13 @@ class UltimateAI:
                 frame = pd.DataFrame(
                     candles,
                     columns=[
-                        "timestamp",
-                        "open",
-                        "high",
-                        "low",
-                        "close",
-                        "volume"
+                        "timestamp", "open", "high",
+                        "low", "close", "volume"
                     ]
                 )
 
         else:
-            raise ValueError(
-                "Invalid candle collection type: "
-                + type(candles).__name__
-            )
+            raise ValueError("Invalid candle collection type")
 
         frame.columns = [
             str(column).strip().lower()
@@ -137,26 +143,21 @@ class UltimateAI:
         ]
 
         missing = [
-            column
-            for column in self.REQUIRED_OHLCV
+            column for column in self.REQUIRED_OHLCV
             if column not in frame.columns
         ]
 
         if missing:
             raise ValueError(
-                "Missing OHLCV columns: "
-                + ", ".join(missing)
+                "Missing OHLCV columns: " + ", ".join(missing)
             )
 
         if len(frame) < 250:
-            raise ValueError(
-                f"Insufficient candle history: {len(frame)}"
-            )
+            raise ValueError("Insufficient candle history")
 
         for column in self.REQUIRED_OHLCV:
             frame[column] = pd.to_numeric(
-                frame[column],
-                errors="coerce"
+                frame[column], errors="coerce"
             )
 
         if frame[self.REQUIRED_OHLCV].isnull().any().any():
@@ -164,25 +165,50 @@ class UltimateAI:
 
         if not all(
             math.isfinite(float(value))
-            for value in frame[self.REQUIRED_OHLCV].to_numpy().flatten()
+            for value in frame[
+                self.REQUIRED_OHLCV
+            ].to_numpy().flatten()
         ):
-            raise ValueError("Candle data contains invalid numbers")
+            raise ValueError("Invalid candle numbers")
 
         if (frame["close"] <= 0).any():
             raise ValueError("Invalid close prices")
 
+        if (frame["open"] <= 0).any():
+            raise ValueError("Invalid open prices")
+
+        if (frame["low"] <= 0).any():
+            raise ValueError("Invalid low prices")
+
         if (frame["high"] < frame["low"]).any():
             raise ValueError("Invalid high/low relationship")
+
+        if (
+            (frame["high"] < frame["open"]).any()
+            or (frame["high"] < frame["close"]).any()
+        ):
+            raise ValueError("Invalid candle high")
+
+        if (
+            (frame["low"] > frame["open"]).any()
+            or (frame["low"] > frame["close"]).any()
+        ):
+            raise ValueError("Invalid candle low")
+
+        if (frame["volume"] < 0).any():
+            raise ValueError("Invalid volume")
 
         return frame.reset_index(drop=True)
 
     def format_blocks(self, blocks):
+
         if not isinstance(blocks, list) or not blocks:
             return ["No candidate zones available."]
 
         lines = []
 
         for index, block in enumerate(blocks[-3:], 1):
+
             if not isinstance(block, dict):
                 continue
 
@@ -197,6 +223,7 @@ class UltimateAI:
 
     @staticmethod
     def get_market_direction(structure, mtf):
+
         trend = str(
             structure.get("trend", "UNKNOWN")
         ).upper()
@@ -218,6 +245,7 @@ class UltimateAI:
 
     @staticmethod
     def get_trend_strength(adx):
+
         try:
             adx = float(adx)
 
@@ -236,18 +264,16 @@ class UltimateAI:
         return "STRONG"
 
     def get_existing_open_signal(self, market):
-        try:
-            records = self.performance.open_signals()
 
-            for record in records:
-                if (
-                    isinstance(record, dict)
-                    and record.get("market") == market
-                ):
-                    return record
+        records = self.performance.open_signals()
 
-        except Exception:
-            logger.exception("Open signal lookup failed")
+        for record in records:
+
+            if (
+                isinstance(record, dict)
+                and record.get("market") == market
+            ):
+                return record
 
         return None
 
@@ -272,29 +298,24 @@ class UltimateAI:
         if age_minutes > self.MAX_DATA_AGE_MINUTES:
             raise ValueError("Market data is too old")
 
-        # 1. Indicators
         values = TechnicalIndicators.calculate(candles)
 
         if not isinstance(values, dict):
             raise ValueError("Invalid indicator calculation")
 
-        # 2. Strategy
         strategy = self.strategy_engine.analyze(
-            values,
-            candles
+            values, candles
         )
 
         if not isinstance(strategy, dict):
             raise ValueError("Invalid strategy result")
 
-        # 3. Input validation
         valid_data = self.validator.validate(
-            market,
-            values,
-            strategy
+            market, values, strategy
         )
 
         if not valid_data:
+
             return (
                 "💎 FANDOGH ULTIMATE AI PRO\n\n"
                 f"Market: {market}\n"
@@ -303,16 +324,13 @@ class UltimateAI:
                 "EDUCATIONAL PAPER ANALYSIS ONLY"
             )
 
-        # 4. Signal engine
         analysis = self.signal_engine.analyze(
-            values,
-            strategy
+            values, strategy
         )
 
         if not isinstance(analysis, dict):
             raise ValueError("Invalid signal engine result")
 
-        # 5. Market intelligence
         structure = self.safe_analyze(
             self.market_intelligence,
             candles,
@@ -331,11 +349,11 @@ class UltimateAI:
             "Order Block Engine"
         )
 
-        # 6. Multi-timeframe
         if not isinstance(timeframe_data, dict):
             timeframe_data = {}
 
         try:
+
             mtf = self.multi_timeframe.analyze(
                 timeframe_data
             )
@@ -343,7 +361,11 @@ class UltimateAI:
             if not isinstance(mtf, dict):
                 raise ValueError("Invalid MTF result")
 
+            if mtf.get("status") == "ERROR":
+                raise ValueError("MTF returned ERROR")
+
         except Exception:
+
             logger.exception("MTF analysis failed")
 
             mtf = {
@@ -353,10 +375,21 @@ class UltimateAI:
                 "timeframes": {},
                 "bullish_timeframes": 0,
                 "bearish_timeframes": 0,
-                "neutral_timeframes": 0
+                "neutral_timeframes": 0,
+                "valid_timeframes": 0
             }
 
-        # 7. Decision indicators
+        # Strict component health validation.
+        analysis_components_ok = (
+            structure.get("status") == "OK"
+            and liquidity.get("status") == "OK"
+            and order_blocks.get("status") == "OK"
+            and mtf.get("status") in ("OK", "PARTIAL")
+            and isinstance(mtf.get("valid_timeframes"), int)
+            and not isinstance(mtf.get("valid_timeframes"), bool)
+            and mtf.get("valid_timeframes") >= 3
+        )
+
         decision_indicators = {
             "price": values.get("price"),
             "adx": values.get("adx"),
@@ -371,31 +404,21 @@ class UltimateAI:
             ),
             "atr": values.get("atr"),
             "plus_di": values.get(
-                "plus_di",
-                values.get("plusDI")
+                "plus_di", values.get("plusDI")
             ),
             "minus_di": values.get(
-                "minus_di",
-                values.get("minusDI")
+                "minus_di", values.get("minusDI")
             )
         }
 
         required_fields = (
-            "price",
-            "adx",
-            "ema20",
-            "ema50",
-            "ema200",
-            "rsi",
-            "macd_histogram",
-            "atr",
-            "plus_di",
-            "minus_di"
+            "price", "adx", "ema20", "ema50",
+            "ema200", "rsi", "macd_histogram",
+            "atr", "plus_di", "minus_di"
         )
 
         missing_fields = [
-            key
-            for key in required_fields
+            key for key in required_fields
             if not self.valid_number(
                 decision_indicators.get(key)
             )
@@ -404,19 +427,17 @@ class UltimateAI:
         if missing_fields:
             logger.warning(
                 "%s missing decision indicators: %s",
-                market,
-                ", ".join(missing_fields)
+                market, ", ".join(missing_fields)
             )
 
         decision_structure = dict(structure)
 
         decision_structure["market_trend"] = structure.get(
-            "trend",
-            "UNKNOWN"
+            "trend", "UNKNOWN"
         )
 
-        # 8. Decision engine
         try:
+
             decision = self.decision_engine.analyze(
                 indicators=decision_indicators,
                 strategy=strategy,
@@ -430,6 +451,7 @@ class UltimateAI:
                 raise ValueError("Invalid decision result")
 
         except Exception:
+
             logger.exception("Decision engine failed")
 
             decision = {
@@ -443,7 +465,6 @@ class UltimateAI:
                 "status": "ERROR"
             }
 
-        # 9. Engine agreement
         decision_direction = str(
             decision.get("direction", "NONE")
         ).upper()
@@ -458,32 +479,31 @@ class UltimateAI:
             decision_direction in ("LONG", "SHORT")
             and signal_direction == decision_direction
             and not missing_fields
+            and analysis_components_ok
             and decision.get("status") != "ERROR"
         ):
             final_direction = decision_direction
 
         else:
             logger.info(
-                "%s remains WAIT: decision=%s signal=%s",
+                "%s remains WAIT: decision=%s signal=%s components_ok=%s",
                 market,
                 decision_direction,
-                signal_direction
+                signal_direction,
+                analysis_components_ok
             )
 
-        # 10. Report preparation
         trend_strength = self.get_trend_strength(
             values.get("adx")
         )
 
         market_direction = self.get_market_direction(
-            structure,
-            mtf
+            structure, mtf
         )
 
         def metric(key, decimals=4):
             return self.format_number(
-                values.get(key),
-                decimals
+                values.get(key), decimals
             )
 
         report = [
@@ -534,7 +554,9 @@ class UltimateAI:
         strategies = strategy.get("strategies", [])
 
         if isinstance(strategies, list):
+
             for item in strategies:
+
                 if not isinstance(item, dict):
                     continue
 
@@ -547,14 +569,18 @@ class UltimateAI:
                 for reason in self.get_reasons(item):
                     report.append(f"  • {reason}")
 
-        # 11. Market structure
+        structure_event = structure.get(
+            "structure_event",
+            structure.get("event", "NONE")
+        )
+
         report.extend([
             "",
             "🏛 MARKET STRUCTURE INTELLIGENCE",
             f"Status: {structure.get('status', 'Unavailable')}",
             f"Market trend: {structure.get('trend', 'UNKNOWN')}",
             f"Structure: {structure.get('structure', 'UNKNOWN')}",
-            f"Structure event: {structure.get('structure_event', 'NONE')}",
+            f"Structure event: {structure_event}",
             f"Swing high: {self.format_number(structure.get('swing_high'))}",
             f"Swing low: {self.format_number(structure.get('swing_low'))}",
             f"Liquidity sweep: {structure.get('liquidity_sweep', 'NONE')}",
@@ -571,8 +597,6 @@ class UltimateAI:
             for reason in self.get_reasons(structure)
         )
 
-        # 12. Liquidity
-        # Read the exact keys returned by LiquidityEngine.
         buy_levels = liquidity.get(
             "buy_side_liquidity", []
         )
@@ -608,7 +632,6 @@ class UltimateAI:
             for reason in self.get_reasons(liquidity)
         )
 
-        # 13. Order blocks
         report.extend([
             "",
             "📦 ORDER BLOCK ENGINE",
@@ -656,7 +679,6 @@ class UltimateAI:
             for reason in self.get_reasons(order_blocks)
         )
 
-        # 14. Multi-timeframe report
         report.extend([
             "",
             "🕒 MULTI-TIMEFRAME ANALYSIS",
@@ -664,13 +686,16 @@ class UltimateAI:
             f"Alignment: {mtf.get('alignment', 'UNAVAILABLE')}",
             f"Bullish timeframes: {mtf.get('bullish_timeframes', 0)}",
             f"Bearish timeframes: {mtf.get('bearish_timeframes', 0)}",
-            f"Neutral timeframes: {mtf.get('neutral_timeframes', 0)}"
+            f"Neutral timeframes: {mtf.get('neutral_timeframes', 0)}",
+            f"Valid timeframes: {mtf.get('valid_timeframes', 0)}"
         ])
 
         timeframe_results = mtf.get("timeframes", {})
 
         if isinstance(timeframe_results, dict):
+
             for timeframe, result in timeframe_results.items():
+
                 if isinstance(result, dict):
                     report.append(
                         f"{timeframe}: "
@@ -682,7 +707,6 @@ class UltimateAI:
                 "⚠️ Independent timeframe data unavailable."
             )
 
-        # 15. Final decision
         report.extend([
             "",
             "🤖 AI DECISION ENGINE",
@@ -718,10 +742,18 @@ class UltimateAI:
                 + ", ".join(missing_fields)
             ])
 
-        # 16. Paper signal
+        if not analysis_components_ok:
+            report.extend([
+                "",
+                "⚠️ Analysis component validation failed.",
+                "Signal confirmation blocked."
+            ])
+
+        # Paper-only record creation.
         if final_direction in ("LONG", "SHORT"):
 
             try:
+
                 price = values.get("price")
                 atr = values.get("atr")
 
@@ -736,16 +768,18 @@ class UltimateAI:
                 existing = self.get_existing_open_signal(market)
 
                 if existing:
+
                     report.extend([
                         "",
                         "⏸ PAPER SIGNAL NOT REGISTERED",
-                        "An open paper record already exists",
+                        "An open paper record already exists.",
                         f"Existing record ID: {existing.get('id')}",
                         f"Existing direction: {existing.get('direction')}",
                         "Duplicate market record prevented."
                     ])
 
                 else:
+
                     risk = self.risk_engine.calculate(
                         direction=final_direction,
                         entry=price,
@@ -805,6 +839,7 @@ class UltimateAI:
                     ])
 
             except Exception:
+
                 logger.exception("Paper signal creation failed")
 
                 report.extend([
@@ -814,6 +849,7 @@ class UltimateAI:
                 ])
 
         else:
+
             report.extend([
                 "",
                 "⏸ NO CONFIRMED DIRECTION",
@@ -821,8 +857,8 @@ class UltimateAI:
                 "No paper signal was registered."
             ])
 
-        # 17. Performance
         try:
+
             stats = self.performance.statistics()
 
             total_signals = stats.get("total_signals", 0)
@@ -830,6 +866,7 @@ class UltimateAI:
             closed_signals = stats.get("closed_signals", 0)
 
         except Exception:
+
             logger.exception("Performance statistics failed")
 
             total_signals = "Unavailable"
@@ -844,7 +881,7 @@ class UltimateAI:
             f"Closed records: {closed_signals}",
             "",
             "Input validation: PASSED",
-            f"Decision readiness: {'BLOCKED' if missing_fields else 'INDICATORS AVAILABLE'}",
+            f"Decision readiness: {'BLOCKED' if missing_fields or not analysis_components_ok else 'INDICATORS AVAILABLE'}",
             f"Data age: {self.format_number(age_minutes, 1)} minutes",
             f"UTC: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}",
             "",
@@ -871,16 +908,13 @@ class UltimateAI:
                 "Educational analysis started.\n"
                 "PAPER ONLY."
             )
-
         except Exception:
             logger.exception("Telegram start status failed")
 
         try:
             markets = fetch_market_data()
-
         except Exception:
             logger.exception("Market data collection failed")
-
             self.telegram.send_message(
                 "Market data collection failed."
             )
@@ -906,6 +940,7 @@ class UltimateAI:
                 continue
 
             try:
+
                 report = self.analyze_market(
                     market=market,
                     candles=item.get("candles"),
@@ -916,9 +951,9 @@ class UltimateAI:
                 self.telegram.send_message(report)
 
             except Exception:
+
                 logger.exception(
-                    "%s analysis failed",
-                    market
+                    "%s analysis failed", market
                 )
 
                 self.telegram.send_message(
@@ -932,7 +967,6 @@ class UltimateAI:
                 "Analysis cycle completed.\n"
                 "PAPER ONLY."
             )
-
         except Exception:
             logger.exception(
                 "Telegram completion status failed"
