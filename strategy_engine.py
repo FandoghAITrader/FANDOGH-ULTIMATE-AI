@@ -30,10 +30,6 @@ class StrategyEngine:
         "open", "high", "low", "close", "volume"
     ]
 
-    MIN_SCORE = 5
-    MIN_SCORE_MARGIN = 2
-    MIN_VOTES = 2
-
     def __init__(self):
         self.strategies = [
             "TREND_FOLLOWING",
@@ -63,7 +59,6 @@ class StrategyEngine:
         if not isinstance(data, dict):
             raise ValueError("Invalid indicator data")
 
-        # Copy to avoid modifying caller's dictionary.
         data = dict(data)
 
         for key in self.REQUIRED:
@@ -95,7 +90,6 @@ class StrategyEngine:
         if len(candles) < 21:
             raise ValueError("Insufficient candles")
 
-        # Work on a copy; do not mutate the original DataFrame.
         candles = candles.copy()
 
         for column in self.CANDLE_COLUMNS:
@@ -111,9 +105,10 @@ class StrategyEngine:
         if recent.isna().any().any():
             raise ValueError("Invalid candle values")
 
-        values = recent.to_numpy().flatten()
-
-        if not all(math.isfinite(float(x)) for x in values):
+        if not all(
+            math.isfinite(float(x))
+            for x in recent.to_numpy().flatten()
+        ):
             raise ValueError("Non-finite candle values")
 
         if (recent["high"] < recent["low"]).any():
@@ -144,11 +139,9 @@ class StrategyEngine:
         if long_score > short_score:
             direction = "LONG"
             score = long_score
-
         elif short_score > long_score:
             direction = "SHORT"
             score = -short_score
-
         else:
             direction = "WAIT"
             score = 0.0
@@ -174,33 +167,28 @@ class StrategyEngine:
 
         if data["ema20"] > data["ema50"]:
             long_score += 1
-            reasons.append("BULLISH: EMA20 above EMA50 (+1)")
-
+            reasons.append("BULLISH: EMA20 above EMA50")
         elif data["ema20"] < data["ema50"]:
             short_score += 1
-            reasons.append("BEARISH: EMA20 below EMA50 (+1)")
+            reasons.append("BEARISH: EMA20 below EMA50")
 
         if data["ema50"] > data["ema200"]:
             long_score += 2
-            reasons.append("BULLISH: EMA50 above EMA200 (+2)")
-
+            reasons.append("BULLISH: EMA50 above EMA200")
         elif data["ema50"] < data["ema200"]:
             short_score += 2
-            reasons.append("BEARISH: EMA50 below EMA200 (+2)")
+            reasons.append("BEARISH: EMA50 below EMA200")
 
         if data["price"] > data["vwap"]:
             long_score += 1
-            reasons.append("BULLISH: Price above VWAP (+1)")
-
+            reasons.append("BULLISH: Price above VWAP")
         elif data["price"] < data["vwap"]:
             short_score += 1
-            reasons.append("BEARISH: Price below VWAP (+1)")
+            reasons.append("BEARISH: Price below VWAP")
 
         return self._result(
             "TREND_FOLLOWING",
-            long_score,
-            short_score,
-            reasons
+            long_score, short_score, reasons
         )
 
     def momentum(self, data):
@@ -209,35 +197,30 @@ class StrategyEngine:
         short_score = 0
         reasons = []
 
-        if 55 < data["rsi"] < 75:
+        if 52 < data["rsi"] < 75:
             long_score += 1
-            reasons.append("BULLISH: Positive RSI momentum (+1)")
-
-        elif 25 < data["rsi"] < 45:
+            reasons.append("BULLISH: RSI momentum")
+        elif 25 < data["rsi"] < 48:
             short_score += 1
-            reasons.append("BEARISH: Negative RSI momentum (+1)")
+            reasons.append("BEARISH: RSI momentum")
 
         if data["macd_hist"] > 0:
             long_score += 1
-            reasons.append("BULLISH: Positive MACD histogram (+1)")
-
+            reasons.append("BULLISH: MACD histogram")
         elif data["macd_hist"] < 0:
             short_score += 1
-            reasons.append("BEARISH: Negative MACD histogram (+1)")
+            reasons.append("BEARISH: MACD histogram")
 
         if data["stoch_k"] > data["stoch_d"]:
             long_score += 1
-            reasons.append("BULLISH: Stochastic momentum (+1)")
-
+            reasons.append("BULLISH: Stochastic")
         elif data["stoch_k"] < data["stoch_d"]:
             short_score += 1
-            reasons.append("BEARISH: Stochastic momentum (+1)")
+            reasons.append("BEARISH: Stochastic")
 
         return self._result(
             "MOMENTUM",
-            long_score,
-            short_score,
-            reasons
+            long_score, short_score, reasons
         )
 
     def mean_reversion(self, data):
@@ -248,27 +231,21 @@ class StrategyEngine:
 
         if (
             data["price"] < data["bb_lower"]
-            and data["rsi"] < 30
+            and data["rsi"] < 35
         ):
             long_score += 2
-            reasons.append(
-                "BULLISH: Oversold statistical condition (+2)"
-            )
+            reasons.append("BULLISH: Oversold condition")
 
         elif (
             data["price"] > data["bb_upper"]
-            and data["rsi"] > 70
+            and data["rsi"] > 65
         ):
             short_score += 2
-            reasons.append(
-                "BEARISH: Overbought statistical condition (+2)"
-            )
+            reasons.append("BEARISH: Overbought condition")
 
         return self._result(
             "MEAN_REVERSION",
-            long_score,
-            short_score,
-            reasons
+            long_score, short_score, reasons
         )
 
     def breakout(self, data, candles):
@@ -286,26 +263,16 @@ class StrategyEngine:
 
         if price > previous_high:
             long_score += 2
-            reasons.append(
-                "BULLISH: Price above previous range (+2)"
-            )
-
+            reasons.append("BULLISH: Price above previous range")
         elif price < previous_low:
             short_score += 2
-            reasons.append(
-                "BEARISH: Price below previous range (+2)"
-            )
-
+            reasons.append("BEARISH: Price below previous range")
         else:
-            reasons.append(
-                "NEUTRAL: Price remains inside previous range"
-            )
+            reasons.append("NEUTRAL: Inside previous range")
 
         return self._result(
             "BREAKOUT",
-            long_score,
-            short_score,
-            reasons
+            long_score, short_score, reasons
         )
 
     def volume_confirmation(self, candles):
@@ -322,41 +289,23 @@ class StrategyEngine:
 
         if avg_volume <= 0:
             reasons.append("Volume unavailable")
+        elif current_volume >= avg_volume * 1.3:
 
-            return self._result(
-                "VOLUME_CONFIRMATION",
-                long_score,
-                short_score,
-                reasons
-            )
-
-        if current_volume >= avg_volume * 1.5:
-
-            reasons.append("Volume above recent average")
+            reasons.append("Volume expansion detected")
 
             if float(recent["close"]) > float(recent["open"]):
                 long_score += 1
-                reasons.append(
-                    "BULLISH: Positive candle direction (+1)"
-                )
-
+                reasons.append("BULLISH: Positive candle")
             elif float(recent["close"]) < float(recent["open"]):
                 short_score += 1
-                reasons.append(
-                    "BEARISH: Negative candle direction (+1)"
-                )
-
-            else:
-                reasons.append("NEUTRAL: Candle has no direction")
+                reasons.append("BEARISH: Negative candle")
 
         else:
             reasons.append("No significant volume expansion")
 
         return self._result(
             "VOLUME_CONFIRMATION",
-            long_score,
-            short_score,
-            reasons
+            long_score, short_score, reasons
         )
 
     def analyze(self, data, candles):
@@ -382,11 +331,9 @@ class StrategyEngine:
             self.volume_confirmation(candles)
         ]
 
-        # Preserve evidence from BOTH directions.
         long_score = sum(r.long_score for r in results)
         short_score = sum(r.short_score for r in results)
 
-        # Votes count only the winning direction of each strategy.
         long_votes = sum(
             1 for r in results if r.direction == "LONG"
         )
@@ -395,22 +342,10 @@ class StrategyEngine:
             1 for r in results if r.direction == "SHORT"
         )
 
-        score_difference = long_score - short_score
-
-        if (
-            long_score >= self.MIN_SCORE
-            and score_difference >= self.MIN_SCORE_MARGIN
-            and long_votes >= self.MIN_VOTES
-        ):
+        if long_score > short_score:
             final_signal = "LONG"
-
-        elif (
-            short_score >= self.MIN_SCORE
-            and -score_difference >= self.MIN_SCORE_MARGIN
-            and short_votes >= self.MIN_VOTES
-        ):
+        elif short_score > long_score:
             final_signal = "SHORT"
-
         else:
             final_signal = "WAIT"
 
@@ -418,7 +353,7 @@ class StrategyEngine:
             "signal": final_signal,
             "long_score": int(long_score),
             "short_score": int(short_score),
-            "score_difference": int(score_difference),
+            "score_difference": int(long_score - short_score),
             "long_votes": int(long_votes),
             "short_votes": int(short_votes),
             "strategies": [
