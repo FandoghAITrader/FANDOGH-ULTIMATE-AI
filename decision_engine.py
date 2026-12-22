@@ -119,6 +119,42 @@ class DecisionEngine:
             "educational_only": True
         }
 
+    @staticmethod
+    def block_distance(block, price, side):
+        """
+        Distance from price to a directionally relevant order block.
+        Returns None when the block is on the wrong side of price.
+        """
+        if not isinstance(block, dict):
+            return None
+
+        try:
+            low = float(block.get("low"))
+            high = float(block.get("high"))
+
+            if (
+                not math.isfinite(low)
+                or not math.isfinite(high)
+                or low <= 0
+                or high < low
+            ):
+                return None
+
+        except (TypeError, ValueError, OverflowError):
+            return None
+
+        if side == "demand":
+            if price < low:
+                return None
+            return max(0.0, price - high)
+
+        if side == "supply":
+            if price > high:
+                return None
+            return max(0.0, low - price)
+
+        return None
+
     def analyze(
         self,
         indicators=None,
@@ -240,7 +276,7 @@ class DecisionEngine:
                 analytical_direction=analytical_candidate
             )
 
-        # 1. Reject ranging market structure.
+        # 1. Market structure filter.
         structure_trend = self.word(
             market_structure, "trend"
         )
@@ -257,7 +293,7 @@ class DecisionEngine:
                 "RANGE_STRUCTURE"
             )
 
-        # 2. Basic market activity filter.
+        # 2. Market activity filter.
         if adx < 15:
             return blocked(
                 "Market activity is too weak",
@@ -294,7 +330,6 @@ class DecisionEngine:
             else long_score
         )
 
-        # Updated: one valid strategy vote is sufficient.
         if votes < self.minimum_strategy_votes:
             return blocked(
                 "Insufficient strategy votes",
@@ -313,7 +348,7 @@ class DecisionEngine:
 
         reasons.append("Strategy direction confirmed")
 
-        # 4. Build confirmation score.
+        # 4. Initial confirmation score.
         confirmation = 35.0
         confirmation += min(votes * 5.0, 15.0)
 
@@ -387,7 +422,7 @@ class DecisionEngine:
             confirmation -= 10
             reasons.append("Bearish market may be overextended")
 
-        # 8. Entry distance.
+        # 8. Entry distance filter.
         ema_distance = abs(price - ema20) / atr
 
         if ema_distance > self.maximum_ema_distance_atr:
@@ -484,7 +519,7 @@ class DecisionEngine:
             f"MTF: aligned={aligned_tf}, opposing={opposing_tf}"
         )
 
-        # 11. Supporting modules.
+        # 11. Validate supporting modules.
         if not isinstance(liquidity, dict):
             return blocked(
                 "Invalid liquidity data",
@@ -497,7 +532,87 @@ class DecisionEngine:
                 "INVALID_ORDER_BLOCKS"
             )
 
-        reasons.append("Supporting modules validated")
+        # 11A. Liquidity sweep confirmation.
+        sweep = self.word(
+            liquidity, "liquidity_sweep", "NONE"
+        )
+
+        if sweep == "LOW_SWEEP":
+            if candidate == "LONG":
+                confirmation += 6
+                reasons.append(
+                    "Sell-side liquidity sweep supports LONG"
+                )
+            else:
+                confirmation -= 6
+                reasons.append(
+                    "Sell-side liquidity sweep conflicts with SHORT"
+                )
+
+        elif sweep == "HIGH_SWEEP":
+            if candidate == "SHORT":
+                confirmation += 6
+                reasons.append(
+                    "Buy-side liquidity sweep supports SHORT"
+                )
+            else:
+                confirmation -= 6
+                reasons.append(
+                    "Buy-side liquidity sweep conflicts with LONG"
+                )
+
+        elif sweep == "BOTH_SWEEP":
+            reasons.append(
+                "Both-side liquidity sweep detected; no directional bonus"
+            )
+
+        # 11B. Order block proximity.
+        if candidate == "LONG":
+            aligned_block = order_blocks.get("nearest_demand")
+            opposing_block = order_blocks.get("nearest_supply")
+            aligned_side = "demand"
+            opposing_side = "supply"
+        else:
+            aligned_block = order_blocks.get("nearest_supply")
+            opposing_block = order_blocks.get("nearest_demand")
+            aligned_side = "supply"
+            opposing_side = "demand"
+
+        aligned_distance = self.block_distance(
+            aligned_block, price, aligned_side
+        )
+
+        opposing_distance = self.block_distance(
+            opposing_block, price, opposing_side
+        )
+
+        if (
+            aligned_distance is not None
+            and aligned_distance <= atr * 0.5
+        ):
+            confirmation += 5
+            reasons.append(
+                "Price is near a direction-aligned order block"
+            )
+
+        if (
+            opposing_distance is not None
+            and opposing_distance <= atr * 0.25
+        ):
+            confirmation -= 4
+            reasons.append(
+                "Price is near an opposing order block"
+            )
+
+        if (
+            aligned_distance is None
+            and opposing_distance is None
+        ):
+            reasons.append(
+                "No nearby directional order block confirmation"
+            )
+
+        reasons.append("Liquidity and order block analysis completed")
 
         # 12. Final quality threshold.
         confirmation = max(0.0, min(100.0, confirmation))
