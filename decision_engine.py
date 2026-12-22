@@ -17,7 +17,7 @@ class DecisionEngine:
         self,
         minimum_adx=16.0,
         minimum_di_gap=1.5,
-        minimum_strategy_votes=2,
+        minimum_strategy_votes=1,
         minimum_timeframe_votes=1,
         maximum_ema_distance_atr=2.5,
         minimum_score_difference=1
@@ -46,6 +46,9 @@ class DecisionEngine:
             or self.maximum_ema_distance_atr <= 0
         ):
             raise ValueError("Invalid maximum_ema_distance_atr")
+
+        if self.minimum_score_difference < 0:
+            raise ValueError("Invalid minimum_score_difference")
 
     @staticmethod
     def number(data, key, default=None):
@@ -291,6 +294,7 @@ class DecisionEngine:
             else long_score
         )
 
+        # Updated: one valid strategy vote is sufficient.
         if votes < self.minimum_strategy_votes:
             return blocked(
                 "Insufficient strategy votes",
