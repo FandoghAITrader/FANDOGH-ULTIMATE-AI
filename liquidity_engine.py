@@ -4,13 +4,22 @@ import pandas as pd
 
 class LiquidityEngine:
 
-    def __init__(self, tolerance=0.0015, swing_window=3):
+    def __init__(
+        self,
+        tolerance=0.0015,
+        swing_window=3,
+        liquidity_lookback=30
+    ):
         self.tolerance = tolerance
         self.swing_window = swing_window
+        self.liquidity_lookback = liquidity_lookback
 
     def analyze(self, candles):
 
-        df = pd.DataFrame(candles).copy()
+        try:
+            df = pd.DataFrame(candles).copy()
+        except Exception:
+            return self.empty_result("Invalid candle data")
 
         required = ["high", "low", "close"]
 
@@ -25,76 +34,140 @@ class LiquidityEngine:
         if len(df) < 30:
             return self.empty_result("Insufficient candles")
 
+        if (df["high"] < df["low"]).any():
+            return self.empty_result("Invalid OHLC values")
+
         highs = df["high"]
         lows = df["low"]
         close = df["close"]
 
+        w = self.swing_window
+
         swing_highs = []
         swing_lows = []
 
-        w = self.swing_window
-
+        # Identify confirmed historical swing points.
         for i in range(w, len(df) - w):
 
-            if highs.iloc[i] == highs.iloc[i-w:i+w+1].max():
-                swing_highs.append(float(highs.iloc[i]))
+            high_window = highs.iloc[i-w:i+w+1]
+            low_window = lows.iloc[i-w:i+w+1]
 
-            if lows.iloc[i] == lows.iloc[i-w:i+w+1].min():
-                swing_lows.append(float(lows.iloc[i]))
+            if highs.iloc[i] == high_window.max():
+                swing_highs.append({
+                    "index": i,
+                    "price": float(highs.iloc[i])
+                })
 
-        equal_highs = self.find_equal_levels(swing_highs)
-        equal_lows = self.find_equal_levels(swing_lows)
+            if lows.iloc[i] == low_window.min():
+                swing_lows.append({
+                    "index": i,
+                    "price": float(lows.iloc[i])
+                })
 
-        previous_high = float(highs.iloc[-2])
-        previous_low = float(lows.iloc[-2])
+        high_values = [x["price"] for x in swing_highs]
+        low_values = [x["price"] for x in swing_lows]
 
+        equal_highs = self.find_equal_levels(high_values)
+        equal_lows = self.find_equal_levels(low_values)
+
+        # The latest candle is treated as the candle being evaluated.
         current_high = float(highs.iloc[-1])
         current_low = float(lows.iloc[-1])
         current_close = float(close.iloc[-1])
 
-        buy_sweep = (
-            current_high > previous_high
-            and current_close < previous_high
+        # Only use historical swing levels before the current candle.
+        start_index = max(
+            0,
+            len(df) - self.liquidity_lookback - 1
         )
 
-        sell_sweep = (
-            current_low < previous_low
-            and current_close > previous_low
-        )
+        recent_highs = [
+            x["price"]
+            for x in swing_highs
+            if start_index <= x["index"] < len(df) - 1
+        ]
 
-        sweep = "NONE"
+        recent_lows = [
+            x["price"]
+            for x in swing_lows
+            if start_index <= x["index"] < len(df) - 1
+        ]
 
-        if buy_sweep:
+        # Fallback if no confirmed swing exists in the lookback.
+        if not recent_highs:
+            recent_highs = [float(highs.iloc[-2])]
+
+        if not recent_lows:
+            recent_lows = [float(lows.iloc[-2])]
+
+        # A sweep requires a wick beyond a previous level
+        # and a close back on the opposite side.
+        buy_sweep_levels = [
+            level for level in recent_highs
+            if current_high > level and current_close < level
+        ]
+
+        sell_sweep_levels = [
+            level for level in recent_lows
+            if current_low < level and current_close > level
+        ]
+
+        buy_side_sweep = bool(buy_sweep_levels)
+        sell_side_sweep = bool(sell_sweep_levels)
+
+        if buy_side_sweep and sell_side_sweep:
+            sweep = "BOTH_SIDES_SWEEP"
+
+        elif buy_side_sweep:
             sweep = "BUY_SIDE_SWEEP"
 
-        elif sell_sweep:
+        elif sell_side_sweep:
             sweep = "SELL_SIDE_SWEEP"
 
+        else:
+            sweep = "NONE"
+
+        # Volume expansion check.
         volume_expansion = False
 
         if "volume" in df.columns:
 
             volume = pd.to_numeric(
-                df["volume"], errors="coerce"
+                df["volume"],
+                errors="coerce"
             )
 
             average_volume = volume.iloc[-21:-1].mean()
+            current_volume = volume.iloc[-1]
 
-            if pd.notna(average_volume) and average_volume > 0:
+            if (
+                pd.notna(average_volume)
+                and pd.notna(current_volume)
+                and average_volume > 0
+            ):
                 volume_expansion = (
-                    volume.iloc[-1] > average_volume * 1.5
+                    current_volume > average_volume * 1.5
                 )
 
         return {
             "status": "OK",
+
             "buy_side_liquidity": equal_highs,
             "sell_side_liquidity": equal_lows,
+
             "equal_highs": bool(equal_highs),
             "equal_lows": bool(equal_lows),
-            "buy_side_sweep": bool(buy_sweep),
-            "sell_side_sweep": bool(sell_sweep),
+
+            "buy_side_sweep": buy_side_sweep,
+            "sell_side_sweep": sell_side_sweep,
+
             "liquidity_sweep": sweep,
+
+            "buy_sweep_levels": buy_sweep_levels,
+            "sell_sweep_levels": sell_sweep_levels,
+
             "volume_expansion": bool(volume_expansion),
+
             "reasons": self.build_reasons(
                 equal_highs,
                 equal_lows,
@@ -122,9 +195,10 @@ class LiquidityEngine:
                 if average == 0:
                     continue
 
-                difference = abs(first - second) / average
+                difference = abs(first - second) / abs(average)
 
                 if difference <= self.tolerance:
+
                     level = round(average, 5)
 
                     if level not in matches:
@@ -143,19 +217,29 @@ class LiquidityEngine:
         reasons = []
 
         if equal_highs:
-            reasons.append("Potential buy-side liquidity detected")
+            reasons.append(
+                "Potential buy-side liquidity levels detected"
+            )
 
         if equal_lows:
-            reasons.append("Potential sell-side liquidity detected")
+            reasons.append(
+                "Potential sell-side liquidity levels detected"
+            )
 
         if sweep != "NONE":
-            reasons.append(f"Possible liquidity sweep: {sweep}")
+            reasons.append(
+                f"Possible liquidity sweep: {sweep}"
+            )
 
         if volume_expansion:
-            reasons.append("Volume expansion detected")
+            reasons.append(
+                "Volume expansion detected"
+            )
 
         if not reasons:
-            reasons.append("No clear liquidity event detected")
+            reasons.append(
+                "No clear liquidity event detected"
+            )
 
         return reasons
 
@@ -163,13 +247,22 @@ class LiquidityEngine:
 
         return {
             "status": "UNAVAILABLE",
+
             "buy_side_liquidity": [],
             "sell_side_liquidity": [],
+
             "equal_highs": False,
             "equal_lows": False,
+
             "buy_side_sweep": False,
             "sell_side_sweep": False,
+
             "liquidity_sweep": "NONE",
+
+            "buy_sweep_levels": [],
+            "sell_sweep_levels": [],
+
             "volume_expansion": False,
+
             "reasons": [message]
         }
