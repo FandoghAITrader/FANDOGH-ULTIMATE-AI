@@ -1,3 +1,4 @@
+
 import unittest
 
 from decision_engine import DecisionEngine
@@ -89,10 +90,29 @@ class DecisionEngineTests(unittest.TestCase):
 
         self.assertEqual(result["status"], "INVALID_DATA")
 
-    def test_insufficient_strategy_votes_are_blocked(self):
-        strategy = dict(self.strategy, long_votes=1)
+    def test_one_strategy_vote_can_pass(self):
+        strategy = dict(
+            self.strategy,
+            long_votes=1
+        )
+
         result = self.analyze(strategy=strategy)
 
+        self.assertEqual(result["direction"], "LONG")
+        self.assertEqual(
+            result["status"],
+            "PAPER_SIGNAL_CANDIDATE"
+        )
+
+    def test_zero_strategy_votes_are_blocked(self):
+        strategy = dict(
+            self.strategy,
+            long_votes=0
+        )
+
+        result = self.analyze(strategy=strategy)
+
+        self.assertEqual(result["direction"], "NONE")
         self.assertEqual(
             result["status"],
             "INSUFFICIENT_STRATEGY_VOTES"
