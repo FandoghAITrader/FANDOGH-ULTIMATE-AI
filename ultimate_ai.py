@@ -12,5 +12,5 @@ analysis_components_ok = (
     and liquidity.get("status") == "OK"
     and order_blocks.get("status") == "OK"
     and mtf.get("status") in ("OK", "PARTIAL")
-    and valid_timeframes >= 1
+    and valid_timeframes >= 3
 )
