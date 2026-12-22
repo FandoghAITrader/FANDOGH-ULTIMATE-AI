@@ -2,56 +2,40 @@
 import math
 import logging
 
-
 logger = logging.getLogger("FANDOGH_DECISION_ENGINE")
 
 
 class DecisionEngine:
     """
-    FANDOGH ULTIMATE AI PRO
-
-    Conservative multi-factor educational paper decision engine.
-    No live trading or order execution.
-
-    Confidence is a score-balance indicator,
-    NOT a probability of success.
+    Conservative multi-factor paper decision engine.
+    Confirmation score is NOT probability of success.
+    No live trading.
     """
 
     def __init__(
         self,
-        minimum_score=8.0,
-        minimum_difference=5.0,
-        minimum_adx=15.0,
-        minimum_valid_timeframes=3
+        minimum_adx=18.0,
+        minimum_di_gap=3.0,
+        minimum_strategy_votes=2,
+        minimum_timeframe_votes=3,
+        maximum_ema_distance_atr=1.5
     ):
-        self.minimum_score = float(minimum_score)
-        self.minimum_difference = float(minimum_difference)
         self.minimum_adx = float(minimum_adx)
-        self.minimum_valid_timeframes = int(
-            minimum_valid_timeframes
+        self.minimum_di_gap = float(minimum_di_gap)
+        self.minimum_strategy_votes = int(minimum_strategy_votes)
+        self.minimum_timeframe_votes = int(minimum_timeframe_votes)
+        self.maximum_ema_distance_atr = float(
+            maximum_ema_distance_atr
         )
 
-        if not all(
-            math.isfinite(x) and x >= 0
-            for x in (
-                self.minimum_score,
-                self.minimum_difference,
-                self.minimum_adx
-            )
-        ):
-            raise ValueError("Invalid decision thresholds")
-
-        if not 1 <= self.minimum_valid_timeframes <= 4:
-            raise ValueError("Invalid timeframe requirement")
-
     @staticmethod
-    def number(data, key, default=0.0):
+    def number(data, key, default=None):
         if not isinstance(data, dict):
             return default
 
-        value = data.get(key, default)
+        value = data.get(key)
 
-        if isinstance(value, bool):
+        if isinstance(value, bool) or value is None:
             return default
 
         try:
@@ -61,7 +45,7 @@ class DecisionEngine:
             return default
 
     @staticmethod
-    def text(data, key, default="UNKNOWN"):
+    def word(data, key, default="UNKNOWN"):
         if not isinstance(data, dict):
             return default
 
@@ -73,40 +57,28 @@ class DecisionEngine:
         return str(value).strip().upper()
 
     @staticmethod
-    def flag(data, key):
-        return (
-            isinstance(data, dict)
-            and data.get(key) is True
-        )
-
-    @staticmethod
-    def result(
-        decision,
+    def output(
         direction,
+        score,
         long_score,
         short_score,
         reasons,
         status
     ):
-        total = long_score + short_score
-        difference = abs(long_score - short_score)
-
-        confidence = (
-            round(
-                max(long_score, short_score) / total * 100,
-                1
-            )
-            if total > 0 else 0.0
-        )
-
         return {
-            "decision": decision,
+            "decision": (
+                "BULLISH BIAS" if direction == "LONG"
+                else "BEARISH BIAS" if direction == "SHORT"
+                else "WAIT"
+            ),
             "direction": direction,
             "long_score": round(long_score, 2),
             "short_score": round(short_score, 2),
-            "score_difference": round(difference, 2),
-            "confidence": confidence,
-            "confidence_type": "SCORE_BALANCE_NOT_PROBABILITY",
+            "score_difference": round(
+                abs(long_score - short_score), 2
+            ),
+            "confidence": round(score, 1),
+            "confidence_type": "CONFIRMATION_SCORE_NOT_PROBABILITY",
             "reasons": reasons,
             "status": status,
             "educational_only": True
@@ -122,251 +94,292 @@ class DecisionEngine:
         multi_timeframe=None
     ):
 
-        indicators = indicators if isinstance(indicators, dict) else {}
-        strategy = strategy if isinstance(strategy, dict) else {}
-        market_structure = (
-            market_structure
-            if isinstance(market_structure, dict) else {}
-        )
-        liquidity = liquidity if isinstance(liquidity, dict) else {}
-        order_blocks = order_blocks if isinstance(order_blocks, dict) else {}
-        multi_timeframe = (
-            multi_timeframe
-            if isinstance(multi_timeframe, dict) else {}
-        )
+        indicators = indicators or {}
+        strategy = strategy or {}
+        market_structure = market_structure or {}
+        liquidity = liquidity or {}
+        order_blocks = order_blocks or {}
+        multi_timeframe = multi_timeframe or {}
 
-        long_score = 0.0
-        short_score = 0.0
         reasons = []
 
-        # 1. Essential data
+        if not all(
+            isinstance(item, dict)
+            for item in (
+                indicators,
+                strategy,
+                market_structure,
+                liquidity,
+                order_blocks,
+                multi_timeframe
+            )
+        ):
+            return self.output(
+                "NONE", 0, 0, 0,
+                ["Invalid analysis input"],
+                "INVALID_DATA"
+            )
+
+        # 1. Validate essential indicators
 
         price = self.number(indicators, "price")
         ema20 = self.number(indicators, "ema20")
         ema50 = self.number(indicators, "ema50")
         ema200 = self.number(indicators, "ema200")
-
-        adx_available = (
-            isinstance(indicators, dict)
-            and "adx" in indicators
-            and indicators.get("adx") is not None
-        )
-
-        adx = self.number(indicators, "adx", -1)
-        rsi = self.number(indicators, "rsi", -1)
+        atr = self.number(indicators, "atr")
+        adx = self.number(indicators, "adx")
+        rsi = self.number(indicators, "rsi")
         macd = self.number(indicators, "macd_histogram")
+        plus_di = self.number(indicators, "plus_di")
+        minus_di = self.number(indicators, "minus_di")
 
-        essential_valid = all(
-            value > 0
-            for value in (price, ema20, ema50, ema200)
+        required = (
+            price, ema20, ema50, ema200,
+            atr, adx, rsi, macd, plus_di, minus_di
         )
 
-        if not essential_valid:
-            return self.result(
-                "WAIT",
-                "NONE",
-                0,
-                0,
-                ["Essential indicator data unavailable"],
+        if any(value is None for value in required):
+            return self.output(
+                "NONE", 0, 0, 0,
+                ["Required indicator data missing"],
                 "INVALID_DATA"
             )
 
-        if not adx_available or not 0 <= adx <= 100:
-            return self.result(
-                "WAIT",
-                "NONE",
-                0,
-                0,
-                ["ADX data missing or invalid"],
-                "INVALID_ADX"
+        if (
+            price <= 0 or atr <= 0
+            or not 0 <= adx <= 100
+            or not 0 <= rsi <= 100
+            or plus_di < 0 or minus_di < 0
+        ):
+            return self.output(
+                "NONE", 0, 0, 0,
+                ["Indicator values outside valid range"],
+                "INVALID_DATA"
             )
 
-        if rsi < 0 or rsi > 100:
-            return self.result(
-                "WAIT",
-                "NONE",
-                0,
-                0,
-                ["RSI data missing or invalid"],
-                "INVALID_RSI"
+        # 2. Detect market regime
+
+        if adx < 15:
+            reasons.append("RANGE: ADX indicates very weak trend")
+            return self.output(
+                "NONE", 0, 0, 0,
+                reasons + ["Blocked: no trend-following signal in weak market"],
+                "RANGE_FILTER"
             )
 
-        # 2. Strategy votes
+        if adx < self.minimum_adx:
+            reasons.append("Trend strength is below required threshold")
+            return self.output(
+                "NONE", 0, 0, 0,
+                reasons,
+                "WEAK_TREND"
+            )
 
-        long_votes = min(
-            5, max(0, self.number(strategy, "long_votes"))
+        reasons.append("Trend strength passed")
+
+        # 3. Strategy confirmation
+
+        strategy_direction = self.word(
+            strategy, "signal", "WAIT"
         )
 
-        short_votes = min(
-            5, max(0, self.number(strategy, "short_votes"))
+        long_votes = self.number(strategy, "long_votes", 0)
+        short_votes = self.number(strategy, "short_votes", 0)
+
+        long_votes = max(0, long_votes)
+        short_votes = max(0, short_votes)
+
+        if strategy_direction not in ("LONG", "SHORT"):
+            return self.output(
+                "NONE", 0, 0, 0,
+                reasons + ["Blocked: strategy engine has no directional signal"],
+                "STRATEGY_NOT_CONFIRMED"
+            )
+
+        if strategy_direction == "LONG":
+            if long_votes < self.minimum_strategy_votes:
+                return self.output(
+                    "NONE", 0, 0, 0,
+                    reasons + ["Blocked: insufficient bullish strategy votes"],
+                    "INSUFFICIENT_STRATEGY_VOTES"
+                )
+            candidate = "LONG"
+
+        else:
+            if short_votes < self.minimum_strategy_votes:
+                return self.output(
+                    "NONE", 0, 0, 0,
+                    reasons + ["Blocked: insufficient bearish strategy votes"],
+                    "INSUFFICIENT_STRATEGY_VOTES"
+                )
+            candidate = "SHORT"
+
+        reasons.append("Strategy direction and votes confirmed")
+
+        # 4. Directional trend confirmation
+
+        bullish_ema = (
+            price > ema200
+            and ema20 > ema50
+            and ema20 > ema200
         )
 
-        long_score += long_votes * 2
-        short_score += short_votes * 2
+        bearish_ema = (
+            price < ema200
+            and ema20 < ema50
+            and ema20 < ema200
+        )
 
-        if long_votes > short_votes:
-            reasons.append("Strategy votes favor bullish direction")
-        elif short_votes > long_votes:
-            reasons.append("Strategy votes favor bearish direction")
+        if candidate == "LONG" and not bullish_ema:
+            return self.output(
+                "NONE", 0, 0, 0,
+                reasons + ["Blocked: bullish EMA alignment missing"],
+                "EMA_CONFLICT"
+            )
+
+        if candidate == "SHORT" and not bearish_ema:
+            return self.output(
+                "NONE", 0, 0, 0,
+                reasons + ["Blocked: bearish EMA alignment missing"],
+                "EMA_CONFLICT"
+            )
+
+        reasons.append("EMA trend alignment confirmed")
+
+        # 5. Directional strength confirmation
+
+        di_gap = plus_di - minus_di
+
+        if candidate == "LONG" and di_gap < self.minimum_di_gap:
+            return self.output(
+                "NONE", 0, 0, 0,
+                reasons + ["Blocked: bullish DI confirmation missing"],
+                "DI_CONFLICT"
+            )
+
+        if candidate == "SHORT" and di_gap > -self.minimum_di_gap:
+            return self.output(
+                "NONE", 0, 0, 0,
+                reasons + ["Blocked: bearish DI confirmation missing"],
+                "DI_CONFLICT"
+            )
+
+        reasons.append("Directional DI confirmation passed")
+
+        # 6. Momentum confirmation
+
+        if candidate == "LONG":
+            if rsi < 52 or macd <= 0:
+                return self.output(
+                    "NONE", 0, 0, 0,
+                    reasons + ["Blocked: bullish momentum not confirmed"],
+                    "MOMENTUM_CONFLICT"
+                )
+
+            if rsi >= 70:
+                return self.output(
+                    "NONE", 0, 0, 0,
+                    reasons + ["Blocked: bullish momentum may be overextended"],
+                    "MOMENTUM_OVEREXTENDED"
+                )
+
         else:
-            reasons.append("Strategy votes are balanced")
+            if rsi > 48 or macd >= 0:
+                return self.output(
+                    "NONE", 0, 0, 0,
+                    reasons + ["Blocked: bearish momentum not confirmed"],
+                    "MOMENTUM_CONFLICT"
+                )
 
-        # 3. EMA trend
+            if rsi <= 30:
+                return self.output(
+                    "NONE", 0, 0, 0,
+                    reasons + ["Blocked: bearish momentum may be overextended"],
+                    "MOMENTUM_OVEREXTENDED"
+                )
 
-        if adx >= 25:
+        reasons.append("RSI and MACD momentum confirmed")
 
-            if ema20 > ema50 > ema200:
-                long_score += 3
-                reasons.append("Strong bullish EMA alignment")
+        # 7. Avoid chasing an extended move
 
-            elif ema20 < ema50 < ema200:
-                short_score += 3
-                reasons.append("Strong bearish EMA alignment")
+        ema_distance = abs(price - ema20) / atr
 
-            else:
-                reasons.append("EMA alignment is mixed")
+        if ema_distance > self.maximum_ema_distance_atr:
+            return self.output(
+                "NONE", 0, 0, 0,
+                reasons + ["Blocked: price is too far from EMA20 relative to ATR"],
+                "LATE_ENTRY_FILTER"
+            )
 
-        elif adx < self.minimum_adx:
-            reasons.append("Trend strength is weak")
+        reasons.append("Price distance from EMA20 is acceptable")
 
-        if price > ema200:
-            long_score += 1
-            reasons.append("Price above EMA200")
+        # 8. Market structure confirmation
 
-        elif price < ema200:
-            short_score += 1
-            reasons.append("Price below EMA200")
+        structure_trend = self.word(
+            market_structure, "trend"
+        )
 
-        # 4. Momentum
-
-        bullish_momentum = rsi >= 55 and macd > 0
-        bearish_momentum = rsi <= 45 and macd < 0
-
-        if bullish_momentum:
-            long_score += 2
-            reasons.append("Bullish momentum confirmed")
-
-        elif bearish_momentum:
-            short_score += 2
-            reasons.append("Bearish momentum confirmed")
-
-        else:
-            reasons.append("Momentum confirmation is mixed")
-
-        # 5. Market structure
-
-        structure = self.text(
+        structure_type = self.word(
             market_structure, "structure"
         )
 
-        trend = self.text(
-            market_structure, "market_trend"
-        )
-
-        event = self.text(
-            market_structure, "structure_event", "NONE"
-        )
-
-        structure_bullish = (
-            "BULLISH" in structure
-            or "UPTREND" in trend
-        )
-
-        structure_bearish = (
-            "BEARISH" in structure
-            or "DOWNTREND" in trend
-        )
-
-        if structure_bullish and not structure_bearish:
-            long_score += 2
-            reasons.append("Bullish market structure")
-
-        elif structure_bearish and not structure_bullish:
-            short_score += 2
-            reasons.append("Bearish market structure")
-
-        elif structure_bullish and structure_bearish:
-            reasons.append("Conflicting market structure")
-
-        # 6. BOS and CHOCH
-
-        if "BULLISH_BOS" in event:
-            long_score += 1
-            reasons.append("Bullish BOS observed")
-
-        elif "BEARISH_BOS" in event:
-            short_score += 1
-            reasons.append("Bearish BOS observed")
-
-        elif "BULLISH_CHOCH" in event:
-            reasons.append("Potential bullish CHOCH")
-
-        elif "BEARISH_CHOCH" in event:
-            reasons.append("Potential bearish CHOCH")
-
-        # 7. Liquidity observations
-
-        sweep = self.text(
-            market_structure, "liquidity_sweep", "NONE"
-        )
-
-        if sweep in ("NONE", "UNKNOWN"):
-            sweep = self.text(
-                liquidity, "sweep", "NONE"
+        if structure_trend in ("RANGING", "SIDEWAYS"):
+            return self.output(
+                "NONE", 0, 0, 0,
+                reasons + ["Blocked: market structure is ranging"],
+                "RANGE_STRUCTURE"
             )
 
-        if (
-            "LOW_SWEEP" in sweep
-            or self.flag(liquidity, "sell_side_sweep")
+        if structure_type in ("RANGING", "SIDEWAYS"):
+            return self.output(
+                "NONE", 0, 0, 0,
+                reasons + ["Blocked: structure is not directional"],
+                "RANGE_STRUCTURE"
+            )
+
+        if candidate == "LONG" and (
+            "BEARISH" in structure_trend
+            or "BEARISH" in structure_type
         ):
-            reasons.append("Sell-side liquidity sweep observed")
+            return self.output(
+                "NONE", 0, 0, 0,
+                reasons + ["Blocked: bearish structure conflict"],
+                "STRUCTURE_CONFLICT"
+            )
 
-        if (
-            "HIGH_SWEEP" in sweep
-            or self.flag(liquidity, "buy_side_sweep")
+        if candidate == "SHORT" and (
+            "BULLISH" in structure_trend
+            or "BULLISH" in structure_type
         ):
-            reasons.append("Buy-side liquidity sweep observed")
+            return self.output(
+                "NONE", 0, 0, 0,
+                reasons + ["Blocked: bullish structure conflict"],
+                "STRUCTURE_CONFLICT"
+            )
 
-        if (
-            self.flag(liquidity, "equal_highs")
-            or self.flag(market_structure, "equal_highs")
+        if candidate == "LONG" and not (
+            "BULLISH" in structure_trend
+            or "BULLISH" in structure_type
         ):
-            reasons.append("Equal highs observed")
+            return self.output(
+                "NONE", 0, 0, 0,
+                reasons + ["Blocked: bullish structure not confirmed"],
+                "STRUCTURE_NOT_CONFIRMED"
+            )
 
-        if (
-            self.flag(liquidity, "equal_lows")
-            or self.flag(market_structure, "equal_lows")
+        if candidate == "SHORT" and not (
+            "BEARISH" in structure_trend
+            or "BEARISH" in structure_type
         ):
-            reasons.append("Equal lows observed")
+            return self.output(
+                "NONE", 0, 0, 0,
+                reasons + ["Blocked: bearish structure not confirmed"],
+                "STRUCTURE_NOT_CONFIRMED"
+            )
 
-        # 8. Order block context
+        reasons.append("Market structure agrees with direction")
 
-        demand = order_blocks.get("nearest_demand")
-        supply = order_blocks.get("nearest_supply")
-
-        for zone, label in (
-            (demand, "demand"),
-            (supply, "supply")
-        ):
-            if isinstance(zone, dict):
-                low = self.number(zone, "low")
-                high = self.number(zone, "high")
-
-                if low > 0 and high >= low:
-                    if low <= price <= high:
-                        reasons.append(
-                            f"Price inside {label} candidate zone"
-                        )
-
-        # 9. Multi-timeframe analysis
-
-        alignment = self.text(
-            multi_timeframe, "alignment"
-        )
-
-        overall = self.text(
-            multi_timeframe, "overall_trend"
-        )
+        # 9. Multi-timeframe confirmation
 
         timeframe_results = multi_timeframe.get(
             "timeframes", {}
@@ -374,156 +387,71 @@ class DecisionEngine:
 
         bullish_tf = 0
         bearish_tf = 0
-        neutral_tf = 0
         valid_tf = 0
 
         if isinstance(timeframe_results, dict):
-
             for item in timeframe_results.values():
-
                 if not isinstance(item, dict):
                     continue
 
-                tf_trend = self.text(item, "trend")
+                trend = self.word(item, "trend")
 
-                if tf_trend not in (
-                    "BULLISH", "BEARISH", "NEUTRAL"
-                ):
-                    continue
-
-                valid_tf += 1
-
-                if tf_trend == "BULLISH":
+                if trend == "BULLISH":
                     bullish_tf += 1
-
-                elif tf_trend == "BEARISH":
+                    valid_tf += 1
+                elif trend == "BEARISH":
                     bearish_tf += 1
+                    valid_tf += 1
+                elif trend == "NEUTRAL":
+                    valid_tf += 1
 
-                else:
-                    neutral_tf += 1
+        if valid_tf < self.minimum_timeframe_votes:
+            return self.output(
+                "NONE", 0, 0, 0,
+                reasons + ["Blocked: insufficient timeframe data"],
+                "INSUFFICIENT_TIMEFRAMES"
+            )
 
-        timeframe_available = (
-            multi_timeframe.get("status") in ("OK", "PARTIAL")
-            and valid_tf >= self.minimum_valid_timeframes
-        )
-
-        if timeframe_available:
-
-            if bullish_tf >= 3 and bullish_tf > bearish_tf:
-                long_score += 3
-                reasons.append(
-                    "Strong bullish multi-timeframe agreement"
+        if candidate == "LONG":
+            if bullish_tf < self.minimum_timeframe_votes:
+                return self.output(
+                    "NONE", 0, 0, 0,
+                    reasons + ["Blocked: bullish timeframe agreement missing"],
+                    "TIMEFRAME_CONFLICT"
                 )
-
-            elif bearish_tf >= 3 and bearish_tf > bullish_tf:
-                short_score += 3
-                reasons.append(
-                    "Strong bearish multi-timeframe agreement"
-                )
-
-            elif bullish_tf > bearish_tf:
-                long_score += 1
-                reasons.append(
-                    "Partial bullish timeframe majority"
-                )
-
-            elif bearish_tf > bullish_tf:
-                short_score += 1
-                reasons.append(
-                    "Partial bearish timeframe majority"
-                )
-
-            else:
-                reasons.append(
-                    "Multi-timeframe confirmation is balanced"
-                )
-
         else:
-            reasons.append(
-                "Insufficient valid multi-timeframe data"
-            )
+            if bearish_tf < self.minimum_timeframe_votes:
+                return self.output(
+                    "NONE", 0, 0, 0,
+                    reasons + ["Blocked: bearish timeframe agreement missing"],
+                    "TIMEFRAME_CONFLICT"
+                )
 
-        if neutral_tf > 0:
-            reasons.append(
-                f"{neutral_tf} neutral timeframe(s)"
-            )
+        reasons.append("Multi-timeframe agreement confirmed")
 
-        # 10. Preliminary decision
+        # 10. Final confirmation score
 
-        difference = abs(long_score - short_score)
+        confirmation_count = 8
 
-        decision = "WAIT"
-        direction = "NONE"
+        score = 100.0
 
-        if (
-            difference >= self.minimum_difference
-            and max(long_score, short_score) >= self.minimum_score
-        ):
+        long_score = 0.0
+        short_score = 0.0
 
-            if long_score > short_score:
-                decision = "BULLISH BIAS"
-                direction = "LONG"
+        if candidate == "LONG":
+            long_score = confirmation_count
+        else:
+            short_score = confirmation_count
 
-            elif short_score > long_score:
-                decision = "BEARISH BIAS"
-                direction = "SHORT"
-
-        # 11. Structure / timeframe conflict
-
-        structure_conflict = (
-            timeframe_available
-            and (
-                (structure_bullish and bearish_tf > bullish_tf)
-                or
-                (structure_bearish and bullish_tf > bearish_tf)
-            )
+        reasons.append(
+            f"All {confirmation_count} confirmation checks passed"
         )
 
-        if structure_conflict:
-            decision = "WAIT"
-            direction = "NONE"
-            reasons.append(
-                "Blocked: market structure conflicts with timeframes"
-            )
-
-        # 12. Opposing momentum protection
-
-        if direction == "LONG" and bearish_momentum:
-            decision = "WAIT"
-            direction = "NONE"
-            reasons.append(
-                "Blocked: momentum opposes bullish decision"
-            )
-
-        elif direction == "SHORT" and bullish_momentum:
-            decision = "WAIT"
-            direction = "NONE"
-            reasons.append(
-                "Blocked: momentum opposes bearish decision"
-            )
-
-        # 13. Weak ADX protection
-
-        if adx < self.minimum_adx:
-            decision = "WAIT"
-            direction = "NONE"
-            reasons.append(
-                "Blocked: ADX below minimum trend-strength threshold"
-            )
-
-        # 14. Final result
-
-        status = (
-            "PAPER_SIGNAL_CANDIDATE"
-            if direction in ("LONG", "SHORT")
-            else "PAPER_WAIT"
-        )
-
-        return self.result(
-            decision,
-            direction,
+        return self.output(
+            candidate,
+            score,
             long_score,
             short_score,
             reasons,
-            status
+            "PAPER_SIGNAL_CANDIDATE"
         )
