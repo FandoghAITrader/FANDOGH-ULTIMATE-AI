@@ -1,3 +1,4 @@
+
 import json
 import logging
 import os
@@ -5,6 +6,7 @@ from datetime import datetime, timezone
 
 from ultimate_ai import UltimateAI, fetch_market_data
 from indicators import TechnicalIndicators
+from opportunity_engine import OpportunityEngine
 
 
 logger = logging.getLogger("FANDOGH_CYCLE")
@@ -36,7 +38,6 @@ def number(value, digits=2):
 
 
 def timestamp_text(value):
-    """Format epoch seconds/milliseconds or ISO timestamp as UTC."""
     if value is None:
         return "ثبت نشده"
 
@@ -90,9 +91,60 @@ def distance_percent(current, level):
         return None
 
 
+def opportunity_summary(market, candles):
+    """
+    Analyze market direction without creating a trading signal.
+    """
+    try:
+        engine = OpportunityEngine()
+        result = engine.evaluate(market, candles)
+
+        bias_labels = {
+            "BULLISH": "📈 تمایل صعودی",
+            "BEARISH": "📉 تمایل نزولی",
+            "NEUTRAL": "⚖️ خنثی / بدون جهت مشخص",
+        }
+
+        bias = bias_labels.get(
+            result.get("bias"), "نامشخص"
+        )
+
+        reasons = result.get("reasons", [])
+        if reasons:
+            reason_text = "\n".join(
+                f"• {reason}" for reason in reasons[:5]
+            )
+        else:
+            reason_text = "دلیل کافی برای تعیین جهت وجود ندارد."
+
+        return (
+            f"\n\n🧠 ارزیابی فرصت بازار\n"
+            f"جهت غالب: {bias}\n"
+            f"امتیاز صعودی: {number(result.get('long_score'))}/100\n"
+            f"امتیاز نزولی: {number(result.get('short_score'))}/100\n"
+            f"قدرت روند: {result.get('trend_strength', 'نامشخص')}\n"
+            f"وضعیت: {result.get('status', 'نامشخص')}\n"
+            f"دلایل:\n{reason_text}"
+        )
+
+    except Exception as error:
+        logger.exception(
+            "%s opportunity evaluation failed", market
+        )
+        return (
+            "\n\n🧠 ارزیابی فرصت بازار\n"
+            f"وضعیت: تحلیل فرصت انجام نشد "
+            f"({type(error).__name__})"
+        )
+
+
 def market_summary(market, item, bot):
     if not isinstance(item, dict) or item.get("status") != "OK":
-        error = item.get("error", "داده معتبر دریافت نشد") if isinstance(item, dict) else "داده معتبر دریافت نشد"
+        error = (
+            item.get("error", "داده معتبر دریافت نشد")
+            if isinstance(item, dict)
+            else "داده معتبر دریافت نشد"
+        )
         return f"📊 {market}\nوضعیت: {error}"
 
     try:
@@ -115,35 +167,50 @@ def market_summary(market, item, bot):
             trend = "خنثی"
 
         age = item.get("age_minutes", "نامشخص")
-        candle_time = candles["time"].iloc[-1] if "time" in candles.columns else None
+        candle_time = (
+            candles["time"].iloc[-1]
+            if "time" in candles.columns else None
+        )
         source = item.get("data_source", "نامشخص")
         symbol = item.get("source_symbol", "نامشخص")
 
         source_note = ""
         if market == "XAU/USD" and source == "TOOBIT_PERPETUAL":
-            source_note = "\n⚠️ منبع: قرارداد دائمی XAU در Toobit؛ نه قیمت نقدی مستقل طلا."
+            source_note = (
+                "\n⚠️ منبع: قرارداد دائمی XAU در Toobit؛ "
+                "نه قیمت نقدی مستقل طلا."
+            )
 
-        return (
+        technical_text = (
             f"📊 {market}\n"
             f"💰 قیمت آخرین کندل بسته‌شده: {number(price, 4)}\n"
             f"📈 وضعیت EMA20/EMA50: {trend}\n"
             f"📉 RSI: {number(rsi)}\n"
             f"💪 قدرت روند ADX: {number(adx)}\n"
-            f"🕯 زمان آخرین کندل ۱۵ دقیقه: {timestamp_text(candle_time)}\n"
+            f"🕯 زمان آخرین کندل ۱۵ دقیقه: "
+            f"{timestamp_text(candle_time)}\n"
             f"🕒 تازگی داده: {number(age)} دقیقه\n"
             f"🔌 منبع داده: {source} ({symbol})"
             f"{source_note}"
         )
+
+        opportunity_text = opportunity_summary(
+            market, candles
+        )
+
+        return technical_text + opportunity_text
+
     except Exception as error:
         logger.exception("%s summary failed", market)
         return (
             f"📊 {market}\n"
-            f"وضعیت: خطا در تهیه خلاصه تحلیلی ({type(error).__name__})"
+            f"وضعیت: خطا در تهیه خلاصه تحلیلی "
+            f"({type(error).__name__})"
         )
 
 
 def monitoring_report(bot, market_results):
-    """Build a transparent status panel for all unresolved paper signals."""
+    """Build a transparent status panel for unresolved paper signals."""
     records = getattr(bot.performance, "records", [])
     unresolved = [
         record for record in records
@@ -157,7 +224,10 @@ def monitoring_report(bot, market_results):
             "در حال حاضر هیچ معامله باز یا نیازمند بررسی وجود ندارد."
         )
 
-    sections = ["🧭 پایش هوشمند معاملات آزمایشی", "━━━━━━━━━━━━━━━━━━"]
+    sections = [
+        "🧭 پایش هوشمند معاملات آزمایشی",
+        "━━━━━━━━━━━━━━━━━━"
+    ]
 
     for record in unresolved:
         signal_id = record.get("id", "نامشخص")
@@ -176,14 +246,22 @@ def monitoring_report(bot, market_results):
             sections.append(
                 f"\n⚠️ سیگنال شماره #{signal_id} — نیازمند بررسی\n"
                 f"📊 بازار: {market} | جهت: {direction}\n"
-                f"🕯 کندل مبهم: {timestamp_text(record.get('ambiguous_candle_time'))}\n"
-                "علت: حد سود و حد ضرر در یک کندل لمس شده‌اند؛ ترتیب برخورد از داده OHLC قابل تشخیص نیست.\n"
-                f"آخرین کندل ارزیابی‌شده: {timestamp_text(record.get('last_evaluated_candle_time'))}"
+                f"🕯 کندل مبهم: "
+                f"{timestamp_text(record.get('ambiguous_candle_time'))}\n"
+                "علت: حد سود و حد ضرر در یک کندل لمس شده‌اند؛ "
+                "ترتیب برخورد از داده OHLC قابل تشخیص نیست.\n"
+                f"آخرین کندل ارزیابی‌شده: "
+                f"{timestamp_text(record.get('last_evaluated_candle_time'))}"
             )
             continue
 
         next_target_index = min(max(highest, 0), 2)
-        next_target = targets[next_target_index] if isinstance(targets, list) and len(targets) > next_target_index else None
+        next_target = (
+            targets[next_target_index]
+            if isinstance(targets, list)
+            and len(targets) > next_target_index
+            else None
+        )
         next_target_name = f"TP{next_target_index + 1}"
 
         if current is None:
@@ -193,15 +271,20 @@ def monitoring_report(bot, market_results):
             current_candle_text = "نامشخص"
         else:
             current_text = number(current, 4)
-            target_distance = distance_percent(current, next_target)
+            target_distance = distance_percent(
+                current, next_target
+            )
             stop_distance = distance_percent(current, stop)
+
             target_distance_text = (
                 f"{number(target_distance)}٪ تا {next_target_name}"
-                if target_distance is not None else "نامشخص"
+                if target_distance is not None
+                else "نامشخص"
             )
             stop_distance_text = (
                 f"{number(stop_distance)}٪ تا حد ضرر"
-                if stop_distance is not None else "نامشخص"
+                if stop_distance is not None
+                else "نامشخص"
             )
             current_candle_text = timestamp_text(current_candle)
 
@@ -210,13 +293,25 @@ def monitoring_report(bot, market_results):
         else:
             progress_text = "هنوز هدفی ثبت نشده"
 
-        evaluation_status = record.get("evaluation_status", "PENDING")
+        evaluation_status = record.get(
+            "evaluation_status", "PENDING"
+        )
+
         reason_map = {
-            "PENDING": "هنوز کندل جدیدی برای ارزیابی پس از ثبت سیگنال نرسیده است.",
-            "TP1_TOUCHED": "هدف اول لمس شده و معامله همچنان باز است.",
-            "TP2_TOUCHED": "هدف دوم لمس شده و معامله همچنان باز است.",
-            "TP3_TOUCHED": "هدف سوم لمس شده است؛ وضعیت بسته‌شدن باید در سابقه ثبت شود.",
+            "PENDING": (
+                "هنوز کندل جدیدی برای ارزیابی پس از ثبت سیگنال نرسیده است."
+            ),
+            "TP1_TOUCHED": (
+                "هدف اول لمس شده و معامله همچنان باز است."
+            ),
+            "TP2_TOUCHED": (
+                "هدف دوم لمس شده و معامله همچنان باز است."
+            ),
+            "TP3_TOUCHED": (
+                "هدف سوم لمس شده است؛ وضعیت بسته‌شدن باید در سابقه ثبت شود."
+            ),
         }
+
         reason = reason_map.get(
             evaluation_status,
             f"وضعیت ارزیابی: {evaluation_status}"
@@ -228,30 +323,40 @@ def monitoring_report(bot, market_results):
             f"🎯 ورود: {number(entry, 4)}\n"
             f"💰 آخرین قیمت کندل بسته‌شده: {current_text}\n"
             f"🛑 حد ضرر: {number(stop, 4)} | {stop_distance_text}\n"
-            f"🎯 هدف بعدی: {next_target_name} = {number(next_target, 4)} | {target_distance_text}\n"
+            f"🎯 هدف بعدی: {next_target_name} = "
+            f"{number(next_target, 4)} | {target_distance_text}\n"
             f"📌 پیشرفت: {progress_text}\n"
             f"🕯 آخرین کندل بازار: {current_candle_text}\n"
-            f"🧮 آخرین کندل ارزیابی‌شده: {timestamp_text(record.get('last_evaluated_candle_time'))}\n"
+            f"🧮 آخرین کندل ارزیابی‌شده: "
+            f"{timestamp_text(record.get('last_evaluated_candle_time'))}\n"
             f"📝 وضعیت: {reason}"
         )
 
     sections.append(
         "\n━━━━━━━━━━━━━━━━━━\n"
-        "فاصله‌ها درصدی و بر اساس آخرین کندل بسته‌شده هستند؛ قیمت لحظه‌ای نیستند."
+        "فاصله‌ها درصدی و بر اساس آخرین کندل بسته‌شده هستند؛ "
+        "قیمت لحظه‌ای نیستند."
     )
+
     return "\n".join(sections)
 
 
 def build_report(bot, market_results):
     sections = [
-        market_summary(market, market_results.get(market), bot)
+        market_summary(
+            market,
+            market_results.get(market),
+            bot
+        )
         for market in bot.MARKETS
     ]
 
     stats = bot.performance.statistics()
+
     report = (
         "📋 گزارش دوره‌ای فندق آلتیمیت AI\n"
-        f"🕒 زمان تولید: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}\n"
+        f"🕒 زمان تولید: "
+        f"{datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}\n"
         "━━━━━━━━━━━━━━━━━━\n\n"
         + "\n\n".join(sections)
         + "\n\n━━━━━━━━━━━━━━━━━━\n"
@@ -263,19 +368,23 @@ def build_report(bot, market_results):
         f"⚠️ موارد نیازمند بررسی: {stats.get('review_required', 0)}\n\n"
         + monitoring_report(bot, market_results)
         + "\n\n━━━━━━━━━━━━━━━━━━\n"
-        "امتیازهای تحلیلی و داده‌های گذشته تضمین‌کننده نتیجه آینده نیستند.\n"
+        "امتیازهای تحلیلی احتمال موفقیت نیستند و "
+        "نتایج گذشته تضمین‌کننده آینده نیستند.\n"
         "حالت سیستم: PAPER ONLY"
     )
+
     return report
 
 
 def report_due(state, now):
     bucket_minute = 0 if now.minute < 30 else 30
+
     bucket = now.replace(
         minute=bucket_minute,
         second=0,
         microsecond=0,
     ).isoformat()
+
     return bucket, state.get("last_report_bucket") != bucket
 
 
@@ -289,10 +398,14 @@ def run_cycle():
             market_results = fetch_market_data()
         except Exception as error:
             logger.exception("Market data collection failed")
+
             market_results = {
                 market: {
                     "status": "ERROR",
-                    "error": f"خطا در دریافت داده ({type(error).__name__})",
+                    "error": (
+                        f"خطا در دریافت داده "
+                        f"({type(error).__name__})"
+                    ),
                 }
                 for market in bot.MARKETS
             }
@@ -312,13 +425,23 @@ def run_cycle():
         for market in bot.MARKETS:
             item = market_results.get(market)
 
-            if not isinstance(item, dict) or item.get("status") != "OK":
-                market_status.append(f"❌ {market}: داده معتبر در دسترس نیست.")
+            if (
+                not isinstance(item, dict)
+                or item.get("status") != "OK"
+            ):
+                market_status.append(
+                    f"❌ {market}: داده معتبر در دسترس نیست."
+                )
                 continue
 
             try:
-                candles = bot.normalize_candles(item.get("candles"))
-                bot.evaluate_market_performance(market, candles)
+                candles = bot.normalize_candles(
+                    item.get("candles")
+                )
+
+                bot.evaluate_market_performance(
+                    market, candles
+                )
 
                 payload = bot.analyze_market(
                     market,
@@ -336,25 +459,34 @@ def run_cycle():
                     )
 
             except Exception as error:
-                logger.exception("%s analysis cycle failed", market)
+                logger.exception(
+                    "%s analysis cycle failed", market
+                )
+
                 market_status.append(
-                    f"⚠️ {market}: خطا در تحلیل ({type(error).__name__})."
+                    f"⚠️ {market}: خطا در تحلیل "
+                    f"({type(error).__name__})."
                 )
 
         # Only the highest-scoring approved candidate is sent per cycle.
         if candidates:
             candidates.sort(
-                key=lambda item: float(item.get("quality_score", 0)),
+                key=lambda item: float(
+                    item.get("quality_score", 0)
+                ),
                 reverse=True,
             )
+
             best = candidates[0]
             bot.register_and_send(best)
+
             logger.info(
                 "Best approved candidate selected: %s %s score=%s",
                 best.get("market"),
                 best.get("signal"),
                 best.get("quality_score"),
             )
+
         else:
             bot.telegram.send_status(
                 "🔎 گزارش بررسی ۱۵ دقیقه‌ای فندق\n"
@@ -365,13 +497,14 @@ def run_cycle():
                 + "\n\nوضعیت: فقط تحلیل آزمایشی؛ بدون سفارش واقعی."
             )
 
-        # The scheduled 30-minute report is still attempted even after data errors.
+        # Send the scheduled 30-minute report.
         state = load_report_state()
         now = datetime.now(timezone.utc)
         bucket, due = report_due(state, now)
 
         if due:
             report = build_report(bot, market_results)
+
             if bot.telegram.send_status(report):
                 state["last_report_bucket"] = bucket
                 save_report_state(state)
