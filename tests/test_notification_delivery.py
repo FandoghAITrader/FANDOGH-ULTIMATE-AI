@@ -1,8 +1,11 @@
 
+import os
+import tempfile
 import unittest
 from unittest.mock import Mock
 
 from ultimate_ai import UltimateAI
+from performance_engine import PerformanceEngine
 
 
 class NotificationDeliveryTests(unittest.TestCase):
@@ -162,6 +165,57 @@ class NotificationDeliveryTests(unittest.TestCase):
             self.bot.performance.mark_event_notification_sent.call_count,
             2,
         )
+
+    def test_signal_and_notification_are_saved_atomically(self):
+        with tempfile.TemporaryDirectory() as directory:
+            filename = os.path.join(directory, "performance.json")
+            performance = PerformanceEngine(filename=filename)
+
+            save_spy = Mock(wraps=performance.save)
+            performance.save = save_spy
+
+            bot = UltimateAI.__new__(UltimateAI)
+            bot.performance = performance
+            bot.telegram = Mock()
+            bot.deliver_pending_notifications = Mock()
+
+            payload = {
+                "market": "BTC/USD",
+                "signal": "LONG",
+                "strategy": "TEST",
+                "risk": {
+                    "direction": "LONG",
+                    "entry": 100.0,
+                    "stop_loss": 95.0,
+                    "take_profits": [105.0, 110.0, 115.0],
+                },
+                "quality_score": 85.0,
+                "reasons": ["Atomic notification test"],
+                "timeframe": "15m",
+                "signal_candle_time": 1234567890000,
+            }
+
+            bot.register_and_send(payload)
+
+            self.assertEqual(save_spy.call_count, 1)
+
+            reloaded = PerformanceEngine(filename=filename)
+            self.assertEqual(len(reloaded.records), 1)
+
+            record = reloaded.records[0]
+
+            self.assertEqual(
+                record.get("notification_status"),
+                "PENDING",
+            )
+            self.assertEqual(
+                record.get("notification_reasons"),
+                ["Atomic notification test"],
+            )
+            self.assertEqual(
+                record.get("signal_candle_time"),
+                "1234567890000",
+            )
 
 
 if __name__ == "__main__":
