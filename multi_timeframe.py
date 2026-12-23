@@ -21,6 +21,18 @@ class MultiTimeframeAnalyzer:
         except (TypeError, ValueError, OverflowError):
             return False
 
+    @staticmethod
+    def empty_result(trend):
+        return {
+            "trend": trend,
+            "ema_alignment": "UNKNOWN",
+            "price_position": "UNKNOWN",
+            "is_pullback": False,
+            "price": None,
+            "ema20": None,
+            "ema50": None
+        }
+
     def analyze(self, timeframe_data):
 
         if not isinstance(timeframe_data, dict):
@@ -37,21 +49,15 @@ class MultiTimeframeAnalyzer:
             candles = timeframe_data.get(timeframe)
 
             if not isinstance(candles, (list, tuple)):
-                results[timeframe] = {
-                    "trend": "INSUFFICIENT_DATA",
-                    "price": None,
-                    "ema20": None,
-                    "ema50": None
-                }
+                results[timeframe] = self.empty_result(
+                    "INSUFFICIENT_DATA"
+                )
                 continue
 
             if len(candles) < self.MIN_CANDLES:
-                results[timeframe] = {
-                    "trend": "INSUFFICIENT_DATA",
-                    "price": None,
-                    "ema20": None,
-                    "ema50": None
-                }
+                results[timeframe] = self.empty_result(
+                    "INSUFFICIENT_DATA"
+                )
                 continue
 
             try:
@@ -66,13 +72,14 @@ class MultiTimeframeAnalyzer:
                 )
 
                 close = df["close"].dropna()
-
                 close = close[
                     close.map(self.valid_number)
                 ]
 
                 if len(close) < self.MIN_VALID_CLOSES:
-                    raise ValueError("Insufficient valid close prices")
+                    raise ValueError(
+                        "Insufficient valid close prices"
+                    )
 
                 if (close <= 0).any():
                     raise ValueError("Invalid close price")
@@ -95,24 +102,48 @@ class MultiTimeframeAnalyzer:
                     self.valid_number(x)
                     for x in (price, ema20, ema50)
                 ):
-                    raise ValueError("Non-finite timeframe result")
+                    raise ValueError(
+                        "Non-finite timeframe result"
+                    )
 
                 valid_count += 1
 
-                if price > ema20 > ema50:
+                if ema20 > ema50:
                     trend = "BULLISH"
+                    alignment = "BULLISH"
                     bullish += 1
 
-                elif price < ema20 < ema50:
+                    if price >= ema20:
+                        price_position = "ABOVE_EMA20"
+                        is_pullback = False
+                    else:
+                        price_position = "BELOW_EMA20"
+                        is_pullback = True
+
+                elif ema20 < ema50:
                     trend = "BEARISH"
+                    alignment = "BEARISH"
                     bearish += 1
+
+                    if price <= ema20:
+                        price_position = "BELOW_EMA20"
+                        is_pullback = False
+                    else:
+                        price_position = "ABOVE_EMA20"
+                        is_pullback = True
 
                 else:
                     trend = "NEUTRAL"
+                    alignment = "NEUTRAL"
+                    price_position = "AT_EMA20"
+                    is_pullback = False
                     neutral += 1
 
                 results[timeframe] = {
                     "trend": trend,
+                    "ema_alignment": alignment,
+                    "price_position": price_position,
+                    "is_pullback": is_pullback,
                     "price": round(price, 8),
                     "ema20": round(ema20, 8),
                     "ema50": round(ema50, 8)
@@ -125,12 +156,7 @@ class MultiTimeframeAnalyzer:
                     error
                 )
 
-                results[timeframe] = {
-                    "trend": "ERROR",
-                    "price": None,
-                    "ema20": None,
-                    "ema50": None
-                }
+                results[timeframe] = self.empty_result("ERROR")
 
         if valid_count == len(self.TIMEFRAMES):
             status = "OK"
