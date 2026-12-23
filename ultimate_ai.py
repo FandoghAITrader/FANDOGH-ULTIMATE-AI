@@ -1,4 +1,3 @@
-
 import logging
 import math
 from datetime import datetime, timezone
@@ -78,6 +77,81 @@ class UltimateAI:
         self.performance = PerformanceEngine(
             filename="performance.json"
         )
+
+    @staticmethod
+    def log_strategy_diagnostics(market, strategy):
+        """Log raw strategy votes and per-strategy details; no filters are changed."""
+        if not isinstance(strategy, dict):
+            logger.warning("%s | STRATEGY DIAGNOSTICS | invalid output", market)
+            return
+
+        logger.info(
+            "%s | STRATEGY TOTAL | signal=%s long_score=%s "
+            "short_score=%s long_votes=%s short_votes=%s",
+            market,
+            strategy.get("signal"),
+            strategy.get("long_score"),
+            strategy.get("short_score"),
+            strategy.get("long_votes"),
+            strategy.get("short_votes"),
+        )
+
+        results = strategy.get("strategies", [])
+        if not isinstance(results, list):
+            logger.warning("%s | STRATEGY DIAGNOSTICS | results is not a list", market)
+            return
+
+        for item in results:
+            if not isinstance(item, dict):
+                logger.warning("%s | STRATEGY DIAGNOSTICS | invalid item=%s", market, item)
+                continue
+
+            logger.info(
+                "%s | STRATEGY VOTE | name=%s direction=%s "
+                "long_score=%s short_score=%s reason=%s",
+                market,
+                item.get("name", "UNKNOWN"),
+                item.get("direction", "UNKNOWN"),
+                item.get("long_score", "N/A"),
+                item.get("short_score", "N/A"),
+                item.get("reason", item.get("reasons", "N/A")),
+            )
+
+    @staticmethod
+    def log_decision_diagnostics(market, decision):
+        """Log all decision-engine reasons and weighted score components."""
+        if not isinstance(decision, dict):
+            logger.warning("%s | DECISION DIAGNOSTICS | invalid output", market)
+            return
+
+        logger.info(
+            "%s | DECISION SUMMARY | direction=%s analytical_direction=%s "
+            "status=%s confidence=%s long_score=%s short_score=%s",
+            market,
+            decision.get("direction"),
+            decision.get("analytical_direction"),
+            decision.get("status"),
+            decision.get("confidence"),
+            decision.get("long_score"),
+            decision.get("short_score"),
+        )
+
+        reasons = decision.get("reasons", [])
+        if isinstance(reasons, (list, tuple)):
+            for reason in reasons:
+                logger.info("%s | DECISION REASON | %s", market, reason)
+        elif reasons:
+            logger.info("%s | DECISION REASON | %s", market, reasons)
+
+        breakdown = decision.get("score_breakdown", {})
+        if isinstance(breakdown, dict):
+            for name, details in breakdown.items():
+                logger.info(
+                    "%s | SCORE COMPONENT | %s=%s",
+                    market,
+                    name,
+                    details,
+                )
 
     @staticmethod
     def valid_number(value):
@@ -321,6 +395,8 @@ class UltimateAI:
             candles,
         )
 
+        self.log_strategy_diagnostics(market, strategy)
+
         valid, errors = (
             self.validator.validate_with_reasons(
                 market,
@@ -345,6 +421,10 @@ class UltimateAI:
         )
 
         if not isinstance(strategy_result, dict):
+            logger.warning(
+                "%s: signal engine returned invalid output",
+                market,
+            )
             return None
 
         proposed_direction = strategy_result.get(
@@ -354,8 +434,14 @@ class UltimateAI:
         if proposed_direction not in ("LONG", "SHORT"):
 
             logger.info(
-                "%s: no directional 15m setup",
+                "%s: no directional 15m setup; strategy_signal=%s "
+                "long_votes=%s short_votes=%s long_score=%s short_score=%s",
                 market,
+                strategy.get("signal"),
+                strategy.get("long_votes"),
+                strategy.get("short_votes"),
+                strategy.get("long_score"),
+                strategy.get("short_score"),
             )
 
             return None
@@ -399,8 +485,13 @@ class UltimateAI:
         ):
 
             logger.info(
-                "%s: required analysis component unavailable",
+                "%s: required analysis component unavailable | "
+                "structure=%s liquidity=%s order_blocks=%s mtf=%s",
                 market,
+                structure.get("status"),
+                liquidity.get("status"),
+                order_blocks.get("status"),
+                mtf.get("status"),
             )
 
             return None
@@ -416,8 +507,10 @@ class UltimateAI:
             or valid_timeframes < self.MIN_VALID_TIMEFRAMES
         ):
             logger.info(
-                "%s: insufficient valid timeframes",
+                "%s: insufficient valid timeframes | received=%s required=%s",
                 market,
+                valid_timeframes,
+                self.MIN_VALID_TIMEFRAMES,
             )
             return None
 
@@ -428,6 +521,10 @@ class UltimateAI:
         )
 
         if not isinstance(timeframe_results, dict):
+            logger.warning(
+                "%s: invalid multi-timeframe results",
+                market,
+            )
             return None
 
         expected_trend = (
@@ -460,10 +557,12 @@ class UltimateAI:
             if actual_trend != expected_trend:
 
                 logger.info(
-                    "%s: %s trend does not confirm %s",
+                    "%s: %s trend does not confirm %s | actual_trend=%s expected=%s",
                     market,
                     timeframe,
                     proposed_direction,
+                    actual_trend,
+                    expected_trend,
                 )
 
                 return None
@@ -475,8 +574,10 @@ class UltimateAI:
         ):
 
             logger.info(
-                "%s: market structure conflict",
+                "%s: market structure conflict | actual=%s expected=%s",
                 market,
+                structure.get("trend"),
+                expected_trend,
             )
 
             return None
@@ -500,9 +601,16 @@ class UltimateAI:
             for value in decision_indicators.values()
         ):
 
+            missing = [
+                key
+                for key, value in decision_indicators.items()
+                if not self.valid_number(value)
+            ]
+
             logger.info(
-                "%s: missing or invalid decision indicators",
+                "%s: missing or invalid decision indicators: %s",
                 market,
+                missing,
             )
 
             return None
@@ -523,7 +631,13 @@ class UltimateAI:
         )
 
         if not isinstance(decision, dict):
+            logger.warning(
+                "%s: decision engine returned invalid output",
+                market,
+            )
             return None
+
+        self.log_decision_diagnostics(market, decision)
 
         # Use the final decision engine direction.
         final_direction = decision.get("direction")
@@ -538,11 +652,15 @@ class UltimateAI:
         ):
 
             logger.info(
-                "%s: no approved signal; direction=%s status=%s score=%s",
+                "%s: no approved signal; direction=%s analytical_direction=%s "
+                "status=%s score=%s minimum_score=%s proposed_direction=%s",
                 market,
                 final_direction,
+                decision.get("analytical_direction"),
                 decision.get("status"),
                 quality_score,
+                self.MIN_SIGNAL_SCORE,
+                proposed_direction,
             )
 
             return None
@@ -581,6 +699,10 @@ class UltimateAI:
             not self.valid_number(entry)
             or not self.valid_number(atr)
         ):
+            logger.warning(
+                "%s: invalid entry price or ATR for risk calculation",
+                market,
+            )
             return None
 
         risk = self.risk_engine.calculate(
