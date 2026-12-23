@@ -1,3 +1,4 @@
+
 import logging
 import math
 from datetime import datetime, timezone
@@ -840,9 +841,7 @@ class UltimateAI:
             "timeframe": payload["timeframe"],
         }
 
-        signal_id = self.performance.register_signal(
-            report
-        )
+        signal_id = self.performance.register_signal(report)
 
         record = next(
             (
@@ -854,20 +853,15 @@ class UltimateAI:
         )
 
         if record is None:
-            raise RuntimeError(
-                "Paper signal record was not created"
-            )
+            raise RuntimeError("Paper signal record was not created")
 
         record["signal_candle_time"] = (
             str(payload["signal_candle_time"])
             if payload.get("signal_candle_time") is not None
             else None
         )
-
         record["notification_status"] = "PENDING"
-        record["notification_reasons"] = list(
-            payload.get("reasons", [])
-        )
+        record["notification_reasons"] = list(payload.get("reasons", []))
 
         self.performance.save()
 
@@ -880,11 +874,79 @@ class UltimateAI:
 
         self.deliver_pending_notifications()
 
+    @staticmethod
+    def format_performance_event(event):
+
+        if not isinstance(event, dict):
+            return None
+
+        event_type = str(event.get("event", "")).upper()
+        signal_id = event.get("signal_id", event.get("id", "نامشخص"))
+        market = event.get("market", "نامشخص")
+        level = event.get("level", "")
+
+        def price_text(value):
+            if not UltimateAI.valid_number(value):
+                return "نامشخص"
+            return f"{float(value):,.4f}"
+
+        if event_type == "TARGET_HIT":
+            message = (
+                "🎯 حد سود معامله آزمایشی ثبت شد\n\n"
+                f"📊 بازار: {market}\n"
+                f"🔢 شماره سیگنال: {signal_id}\n"
+                f"✅ هدف: {level}\n"
+                f"💰 قیمت هدف: {price_text(event.get('price'))}\n\n"
+                "📌 معامله همچنان تحت پایش است."
+            )
+
+        elif event_type == "WIN":
+            message = (
+                "🏆 معامله آزمایشی با موفقیت به هدف نهایی رسید\n\n"
+                f"📊 بازار: {market}\n"
+                f"🔢 شماره سیگنال: {signal_id}\n"
+                "✅ نتیجه: حد سود سوم (TP3)\n\n"
+                "💎 وضعیت معامله: بسته‌شده در حالت آزمایشی"
+            )
+
+        elif event_type == "LOSS":
+            message = (
+                "🛑 حد ضرر معامله آزمایشی فعال شد\n\n"
+                f"📊 بازار: {market}\n"
+                f"🔢 شماره سیگنال: {signal_id}\n"
+                "📉 نتیجه: زیان آزمایشی\n"
+                "📌 معامله بسته شد."
+            )
+
+        elif event_type == "MIXED":
+            highest = event.get("highest_target_hit", 0)
+            message = (
+                "⚠️ معامله آزمایشی پس از برخورد به حد سود "
+                "با حد ضرر بسته شد\n\n"
+                f"📊 بازار: {market}\n"
+                f"🔢 شماره سیگنال: {signal_id}\n"
+                f"🎯 بالاترین هدف ثبت‌شده: TP{highest}\n"
+                "📌 نتیجه: مختلط؛ نه برد کامل و نه زیان کامل."
+            )
+
+        elif event_type == "REVIEW_REQUIRED":
+            message = (
+                "⚠️ بررسی دستی معامله آزمایشی لازم است\n\n"
+                f"📊 بازار: {market}\n"
+                f"🔢 شماره سیگنال: {signal_id}\n"
+                "📌 حد سود و حد ضرر در یک کندل لمس شده‌اند.\n"
+                "سامانه ترتیب برخورد را حدس نمی‌زند."
+            )
+
+        else:
+            return None
+
+        return message
+
     def deliver_pending_notifications(self):
 
-        for record in list(
-            self.performance.records
-        ):
+        # First, retry any paper-signal notifications that were not delivered.
+        for record in list(self.performance.records):
 
             if (
                 not isinstance(record, dict)
@@ -893,62 +955,121 @@ class UltimateAI:
                 continue
 
             direction = record.get("direction")
-
             risk = {
                 "direction": direction,
                 "entry": record.get("entry"),
                 "stop_loss": record.get("stop_loss"),
                 "take_profits": record.get("take_profits"),
             }
-
             message = {
                 "market": record.get("market"),
                 "signal": direction,
                 "risk": risk,
                 "quality_score": record.get("confidence"),
-                "reasons": record.get(
-                    "notification_reasons",
-                    [],
-                ),
+                "reasons": record.get("notification_reasons", []),
             }
 
             try:
-
-                sent = self.telegram.send_signal(
-                    message
-                )
-
+                sent = bool(self.telegram.send_signal(message))
             except Exception:
-
                 logger.exception(
                     "Telegram delivery failed for signal #%s",
                     record.get("id"),
                 )
-
                 sent = False
 
-            if sent:
-
-                record["notification_status"] = "SENT"
-
-                record["telegram_sent_at"] = (
-                    datetime.now(
-                        timezone.utc
-                    ).isoformat()
-                )
-
-                self.performance.save()
-
-                logger.info(
-                    "Telegram notification sent for signal #%s",
-                    record.get("id"),
-                )
-
-            else:
-
+            if not sent:
                 logger.warning(
                     "Telegram notification remains pending for signal #%s",
                     record.get("id"),
+                )
+                continue
+
+            previous_status = record.get("notification_status")
+            previous_sent_at = record.get("telegram_sent_at")
+            record["notification_status"] = "SENT"
+            record["telegram_sent_at"] = datetime.now(timezone.utc).isoformat()
+
+            try:
+                self.performance.save()
+            except Exception:
+                record["notification_status"] = previous_status
+                if previous_sent_at is None:
+                    record.pop("telegram_sent_at", None)
+                else:
+                    record["telegram_sent_at"] = previous_sent_at
+                logger.exception(
+                    "Could not persist delivery status for signal #%s; "
+                    "notification will be retried",
+                    record.get("id"),
+                )
+                continue
+
+            logger.info(
+                "Telegram notification sent for signal #%s",
+                record.get("id"),
+            )
+
+        # Then deliver durable performance events. Events remain PENDING
+        # unless Telegram confirms delivery and the SENT state is saved.
+        try:
+            pending_events = self.performance.pending_event_notifications()
+        except Exception:
+            logger.exception("Could not read pending performance notifications")
+            return
+
+        for event in pending_events:
+
+            notification_id = event.get("notification_id")
+            message = self.format_performance_event(event)
+
+            if not isinstance(notification_id, str) or not notification_id:
+                logger.warning("Skipping performance event without notification ID")
+                continue
+
+            if not message:
+                logger.warning(
+                    "Unknown performance event type for notification %s: %s",
+                    notification_id,
+                    event.get("event"),
+                )
+                continue
+
+            try:
+                sent = bool(self.telegram.send_status(message))
+            except Exception:
+                logger.exception(
+                    "Telegram performance notification failed: %s",
+                    notification_id,
+                )
+                sent = False
+
+            if not sent:
+                logger.warning(
+                    "Performance notification remains pending: %s",
+                    notification_id,
+                )
+                continue
+
+            try:
+                marked = self.performance.mark_event_notification_sent(
+                    notification_id
+                )
+                if marked:
+                    logger.info(
+                        "Performance notification delivered and saved: %s",
+                        notification_id,
+                    )
+                else:
+                    logger.warning(
+                        "Performance notification was sent but its record "
+                        "was not found: %s",
+                        notification_id,
+                    )
+            except Exception:
+                logger.exception(
+                    "Could not save SENT state for performance notification %s",
+                    notification_id,
                 )
 
     def evaluate_market_performance(
@@ -957,95 +1078,14 @@ class UltimateAI:
         candles,
     ):
         try:
-            events = self.performance.evaluate_open_signals(
+            self.performance.evaluate_open_signals(
                 market=market,
                 candles=candles,
                 interval_ms=self.PAPER_INTERVAL_MS,
             )
 
-            for event in events:
-                if not isinstance(event, dict):
-                    continue
-
-                event_type = event.get("event")
-                signal_id = event.get("id", "نامشخص")
-                event_market = event.get("market", market)
-                level = event.get("level", "")
-
-                if event_type == "TARGET_HIT":
-                    price = event.get("price")
-                    try:
-                        price_text = f"{float(price):,.4f}"
-                    except (TypeError, ValueError):
-                        price_text = "نامشخص"
-
-                    message = (
-                        "🎯 حد سود معامله آزمایشی ثبت شد\n\n"
-                        f"📊 بازار: {event_market}\n"
-                        f"🔢 شماره سیگنال: {signal_id}\n"
-                        f"✅ هدف: {level}\n"
-                        f"💰 قیمت هدف: {price_text}\n\n"
-                        "📌 معامله همچنان تحت پایش است."
-                    )
-
-                elif event_type == "WIN":
-                    message = (
-                        "🏆 معامله آزمایشی با موفقیت به هدف نهایی رسید\n\n"
-                        f"📊 بازار: {event_market}\n"
-                        f"🔢 شماره سیگنال: {signal_id}\n"
-                        "✅ نتیجه: حد سود سوم (TP3)\n\n"
-                        "💎 وضعیت معامله: بسته‌شده در حالت آزمایشی"
-                    )
-
-                elif event_type == "LOSS":
-                    message = (
-                        "🛑 حد ضرر معامله آزمایشی فعال شد\n\n"
-                        f"📊 بازار: {event_market}\n"
-                        f"🔢 شماره سیگنال: {signal_id}\n"
-                        "📉 نتیجه: زیان آزمایشی\n"
-                        "📌 معامله بسته شد."
-                    )
-
-                elif event_type == "MIXED":
-                    highest = event.get("highest_target_hit", 0)
-                    message = (
-                        "⚠️ معامله آزمایشی پس از برخورد به حد سود "
-                        "با حد ضرر بسته شد\n\n"
-                        f"📊 بازار: {event_market}\n"
-                        f"🔢 شماره سیگنال: {signal_id}\n"
-                        f"🎯 بالاترین هدف ثبت‌شده: TP{highest}\n"
-                        "📌 نتیجه: مختلط؛ نه برد کامل و نه زیان کامل."
-                    )
-
-                elif event_type == "REVIEW_REQUIRED":
-                    message = (
-                        "⚠️ بررسی دستی معامله آزمایشی لازم است\n\n"
-                        f"📊 بازار: {event_market}\n"
-                        f"🔢 شماره سیگنال: {signal_id}\n"
-                        "📌 حد سود و حد ضرر در یک کندل لمس شده‌اند.\n"
-                        "سامانه ترتیب برخورد را حدس نمی‌زند."
-                    )
-
-                else:
-                    logger.warning(
-                        "%s unknown performance event: %s",
-                        market,
-                        event,
-                    )
-                    continue
-
-                try:
-                    self.telegram.send_status(message)
-                    logger.info(
-                        "%s Telegram performance event sent: %s",
-                        market,
-                        event_type,
-                    )
-                except Exception:
-                    logger.exception(
-                        "%s Telegram performance notification failed",
-                        market,
-                    )
+            # Read from the persistent outbox, not the transient return value.
+            self.deliver_pending_notifications()
 
         except Exception:
             logger.exception(
