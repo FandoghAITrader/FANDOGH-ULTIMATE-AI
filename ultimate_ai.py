@@ -1,6 +1,7 @@
 
 import logging
 import math
+import re
 from datetime import datetime, timezone
 
 import pandas as pd
@@ -56,12 +57,18 @@ class UltimateAI:
     @staticmethod
     def localize_report(message):
         """
-        Translate Telegram report text into Persian.
+        Persian localization for Telegram reports.
+
+        Complete phrases are translated before exact tokens.
         Technical abbreviations and market symbols are preserved.
         """
 
-        translations = {
+        if not isinstance(message, str):
+            return str(message)
+
+        phrases = {
             "FANDOGH ULTIMATE AI PRO": "فندق آلتیمیت AI پرو",
+
             "PAPER PERFORMANCE UPDATE": "به‌روزرسانی عملکرد آزمایشی",
             "TREND ANALYSIS": "تحلیل روند",
             "MOMENTUM ANALYSIS": "تحلیل مومنتوم",
@@ -76,10 +83,29 @@ class UltimateAI:
             "PAPER PERFORMANCE": "عملکرد معاملات آزمایشی",
             "PAPER SIGNAL LEVELS": "سطوح سیگنال آزمایشی",
             "VALIDATION ERRORS": "خطاهای اعتبارسنجی",
+
             "Structure observations:": "مشاهدات ساختار بازار:",
             "Liquidity observations:": "مشاهدات نقدینگی:",
             "Order block observations:": "مشاهدات اوردربلاک:",
             "Decision reasons:": "دلایل تصمیم‌گیری:",
+            "Score breakdown:": "جزئیات امتیاز:",
+
+            "No significant volume expansion": "افزایش معناداری در حجم مشاهده نشد",
+            "No clear liquidity event detected": "رویداد مشخصی در نقدینگی شناسایی نشد",
+            "No valid unmitigated order block detected": "اوردربلاک معتبر و دست‌نخورده‌ای شناسایی نشد",
+            "Potential bullish order block detected": "اوردربلاک صعودی احتمالی شناسایی شد",
+            "Inside previous range": "قیمت داخل محدوده قبلی قرار دارد",
+
+            "EMA20 above EMA50": "EMA20 بالاتر از EMA50",
+            "EMA20 below EMA50": "EMA20 پایین‌تر از EMA50",
+            "EMA50 above EMA200": "EMA50 بالاتر از EMA200",
+            "EMA50 below EMA200": "EMA50 پایین‌تر از EMA200",
+            "Price above VWAP": "قیمت بالاتر از VWAP",
+            "Price below VWAP": "قیمت پایین‌تر از VWAP",
+            "RSI momentum": "مومنتوم RSI",
+            "MACD histogram": "هیستوگرام MACD",
+            "Stochastic": "استوکاستیک",
+
             "Market data unavailable.": "اطلاعات بازار در دسترس نیست.",
             "Market data collection failed.": "دریافت اطلاعات بازار ناموفق بود.",
             "Invalid market data response.": "پاسخ اطلاعات بازار نامعتبر است.",
@@ -90,12 +116,14 @@ class UltimateAI:
             "Waiting for stronger agreement.": "در انتظار هم‌سویی و تأیید قوی‌تر.",
             "Analysis cycle completed.": "چرخه تحلیل تکمیل شد.",
             "Educational analysis started.": "تحلیل آموزشی آغاز شد.",
+
             "PAPER ONLY": "فقط شبیه‌سازی؛ بدون معامله واقعی",
             "No real order.": "هیچ سفارش واقعی ثبت نشده است.",
             "No real order was placed.": "هیچ سفارش واقعی ثبت نشده است.",
             "No real orders. No live trading.": "هیچ سفارش واقعی ثبت نمی‌شود؛ معامله زنده غیرفعال است.",
             "Confirmation score is not a probability.": "امتیاز تأیید، احتمال موفقیت نیست.",
             "Indicators are not guarantees.": "اندیکاتورها تضمین‌کننده نتیجه نیستند.",
+
             "Independent timeframe data unavailable.": "اطلاعات مستقل تایم‌فریم‌ها در دسترس نیست.",
             "Analysis component validation failed.": "اعتبارسنجی اجزای تحلیل ناموفق بود.",
             "Signal confirmation blocked.": "تأیید سیگنال مسدود شد.",
@@ -103,14 +131,69 @@ class UltimateAI:
             "Duplicate market record prevented.": "از ثبت رکورد تکراری برای این بازار جلوگیری شد.",
             "Risk calculation or registration failed.": "محاسبه ریسک یا ثبت سیگنال ناموفق بود.",
             "No paper signal recorded.": "سیگنال آزمایشی ثبت نشد.",
+
             "Gold volume may represent tick volume,": "حجم طلای نمایش‌داده‌شده ممکن است حجم تیک باشد،",
             "not centralized exchange trading volume.": "و لزوماً حجم معاملات یک صرافی متمرکز نیست.",
+
             "No candidate zones available.": "محدوده کاندیدایی موجود نیست.",
             "No valid candidate zones available.": "محدوده کاندیدایی معتبری موجود نیست.",
+
             "Analysis unavailable": "تحلیل در دسترس نیست",
             "Decision engine unavailable": "موتور تصمیم‌گیری در دسترس نیست",
             "Unknown validation error": "خطای اعتبارسنجی نامشخص",
-            "Unavailable": "ناموجود",
+
+            "Insufficient candle history": "تعداد کندل‌های تاریخی کافی نیست",
+            "Invalid candle collection type": "نوع داده کندل نامعتبر است",
+            "Empty candle collection": "مجموعه کندل‌ها خالی است",
+            "Invalid candle numbers": "مقادیر عددی کندل نامعتبر هستند",
+            "Missing OHLCV columns:": "ستون‌های OHLCV موجود نیستند:",
+            "Candle data contains missing values": "داده کندل‌ها دارای مقادیر خالی است",
+            "Invalid close prices": "قیمت بسته‌شدن نامعتبر است",
+            "Invalid open prices": "قیمت بازشدن نامعتبر است",
+            "Invalid low prices": "کمترین قیمت نامعتبر است",
+            "Invalid high/low relationship": "رابطه سقف و کف کندل نامعتبر است",
+            "Invalid candle high": "بیشترین قیمت کندل نامعتبر است",
+            "Invalid candle low": "کمترین قیمت کندل نامعتبر است",
+            "Invalid volume": "حجم نامعتبر است",
+            "Invalid market data age": "سن داده بازار نامعتبر است",
+            "Negative market data age": "سن داده بازار منفی است",
+            "Market data is too old": "اطلاعات بازار قدیمی است",
+
+            "votes are tied or favor the opposite direction": "آرای استراتژی‌ها برابرند یا از جهت مخالف حمایت می‌کنند",
+            "direction and vote dominance confirmed": "جهت و برتری آرای استراتژی‌ها تأیید شده است",
+            "RSI and MACD momentum do not confirm the proposed direction": "مومنتوم RSI و MACD جهت پیشنهادی را تأیید نمی‌کنند",
+
+            "Invalid analysis result": "نتیجه تحلیل نامعتبر است",
+            "Analysis returned ERROR": "تحلیل با خطا مواجه شد",
+            "Invalid decision result": "نتیجه تصمیم‌گیری نامعتبر است",
+            "Invalid MTF result": "نتیجه تحلیل چندتایم‌فریمی نامعتبر است",
+            "MTF returned ERROR": "تحلیل چندتایم‌فریمی با خطا مواجه شد",
+            "Invalid price or ATR": "قیمت یا ATR نامعتبر است",
+            "Invalid paper risk result": "نتیجه محاسبه ریسک آزمایشی نامعتبر است",
+            "Incomplete paper risk result": "اطلاعات محاسبه ریسک آزمایشی ناقص است",
+            "Exactly three targets required": "وجود دقیقاً سه هدف قیمتی الزامی است",
+        }
+
+        # Translate complete phrases first.
+        for english in sorted(phrases, key=len, reverse=True):
+            message = message.replace(english, phrases[english])
+
+        # Translate complete tokens only.
+        # This prevents corruption of identifiers such as PARTIALLY_ALIGNED.
+        tokens = {
+            "TREND_FOLLOWING": "دنبال‌کننده روند",
+            "MOMENTUM": "مومنتوم",
+            "MEAN_REVERSION": "بازگشت به میانگین",
+            "BREAKOUT": "شکست محدوده",
+            "VOLUME_CONFIRMATION": "تأیید حجم",
+
+            "EDUCATIONAL_ANALYSIS_ONLY": "فقط تحلیل آموزشی",
+            "PARTIALLY_ALIGNED": "هم‌سویی ناقص",
+            "INCOMPLETELY_ALIGNED": "هم‌سویی ناقص",
+            "FULLY_ALIGNED": "هم‌سویی کامل",
+            "BULLISH_ALIGNED": "هم‌سویی صعودی",
+            "BEARISH_ALIGNED": "هم‌سویی نزولی",
+
             "UNAVAILABLE": "ناموجود",
             "UNKNOWN": "نامشخص",
             "ERROR": "خطا",
@@ -119,19 +202,46 @@ class UltimateAI:
             "PASSED": "موفق",
             "FAILED": "ناموفق",
             "BLOCKED": "مسدود",
-            "INDICATORS AVAILABLE": "اندیکاتورها در دسترس‌اند",
+
+            "INDICATORS_AVAILABLE": "اندیکاتورها در دسترس‌اند",
             "WAIT": "انتظار",
             "LONG": "خرید",
             "SHORT": "فروش",
             "NONE": "هیچ‌کدام",
+
             "BULLISH": "صعودی",
             "BEARISH": "نزولی",
             "RANGING": "رنج",
             "MIXED": "ترکیبی",
             "NEUTRAL": "خنثی",
+
             "WEAK": "ضعیف",
             "MODERATE": "متوسط",
             "STRONG": "قوی",
+
+            "TRUE": "بله",
+            "FALSE": "خیر",
+
+            "N/A": "نامشخص",
+        }
+
+        for english in sorted(tokens, key=len, reverse=True):
+
+            pattern = (
+                r"(?<![A-Za-z0-9_])"
+                + re.escape(english)
+                + r"(?![A-Za-z0-9_])"
+            )
+
+            message = re.sub(
+                pattern,
+                tokens[english],
+                message,
+                flags=re.IGNORECASE
+            )
+
+        # Translate report labels.
+        labels = {
             "Market:": "بازار:",
             "Price:": "قیمت:",
             "Market direction:": "جهت بازار:",
@@ -139,10 +249,12 @@ class UltimateAI:
             "Strategy result:": "نتیجه استراتژی:",
             "Analysis status:": "وضعیت تحلیل:",
             "Signal engine direction:": "جهت موتور سیگنال:",
+
             "Long score:": "امتیاز خرید:",
             "Short score:": "امتیاز فروش:",
             "Long votes:": "تعداد آرای خرید:",
             "Short votes:": "تعداد آرای فروش:",
+
             "Status:": "وضعیت:",
             "Market trend:": "روند بازار:",
             "Structure:": "ساختار:",
@@ -154,33 +266,39 @@ class UltimateAI:
             "Equal lows:": "کف‌های برابر:",
             "Fair Value Gap:": "گپ ارزش منصفانه:",
             "FVG size:": "اندازه FVG:",
+
             "Buy-side levels:": "سطوح نقدینگی سمت خرید:",
             "Sell-side levels:": "سطوح نقدینگی سمت فروش:",
             "Buy-side sweep:": "جمع‌آوری نقدینگی سمت خرید:",
             "Sell-side sweep:": "جمع‌آوری نقدینگی سمت فروش:",
             "Volume expansion:": "افزایش حجم:",
+
             "Bullish order blocks:": "اوردربلاک‌های صعودی:",
             "Bearish order blocks:": "اوردربلاک‌های نزولی:",
             "Nearest demand:": "نزدیک‌ترین محدوده تقاضا:",
             "Nearest supply:": "نزدیک‌ترین محدوده عرضه:",
+
             "Overall trend:": "روند کلی:",
             "Alignment:": "هم‌سویی:",
             "Bullish timeframes:": "تایم‌فریم‌های صعودی:",
             "Bearish timeframes:": "تایم‌فریم‌های نزولی:",
             "Neutral timeframes:": "تایم‌فریم‌های خنثی:",
             "Valid timeframes:": "تایم‌فریم‌های معتبر:",
+
             "Decision:": "تصمیم:",
             "Analytical direction:": "جهت تحلیلی:",
             "Confirmed paper direction:": "جهت تأییدشده آزمایشی:",
             "Score difference:": "اختلاف امتیاز:",
             "Confirmation score:": "امتیاز تأیید:",
             "Missing decision indicators:": "اندیکاتورهای موردنیاز ناموجود:",
+
             "Recorded signals:": "تعداد سیگنال‌های ثبت‌شده:",
             "Open records:": "معاملات باز:",
             "Closed records:": "معاملات بسته:",
             "Input validation:": "اعتبارسنجی ورودی:",
             "Decision readiness:": "آمادگی تصمیم‌گیری:",
             "Data age:": "سن داده:",
+
             "Direction:": "جهت:",
             "Entry:": "نقطه ورود:",
             "Stop Loss:": "حد ضرر:",
@@ -193,7 +311,8 @@ class UltimateAI:
             "Reason:": "دلیل:",
             "Low:": "کف:",
             "High:": "سقف:",
-            "score:": "امتیاز:",
+            "Score:": "امتیاز:",
+
             "EMA20:": "EMA20:",
             "EMA50:": "EMA50:",
             "EMA100:": "EMA100:",
@@ -213,34 +332,40 @@ class UltimateAI:
             "BB Upper:": "باند بالایی بولینگر:",
             "BB Middle:": "باند میانی بولینگر:",
             "BB Lower:": "باند پایینی بولینگر:",
+
             "TP1:": "هدف اول:",
             "TP2:": "هدف دوم:",
             "TP3:": "هدف سوم:",
             "UTC:": "زمان UTC:",
-            "Strategy": "استراتژی",
-            "N/A": "نامشخص",
-            "Analysis unavailable": "تحلیل در دسترس نیست",
-            "Insufficient candle history": "تعداد کندل‌های تاریخی کافی نیست",
-            "Invalid candle collection type": "نوع داده کندل نامعتبر است",
-            "Empty candle collection": "مجموعه کندل‌ها خالی است",
-            "Invalid candle numbers": "مقادیر عددی کندل نامعتبر هستند",
-            "Missing OHLCV columns:": "ستون‌های OHLCV موجود نیستند:",
-            "Candle data contains missing values": "داده کندل‌ها دارای مقادیر خالی است",
-            "Invalid close prices": "قیمت بسته‌شدن نامعتبر است",
-            "Invalid open prices": "قیمت بازشدن نامعتبر است",
-            "Invalid low prices": "کمترین قیمت نامعتبر است",
-            "Invalid high/low relationship": "رابطه سقف و کف کندل نامعتبر است",
-            "Invalid candle high": "بیشترین قیمت کندل نامعتبر است",
-            "Invalid candle low": "کمترین قیمت کندل نامعتبر است",
-            "Invalid volume": "حجم نامعتبر است",
-            "Invalid market data age": "سن داده بازار نامعتبر است",
-            "Negative market data age": "سن داده بازار منفی است",
-            "Market data is too old": "اطلاعات بازار قدیمی است",
         }
 
-        # Replace longer phrases first to avoid partial replacement.
-        for english in sorted(translations, key=len, reverse=True):
-            message = message.replace(english, translations[english])
+        for english in sorted(labels, key=len, reverse=True):
+            message = message.replace(english, labels[english])
+
+        # Translate common words in dynamic reason strings.
+        reason_words = {
+            "Bullish": "صعودی",
+            "Bearish": "نزولی",
+            "Neutral": "خنثی",
+            "Ranging": "رنج",
+            "Strong": "قوی",
+            "Weak": "ضعیف",
+            "Above": "بالاتر از",
+            "Below": "پایین‌تر از",
+            "Detected": "شناسایی شد",
+            "Unavailable": "ناموجود",
+        }
+
+        for english in sorted(reason_words, key=len, reverse=True):
+
+            message = re.sub(
+                r"(?<![A-Za-z])"
+                + re.escape(english)
+                + r"(?![A-Za-z])",
+                reason_words[english],
+                message,
+                flags=re.IGNORECASE
+            )
 
         return message
 
