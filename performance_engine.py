@@ -102,7 +102,10 @@ class PerformanceEngine:
             raise
 
     def next_id(self):
-        ids = [r["id"] for r in self.records if isinstance(r.get("id"), int) and not isinstance(r.get("id"), bool)]
+        ids = [
+            r["id"] for r in self.records
+            if isinstance(r.get("id"), int) and not isinstance(r.get("id"), bool)
+        ]
         return max(ids, default=0) + 1
 
     def register_signal(self, report):
@@ -111,7 +114,9 @@ class PerformanceEngine:
         risk = report.get("risk")
         if not isinstance(risk, dict):
             risk = report
-        direction = str(report.get("signal", report.get("direction", risk.get("direction", "")))).upper()
+        direction = str(
+            report.get("signal", report.get("direction", risk.get("direction", "")))
+        ).upper()
         if direction not in self.VALID_DIRECTIONS:
             raise ValueError("Invalid signal direction")
         entry = risk.get("entry", report.get("entry"))
@@ -143,14 +148,24 @@ class PerformanceEngine:
         if confidence is not None and not self.valid_number(confidence):
             raise ValueError("Invalid confidence score")
         record = {
-            "id": self.next_id(), "market": market, "direction": direction,
+            "id": self.next_id(),
+            "market": market,
+            "direction": direction,
             "strategy": str(report.get("strategy", "UNKNOWN")),
             "confidence": float(confidence) if confidence is not None else None,
-            "timeframe": report.get("timeframe"), "entry": entry,
-            "stop_loss": stop, "take_profits": targets, "status": "OPEN",
-            "result": None, "exit_price": None, "created_at": self.now(),
-            "closed_at": None, "mode": "PAPER_ONLY", "highest_target_hit": 0,
-            "last_evaluated_candle_time": None, "evaluation_status": "PENDING"
+            "timeframe": report.get("timeframe"),
+            "entry": entry,
+            "stop_loss": stop,
+            "take_profits": targets,
+            "status": "OPEN",
+            "result": None,
+            "exit_price": None,
+            "created_at": self.now(),
+            "closed_at": None,
+            "mode": "PAPER_ONLY",
+            "highest_target_hit": 0,
+            "last_evaluated_candle_time": None,
+            "evaluation_status": "PENDING",
         }
         self.records.append(record)
         try:
@@ -175,8 +190,13 @@ class PerformanceEngine:
             if record.get("status") not in ("OPEN", "REVIEW_REQUIRED"):
                 raise ValueError("Signal already closed")
             previous = record.copy()
-            record.update({"status": "CLOSED", "result": result, "exit_price": float(exit_price),
-                           "closed_at": self.now(), "evaluation_status": "MANUALLY_CLOSED"})
+            record.update({
+                "status": "CLOSED",
+                "result": result,
+                "exit_price": float(exit_price),
+                "closed_at": self.now(),
+                "evaluation_status": "MANUALLY_CLOSED",
+            })
             try:
                 self.save()
             except OSError:
@@ -187,7 +207,7 @@ class PerformanceEngine:
         raise ValueError("Signal not found")
 
     def evaluate_open_signals(self, market, candles, interval_ms=300000):
-        """Evaluate completed OHLC candles. Ambiguous stop/target candles require review."""
+        """Evaluate completed candles that START at or after signal creation time."""
         if not isinstance(market, str) or not market.strip():
             raise ValueError("Invalid market")
         if not self.valid_number(interval_ms) or int(interval_ms) <= 0:
@@ -196,6 +216,7 @@ class PerformanceEngine:
             candles = candles.to_dict("records")
         if not isinstance(candles, (list, tuple)):
             return []
+
         parsed = []
         for candle in candles:
             if not isinstance(candle, dict):
@@ -208,83 +229,132 @@ class PerformanceEngine:
             if low <= 0 or high < low:
                 continue
             parsed.append((stamp, high, low))
+
         parsed.sort(key=lambda x: x[0])
-        # Duplicate timestamps are ignored deterministically.
         unique = {}
         for candle in parsed:
             unique[candle[0]] = candle
         parsed = [unique[key] for key in sorted(unique)]
+
         events, changed = [], False
         for record in self.records:
             if record.get("market") != market or record.get("status") != "OPEN":
                 continue
+
             created_ms = self.timestamp_ms(record.get("created_at"))
             if created_ms is None:
                 record["evaluation_status"] = "INVALID_CREATED_AT"
                 changed = True
                 continue
+
             last_seen_raw = record.get("last_evaluated_candle_time")
             last_seen = int(last_seen_raw) if self.valid_number(last_seen_raw) else -1
             direction = record["direction"]
             stop = float(record["stop_loss"])
             targets = [float(x) for x in record["take_profits"]]
             highest = int(record.get("highest_target_hit", 0) or 0)
+
             if highest < 0 or highest > 3:
                 record["status"] = "REVIEW_REQUIRED"
                 record["evaluation_status"] = "INVALID_TARGET_PROGRESS"
                 changed = True
                 continue
+
             for candle_time, high, low in parsed:
-                # Exclude the candle that was already in progress when signal was created.
-                if candle_time + int(interval_ms) <= created_ms or candle_time <= last_seen:
+                # A candle that began before signal creation contains pre-signal price action.
+                # Ignore it completely, even if it closed after the signal was registered.
+                if candle_time < created_ms or candle_time <= last_seen:
                     continue
+
                 stop_hit = low <= stop if direction == "LONG" else high >= stop
-                hit_targets = [i + 1 for i, target in enumerate(targets)
-                               if (high >= target if direction == "LONG" else low <= target)]
+                hit_targets = [
+                    i + 1 for i, target in enumerate(targets)
+                    if (high >= target if direction == "LONG" else low <= target)
+                ]
+
                 if stop_hit and hit_targets:
-                    record.update({"status": "REVIEW_REQUIRED", "evaluation_status": "AMBIGUOUS_SAME_CANDLE",
-                                   "ambiguous_candle_time": candle_time,
-                                   "last_evaluated_candle_time": candle_time})
-                    events.append({"id": record["id"], "market": market, "event": "REVIEW_REQUIRED",
-                                   "candle_time": candle_time,
-                                   "reason": "Stop and target touched in the same candle"})
+                    record.update({
+                        "status": "REVIEW_REQUIRED",
+                        "evaluation_status": "AMBIGUOUS_SAME_CANDLE",
+                        "ambiguous_candle_time": candle_time,
+                        "last_evaluated_candle_time": candle_time,
+                    })
+                    events.append({
+                        "id": record["id"],
+                        "market": market,
+                        "event": "REVIEW_REQUIRED",
+                        "candle_time": candle_time,
+                        "reason": "Stop and target touched in the same candle",
+                    })
                     changed = True
                     break
+
                 if stop_hit:
                     result = "MIXED" if highest > 0 else "LOSS"
-                    record.update({"status": "CLOSED", "result": result, "exit_price": stop,
-                                   "closed_at": self.now(), "evaluation_status": "STOP_LOSS_TOUCHED",
-                                   "last_evaluated_candle_time": candle_time})
-                    events.append({"id": record["id"], "market": market, "event": result,
-                                   "level": "STOP_LOSS", "highest_target_hit": highest,
-                                   "price": stop, "candle_time": candle_time})
+                    record.update({
+                        "status": "CLOSED",
+                        "result": result,
+                        "exit_price": stop,
+                        "closed_at": self.now(),
+                        "evaluation_status": "STOP_LOSS_TOUCHED",
+                        "last_evaluated_candle_time": candle_time,
+                    })
+                    events.append({
+                        "id": record["id"],
+                        "market": market,
+                        "event": result,
+                        "level": "STOP_LOSS",
+                        "highest_target_hit": highest,
+                        "price": stop,
+                        "candle_time": candle_time,
+                    })
                     changed = True
                     break
+
                 if hit_targets:
                     reached = max(hit_targets)
                     if reached > highest:
                         for target_number in range(highest + 1, reached + 1):
                             target_price = targets[target_number - 1]
-                            events.append({"id": record["id"], "market": market,
-                                           "event": "TARGET_HIT", "level": f"TP{target_number}",
-                                           "target_number": target_number, "price": target_price,
-                                           "candle_time": candle_time})
+                            events.append({
+                                "id": record["id"],
+                                "market": market,
+                                "event": "TARGET_HIT",
+                                "level": f"TP{target_number}",
+                                "target_number": target_number,
+                                "price": target_price,
+                                "candle_time": candle_time,
+                            })
                         highest = reached
                         record["highest_target_hit"] = highest
                         record["last_target_hit_at"] = candle_time
+
                     record["last_evaluated_candle_time"] = candle_time
                     record["evaluation_status"] = f"TP{highest}_TOUCHED"
                     changed = True
+
                     if highest >= 3:
-                        record.update({"status": "CLOSED", "result": "WIN", "exit_price": targets[2],
-                                       "closed_at": self.now(), "evaluation_status": "TP3_TOUCHED"})
-                        events.append({"id": record["id"], "market": market, "event": "WIN",
-                                       "level": "TP3", "price": targets[2], "candle_time": candle_time})
+                        record.update({
+                            "status": "CLOSED",
+                            "result": "WIN",
+                            "exit_price": targets[2],
+                            "closed_at": self.now(),
+                            "evaluation_status": "TP3_TOUCHED",
+                        })
+                        events.append({
+                            "id": record["id"],
+                            "market": market,
+                            "event": "WIN",
+                            "level": "TP3",
+                            "price": targets[2],
+                            "candle_time": candle_time,
+                        })
                         break
                 else:
                     record["last_evaluated_candle_time"] = candle_time
                     record["evaluation_status"] = "NO_LEVEL_TOUCHED"
                     changed = True
+
         if changed:
             self.save()
         return events
@@ -298,12 +368,16 @@ class PerformanceEngine:
         decided = wins + losses + mixed
         total = len(records)
         return {
-            "total_signals": total, "closed_signals": len(closed),
+            "total_signals": total,
+            "closed_signals": len(closed),
             "open_signals": sum(r.get("status") == "OPEN" for r in records),
-            "wins": wins, "losses": losses, "breakeven": breakeven, "mixed": mixed,
+            "wins": wins,
+            "losses": losses,
+            "breakeven": breakeven,
+            "mixed": mixed,
             "review_required": sum(r.get("status") == "REVIEW_REQUIRED" for r in records),
             "win_rate_percent": round(wins / decided * 100, 2) if decided else 0,
-            "breakeven_percent": round(breakeven / total * 100, 2) if total else 0
+            "breakeven_percent": round(breakeven / total * 100, 2) if total else 0,
         }
 
     def statistics(self):
