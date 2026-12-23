@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: fandogh-paper-state
+  cancel-in-progress: false
+
 jobs:
   paper-analysis:
     runs-on: ubuntu-latest
@@ -28,6 +32,20 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Restore paper performance state
+        uses: actions/cache/restore@v4
+        with:
+          path: performance.json
+          key: fandogh-performance-${{ github.run_id }}
+          restore-keys: |
+            fandogh-performance-
+
+      - name: Initialize paper state if missing
+        run: |
+          if [ ! -f performance.json ]; then
+            echo '[]' > performance.json
+          fi
+
       - name: Run decision engine regression tests
         run: python -m unittest discover -s tests -v
 
@@ -36,3 +54,10 @@ jobs:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           CHAT_ID: ${{ secrets.CHAT_ID }}
         run: python ultimate_ai.py
+
+      - name: Save paper performance state
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: performance.json
+          key: fandogh-performance-${{ github.run_id }}
