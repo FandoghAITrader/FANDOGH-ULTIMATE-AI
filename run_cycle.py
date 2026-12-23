@@ -35,9 +35,65 @@ def number(value, digits=2):
         return "نامشخص"
 
 
+def timestamp_text(value):
+    """Format epoch seconds/milliseconds or ISO timestamp as UTC."""
+    if value is None:
+        return "ثبت نشده"
+
+    try:
+        timestamp = float(value)
+        if abs(timestamp) >= 100_000_000_000:
+            timestamp /= 1000
+        return datetime.fromtimestamp(
+            timestamp, tz=timezone.utc
+        ).strftime("%Y-%m-%d %H:%M:%S UTC")
+    except (TypeError, ValueError, OverflowError, OSError):
+        pass
+
+    try:
+        parsed = datetime.fromisoformat(
+            str(value).replace("Z", "+00:00")
+        )
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc).strftime(
+            "%Y-%m-%d %H:%M:%S UTC"
+        )
+    except (TypeError, ValueError, OverflowError):
+        return "نامشخص"
+
+
+def latest_market_price(item, bot):
+    if not isinstance(item, dict) or item.get("status") != "OK":
+        return None, None
+
+    try:
+        candles = bot.normalize_candles(item.get("candles"))
+        if candles.empty:
+            return None, None
+
+        price = float(candles["close"].iloc[-1])
+        candle_time = candles["time"].iloc[-1]
+        return price, candle_time
+    except Exception:
+        return None, None
+
+
+def distance_percent(current, level):
+    try:
+        current = float(current)
+        level = float(level)
+        if current <= 0:
+            return None
+        return abs(level - current) / current * 100
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def market_summary(market, item, bot):
     if not isinstance(item, dict) or item.get("status") != "OK":
-        return f"📊 {market}\nوضعیت: داده معتبر دریافت نشد."
+        error = item.get("error", "داده معتبر دریافت نشد") if isinstance(item, dict) else "داده معتبر دریافت نشد"
+        return f"📊 {market}\nوضعیت: {error}"
 
     try:
         candles = bot.normalize_candles(item.get("candles"))
@@ -59,14 +115,24 @@ def market_summary(market, item, bot):
             trend = "خنثی"
 
         age = item.get("age_minutes", "نامشخص")
+        candle_time = candles["time"].iloc[-1] if "time" in candles.columns else None
+        source = item.get("data_source", "نامشخص")
+        symbol = item.get("source_symbol", "نامشخص")
+
+        source_note = ""
+        if market == "XAU/USD" and source == "TOOBIT_PERPETUAL":
+            source_note = "\n⚠️ منبع: قرارداد دائمی XAU در Toobit؛ نه قیمت نقدی مستقل طلا."
 
         return (
             f"📊 {market}\n"
-            f"💰 قیمت آخرین کندل: {number(price, 4)}\n"
+            f"💰 قیمت آخرین کندل بسته‌شده: {number(price, 4)}\n"
             f"📈 وضعیت EMA20/EMA50: {trend}\n"
             f"📉 RSI: {number(rsi)}\n"
             f"💪 قدرت روند ADX: {number(adx)}\n"
-            f"🕒 تازگی داده: {number(age)} دقیقه"
+            f"🕯 زمان آخرین کندل ۱۵ دقیقه: {timestamp_text(candle_time)}\n"
+            f"🕒 تازگی داده: {number(age)} دقیقه\n"
+            f"🔌 منبع داده: {source} ({symbol})"
+            f"{source_note}"
         )
     except Exception as error:
         logger.exception("%s summary failed", market)
@@ -74,6 +140,106 @@ def market_summary(market, item, bot):
             f"📊 {market}\n"
             f"وضعیت: خطا در تهیه خلاصه تحلیلی ({type(error).__name__})"
         )
+
+
+def monitoring_report(bot, market_results):
+    """Build a transparent status panel for all unresolved paper signals."""
+    records = getattr(bot.performance, "records", [])
+    unresolved = [
+        record for record in records
+        if isinstance(record, dict)
+        and record.get("status") in ("OPEN", "REVIEW_REQUIRED")
+    ]
+
+    if not unresolved:
+        return (
+            "🧭 پایش معاملات آزمایشی\n"
+            "در حال حاضر هیچ معامله باز یا نیازمند بررسی وجود ندارد."
+        )
+
+    sections = ["🧭 پایش هوشمند معاملات آزمایشی", "━━━━━━━━━━━━━━━━━━"]
+
+    for record in unresolved:
+        signal_id = record.get("id", "نامشخص")
+        market = record.get("market", "نامشخص")
+        direction = record.get("direction", "نامشخص")
+        status = record.get("status")
+        entry = record.get("entry")
+        stop = record.get("stop_loss")
+        targets = record.get("take_profits", [])
+        highest = int(record.get("highest_target_hit", 0) or 0)
+
+        item = market_results.get(market, {})
+        current, current_candle = latest_market_price(item, bot)
+
+        if status == "REVIEW_REQUIRED":
+            sections.append(
+                f"\n⚠️ سیگنال شماره #{signal_id} — نیازمند بررسی\n"
+                f"📊 بازار: {market} | جهت: {direction}\n"
+                f"🕯 کندل مبهم: {timestamp_text(record.get('ambiguous_candle_time'))}\n"
+                "علت: حد سود و حد ضرر در یک کندل لمس شده‌اند؛ ترتیب برخورد از داده OHLC قابل تشخیص نیست.\n"
+                f"آخرین کندل ارزیابی‌شده: {timestamp_text(record.get('last_evaluated_candle_time'))}"
+            )
+            continue
+
+        next_target_index = min(max(highest, 0), 2)
+        next_target = targets[next_target_index] if isinstance(targets, list) and len(targets) > next_target_index else None
+        next_target_name = f"TP{next_target_index + 1}"
+
+        if current is None:
+            current_text = "قیمت تازه در دسترس نیست"
+            target_distance_text = "نامشخص"
+            stop_distance_text = "نامشخص"
+            current_candle_text = "نامشخص"
+        else:
+            current_text = number(current, 4)
+            target_distance = distance_percent(current, next_target)
+            stop_distance = distance_percent(current, stop)
+            target_distance_text = (
+                f"{number(target_distance)}٪ تا {next_target_name}"
+                if target_distance is not None else "نامشخص"
+            )
+            stop_distance_text = (
+                f"{number(stop_distance)}٪ تا حد ضرر"
+                if stop_distance is not None else "نامشخص"
+            )
+            current_candle_text = timestamp_text(current_candle)
+
+        if highest > 0:
+            progress_text = f"آخرین هدف لمس‌شده: TP{highest}"
+        else:
+            progress_text = "هنوز هدفی ثبت نشده"
+
+        evaluation_status = record.get("evaluation_status", "PENDING")
+        reason_map = {
+            "PENDING": "هنوز کندل جدیدی برای ارزیابی پس از ثبت سیگنال نرسیده است.",
+            "TP1_TOUCHED": "هدف اول لمس شده و معامله همچنان باز است.",
+            "TP2_TOUCHED": "هدف دوم لمس شده و معامله همچنان باز است.",
+            "TP3_TOUCHED": "هدف سوم لمس شده است؛ وضعیت بسته‌شدن باید در سابقه ثبت شود.",
+        }
+        reason = reason_map.get(
+            evaluation_status,
+            f"وضعیت ارزیابی: {evaluation_status}"
+        )
+
+        sections.append(
+            f"\n🟡 سیگنال شماره #{signal_id} — باز\n"
+            f"📊 بازار: {market} | جهت: {direction}\n"
+            f"🎯 ورود: {number(entry, 4)}\n"
+            f"💰 آخرین قیمت کندل بسته‌شده: {current_text}\n"
+            f"🛑 حد ضرر: {number(stop, 4)} | {stop_distance_text}\n"
+            f"🎯 هدف بعدی: {next_target_name} = {number(next_target, 4)} | {target_distance_text}\n"
+            f"📌 پیشرفت: {progress_text}\n"
+            f"🕯 آخرین کندل بازار: {current_candle_text}\n"
+            f"🧮 آخرین کندل ارزیابی‌شده: {timestamp_text(record.get('last_evaluated_candle_time'))}\n"
+            f"📝 وضعیت: {reason}"
+        )
+
+    sections.append(
+        "\n━━━━━━━━━━━━━━━━━━\n"
+        "فاصله‌ها درصدی و بر اساس آخرین کندل بسته‌شده هستند؛ قیمت لحظه‌ای نیستند."
+    )
+    return "\n".join(sections)
 
 
 def build_report(bot, market_results):
@@ -85,17 +251,19 @@ def build_report(bot, market_results):
     stats = bot.performance.statistics()
     report = (
         "📋 گزارش دوره‌ای فندق آلتیمیت AI\n"
+        f"🕒 زمان تولید: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}\n"
         "━━━━━━━━━━━━━━━━━━\n\n"
         + "\n\n".join(sections)
         + "\n\n━━━━━━━━━━━━━━━━━━\n"
-        "📚 وضعیت معاملات آزمایشی\n"
+        "📚 خلاصه عملکرد معاملات آزمایشی\n"
         f"🟡 معاملات باز: {stats.get('open_signals', 0)}\n"
         f"📦 معاملات بسته‌شده: {stats.get('closed_signals', 0)}\n"
         f"🏆 نتایج مثبت ثبت‌شده: {stats.get('wins', 0)}\n"
         f"🔻 نتایج منفی ثبت‌شده: {stats.get('losses', 0)}\n"
         f"⚠️ موارد نیازمند بررسی: {stats.get('review_required', 0)}\n\n"
-        "━━━━━━━━━━━━━━━━━━\n"
-        "این گزارش تحلیلی است و شاخص‌ها تضمین‌کننده نتیجه آینده نیستند.\n"
+        + monitoring_report(bot, market_results)
+        + "\n\n━━━━━━━━━━━━━━━━━━\n"
+        "امتیازهای تحلیلی و داده‌های گذشته تضمین‌کننده نتیجه آینده نیستند.\n"
         "حالت سیستم: PAPER ONLY"
     )
     return report
@@ -119,20 +287,24 @@ def run_cycle():
 
         try:
             market_results = fetch_market_data()
-        except Exception:
+        except Exception as error:
             logger.exception("Market data collection failed")
-            bot.telegram.send_status(
-                "⚠️ چرخه تحلیل اجرا شد، اما دریافت داده بازار با خطا مواجه شد.\n"
-                "در این چرخه سیگنال جدیدی صادر نشد."
-            )
-            return
+            market_results = {
+                market: {
+                    "status": "ERROR",
+                    "error": f"خطا در دریافت داده ({type(error).__name__})",
+                }
+                for market in bot.MARKETS
+            }
 
         if not isinstance(market_results, dict):
-            bot.telegram.send_status(
-                "⚠️ پاسخ دریافت داده بازار معتبر نیست.\n"
-                "در این چرخه سیگنال جدیدی صادر نشد."
-            )
-            return
+            market_results = {
+                market: {
+                    "status": "ERROR",
+                    "error": "پاسخ دریافت داده بازار معتبر نیست",
+                }
+                for market in bot.MARKETS
+            }
 
         candidates = []
         market_status = []
@@ -169,7 +341,7 @@ def run_cycle():
                     f"⚠️ {market}: خطا در تحلیل ({type(error).__name__})."
                 )
 
-        # فقط بهترین نامزد تأییدشده در هر چرخه ارسال می‌شود.
+        # Only the highest-scoring approved candidate is sent per cycle.
         if candidates:
             candidates.sort(
                 key=lambda item: float(item.get("quality_score", 0)),
@@ -188,12 +360,12 @@ def run_cycle():
                 "🔎 گزارش بررسی ۱۵ دقیقه‌ای فندق\n"
                 "━━━━━━━━━━━━━━━━━━\n\n"
                 "در این چرخه هیچ سیگنال واجد شرایطی تأیید نشد.\n"
-                "برای جلوگیری از ارسال سیگنال ضعیف، فیلترها حفظ شدند.\n\n"
+                "فیلترهای کنترل کیفیت برای جلوگیری از سیگنال ضعیف حفظ شدند.\n\n"
                 + "\n".join(market_status)
                 + "\n\nوضعیت: فقط تحلیل آزمایشی؛ بدون سفارش واقعی."
             )
 
-        # گزارش تحلیلی در اولین اجرای هر بازه نیم‌ساعته ارسال می‌شود.
+        # The scheduled 30-minute report is still attempted even after data errors.
         state = load_report_state()
         now = datetime.now(timezone.utc)
         bucket, due = report_due(state, now)
