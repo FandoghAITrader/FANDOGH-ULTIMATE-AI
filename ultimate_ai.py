@@ -1,3 +1,932 @@
+import logging
+import math
+from datetime import datetime, timezone
+
+import pandas as pd
+
+from market_data import fetch_market_data
+from indicators import TechnicalIndicators
+from strategy_engine import StrategyEngine
+from signal_engine import SignalEngine
+from signal_validator import SignalValidator
+from market_intelligence import MarketIntelligence
+from liquidity_engine import LiquidityEngine
+from order_block_engine import OrderBlockEngine
+from multi_timeframe import MultiTimeframeAnalyzer
+from risk_engine import RiskEngine
+from performance_engine import PerformanceEngine
+from decision_engine import DecisionEngine
+from telegram_bot import TelegramBot
+
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+)
+
+logger = logging.getLogger("FANDOGH_ULTIMATE_AI")
+
+
+class UltimateAI:
+
+    MARKETS = ("BTC/USD", "XAU/USD")
+
+    MAIN_TIMEFRAME = "15m"
+    ENTRY_TIMEFRAME = "5m"
+
+    MAX_DATA_AGE_MINUTES = 20.0
+
+    PAPER_INTERVAL_MS = 900_000
+
+    MIN_SIGNAL_SCORE = 70.0
+    SIGNAL_COOLDOWN_MINUTES = 60
+
+    MIN_VALID_TIMEFRAMES = 3
+    MIN_STRATEGY_VOTES = 2
+
+    PAPER_BALANCE = 1000.0
+
+    REQUIRED_COLUMNS = (
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+    )
+
+    def __init__(self):
+
+        self.telegram = TelegramBot()
+
+        self.strategy_engine = StrategyEngine()
+        self.signal_engine = SignalEngine()
+        self.validator = SignalValidator()
+
+        self.market_intelligence = MarketIntelligence()
+        self.liquidity_engine = LiquidityEngine()
+        self.order_block_engine = OrderBlockEngine()
+
+        self.multi_timeframe = MultiTimeframeAnalyzer()
+        self.risk_engine = RiskEngine()
+
+        self.decision_engine = DecisionEngine(
+            minimum_strategy_votes=self.MIN_STRATEGY_VOTES,
+            minimum_timeframe_votes=self.MIN_VALID_TIMEFRAMES,
+        )
+
+        self.performance = PerformanceEngine(
+            filename="performance.json"
+        )
+
+    @staticmethod
+    def log_strategy_diagnostics(market, strategy):
+
+        if not isinstance(strategy, dict):
+            logger.warning(
+                "%s | STRATEGY DIAGNOSTICS | invalid output",
+                market,
+            )
+            return
+
+        logger.info(
+            "%s | STRATEGY TOTAL | signal=%s long_score=%s "
+            "short_score=%s long_votes=%s short_votes=%s",
+            market,
+            strategy.get("signal"),
+            strategy.get("long_score"),
+            strategy.get("short_score"),
+            strategy.get("long_votes"),
+            strategy.get("short_votes"),
+        )
+
+        results = strategy.get("strategies", [])
+
+        if not isinstance(results, list):
+            logger.warning(
+                "%s | STRATEGY DIAGNOSTICS | results is not a list",
+                market,
+            )
+            return
+
+        for item in results:
+
+            if not isinstance(item, dict):
+                logger.warning(
+                    "%s | STRATEGY DIAGNOSTICS | invalid item=%s",
+                    market,
+                    item,
+                )
+                continue
+
+            logger.info(
+                "%s | STRATEGY VOTE | name=%s direction=%s "
+                "long_score=%s short_score=%s reason=%s",
+                market,
+                item.get("name", "UNKNOWN"),
+                item.get("direction", "UNKNOWN"),
+                item.get("long_score", "N/A"),
+                item.get("short_score", "N/A"),
+                item.get("reason", item.get("reasons", "N/A")),
+            )
+
+    @staticmethod
+    def log_decision_diagnostics(market, decision):
+
+        if not isinstance(decision, dict):
+            logger.warning(
+                "%s | DECISION DIAGNOSTICS | invalid output",
+                market,
+            )
+            return
+
+        logger.info(
+            "%s | DECISION SUMMARY | direction=%s analytical_direction=%s "
+            "status=%s confidence=%s long_score=%s short_score=%s",
+            market,
+            decision.get("direction"),
+            decision.get("analytical_direction"),
+            decision.get("status"),
+            decision.get("confidence"),
+            decision.get("long_score"),
+            decision.get("short_score"),
+        )
+
+        reasons = decision.get("reasons", [])
+
+        if isinstance(reasons, (list, tuple)):
+            for reason in reasons:
+                logger.info(
+                    "%s | DECISION REASON | %s",
+                    market,
+                    reason,
+                )
+        elif reasons:
+            logger.info(
+                "%s | DECISION REASON | %s",
+                market,
+                reasons,
+            )
+
+        breakdown = decision.get("score_breakdown", {})
+
+        if isinstance(breakdown, dict):
+            for name, details in breakdown.items():
+                logger.info(
+                    "%s | SCORE COMPONENT | %s=%s",
+                    market,
+                    name,
+                    details,
+                )
+
+    @staticmethod
+    def valid_number(value):
+
+        if isinstance(value, bool) or value is None:
+            return False
+
+        try:
+            return math.isfinite(float(value))
+        except (TypeError, ValueError, OverflowError):
+            return False
+
+    @classmethod
+    def normalize_candles(cls, candles):
+
+        if isinstance(candles, pd.DataFrame):
+            df = candles.copy()
+
+        elif isinstance(candles, (list, tuple)):
+            df = pd.DataFrame(candles)
+
+        else:
+            raise ValueError("Invalid candle collection")
+
+        df.columns = [
+            str(column).strip().lower()
+            for column in df.columns
+        ]
+
+        missing = [
+            column
+            for column in cls.REQUIRED_COLUMNS
+            if column not in df.columns
+        ]
+
+        if missing:
+            raise ValueError(
+                "Missing candle columns: "
+                + ", ".join(missing)
+            )
+
+        for column in cls.REQUIRED_COLUMNS:
+            df[column] = pd.to_numeric(
+                df[column],
+                errors="coerce",
+            )
+
+        df = df.dropna(
+            subset=list(cls.REQUIRED_COLUMNS)
+        ).copy()
+
+        if len(df) < 250:
+            raise ValueError(
+                "At least 250 valid 15m candles are required"
+            )
+
+        numeric = df[
+            list(cls.REQUIRED_COLUMNS)
+        ].to_numpy(dtype=float)
+
+        if not all(
+            math.isfinite(float(value))
+            for value in numeric.flatten()
+        ):
+            raise ValueError("Non-finite candle values")
+
+        if (
+            df[["open", "high", "low", "close"]] <= 0
+        ).any().any():
+            raise ValueError("Invalid OHLC prices")
+
+        if (df["volume"] < 0).any():
+            raise ValueError("Negative candle volume")
+
+        invalid = (
+            (df["high"] < df["low"])
+            | (df["high"] < df["open"])
+            | (df["high"] < df["close"])
+            | (df["low"] > df["open"])
+            | (df["low"] > df["close"])
+        )
+
+        if invalid.any():
+            raise ValueError("Invalid OHLC candle structure")
+
+        if "time" in df.columns:
+
+            df["time"] = pd.to_numeric(
+                df["time"],
+                errors="coerce",
+            )
+
+            df = df.dropna(subset=["time"])
+
+            df = (
+                df.sort_values("time")
+                .drop_duplicates("time", keep="last")
+            )
+
+        if len(df) < 250:
+            raise ValueError("Insufficient unique candles")
+
+        return df.reset_index(drop=True)
+
+    @staticmethod
+    def parse_datetime(value):
+
+        if not value:
+            return None
+
+        try:
+            result = datetime.fromisoformat(
+                str(value).replace("Z", "+00:00")
+            )
+
+            if result.tzinfo is None:
+                result = result.replace(
+                    tzinfo=timezone.utc
+                )
+
+            return result.astimezone(timezone.utc)
+
+        except (TypeError, ValueError, OverflowError):
+            return None
+
+    def existing_active_signal(self, market):
+
+        for record in self.performance.records:
+
+            if (
+                isinstance(record, dict)
+                and record.get("market") == market
+                and record.get("status") in (
+                    "OPEN",
+                    "REVIEW_REQUIRED",
+                )
+            ):
+                return True
+
+        return False
+
+    def is_in_cooldown(self, market, candle_time):
+
+        now = datetime.now(timezone.utc)
+
+        cooldown_seconds = (
+            self.SIGNAL_COOLDOWN_MINUTES * 60
+        )
+
+        candle_key = (
+            str(candle_time)
+            if candle_time is not None
+            else None
+        )
+
+        for record in reversed(
+            self.performance.records
+        ):
+
+            if (
+                not isinstance(record, dict)
+                or record.get("market") != market
+            ):
+                continue
+
+            if (
+                candle_key
+                and str(
+                    record.get("signal_candle_time")
+                ) == candle_key
+            ):
+                return True
+
+            created = self.parse_datetime(
+                record.get("created_at")
+            )
+
+            if created is None:
+                continue
+
+            age = (
+                now - created
+            ).total_seconds()
+
+            if -60 <= age < cooldown_seconds:
+                return True
+
+            if age >= cooldown_seconds:
+                break
+
+        return False
+
+    @staticmethod
+    def safe_component(engine, candles, name):
+
+        try:
+
+            result = engine.analyze(candles)
+
+            if not isinstance(result, dict):
+                raise ValueError("Invalid component output")
+
+            return result
+
+        except Exception:
+
+            logger.exception(
+                "%s analysis failed",
+                name,
+            )
+
+            return {
+                "status": "ERROR",
+                "reasons": [name + " analysis failed"],
+            }
+
+    def analyze_market(self, market, item):
+
+        candles = self.normalize_candles(
+            item.get("candles")
+        )
+
+        age = item.get("age_minutes")
+
+        if not self.valid_number(age):
+            raise ValueError("Invalid market data age")
+
+        age = float(age)
+
+        if (
+            age < 0
+            or age > self.MAX_DATA_AGE_MINUTES
+        ):
+            raise ValueError("Market data is stale")
+
+        # Primary analysis: closed 15m candles.
+        indicators = TechnicalIndicators.calculate(
+            candles
+        )
+
+        strategy = self.strategy_engine.analyze(
+            indicators,
+            candles,
+        )
+
+        self.log_strategy_diagnostics(market, strategy)
+
+        valid, errors = (
+            self.validator.validate_with_reasons(
+                market,
+                indicators,
+                strategy,
+            )
+        )
+
+        if not valid:
+
+            logger.info(
+                "%s rejected by validation: %s",
+                market,
+                errors[:5],
+            )
+
+            return None
+
+        strategy_result = self.signal_engine.analyze(
+            indicators,
+            strategy,
+        )
+
+        if not isinstance(strategy_result, dict):
+            logger.warning(
+                "%s: signal engine returned invalid output",
+                market,
+            )
+            return None
+
+        proposed_direction = strategy_result.get(
+            "signal"
+        )
+
+        if proposed_direction not in ("LONG", "SHORT"):
+
+            logger.info(
+                "%s: no directional 15m setup; strategy_signal=%s "
+                "long_votes=%s short_votes=%s long_score=%s short_score=%s",
+                market,
+                strategy.get("signal"),
+                strategy.get("long_votes"),
+                strategy.get("short_votes"),
+                strategy.get("long_score"),
+                strategy.get("short_score"),
+            )
+
+            return None
+
+        structure = self.safe_component(
+            self.market_intelligence,
+            candles,
+            "Market Intelligence",
+        )
+
+        liquidity = self.safe_component(
+            self.liquidity_engine,
+            candles,
+            "Liquidity Engine",
+        )
+
+        order_blocks = self.safe_component(
+            self.order_block_engine,
+            candles,
+            "Order Block Engine",
+        )
+
+        timeframe_data = item.get("timeframes")
+
+        if not isinstance(timeframe_data, dict):
+            logger.warning(
+                "%s: missing timeframe data",
+                market,
+            )
+            return None
+
+        mtf = self.multi_timeframe.analyze(
+            timeframe_data
+        )
+
+        if (
+            structure.get("status") != "OK"
+            or liquidity.get("status") != "OK"
+            or order_blocks.get("status") != "OK"
+            or mtf.get("status") not in ("OK", "PARTIAL")
+        ):
+
+            logger.info(
+                "%s: required analysis component unavailable | "
+                "structure=%s liquidity=%s order_blocks=%s mtf=%s",
+                market,
+                structure.get("status"),
+                liquidity.get("status"),
+                order_blocks.get("status"),
+                mtf.get("status"),
+            )
+
+            return None
+
+        valid_timeframes = mtf.get(
+            "valid_timeframes",
+            0,
+        )
+
+        if (
+            isinstance(valid_timeframes, bool)
+            or not isinstance(valid_timeframes, int)
+            or valid_timeframes < self.MIN_VALID_TIMEFRAMES
+        ):
+            logger.info(
+                "%s: insufficient valid timeframes | received=%s required=%s",
+                market,
+                valid_timeframes,
+                self.MIN_VALID_TIMEFRAMES,
+            )
+            return None
+
+        # Explicit 15m trend and 5m entry confirmation.
+        timeframe_results = mtf.get(
+            "timeframes",
+            {},
+        )
+
+        if not isinstance(timeframe_results, dict):
+            logger.warning(
+                "%s: invalid multi-timeframe results",
+                market,
+            )
+            return None
+
+        expected_trend = ( 
+            "BULLISH"
+            if proposed_direction == "LONG"
+            else "BEARISH"
+        )         for timeframe in (
+            self.MAIN_TIMEFRAME,
+            self.ENTRY_TIMEFRAME,
+        ):
+
+            result = timeframe_results.get(timeframe)
+
+            if not isinstance(result, dict):
+                logger.info(
+                    "%s: missing %s confirmation",
+                    market,
+                    timeframe,
+                )
+                return None
+
+            actual_trend = str(
+                result.get("trend", "")
+            ).upper()
+
+            if actual_trend != expected_trend:
+                logger.info(
+                    "%s: %s trend does not confirm %s | "
+                    "actual_trend=%s expected=%s",
+                    market,
+                    timeframe,
+                    proposed_direction,
+                    actual_trend,
+                    expected_trend,
+                )
+                return None
+
+            # A 5m pullback is not an entry confirmation.
+            if timeframe == self.ENTRY_TIMEFRAME:
+
+                if result.get("is_pullback") is True:
+                    logger.info(
+                        "%s: 5m pullback detected; "
+                        "waiting for entry confirmation",
+                        market,
+                    )
+                    return None
+
+                expected_position = (
+                    "ABOVE_EMA20"
+                    if proposed_direction == "LONG"
+                    else "BELOW_EMA20"
+                )
+
+                actual_position = str(
+                    result.get("price_position", "")
+                ).upper()
+
+                if actual_position != expected_position:
+                    logger.info(
+                        "%s: 5m price position does not confirm %s | "
+                        "actual=%s expected=%s",
+                        market,
+                        proposed_direction,
+                        actual_position,
+                        expected_position,
+                    )
+                    return None
+
+        # Structure must agree with the proposed direction.
+        if (
+            str(structure.get("trend", "")).upper()
+            != expected_trend
+        ):
+
+            logger.info(
+                "%s: market structure conflict | actual=%s expected=%s",
+                market,
+                structure.get("trend"),
+                expected_trend,
+            )
+
+            return None
+
+        decision_indicators = {
+            "price": indicators.get("price"),
+            "adx": indicators.get("adx"),
+            "ema20": indicators.get("ema20"),
+            "ema50": indicators.get("ema50"),
+            "ema100": indicators.get("ema100"),
+            "ema200": indicators.get("ema200"),
+            "rsi": indicators.get("rsi"),
+            "macd_histogram": indicators.get("macd_hist"),
+            "atr": indicators.get("atr"),
+            "plus_di": indicators.get("plus_di"),
+            "minus_di": indicators.get("minus_di"),
+        }
+
+        if any(
+            not self.valid_number(value)
+            for value in decision_indicators.values()
+        ):
+
+            missing = [
+                key
+                for key, value in decision_indicators.items()
+                if not self.valid_number(value)
+            ]
+
+            logger.info(
+                "%s: missing or invalid decision indicators: %s",
+                market,
+                missing,
+            )
+
+            return None
+
+        decision_structure = dict(structure)
+
+        decision_structure["market_trend"] = (
+            structure.get("trend", "UNKNOWN")
+        )
+
+        decision = self.decision_engine.analyze(
+            indicators=decision_indicators,
+            strategy=strategy,
+            market_structure=decision_structure,
+            liquidity=liquidity,
+            order_blocks=order_blocks,
+            multi_timeframe=mtf,
+        )
+
+        if not isinstance(decision, dict):
+            logger.warning(
+                "%s: decision engine returned invalid output",
+                market,
+            )
+            return None
+
+        self.log_decision_diagnostics(market, decision)
+
+        # Use the final decision engine direction.
+        final_direction = decision.get("direction")
+        quality_score = decision.get("confidence")
+
+        if (
+            final_direction not in ("LONG", "SHORT")
+            or final_direction != proposed_direction
+            or decision.get("status") != "PAPER_SIGNAL_CANDIDATE"
+            or not self.valid_number(quality_score)
+            or float(quality_score) < self.MIN_SIGNAL_SCORE
+        ):
+
+            logger.info(
+                "%s: no approved signal; direction=%s analytical_direction=%s "
+                "status=%s score=%s minimum_score=%s proposed_direction=%s",
+                market,
+                final_direction,
+                decision.get("analytical_direction"),
+                decision.get("status"),
+                quality_score,
+                self.MIN_SIGNAL_SCORE,
+                proposed_direction,
+            )
+
+            return None
+
+        candle_time = (
+            candles["time"].iloc[-1]
+            if "time" in candles.columns
+            else None
+        )
+
+        if self.existing_active_signal(market):
+
+            logger.info(
+                "%s: an unresolved paper signal already exists",
+                market,
+            )
+
+            return None
+
+        if self.is_in_cooldown(
+            market,
+            candle_time,
+        ):
+
+            logger.info(
+                "%s: duplicate/cooldown protection",
+                market,
+            )
+
+            return None
+
+        entry = indicators.get("price")
+        atr = indicators.get("atr")
+
+        if (
+            not self.valid_number(entry)
+            or not self.valid_number(atr)
+        ):
+            logger.warning(
+                "%s: invalid entry price or ATR for risk calculation",
+                market,
+            )
+            return None
+
+        risk = self.risk_engine.calculate(
+            direction=final_direction,
+            entry=entry,
+            atr=atr,
+            account_balance=self.PAPER_BALANCE,
+        )
+
+        if (
+            not isinstance(risk, dict)
+            or risk.get("direction") != final_direction
+            or len(risk.get("take_profits", [])) != 3
+        ):
+
+            logger.error(
+                "%s: invalid risk calculation",
+                market,
+            )
+
+            return None
+
+        reasons = [
+            "تحلیل اصلی بر اساس کندل بسته‌شده ۱۵ دقیقه انجام شده است.",
+            "جهت تایم‌فریم ۵ دقیقه با سیگنال هم‌جهت است.",
+            "ساختار بازار جهت سیگنال را تأیید می‌کند.",
+            "روندهای ۱ و ۴ ساعته در فیلتر چندتایم‌فریمی بررسی شده‌اند.",
+            "شاخص‌های روند، مومنتوم و نوسان بررسی شده‌اند.",
+            (
+                f"تعداد تایم‌فریم‌های معتبر: "
+                f"{valid_timeframes} از ۴"
+            ),
+            (
+                f"امتیاز کیفیت فنی: {float(quality_score):.1f} از ۱۰۰؛ "
+                "این امتیاز احتمال موفقیت نیست."
+            ),
+        ]
+
+        return {
+            "market": market,
+            "signal": final_direction,
+            "strategy": "FANDOGH_MULTI_FACTOR",
+            "risk": risk,
+            "quality_score": float(quality_score),
+            "reasons": reasons,
+            "timeframe": self.MAIN_TIMEFRAME,
+            "signal_candle_time": candle_time,
+        }
+
+    def register_and_send(self, payload):
+
+        report = {
+            "market": payload["market"],
+            "signal": payload["signal"],
+            "strategy": payload["strategy"],
+            "risk": payload["risk"],
+            "quality_score": payload["quality_score"],
+            "timeframe": payload["timeframe"],
+        }
+
+        signal_id = self.performance.register_signal(
+            report
+        )
+
+        record = next(
+            (
+                row
+                for row in self.performance.records
+                if row.get("id") == signal_id
+            ),
+            None,
+        )
+
+        if record is None:
+            raise RuntimeError(
+                "Paper signal record was not created"
+            )
+
+        record["signal_candle_time"] = (
+            str(payload["signal_candle_time"])
+            if payload.get("signal_candle_time") is not None
+            else None
+        )
+
+        record["notification_status"] = "PENDING"
+        record["notification_reasons"] = list(
+            payload.get("reasons", [])
+        )
+
+        self.performance.save()
+
+        logger.info(
+            "Paper signal #%s registered: %s %s",
+            signal_id,
+            payload["market"],
+            payload["signal"],
+        )
+
+        self.deliver_pending_notifications()
+
+    def deliver_pending_notifications(self):
+
+        for record in list(
+            self.performance.records
+        ):
+
+            if (
+                not isinstance(record, dict)
+                or record.get("notification_status") != "PENDING"
+            ):
+                continue
+
+            direction = record.get("direction")
+
+            risk = {
+                "direction": direction,
+                "entry": record.get("entry"),
+                "stop_loss": record.get("stop_loss"),
+                "take_profits": record.get("take_profits"),
+            }
+
+            message = {
+                "market": record.get("market"),
+                "signal": direction,
+                "risk": risk,
+                "quality_score": record.get("confidence"),
+                "reasons": record.get(
+                    "notification_reasons",
+                    [],
+                ),
+            }
+
+            try:
+
+                sent = self.telegram.send_signal(
+                    message
+                )
+
+            except Exception:
+
+                logger.exception(
+                    "Telegram delivery failed for signal #%s",
+                    record.get("id"),
+                )
+
+                sent = False
+
+            if sent:
+
+                record["notification_status"] = "SENT"
+
+                record["telegram_sent_at"] = (
+                    datetime.now(
+                        timezone.utc
+                    ).isoformat()
+                )
+
+                self.performance.save()
+
+                logger.info(
+                    "Telegram notification sent for signal #%s",
+                    record.get("id"),
+                )
+
+            else:
+
+                logger.warning(
+                    "Telegram notification remains pending for signal #%s",
+                    record.get("id"),
+                )
 
     def evaluate_market_performance(
         self,
@@ -22,7 +951,6 @@
 
                 if event_type == "TARGET_HIT":
                     price = event.get("price")
-
                     try:
                         price_text = f"{float(price):,.4f}"
                     except (TypeError, ValueError):
@@ -42,7 +970,7 @@
                         "🏆 معامله آزمایشی با موفقیت به هدف نهایی رسید\n\n"
                         f"📊 بازار: {event_market}\n"
                         f"🔢 شماره سیگنال: {signal_id}\n"
-                        f"✅ نتیجه: حد سود سوم (TP3)\n\n"
+                        "✅ نتیجه: حد سود سوم (TP3)\n\n"
                         "💎 وضعیت معامله: بسته‌شده در حالت آزمایشی"
                     )
 
@@ -56,11 +984,7 @@
                     )
 
                 elif event_type == "MIXED":
-                    highest = event.get(
-                        "highest_target_hit",
-                        0
-                    )
-
+                    highest = event.get("highest_target_hit", 0)
                     message = (
                         "⚠️ معامله آزمایشی پس از برخورد به حد سود "
                         "با حد ضرر بسته شد\n\n"
@@ -89,13 +1013,11 @@
 
                 try:
                     self.telegram.send_status(message)
-
                     logger.info(
                         "%s Telegram performance event sent: %s",
                         market,
                         event_type,
                     )
-
                 except Exception:
                     logger.exception(
                         "%s Telegram performance notification failed",
@@ -107,3 +1029,94 @@
                 "%s paper performance evaluation failed",
                 market,
             )
+
+    def run(self):
+
+        try:
+
+            self.deliver_pending_notifications()
+
+            try:
+                market_results = fetch_market_data()
+
+            except Exception:
+
+                logger.exception(
+                    "Market data collection failed"
+                )
+
+                return
+
+            if not isinstance(market_results, dict):
+                logger.error(
+                    "Invalid market data response"
+                )
+                return
+
+            for market in self.MARKETS:
+
+                item = market_results.get(market)
+
+                if (
+                    not isinstance(item, dict)
+                    or item.get("status") != "OK"
+                ):
+
+                    logger.warning(
+                        "%s data unavailable: %s",
+                        market,
+                        item.get("error", "No market data")
+                        if isinstance(item, dict)
+                        else "No market response",
+                    )
+
+                    continue
+
+                try:
+
+                    candles = self.normalize_candles(
+                        item.get("candles")
+                    )
+
+                    self.evaluate_market_performance(
+                        market,
+                        candles,
+                    )
+
+                    payload = self.analyze_market(
+                        market,
+                        {
+                            **item,
+                            "candles": candles,
+                        },
+                    )
+
+                    if payload is not None:
+                        self.register_and_send(payload)
+
+                except Exception:
+
+                    logger.exception(
+                        "%s analysis cycle failed",
+                        market,
+                    )
+
+        finally:
+
+            try:
+                self.performance.save()
+            except Exception:
+                logger.exception(
+                    "Paper performance save failed"
+                )
+
+            try:
+                self.telegram.close()
+            except Exception:
+                logger.exception(
+                    "Telegram session close failed"
+                )
+
+
+if __name__ == "__main__":
+    UltimateAI().run()
