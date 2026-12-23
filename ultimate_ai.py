@@ -1,3 +1,4 @@
+
 import logging
 import math
 from datetime import datetime, timezone
@@ -80,9 +81,12 @@ class UltimateAI:
 
     @staticmethod
     def log_strategy_diagnostics(market, strategy):
-        """Log raw strategy votes and per-strategy details; no filters are changed."""
+
         if not isinstance(strategy, dict):
-            logger.warning("%s | STRATEGY DIAGNOSTICS | invalid output", market)
+            logger.warning(
+                "%s | STRATEGY DIAGNOSTICS | invalid output",
+                market,
+            )
             return
 
         logger.info(
@@ -97,13 +101,22 @@ class UltimateAI:
         )
 
         results = strategy.get("strategies", [])
+
         if not isinstance(results, list):
-            logger.warning("%s | STRATEGY DIAGNOSTICS | results is not a list", market)
+            logger.warning(
+                "%s | STRATEGY DIAGNOSTICS | results is not a list",
+                market,
+            )
             return
 
         for item in results:
+
             if not isinstance(item, dict):
-                logger.warning("%s | STRATEGY DIAGNOSTICS | invalid item=%s", market, item)
+                logger.warning(
+                    "%s | STRATEGY DIAGNOSTICS | invalid item=%s",
+                    market,
+                    item,
+                )
                 continue
 
             logger.info(
@@ -119,9 +132,12 @@ class UltimateAI:
 
     @staticmethod
     def log_decision_diagnostics(market, decision):
-        """Log all decision-engine reasons and weighted score components."""
+
         if not isinstance(decision, dict):
-            logger.warning("%s | DECISION DIAGNOSTICS | invalid output", market)
+            logger.warning(
+                "%s | DECISION DIAGNOSTICS | invalid output",
+                market,
+            )
             return
 
         logger.info(
@@ -137,13 +153,23 @@ class UltimateAI:
         )
 
         reasons = decision.get("reasons", [])
+
         if isinstance(reasons, (list, tuple)):
             for reason in reasons:
-                logger.info("%s | DECISION REASON | %s", market, reason)
+                logger.info(
+                    "%s | DECISION REASON | %s",
+                    market,
+                    reason,
+                )
         elif reasons:
-            logger.info("%s | DECISION REASON | %s", market, reasons)
+            logger.info(
+                "%s | DECISION REASON | %s",
+                market,
+                reasons,
+            )
 
         breakdown = decision.get("score_breakdown", {})
+
         if isinstance(breakdown, dict):
             for name, details in breakdown.items():
                 logger.info(
@@ -218,7 +244,9 @@ class UltimateAI:
         ):
             raise ValueError("Non-finite candle values")
 
-        if (df[["open", "high", "low", "close"]] <= 0).any().any():
+        if (
+            df[["open", "high", "low", "close"]] <= 0
+        ).any().any():
             raise ValueError("Invalid OHLC prices")
 
         if (df["volume"] < 0).any():
@@ -514,7 +542,7 @@ class UltimateAI:
             )
             return None
 
-        # Explicit 15m and 5m confirmation.
+        # Explicit 15m trend and 5m entry confirmation.
         timeframe_results = mtf.get(
             "timeframes",
             {},
@@ -541,13 +569,11 @@ class UltimateAI:
             result = timeframe_results.get(timeframe)
 
             if not isinstance(result, dict):
-
                 logger.info(
                     "%s: missing %s confirmation",
                     market,
                     timeframe,
                 )
-
                 return None
 
             actual_trend = str(
@@ -555,17 +581,48 @@ class UltimateAI:
             ).upper()
 
             if actual_trend != expected_trend:
-
                 logger.info(
-                    "%s: %s trend does not confirm %s | actual_trend=%s expected=%s",
+                    "%s: %s trend does not confirm %s | "
+                    "actual_trend=%s expected=%s",
                     market,
                     timeframe,
                     proposed_direction,
                     actual_trend,
                     expected_trend,
                 )
-
                 return None
+
+            # A 5m pullback is not an entry confirmation.
+            if timeframe == self.ENTRY_TIMEFRAME:
+
+                if result.get("is_pullback") is True:
+                    logger.info(
+                        "%s: 5m pullback detected; "
+                        "waiting for entry confirmation",
+                        market,
+                    )
+                    return None
+
+                expected_position = (
+                    "ABOVE_EMA20"
+                    if proposed_direction == "LONG"
+                    else "BELOW_EMA20"
+                )
+
+                actual_position = str(
+                    result.get("price_position", "")
+                ).upper()
+
+                if actual_position != expected_position:
+                    logger.info(
+                        "%s: 5m price position does not confirm %s | "
+                        "actual=%s expected=%s",
+                        market,
+                        proposed_direction,
+                        actual_position,
+                        expected_position,
+                    )
+                    return None
 
         # Structure must agree with the proposed direction.
         if (
