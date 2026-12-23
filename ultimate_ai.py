@@ -14,6 +14,7 @@ from liquidity_engine import LiquidityEngine
 from order_block_engine import OrderBlockEngine
 from multi_timeframe import MultiTimeframeAnalyzer
 from risk_engine import RiskEngine
+from entry_price_guard import resolve_entry_price
 from performance_engine import PerformanceEngine
 from decision_engine import DecisionEngine
 from telegram_bot import TelegramBot
@@ -748,16 +749,33 @@ class UltimateAI:
 
             return None
 
-        entry = indicators.get("price")
+        main_price = indicators.get("price")
         atr = indicators.get("atr")
 
         if (
-            not self.valid_number(entry)
+            not self.valid_number(main_price)
             or not self.valid_number(atr)
         ):
             logger.warning(
-                "%s: invalid entry price or ATR for risk calculation",
+                "%s: invalid main price or ATR for risk calculation",
                 market,
+            )
+            return None
+
+        try:
+            entry = resolve_entry_price(
+                main_timeframe_price=main_price,
+                entry_timeframe_result=timeframe_results.get(
+                    self.ENTRY_TIMEFRAME
+                ),
+                atr=atr,
+                max_deviation_atr=1.0,
+            )
+        except ValueError as error:
+            logger.info(
+                "%s: signal rejected by entry price guard: %s",
+                market,
+                error,
             )
             return None
 
@@ -771,6 +789,7 @@ class UltimateAI:
         if (
             not isinstance(risk, dict)
             or risk.get("direction") != final_direction
+            or not isinstance(risk.get("take_profits"), list)
             or len(risk.get("take_profits", [])) != 3
         ):
 
@@ -784,6 +803,8 @@ class UltimateAI:
         reasons = [
             "تحلیل اصلی بر اساس کندل بسته‌شده ۱۵ دقیقه انجام شده است.",
             "جهت تایم‌فریم ۵ دقیقه با سیگنال هم‌جهت است.",
+            "قیمت ورود از آخرین قیمت تایم‌فریم ۵ دقیقه گرفته شده است.",
+            "اختلاف قیمت ورود ۵ دقیقه با مرجع ۱۵ دقیقه حداکثر یک ATR است.",
             "ساختار بازار جهت سیگنال را تأیید می‌کند.",
             "روندهای ۱ و ۴ ساعته در فیلتر چندتایم‌فریمی بررسی شده‌اند.",
             "شاخص‌های روند، مومنتوم و نوسان بررسی شده‌اند.",
