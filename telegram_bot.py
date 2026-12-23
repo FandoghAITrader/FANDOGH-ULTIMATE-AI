@@ -1,5 +1,6 @@
 
 import os
+import math
 import logging
 import requests
 
@@ -7,6 +8,8 @@ logger = logging.getLogger("FANDOGH_TELEGRAM")
 
 MAX_MESSAGE_LENGTH = 4000
 TIMEOUT = 20
+
+PERSIAN_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 
 
 class TelegramBot:
@@ -102,9 +105,47 @@ class TelegramBot:
     def _format_number(value):
 
         try:
-            return f"{float(value):,.4f}"
+            number = float(value)
+
+            if not math.isfinite(number):
+                return "نامعتبر"
+
+            return f"{number:,.4f}".translate(PERSIAN_DIGITS)
+
         except (TypeError, ValueError, OverflowError):
-            return "N/A"
+            return "نامشخص"
+
+    @staticmethod
+    def _format_market(market):
+
+        markets = {
+            "BTC/USD": "بیت‌کوین",
+            "BTC/USDT": "بیت‌کوین",
+            "XAU/USD": "طلای جهانی",
+            "XAUUSD": "طلای جهانی",
+            "GC=F": "طلای جهانی",
+        }
+
+        return markets.get(
+            str(market).upper(),
+            str(market)
+        )
+
+    @staticmethod
+    def _format_score(score):
+
+        try:
+            value = float(score)
+
+            if not math.isfinite(value):
+                return "نامشخص"
+
+            return f"{value:.1f} از ۱۰۰".replace(
+                ".", "٫"
+            ).translate(PERSIAN_DIGITS)
+
+        except (TypeError, ValueError, OverflowError):
+            return "نامشخص"
 
     def send_signal(self, signal):
 
@@ -137,85 +178,106 @@ class TelegramBot:
             logger.error("Exactly three targets required")
             return False
 
-        values = [entry, stop_loss, *targets]
+        try:
 
-        for value in values:
+            values = [
+                float(entry),
+                float(stop_loss),
+                *[float(tp) for tp in targets]
+            ]
 
-            try:
-                number = float(value)
-
-                if not __import__("math").isfinite(number) or number <= 0:
-                    return False
-
-            except (TypeError, ValueError, OverflowError):
+            if not all(
+                math.isfinite(value) and value > 0
+                for value in values
+            ):
                 return False
+
+        except (TypeError, ValueError, OverflowError):
+            return False
+
+        entry_value = float(entry)
+        stop_value = float(stop_loss)
+        target_values = [float(tp) for tp in targets]
 
         if direction == "LONG":
 
-            if not float(stop_loss) < float(entry):
+            if not stop_value < entry_value:
                 return False
 
             if not all(
-                float(tp) > float(entry)
-                for tp in targets
+                tp > entry_value
+                for tp in target_values
             ):
                 return False
+
+            direction_text = "🟢 خرید (لانگ)"
 
         else:
 
-            if not float(stop_loss) > float(entry):
+            if not stop_value > entry_value:
                 return False
 
             if not all(
-                0 < float(tp) < float(entry)
-                for tp in targets
+                0 < tp < entry_value
+                for tp in target_values
             ):
                 return False
+
+            direction_text = "🔴 فروش (شورت)"
 
         reasons = signal.get("reasons", [])
 
         if isinstance(reasons, (list, tuple)):
+
             reasons_text = "\n".join(
                 f"• {str(reason)[:200]}"
                 for reason in reasons[:10]
             )
+
         else:
+
             reasons_text = str(reasons)[:1000]
 
-        if not reasons_text:
-            reasons_text = "No additional reasons provided"
+        if not reasons_text.strip():
+            reasons_text = "دلیل تکمیلی برای تحلیل ثبت نشده است."
 
-        quality = signal.get("quality_score", "N/A")
+        market = self._format_market(
+            signal.get("market", "نامشخص")
+        )
+
+        quality = self._format_score(
+            signal.get("quality_score")
+        )
 
         message = (
-            "💎 FANDOGH ULTIMATE AI\n"
+            "💎 فندق آلتیمیت AI پرو\n"
             "━━━━━━━━━━━━━━━━━━\n\n"
 
-            f"📊 MARKET: {signal.get('market', 'N/A')}\n"
-            f"📌 DIRECTION: {direction}\n"
-            f"⭐ QUALITY SCORE: {quality}\n\n"
+            f"📊 بازار: {market}\n"
+            f"📌 جهت معامله: {direction_text}\n"
+            f"⭐ امتیاز تأیید تحلیل: {quality}\n\n"
 
             "━━━━━━━━━━━━━━━━━━\n"
-            "📍 PAPER TRADE LEVELS\n"
+            "📍 سطوح معامله آزمایشی\n"
             "━━━━━━━━━━━━━━━━━━\n\n"
 
-            f"🟢 ENTRY: {self._format_number(entry)}\n"
-            f"🔴 STOP LOSS: {self._format_number(stop_loss)}\n\n"
+            f"🟢 نقطه ورود: {self._format_number(entry)}\n"
+            f"🛑 حد ضرر: {self._format_number(stop_loss)}\n\n"
 
-            f"🎯 TP1: {self._format_number(targets[0])}\n"
-            f"🎯 TP2: {self._format_number(targets[1])}\n"
-            f"🎯 TP3: {self._format_number(targets[2])}\n\n"
+            f"🎯 حد سود اول: {self._format_number(targets[0])}\n"
+            f"🎯 حد سود دوم: {self._format_number(targets[1])}\n"
+            f"🎯 حد سود سوم: {self._format_number(targets[2])}\n\n"
 
             "━━━━━━━━━━━━━━━━━━\n"
-            "🧠 ANALYSIS REASONS\n"
+            "🧠 دلایل تحلیل\n"
             "━━━━━━━━━━━━━━━━━━\n\n"
 
             f"{reasons_text}\n\n"
 
             "━━━━━━━━━━━━━━━━━━\n"
-            "⚠️ PAPER ANALYSIS ONLY\n"
-            "No real orders are executed.\n"
-            "Educational simulation, not a trade recommendation."
+            "⚠️ فقط تحلیل و شبیه‌سازی آزمایشی\n"
+            "هیچ سفارش واقعی در بازار ثبت نمی‌شود.\n"
+            "این پیام توصیه قطعی معاملاتی نیست."
         )
 
         return self.send_message(message)
@@ -223,7 +285,7 @@ class TelegramBot:
     def send_status(self, message):
 
         return self.send_message(
-            "💎 FANDOGH ULTIMATE AI\n\n"
+            "💎 فندق آلتیمیت AI پرو\n\n"
             f"{message}"
         )
 
