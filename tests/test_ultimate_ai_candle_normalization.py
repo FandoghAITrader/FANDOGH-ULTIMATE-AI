@@ -25,9 +25,7 @@ class TestUltimateAICandleNormalization(unittest.TestCase):
         return pd.DataFrame(rows)
 
     def test_valid_dataframe_is_normalized(self):
-        result = UltimateAI.normalize_candles(
-            self.make_candles()
-        )
+        result = UltimateAI.normalize_candles(self.make_candles())
 
         self.assertEqual(len(result), 300)
         self.assertTrue(
@@ -39,10 +37,7 @@ class TestUltimateAICandleNormalization(unittest.TestCase):
 
     def test_column_names_are_case_insensitive(self):
         candles = self.make_candles()
-        candles.columns = [
-            column.upper()
-            for column in candles.columns
-        ]
+        candles.columns = [column.upper() for column in candles.columns]
 
         result = UltimateAI.normalize_candles(candles)
 
@@ -52,19 +47,13 @@ class TestUltimateAICandleNormalization(unittest.TestCase):
     def test_missing_required_column_is_rejected(self):
         candles = self.make_candles().drop(columns=["volume"])
 
-        with self.assertRaisesRegex(
-            ValueError,
-            "Missing candle columns",
-        ):
+        with self.assertRaisesRegex(ValueError, "Missing candle columns"):
             UltimateAI.normalize_candles(candles)
 
     def test_insufficient_candles_are_rejected(self):
         candles = self.make_candles(100)
 
-        with self.assertRaisesRegex(
-            ValueError,
-            "At least 250",
-        ):
+        with self.assertRaisesRegex(ValueError, "At least 250"):
             UltimateAI.normalize_candles(candles)
 
     def test_invalid_ohlc_structure_is_rejected(self):
@@ -81,10 +70,7 @@ class TestUltimateAICandleNormalization(unittest.TestCase):
         candles = self.make_candles()
         candles.loc[0, "volume"] = -1
 
-        with self.assertRaisesRegex(
-            ValueError,
-            "Negative candle volume",
-        ):
+        with self.assertRaisesRegex(ValueError, "Negative candle volume"):
             UltimateAI.normalize_candles(candles)
 
     def test_duplicate_timestamps_keep_latest_record(self):
@@ -92,6 +78,7 @@ class TestUltimateAICandleNormalization(unittest.TestCase):
 
         duplicate = candles.iloc[[10]].copy()
         duplicate["close"] = 999
+        duplicate["high"] = 1000
 
         candles = pd.concat(
             [candles, duplicate],
@@ -101,10 +88,7 @@ class TestUltimateAICandleNormalization(unittest.TestCase):
         result = UltimateAI.normalize_candles(candles)
 
         self.assertEqual(len(result), 300)
-        self.assertEqual(
-            result.loc[10, "close"],
-            999,
-        )
+        self.assertEqual(result.loc[10, "close"], 999)
 
     def test_unsorted_candles_are_sorted_by_time(self):
         candles = self.make_candles().sample(
@@ -114,9 +98,7 @@ class TestUltimateAICandleNormalization(unittest.TestCase):
 
         result = UltimateAI.normalize_candles(candles)
 
-        self.assertTrue(
-            result["time"].is_monotonic_increasing
-        )
+        self.assertTrue(result["time"].is_monotonic_increasing)
 
 
 if __name__ == "__main__":
