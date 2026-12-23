@@ -1,6 +1,6 @@
 
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 from ultimate_ai import UltimateAI
 
@@ -12,8 +12,8 @@ class NotificationDeliveryTests(unittest.TestCase):
         self.bot.telegram = Mock()
         self.bot.performance = Mock()
 
-    def test_failed_signal_notification_remains_pending(self):
-        record = {
+    def make_signal_record(self):
+        return {
             "id": 1,
             "market": "BTC/USD",
             "direction": "LONG",
@@ -25,6 +25,8 @@ class NotificationDeliveryTests(unittest.TestCase):
             "notification_reasons": ["Test notification"],
         }
 
+    def test_failed_signal_notification_remains_pending(self):
+        record = self.make_signal_record()
         self.bot.performance.records = [record]
         self.bot.telegram.send_signal.return_value = False
         self.bot.performance.pending_event_notifications.return_value = []
@@ -36,18 +38,7 @@ class NotificationDeliveryTests(unittest.TestCase):
         self.assertEqual(record["notification_status"], "PENDING")
 
     def test_successful_signal_notification_is_marked_sent(self):
-        record = {
-            "id": 2,
-            "market": "BTC/USD",
-            "direction": "LONG",
-            "entry": 100.0,
-            "stop_loss": 95.0,
-            "take_profits": [105.0, 110.0, 115.0],
-            "confidence": 85.0,
-            "notification_status": "PENDING",
-            "notification_reasons": ["Test notification"],
-        }
-
+        record = self.make_signal_record()
         self.bot.performance.records = [record]
         self.bot.telegram.send_signal.return_value = True
         self.bot.performance.pending_event_notifications.return_value = []
@@ -58,6 +49,41 @@ class NotificationDeliveryTests(unittest.TestCase):
         self.bot.performance.save.assert_called_once()
         self.assertEqual(record["notification_status"], "SENT")
         self.assertIsNotNone(record["telegram_sent_at"])
+
+    def test_signal_save_failure_restores_pending_status(self):
+        record = self.make_signal_record()
+        self.bot.performance.records = [record]
+        self.bot.telegram.send_signal.return_value = True
+        self.bot.performance.pending_event_notifications.return_value = []
+        self.bot.performance.save.side_effect = OSError("Simulated disk failure")
+
+        self.bot.deliver_pending_notifications()
+
+        self.bot.telegram.send_signal.assert_called_once()
+        self.bot.performance.save.assert_called_once()
+        self.assertEqual(record["notification_status"], "PENDING")
+        self.assertNotIn("telegram_sent_at", record)
+
+    def test_signal_is_retried_after_save_failure(self):
+        record = self.make_signal_record()
+        self.bot.performance.records = [record]
+        self.bot.telegram.send_signal.return_value = True
+        self.bot.performance.pending_event_notifications.return_value = []
+
+        self.bot.performance.save.side_effect = [
+            OSError("Simulated disk failure"),
+            None,
+        ]
+
+        self.bot.deliver_pending_notifications()
+
+        self.assertEqual(record["notification_status"], "PENDING")
+
+        self.bot.deliver_pending_notifications()
+
+        self.assertEqual(record["notification_status"], "SENT")
+        self.assertEqual(self.bot.telegram.send_signal.call_count, 2)
+        self.assertEqual(self.bot.performance.save.call_count, 2)
 
     def test_failed_performance_event_remains_pending(self):
         event = {
