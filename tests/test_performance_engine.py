@@ -112,6 +112,47 @@ class PerformanceEngineTests(unittest.TestCase):
         self.assertEqual(second_events, [])
         self.assertEqual(self.engine.records[0]["highest_target_hit"], 1)
 
+    def test_candle_started_before_signal_is_ignored_even_if_it_closes_after_signal(self):
+        self.register_long()
+        record = self.engine.records[0]
+        created_ms = self.engine.timestamp_ms(record["created_at"])
+
+        # This candle starts before signal creation, but its five-minute
+        # interval would close after the signal was registered.
+        pre_signal_candle = self.candle(
+            high=106.0,
+            low=99.0,
+            stamp=created_ms - 60_000,
+        )
+
+        events = self.engine.evaluate_open_signals(
+            "BTC/USD", [pre_signal_candle], interval_ms=300_000
+        )
+
+        self.assertEqual(events, [])
+        self.assertEqual(record["highest_target_hit"], 0)
+        self.assertIsNone(record["last_evaluated_candle_time"])
+        self.assertEqual(record["status"], "OPEN")
+
+        # A candle that starts after signal creation is eligible.
+        post_signal_candle = self.candle(
+            high=106.0,
+            low=99.0,
+            stamp=created_ms + 1_000,
+        )
+        events = self.engine.evaluate_open_signals(
+            "BTC/USD", [post_signal_candle], interval_ms=300_000
+        )
+
+        target_events = [event for event in events if event["event"] == "TARGET_HIT"]
+        self.assertEqual(len(target_events), 1)
+        self.assertEqual(target_events[0]["level"], "TP1")
+        self.assertEqual(record["highest_target_hit"], 1)
+        self.assertEqual(
+            record["last_evaluated_candle_time"],
+            post_signal_candle["time"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
