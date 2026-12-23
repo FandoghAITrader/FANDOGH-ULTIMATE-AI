@@ -1,4 +1,3 @@
-
 import unittest
 
 from decision_engine import DecisionEngine
@@ -7,7 +6,11 @@ from decision_engine import DecisionEngine
 class DecisionEngineTests(unittest.TestCase):
 
     def setUp(self):
-        self.engine = DecisionEngine()
+        # Match the production configuration in ultimate_ai.py.
+        self.engine = DecisionEngine(
+            minimum_strategy_votes=2,
+            minimum_timeframe_votes=3,
+        )
 
         self.indicators = {
             "price": 100.0,
@@ -62,17 +65,14 @@ class DecisionEngineTests(unittest.TestCase):
         args.update(overrides)
         return self.engine.analyze(**args)
 
-    def test_aligned_bullish_setup_passes(self):
+    def test_aligned_bullish_setup_passes_with_production_thresholds(self):
         result = self.analyze()
 
         self.assertEqual(result["direction"], "LONG")
-        self.assertEqual(
-            result["status"],
-            "PAPER_SIGNAL_CANDIDATE"
-        )
+        self.assertEqual(result["status"], "PAPER_SIGNAL_CANDIDATE")
         self.assertEqual(
             result["confidence_type"],
-            "CONFIRMATION_SCORE_NOT_PROBABILITY"
+            "CONFIRMATION_SCORE_NOT_PROBABILITY",
         )
 
     def test_very_weak_adx_is_blocked(self):
@@ -90,40 +90,32 @@ class DecisionEngineTests(unittest.TestCase):
 
         self.assertEqual(result["status"], "INVALID_DATA")
 
-    def test_one_strategy_vote_can_pass(self):
-        strategy = dict(
-            self.strategy,
-            long_votes=1
-        )
-
-        result = self.analyze(strategy=strategy)
-
-        self.assertEqual(result["direction"], "LONG")
-        self.assertEqual(
-            result["status"],
-            "PAPER_SIGNAL_CANDIDATE"
-        )
-
-    def test_zero_strategy_votes_are_blocked(self):
-        strategy = dict(
-            self.strategy,
-            long_votes=0
-        )
-
+    def test_one_strategy_vote_is_blocked_in_production(self):
+        strategy = dict(self.strategy, long_votes=1)
         result = self.analyze(strategy=strategy)
 
         self.assertEqual(result["direction"], "NONE")
-        self.assertEqual(
-            result["status"],
-            "INSUFFICIENT_STRATEGY_VOTES"
-        )
+        self.assertEqual(result["status"], "INSUFFICIENT_STRATEGY_VOTES")
+
+    def test_two_strategy_votes_can_pass_when_other_filters_align(self):
+        strategy = dict(self.strategy, long_votes=2)
+        result = self.analyze(strategy=strategy)
+
+        self.assertEqual(result["direction"], "LONG")
+        self.assertEqual(result["status"], "PAPER_SIGNAL_CANDIDATE")
+
+    def test_zero_strategy_votes_are_blocked(self):
+        strategy = dict(self.strategy, long_votes=0)
+        result = self.analyze(strategy=strategy)
+
+        self.assertEqual(result["direction"], "NONE")
+        self.assertEqual(result["status"], "INSUFFICIENT_STRATEGY_VOTES")
 
     def test_ranging_structure_is_blocked(self):
         structure = {
             "trend": "RANGING",
             "structure": "RANGING",
         }
-
         result = self.analyze(market_structure=structure)
 
         self.assertEqual(result["status"], "RANGE_STRUCTURE")
@@ -137,13 +129,9 @@ class DecisionEngineTests(unittest.TestCase):
                 "4h": {"trend": "NEUTRAL"},
             }
         }
-
         result = self.analyze(multi_timeframe=timeframes)
 
-        self.assertEqual(
-            result["status"],
-            "TIMEFRAME_CONFLICT"
-        )
+        self.assertEqual(result["status"], "TIMEFRAME_CONFLICT")
 
 
 if __name__ == "__main__":
