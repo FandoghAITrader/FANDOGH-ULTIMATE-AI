@@ -1,6 +1,7 @@
 import json
 import os
 import math
+import copy
 import logging
 from datetime import datetime, timezone
 from collections import defaultdict
@@ -44,7 +45,9 @@ class PerformanceEngine:
         except (TypeError, ValueError, OverflowError):
             pass
         try:
-            parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            parsed = datetime.fromisoformat(
+                str(value).replace("Z", "+00:00")
+            )
             if parsed.tzinfo is None:
                 parsed = parsed.replace(tzinfo=timezone.utc)
             return int(parsed.timestamp() * 1000)
@@ -55,29 +58,74 @@ class PerformanceEngine:
         if not os.path.exists(self.filename):
             self.records = []
             return
+
         try:
             with open(self.filename, "r", encoding="utf-8") as file:
                 data = json.load(file)
+
             if not isinstance(data, list):
                 raise ValueError("Invalid performance data: expected a list")
+
             valid = []
             seen_ids = set()
+
             for record in data:
                 if not isinstance(record, dict):
                     continue
+
                 rid = record.get("id")
-                if isinstance(rid, bool) or not isinstance(rid, int) or rid <= 0 or rid in seen_ids:
+
+                if (
+                    isinstance(rid, bool)
+                    or not isinstance(rid, int)
+                    or rid <= 0
+                    or rid in seen_ids
+                ):
                     continue
+
                 if record.get("status") not in self.VALID_STATUSES:
                     continue
+
                 if record.get("direction") not in self.VALID_DIRECTIONS:
                     continue
-                if not isinstance(record.get("market"), str) or not record["market"].strip():
+
+                if (
+                    not isinstance(record.get("market"), str)
+                    or not record["market"].strip()
+                ):
                     continue
+
+                pending = record.get("pending_events", [])
+                if not isinstance(pending, list):
+                    pending = []
+
+                normalized_events = []
+
+                for event in pending:
+                    if not isinstance(event, dict):
+                        continue
+
+                    if not isinstance(
+                        event.get("notification_id"), str
+                    ):
+                        continue
+
+                    if event.get("notification_status") not in (
+                        "PENDING",
+                        "SENT",
+                    ):
+                        event["notification_status"] = "PENDING"
+
+                    normalized_events.append(event)
+
+                record["pending_events"] = normalized_events
+
                 seen_ids.add(rid)
                 valid.append(record)
+
             self.records = valid
             logger.info("Loaded %s performance records", len(self.records))
+
         except (json.JSONDecodeError, OSError, ValueError):
             logger.exception("Performance data loading failed")
             self.records = []
@@ -85,74 +133,272 @@ class PerformanceEngine:
     def save(self):
         directory = os.path.dirname(os.path.abspath(self.filename))
         os.makedirs(directory, exist_ok=True)
+
         temporary = self.filename + ".tmp"
+
         try:
             with open(temporary, "w", encoding="utf-8") as file:
-                json.dump(self.records, file, ensure_ascii=False, indent=2, allow_nan=False)
+                json.dump(
+                    self.records,
+                    file,
+                    ensure_ascii=False,
+                    indent=2,
+                    allow_nan=False,
+                )
                 file.flush()
                 os.fsync(file.fileno())
+
             os.replace(temporary, self.filename)
+
         except OSError:
             logger.exception("Performance data saving failed")
+
             if os.path.exists(temporary):
                 try:
                     os.remove(temporary)
                 except OSError:
                     pass
+
             raise
 
     def next_id(self):
         ids = [
-            r["id"] for r in self.records
-            if isinstance(r.get("id"), int) and not isinstance(r.get("id"), bool)
+            record["id"]
+            for record in self.records
+            if isinstance(record.get("id"), int)
+            and not isinstance(record.get("id"), bool)
         ]
         return max(ids, default=0) + 1
+
+    @staticmethod
+    def _event_notification_id(signal_id, event):
+        event_type = str(event.get("event", "UNKNOWN"))
+        candle_time = str(event.get("candle_time", ""))
+        level = str(
+            event.get("level", event.get("target_number", ""))
+        )
+
+        return (
+            f"{signal_id}:"
+            f"{event_type}:"
+            f"{candle_time}:"
+            f"{level}"
+        )
+
+    def _queue_event(self, record, event):
+        if not isinstance(record, dict) or not isinstance(event, dict):
+            return False
+
+        signal_id = record.get("id")
+        if not isinstance(signal_id, int):
+            return False
+
+        notification_id = self._event_notification_id(
+            signal_id, event
+        )
+
+        pending = record.setdefault("pending_events", [])
+        if not isinstance(pending, list):
+            pending = []
+            record["pending_events"] = pending
+
+        for existing in pending:
+            if (
+                isinstance(existing, dict)
+                and existing.get("notification_id") == notification_id
+            ):
+                return False
+
+        notification = copy.deepcopy(event)
+        notification["signal_id"] = signal_id
+        notification["market"] = record.get("market", "UNKNOWN")
+        notification["notification_id"] = notification_id
+        notification["notification_status"] = "PENDING"
+        notification["created_at"] = self.now()
+        notification["sent_at"] = None
+
+        pending.append(notification)
+
+        logger.info(
+            "Performance event queued: %s",
+            notification_id,
+        )
+        return True
+
+    def queue_event_notification(self, signal_id, event):
+        if (
+            isinstance(signal_id, bool)
+            or not isinstance(signal_id, int)
+            or signal_id <= 0
+        ):
+            raise ValueError("Invalid signal ID")
+
+        for record in self.records:
+            if record.get("id") == signal_id:
+                queued = self._queue_event(record, event)
+                if queued:
+                    self.save()
+                return queued
+
+        raise ValueError("Signal not found")
+
+    def pending_event_notifications(self):
+        notifications = []
+
+        for record in self.records:
+            pending = record.get("pending_events", [])
+            if not isinstance(pending, list):
+                continue
+
+            for event in pending:
+                if not isinstance(event, dict):
+                    continue
+
+                if event.get("notification_status") == "PENDING":
+                    notifications.append(copy.deepcopy(event))
+
+        notifications.sort(
+            key=lambda item: (
+                str(item.get("created_at", "")),
+                str(item.get("notification_id", "")),
+            )
+        )
+
+        return notifications
+
+    def mark_event_notification_sent(self, notification_id):
+        if not isinstance(notification_id, str) or not notification_id:
+            raise ValueError("Invalid notification ID")
+
+        for record in self.records:
+            pending = record.get("pending_events", [])
+            if not isinstance(pending, list):
+                continue
+
+            for event in pending:
+                if (
+                    not isinstance(event, dict)
+                    or event.get("notification_id") != notification_id
+                ):
+                    continue
+
+                if event.get("notification_status") == "SENT":
+                    return True
+
+                previous = copy.deepcopy(event)
+
+                event["notification_status"] = "SENT"
+                event["sent_at"] = self.now()
+
+                try:
+                    self.save()
+                except OSError:
+                    event.clear()
+                    event.update(previous)
+                    raise
+
+                logger.info(
+                    "Performance notification marked SENT: %s",
+                    notification_id,
+                )
+                return True
+
+        return False
 
     def register_signal(self, report):
         if not isinstance(report, dict):
             raise ValueError("Report must be a dictionary")
+
         risk = report.get("risk")
         if not isinstance(risk, dict):
             risk = report
+
         direction = str(
-            report.get("signal", report.get("direction", risk.get("direction", "")))
+            report.get(
+                "signal",
+                report.get(
+                    "direction",
+                    risk.get("direction", ""),
+                ),
+            )
         ).upper()
+
         if direction not in self.VALID_DIRECTIONS:
             raise ValueError("Invalid signal direction")
+
         entry = risk.get("entry", report.get("entry"))
         stop = risk.get("stop_loss", report.get("stop_loss"))
-        targets = risk.get("take_profits", report.get("take_profits", []))
-        for name, value in (("entry", entry), ("stop loss", stop)):
+        targets = risk.get(
+            "take_profits",
+            report.get("take_profits", []),
+        )
+
+        for name, value in (
+            ("entry", entry),
+            ("stop loss", stop),
+        ):
             if not self.valid_number(value) or float(value) <= 0:
                 raise ValueError(f"Invalid {name}")
-        entry, stop = float(entry), float(stop)
+
+        entry = float(entry)
+        stop = float(stop)
+
         if direction == "LONG" and stop >= entry:
             raise ValueError("Invalid LONG stop loss")
+
         if direction == "SHORT" and stop <= entry:
             raise ValueError("Invalid SHORT stop loss")
+
         if not isinstance(targets, (list, tuple)) or len(targets) != 3:
             raise ValueError("Exactly three targets required")
-        if not all(self.valid_number(x) and float(x) > 0 for x in targets):
+
+        if not all(
+            self.valid_number(value) and float(value) > 0
+            for value in targets
+        ):
             raise ValueError("Invalid target prices")
-        targets = [float(x) for x in targets]
+
+        targets = [float(value) for value in targets]
+
         if direction == "LONG":
-            if not all(x > entry for x in targets) or targets != sorted(targets):
-                raise ValueError("LONG targets must be ascending and above entry")
+            if (
+                not all(value > entry for value in targets)
+                or targets != sorted(targets)
+            ):
+                raise ValueError(
+                    "LONG targets must be ascending and above entry"
+                )
         else:
-            if not all(x < entry for x in targets) or targets != sorted(targets, reverse=True):
-                raise ValueError("SHORT targets must be descending and below entry")
+            if (
+                not all(value < entry for value in targets)
+                or targets != sorted(targets, reverse=True)
+            ):
+                raise ValueError(
+                    "SHORT targets must be descending and below entry"
+                )
+
         market = str(report.get("market", "UNKNOWN")).strip()
         if not market:
             raise ValueError("Invalid market")
-        confidence = report.get("quality_score", report.get("confidence"))
+
+        confidence = report.get(
+            "quality_score",
+            report.get("confidence"),
+        )
+
         if confidence is not None and not self.valid_number(confidence):
             raise ValueError("Invalid confidence score")
+
         record = {
             "id": self.next_id(),
             "market": market,
             "direction": direction,
             "strategy": str(report.get("strategy", "UNKNOWN")),
-            "confidence": float(confidence) if confidence is not None else None,
+            "confidence": (
+                float(confidence)
+                if confidence is not None
+                else None
+            ),
             "timeframe": report.get("timeframe"),
             "entry": entry,
             "stop_loss": stop,
@@ -166,30 +412,50 @@ class PerformanceEngine:
             "highest_target_hit": 0,
             "last_evaluated_candle_time": None,
             "evaluation_status": "PENDING",
+            "pending_events": [],
         }
+
         self.records.append(record)
+
         try:
             self.save()
         except OSError:
             self.records.pop()
             raise
+
         logger.info("Paper signal registered: ID=%s", record["id"])
         return record["id"]
 
     def close_signal(self, signal_id, result, exit_price):
-        if isinstance(signal_id, bool) or not isinstance(signal_id, int) or signal_id <= 0:
+        if (
+            isinstance(signal_id, bool)
+            or not isinstance(signal_id, int)
+            or signal_id <= 0
+        ):
             raise ValueError("Invalid signal ID")
+
         result = str(result).upper()
         if result not in self.VALID_RESULTS:
             raise ValueError("Invalid result")
-        if not self.valid_number(exit_price) or float(exit_price) <= 0:
+
+        if (
+            not self.valid_number(exit_price)
+            or float(exit_price) <= 0
+        ):
             raise ValueError("Invalid exit price")
+
         for record in self.records:
             if record.get("id") != signal_id:
                 continue
-            if record.get("status") not in ("OPEN", "REVIEW_REQUIRED"):
+
+            if record.get("status") not in (
+                "OPEN",
+                "REVIEW_REQUIRED",
+            ):
                 raise ValueError("Signal already closed")
-            previous = record.copy()
+
+            previous = copy.deepcopy(record)
+
             record.update({
                 "status": "CLOSED",
                 "result": result,
@@ -197,100 +463,183 @@ class PerformanceEngine:
                 "closed_at": self.now(),
                 "evaluation_status": "MANUALLY_CLOSED",
             })
+
             try:
                 self.save()
             except OSError:
                 record.clear()
                 record.update(previous)
                 raise
+
             return True
+
         raise ValueError("Signal not found")
 
-    def evaluate_open_signals(self, market, candles, interval_ms=300000):
-        """Evaluate completed candles that START at or after signal creation time."""
+    def evaluate_open_signals(
+        self,
+        market,
+        candles,
+        interval_ms=300000,
+    ):
         if not isinstance(market, str) or not market.strip():
             raise ValueError("Invalid market")
-        if not self.valid_number(interval_ms) or int(interval_ms) <= 0:
+
+        if (
+            not self.valid_number(interval_ms)
+            or int(interval_ms) <= 0
+        ):
             raise ValueError("Invalid candle interval")
+
         if hasattr(candles, "to_dict"):
             candles = candles.to_dict("records")
+
         if not isinstance(candles, (list, tuple)):
             return []
 
         parsed = []
+
         for candle in candles:
             if not isinstance(candle, dict):
                 continue
-            stamp = self.timestamp_ms(candle.get("time", candle.get("timestamp")))
-            high, low = candle.get("high"), candle.get("low")
-            if stamp is None or not self.valid_number(high) or not self.valid_number(low):
+
+            stamp = self.timestamp_ms(
+                candle.get(
+                    "time",
+                    candle.get("timestamp"),
+                )
+            )
+
+            high = candle.get("high")
+            low = candle.get("low")
+
+            if (
+                stamp is None
+                or not self.valid_number(high)
+                or not self.valid_number(low)
+            ):
                 continue
-            high, low = float(high), float(low)
+
+            high = float(high)
+            low = float(low)
+
             if low <= 0 or high < low:
                 continue
+
             parsed.append((stamp, high, low))
 
-        parsed.sort(key=lambda x: x[0])
+        parsed.sort(key=lambda item: item[0])
+
         unique = {}
         for candle in parsed:
             unique[candle[0]] = candle
-        parsed = [unique[key] for key in sorted(unique)]
 
-        events, changed = [], False
+        parsed = [
+            unique[key]
+            for key in sorted(unique)
+        ]
+
+        events = []
+        changed = False
+
         for record in self.records:
-            if record.get("market") != market or record.get("status") != "OPEN":
+            if (
+                record.get("market") != market
+                or record.get("status") != "OPEN"
+            ):
                 continue
 
-            created_ms = self.timestamp_ms(record.get("created_at"))
+            created_ms = self.timestamp_ms(
+                record.get("created_at")
+            )
+
             if created_ms is None:
                 record["evaluation_status"] = "INVALID_CREATED_AT"
                 changed = True
                 continue
 
-            last_seen_raw = record.get("last_evaluated_candle_time")
-            last_seen = int(last_seen_raw) if self.valid_number(last_seen_raw) else -1
+            last_seen_raw = record.get(
+                "last_evaluated_candle_time"
+            )
+
+            last_seen = (
+                int(last_seen_raw)
+                if self.valid_number(last_seen_raw)
+                else -1
+            )
+
             direction = record["direction"]
             stop = float(record["stop_loss"])
-            targets = [float(x) for x in record["take_profits"]]
-            highest = int(record.get("highest_target_hit", 0) or 0)
+            targets = [
+                float(value)
+                for value in record["take_profits"]
+            ]
+
+            highest = int(
+                record.get("highest_target_hit", 0) or 0
+            )
 
             if highest < 0 or highest > 3:
                 record["status"] = "REVIEW_REQUIRED"
-                record["evaluation_status"] = "INVALID_TARGET_PROGRESS"
+                record["evaluation_status"] = (
+                    "INVALID_TARGET_PROGRESS"
+                )
                 changed = True
                 continue
 
             for candle_time, high, low in parsed:
-                # A candle that began before signal creation contains pre-signal price action.
-                # Ignore it completely, even if it closed after the signal was registered.
-                if candle_time < created_ms or candle_time <= last_seen:
+                if (
+                    candle_time < created_ms
+                    or candle_time <= last_seen
+                ):
                     continue
 
-                stop_hit = low <= stop if direction == "LONG" else high >= stop
+                stop_hit = (
+                    low <= stop
+                    if direction == "LONG"
+                    else high >= stop
+                )
+
                 hit_targets = [
-                    i + 1 for i, target in enumerate(targets)
-                    if (high >= target if direction == "LONG" else low <= target)
+                    index + 1
+                    for index, target in enumerate(targets)
+                    if (
+                        high >= target
+                        if direction == "LONG"
+                        else low <= target
+                    )
                 ]
 
                 if stop_hit and hit_targets:
                     record.update({
                         "status": "REVIEW_REQUIRED",
-                        "evaluation_status": "AMBIGUOUS_SAME_CANDLE",
+                        "evaluation_status": (
+                            "AMBIGUOUS_SAME_CANDLE"
+                        ),
                         "ambiguous_candle_time": candle_time,
                         "last_evaluated_candle_time": candle_time,
                     })
+
                     events.append({
                         "id": record["id"],
                         "market": market,
                         "event": "REVIEW_REQUIRED",
                         "candle_time": candle_time,
-                        "reason": "Stop and target touched in the same candle",
+                        "reason": (
+                            "Stop and target touched "
+                            "in the same candle"
+                        ),
                     })
+
                     changed = True
                     break
 
                 if stop_hit:
-                    result = "MIXED" if highest > 0 else "LOSS"
+                    result = (
+                        "MIXED"
+                        if highest > 0
+                        else "LOSS"
+                    )
+
                     record.update({
                         "status": "CLOSED",
                         "result": result,
@@ -299,6 +648,7 @@ class PerformanceEngine:
                         "evaluation_status": "STOP_LOSS_TOUCHED",
                         "last_evaluated_candle_time": candle_time,
                     })
+
                     events.append({
                         "id": record["id"],
                         "market": market,
@@ -308,14 +658,22 @@ class PerformanceEngine:
                         "price": stop,
                         "candle_time": candle_time,
                     })
+
                     changed = True
                     break
 
                 if hit_targets:
                     reached = max(hit_targets)
+
                     if reached > highest:
-                        for target_number in range(highest + 1, reached + 1):
-                            target_price = targets[target_number - 1]
+                        for target_number in range(
+                            highest + 1,
+                            reached + 1,
+                        ):
+                            target_price = targets[
+                                target_number - 1
+                            ]
+
                             events.append({
                                 "id": record["id"],
                                 "market": market,
@@ -325,12 +683,16 @@ class PerformanceEngine:
                                 "price": target_price,
                                 "candle_time": candle_time,
                             })
+
                         highest = reached
                         record["highest_target_hit"] = highest
                         record["last_target_hit_at"] = candle_time
 
                     record["last_evaluated_candle_time"] = candle_time
-                    record["evaluation_status"] = f"TP{highest}_TOUCHED"
+                    record["evaluation_status"] = (
+                        f"TP{highest}_TOUCHED"
+                    )
+
                     changed = True
 
                     if highest >= 3:
@@ -341,6 +703,7 @@ class PerformanceEngine:
                             "closed_at": self.now(),
                             "evaluation_status": "TP3_TOUCHED",
                         })
+
                         events.append({
                             "id": record["id"],
                             "market": market,
@@ -349,35 +712,88 @@ class PerformanceEngine:
                             "price": targets[2],
                             "candle_time": candle_time,
                         })
+
                         break
+
                 else:
                     record["last_evaluated_candle_time"] = candle_time
-                    record["evaluation_status"] = "NO_LEVEL_TOUCHED"
+                    record["evaluation_status"] = (
+                        "NO_LEVEL_TOUCHED"
+                    )
+                    changed = True
+
+        if events:
+            records_by_id = {
+                record.get("id"): record
+                for record in self.records
+            }
+
+            for event in events:
+                record = records_by_id.get(event.get("id"))
+                if record is not None:
+                    self._queue_event(record, event)
                     changed = True
 
         if changed:
             self.save()
-        return events
+
+        return copy.deepcopy(events)
 
     def calculate_stats(self, records):
-        closed = [r for r in records if r.get("status") == "CLOSED"]
-        wins = sum(r.get("result") == "WIN" for r in closed)
-        losses = sum(r.get("result") == "LOSS" for r in closed)
-        breakeven = sum(r.get("result") == "BREAKEVEN" for r in closed)
-        mixed = sum(r.get("result") == "MIXED" for r in closed)
+        closed = [
+            record
+            for record in records
+            if record.get("status") == "CLOSED"
+        ]
+
+        wins = sum(
+            record.get("result") == "WIN"
+            for record in closed
+        )
+
+        losses = sum(
+            record.get("result") == "LOSS"
+            for record in closed
+        )
+
+        breakeven = sum(
+            record.get("result") == "BREAKEVEN"
+            for record in closed
+        )
+
+        mixed = sum(
+            record.get("result") == "MIXED"
+            for record in closed
+        )
+
         decided = wins + losses + mixed
         total = len(records)
+
         return {
             "total_signals": total,
             "closed_signals": len(closed),
-            "open_signals": sum(r.get("status") == "OPEN" for r in records),
+            "open_signals": sum(
+                record.get("status") == "OPEN"
+                for record in records
+            ),
             "wins": wins,
             "losses": losses,
             "breakeven": breakeven,
             "mixed": mixed,
-            "review_required": sum(r.get("status") == "REVIEW_REQUIRED" for r in records),
-            "win_rate_percent": round(wins / decided * 100, 2) if decided else 0,
-            "breakeven_percent": round(breakeven / total * 100, 2) if total else 0,
+            "review_required": sum(
+                record.get("status") == "REVIEW_REQUIRED"
+                for record in records
+            ),
+            "win_rate_percent": (
+                round(wins / decided * 100, 2)
+                if decided
+                else 0
+            ),
+            "breakeven_percent": (
+                round(breakeven / total * 100, 2)
+                if total
+                else 0
+            ),
         }
 
     def statistics(self):
@@ -388,21 +804,46 @@ class PerformanceEngine:
 
     def group_statistics(self, field):
         groups = defaultdict(list)
+
         for record in self.records:
-            groups[str(record.get(field) or "UNKNOWN")].append(record)
-        return {name: self.calculate_stats(items) for name, items in groups.items()}
+            groups[
+                str(record.get(field) or "UNKNOWN")
+            ].append(record)
+
+        return {
+            name: self.calculate_stats(items)
+            for name, items in groups.items()
+        }
 
     def open_signals(self):
-        return [r.copy() for r in self.records if r.get("status") == "OPEN"]
+        return [
+            copy.deepcopy(record)
+            for record in self.records
+            if record.get("status") == "OPEN"
+        ]
 
     def history(self, limit=50):
-        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        if (
+            isinstance(limit, bool)
+            or not isinstance(limit, int)
+            or limit < 1
+        ):
             raise ValueError("Invalid history limit")
-        return [r.copy() for r in self.records[-limit:]]
+
+        return copy.deepcopy(self.records[-limit:])
 
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
+
     engine = PerformanceEngine()
+
     print("FANDOGH ULTIMATE AI - PAPER PERFORMANCE ENGINE")
-    print(json.dumps(engine.statistics(), ensure_ascii=False, indent=2))
+
+    print(
+        json.dumps(
+            engine.statistics(),
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
