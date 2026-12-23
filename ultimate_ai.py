@@ -1,3 +1,4 @@
+
 import logging
 import math
 from datetime import datetime, timezone
@@ -53,6 +54,197 @@ class UltimateAI:
         self.paper_balance = 1000.0
 
     @staticmethod
+    def localize_report(message):
+        """
+        Translate Telegram report text into Persian.
+        Technical abbreviations and market symbols are preserved.
+        """
+
+        translations = {
+            "FANDOGH ULTIMATE AI PRO": "فندق آلتیمیت AI پرو",
+            "PAPER PERFORMANCE UPDATE": "به‌روزرسانی عملکرد آزمایشی",
+            "TREND ANALYSIS": "تحلیل روند",
+            "MOMENTUM ANALYSIS": "تحلیل مومنتوم",
+            "VOLATILITY & VOLUME": "نوسان و حجم",
+            "STRATEGY ENGINE": "موتور استراتژی",
+            "STRATEGY DETAILS": "جزئیات استراتژی",
+            "MARKET STRUCTURE INTELLIGENCE": "هوش ساختار بازار",
+            "LIQUIDITY ENGINE": "موتور نقدینگی",
+            "ORDER BLOCK ENGINE": "موتور اوردربلاک",
+            "MULTI-TIMEFRAME ANALYSIS": "تحلیل چندتایم‌فریمی",
+            "AI DECISION ENGINE": "موتور تصمیم‌گیری هوشمند",
+            "PAPER PERFORMANCE": "عملکرد معاملات آزمایشی",
+            "PAPER SIGNAL LEVELS": "سطوح سیگنال آزمایشی",
+            "VALIDATION ERRORS": "خطاهای اعتبارسنجی",
+            "Structure observations:": "مشاهدات ساختار بازار:",
+            "Liquidity observations:": "مشاهدات نقدینگی:",
+            "Order block observations:": "مشاهدات اوردربلاک:",
+            "Decision reasons:": "دلایل تصمیم‌گیری:",
+            "Market data unavailable.": "اطلاعات بازار در دسترس نیست.",
+            "Market data collection failed.": "دریافت اطلاعات بازار ناموفق بود.",
+            "Invalid market data response.": "پاسخ اطلاعات بازار نامعتبر است.",
+            "Analysis failed. Check GitHub Actions logs.": "تحلیل ناموفق بود؛ گزارش اجرای گیت‌هاب را بررسی کنید.",
+            "Analysis withheld.": "تحلیل به دلیل خطای اعتبارسنجی متوقف شد.",
+            "No paper signal was registered.": "هیچ سیگنال آزمایشی ثبت نشد.",
+            "NO CONFIRMED DIRECTION": "جهت تأییدشده‌ای وجود ندارد",
+            "Waiting for stronger agreement.": "در انتظار هم‌سویی و تأیید قوی‌تر.",
+            "Analysis cycle completed.": "چرخه تحلیل تکمیل شد.",
+            "Educational analysis started.": "تحلیل آموزشی آغاز شد.",
+            "PAPER ONLY": "فقط شبیه‌سازی؛ بدون معامله واقعی",
+            "No real order.": "هیچ سفارش واقعی ثبت نشده است.",
+            "No real order was placed.": "هیچ سفارش واقعی ثبت نشده است.",
+            "No real orders. No live trading.": "هیچ سفارش واقعی ثبت نمی‌شود؛ معامله زنده غیرفعال است.",
+            "Confirmation score is not a probability.": "امتیاز تأیید، احتمال موفقیت نیست.",
+            "Indicators are not guarantees.": "اندیکاتورها تضمین‌کننده نتیجه نیستند.",
+            "Independent timeframe data unavailable.": "اطلاعات مستقل تایم‌فریم‌ها در دسترس نیست.",
+            "Analysis component validation failed.": "اعتبارسنجی اجزای تحلیل ناموفق بود.",
+            "Signal confirmation blocked.": "تأیید سیگنال مسدود شد.",
+            "An open paper record already exists.": "یک معامله آزمایشی باز برای این بازار وجود دارد.",
+            "Duplicate market record prevented.": "از ثبت رکورد تکراری برای این بازار جلوگیری شد.",
+            "Risk calculation or registration failed.": "محاسبه ریسک یا ثبت سیگنال ناموفق بود.",
+            "No paper signal recorded.": "سیگنال آزمایشی ثبت نشد.",
+            "Gold volume may represent tick volume,": "حجم طلای نمایش‌داده‌شده ممکن است حجم تیک باشد،",
+            "not centralized exchange trading volume.": "و لزوماً حجم معاملات یک صرافی متمرکز نیست.",
+            "No candidate zones available.": "محدوده کاندیدایی موجود نیست.",
+            "No valid candidate zones available.": "محدوده کاندیدایی معتبری موجود نیست.",
+            "Analysis unavailable": "تحلیل در دسترس نیست",
+            "Decision engine unavailable": "موتور تصمیم‌گیری در دسترس نیست",
+            "Unknown validation error": "خطای اعتبارسنجی نامشخص",
+            "Unavailable": "ناموجود",
+            "UNAVAILABLE": "ناموجود",
+            "UNKNOWN": "نامشخص",
+            "ERROR": "خطا",
+            "OK": "موفق",
+            "PARTIAL": "ناقص",
+            "PASSED": "موفق",
+            "FAILED": "ناموفق",
+            "BLOCKED": "مسدود",
+            "INDICATORS AVAILABLE": "اندیکاتورها در دسترس‌اند",
+            "WAIT": "انتظار",
+            "LONG": "خرید",
+            "SHORT": "فروش",
+            "NONE": "هیچ‌کدام",
+            "BULLISH": "صعودی",
+            "BEARISH": "نزولی",
+            "RANGING": "رنج",
+            "MIXED": "ترکیبی",
+            "NEUTRAL": "خنثی",
+            "WEAK": "ضعیف",
+            "MODERATE": "متوسط",
+            "STRONG": "قوی",
+            "Market:": "بازار:",
+            "Price:": "قیمت:",
+            "Market direction:": "جهت بازار:",
+            "Trend strength:": "قدرت روند:",
+            "Strategy result:": "نتیجه استراتژی:",
+            "Analysis status:": "وضعیت تحلیل:",
+            "Signal engine direction:": "جهت موتور سیگنال:",
+            "Long score:": "امتیاز خرید:",
+            "Short score:": "امتیاز فروش:",
+            "Long votes:": "تعداد آرای خرید:",
+            "Short votes:": "تعداد آرای فروش:",
+            "Status:": "وضعیت:",
+            "Market trend:": "روند بازار:",
+            "Structure:": "ساختار:",
+            "Structure event:": "رویداد ساختاری:",
+            "Swing high:": "سقف نوسانی:",
+            "Swing low:": "کف نوسانی:",
+            "Liquidity sweep:": "جمع‌آوری نقدینگی:",
+            "Equal highs:": "سقف‌های برابر:",
+            "Equal lows:": "کف‌های برابر:",
+            "Fair Value Gap:": "گپ ارزش منصفانه:",
+            "FVG size:": "اندازه FVG:",
+            "Buy-side levels:": "سطوح نقدینگی سمت خرید:",
+            "Sell-side levels:": "سطوح نقدینگی سمت فروش:",
+            "Buy-side sweep:": "جمع‌آوری نقدینگی سمت خرید:",
+            "Sell-side sweep:": "جمع‌آوری نقدینگی سمت فروش:",
+            "Volume expansion:": "افزایش حجم:",
+            "Bullish order blocks:": "اوردربلاک‌های صعودی:",
+            "Bearish order blocks:": "اوردربلاک‌های نزولی:",
+            "Nearest demand:": "نزدیک‌ترین محدوده تقاضا:",
+            "Nearest supply:": "نزدیک‌ترین محدوده عرضه:",
+            "Overall trend:": "روند کلی:",
+            "Alignment:": "هم‌سویی:",
+            "Bullish timeframes:": "تایم‌فریم‌های صعودی:",
+            "Bearish timeframes:": "تایم‌فریم‌های نزولی:",
+            "Neutral timeframes:": "تایم‌فریم‌های خنثی:",
+            "Valid timeframes:": "تایم‌فریم‌های معتبر:",
+            "Decision:": "تصمیم:",
+            "Analytical direction:": "جهت تحلیلی:",
+            "Confirmed paper direction:": "جهت تأییدشده آزمایشی:",
+            "Score difference:": "اختلاف امتیاز:",
+            "Confirmation score:": "امتیاز تأیید:",
+            "Missing decision indicators:": "اندیکاتورهای موردنیاز ناموجود:",
+            "Recorded signals:": "تعداد سیگنال‌های ثبت‌شده:",
+            "Open records:": "معاملات باز:",
+            "Closed records:": "معاملات بسته:",
+            "Input validation:": "اعتبارسنجی ورودی:",
+            "Decision readiness:": "آمادگی تصمیم‌گیری:",
+            "Data age:": "سن داده:",
+            "Direction:": "جهت:",
+            "Entry:": "نقطه ورود:",
+            "Stop Loss:": "حد ضرر:",
+            "Risk Amount (paper):": "مقدار ریسک آزمایشی:",
+            "Risk Percentage:": "درصد ریسک:",
+            "Paper signal recorded:": "سیگنال آزمایشی ثبت شد:",
+            "Signal ID:": "شناسه سیگنال:",
+            "Event:": "رویداد:",
+            "Level:": "سطح:",
+            "Reason:": "دلیل:",
+            "Low:": "کف:",
+            "High:": "سقف:",
+            "score:": "امتیاز:",
+            "EMA20:": "EMA20:",
+            "EMA50:": "EMA50:",
+            "EMA100:": "EMA100:",
+            "EMA200:": "EMA200:",
+            "ADX14:": "ADX14:",
+            "+DI:": "+DI:",
+            "-DI:": "-DI:",
+            "RSI14:": "RSI14:",
+            "MACD Histogram:": "هیستوگرام MACD:",
+            "Stochastic K:": "استوکاستیک K:",
+            "Stochastic D:": "استوکاستیک D:",
+            "CCI20:": "CCI20:",
+            "ROC10:": "ROC10:",
+            "ATR14:": "ATR14:",
+            "VWAP:": "VWAP:",
+            "OBV:": "OBV:",
+            "BB Upper:": "باند بالایی بولینگر:",
+            "BB Middle:": "باند میانی بولینگر:",
+            "BB Lower:": "باند پایینی بولینگر:",
+            "TP1:": "هدف اول:",
+            "TP2:": "هدف دوم:",
+            "TP3:": "هدف سوم:",
+            "UTC:": "زمان UTC:",
+            "Strategy": "استراتژی",
+            "N/A": "نامشخص",
+            "Analysis unavailable": "تحلیل در دسترس نیست",
+            "Insufficient candle history": "تعداد کندل‌های تاریخی کافی نیست",
+            "Invalid candle collection type": "نوع داده کندل نامعتبر است",
+            "Empty candle collection": "مجموعه کندل‌ها خالی است",
+            "Invalid candle numbers": "مقادیر عددی کندل نامعتبر هستند",
+            "Missing OHLCV columns:": "ستون‌های OHLCV موجود نیستند:",
+            "Candle data contains missing values": "داده کندل‌ها دارای مقادیر خالی است",
+            "Invalid close prices": "قیمت بسته‌شدن نامعتبر است",
+            "Invalid open prices": "قیمت بازشدن نامعتبر است",
+            "Invalid low prices": "کمترین قیمت نامعتبر است",
+            "Invalid high/low relationship": "رابطه سقف و کف کندل نامعتبر است",
+            "Invalid candle high": "بیشترین قیمت کندل نامعتبر است",
+            "Invalid candle low": "کمترین قیمت کندل نامعتبر است",
+            "Invalid volume": "حجم نامعتبر است",
+            "Invalid market data age": "سن داده بازار نامعتبر است",
+            "Negative market data age": "سن داده بازار منفی است",
+            "Market data is too old": "اطلاعات بازار قدیمی است",
+        }
+
+        # Replace longer phrases first to avoid partial replacement.
+        for english in sorted(translations, key=len, reverse=True):
+            message = message.replace(english, translations[english])
+
+        return message
+
+    @staticmethod
     def valid_number(value):
 
         if isinstance(value, bool) or value is None:
@@ -70,12 +262,12 @@ class UltimateAI:
             number = float(value)
 
             if not math.isfinite(number):
-                return "Unavailable"
+                return "ناموجود"
 
             return f"{number:,.{decimals}f}"
 
         except (TypeError, ValueError, OverflowError):
-            return "Unavailable"
+            return "ناموجود"
 
     @staticmethod
     def get_reasons(data):
@@ -203,7 +395,7 @@ class UltimateAI:
     def format_blocks(self, blocks):
 
         if not isinstance(blocks, list) or not blocks:
-            return ["No candidate zones available."]
+            return ["محدوده کاندیدایی موجود نیست."]
 
         lines = []
 
@@ -213,13 +405,13 @@ class UltimateAI:
                 continue
 
             lines.append(
-                f"{index}. Low: "
+                f"{index}. کف: "
                 f"{self.format_number(block.get('low'))} | "
-                f"High: "
+                f"سقف: "
                 f"{self.format_number(block.get('high'))}"
             )
 
-        return lines or ["No valid candidate zones available."]
+        return lines or ["محدوده کاندیدایی معتبری موجود نیست."]
 
     @staticmethod
     def get_market_direction(structure, mtf):
@@ -279,11 +471,6 @@ class UltimateAI:
 
     def evaluate_market_performance(self, market, candles):
 
-        """
-        Evaluate existing PAPER signals using subsequent candles.
-        No real orders are placed.
-        """
-
         try:
 
             events = self.performance.evaluate_open_signals(
@@ -309,25 +496,25 @@ class UltimateAI:
                 reason = event.get("reason", "")
 
                 message = [
-                    "💎 FANDOGH ULTIMATE AI",
+                    "💎 فندق آلتیمیت AI پرو",
                     "",
-                    "📚 PAPER PERFORMANCE UPDATE",
-                    f"Market: {market}",
-                    f"Signal ID: {signal_id}",
-                    f"Event: {event_name}",
-                    f"Level: {level}",
+                    "📚 به‌روزرسانی عملکرد آزمایشی",
+                    f"بازار: {market}",
+                    f"شناسه سیگنال: {signal_id}",
+                    f"رویداد: {event_name}",
+                    f"سطح: {level}",
                 ]
 
                 if reason:
-                    message.append(f"Reason: {reason}")
+                    message.append(f"دلیل: {reason}")
 
                 message.extend([
                     "",
-                    "PAPER ONLY - No real order."
+                    "فقط شبیه‌سازی؛ هیچ سفارش واقعی ثبت نمی‌شود."
                 ])
 
                 self.telegram.send_message(
-                    "\n".join(message)
+                    self.localize_report("\n".join(message))
                 )
 
         except Exception:
@@ -385,23 +572,23 @@ class UltimateAI:
 
             if not error_lines:
                 error_lines = [
-                    "Unknown validation error"
+                    "خطای اعتبارسنجی نامشخص"
                 ]
 
-            return "\n".join([
-                "💎 FANDOGH ULTIMATE AI PRO",
+            return self.localize_report("\n".join([
+                "💎 فندق آلتیمیت AI پرو",
                 "",
-                f"📊 Market: {market}",
-                "❌ Input validation: FAILED",
+                f"📊 بازار: {market}",
+                "❌ اعتبارسنجی ورودی: ناموفق",
                 "",
-                "🔍 VALIDATION ERRORS:",
+                "🔍 خطاهای اعتبارسنجی:",
                 *error_lines,
                 "",
-                "Analysis withheld.",
-                "No paper signal was registered.",
+                "تحلیل به دلیل خطای اعتبارسنجی متوقف شد.",
+                "هیچ سیگنال آزمایشی ثبت نشد.",
                 "",
-                "EDUCATIONAL PAPER ANALYSIS ONLY"
-            ])
+                "صرفاً تحلیل آموزشی و آزمایشی"
+            ]))
 
         analysis = self.signal_engine.analyze(
             values, strategy
@@ -458,7 +645,6 @@ class UltimateAI:
                 "valid_timeframes": 0
             }
 
-        # Component health validation.
         valid_timeframes = mtf.get("valid_timeframes", 0)
 
         if (
@@ -600,12 +786,12 @@ class UltimateAI:
             )
 
         report = [
-            "💎 FANDOGH ULTIMATE AI PRO",
+            "💎 فندق آلتیمیت AI پرو",
             "",
-            f"📊 Market: {market}",
-            f"💰 Price: {metric('price')}",
+            f"📊 بازار: {market}",
+            f"💰 قیمت: {metric('price')}",
             "",
-            "📈 TREND ANALYSIS",
+            "📈 تحلیل روند",
             f"EMA20: {metric('ema20')}",
             f"EMA50: {metric('ema50')}",
             f"EMA100: {metric('ema100')}",
@@ -613,35 +799,35 @@ class UltimateAI:
             f"ADX14: {metric('adx', 2)}",
             f"+DI: {metric('plus_di', 2)}",
             f"-DI: {metric('minus_di', 2)}",
-            f"Market direction: {market_direction}",
-            f"Trend strength: {trend_strength}",
+            f"جهت بازار: {market_direction}",
+            f"قدرت روند: {trend_strength}",
             "",
-            "⚡ MOMENTUM ANALYSIS",
+            "⚡ تحلیل مومنتوم",
             f"RSI14: {metric('rsi', 2)}",
-            f"MACD Histogram: {metric('macd_hist', 5)}",
-            f"Stochastic K: {metric('stoch_k', 2)}",
-            f"Stochastic D: {metric('stoch_d', 2)}",
+            f"هیستوگرام MACD: {metric('macd_hist', 5)}",
+            f"استوکاستیک K: {metric('stoch_k', 2)}",
+            f"استوکاستیک D: {metric('stoch_d', 2)}",
             f"CCI20: {metric('cci', 2)}",
             f"ROC10: {metric('roc', 2)}%",
             "",
-            "📊 VOLATILITY & VOLUME",
+            "📊 نوسان و حجم",
             f"ATR14: {metric('atr')}",
             f"VWAP: {metric('vwap')}",
             f"OBV: {metric('obv', 2)}",
-            f"BB Upper: {metric('bb_upper')}",
-            f"BB Middle: {metric('bb_middle')}",
-            f"BB Lower: {metric('bb_lower')}",
+            f"باند بالایی بولینگر: {metric('bb_upper')}",
+            f"باند میانی بولینگر: {metric('bb_middle')}",
+            f"باند پایینی بولینگر: {metric('bb_lower')}",
             "",
-            "🧠 STRATEGY ENGINE",
-            f"Strategy result: {strategy.get('signal', 'WAIT')}",
-            f"Analysis status: {analysis.get('status', 'Unavailable')}",
-            f"Signal engine direction: {signal_direction}",
-            f"Long score: {strategy.get('long_score', 0)}",
-            f"Short score: {strategy.get('short_score', 0)}",
-            f"Long votes: {strategy.get('long_votes', 0)}",
-            f"Short votes: {strategy.get('short_votes', 0)}",
+            "🧠 موتور استراتژی",
+            f"نتیجه استراتژی: {strategy.get('signal', 'WAIT')}",
+            f"وضعیت تحلیل: {analysis.get('status', 'Unavailable')}",
+            f"جهت موتور سیگنال: {signal_direction}",
+            f"امتیاز خرید: {strategy.get('long_score', 0)}",
+            f"امتیاز فروش: {strategy.get('short_score', 0)}",
+            f"تعداد آرای خرید: {strategy.get('long_votes', 0)}",
+            f"تعداد آرای فروش: {strategy.get('short_votes', 0)}",
             "",
-            "🔍 STRATEGY DETAILS"
+            "🔍 جزئیات استراتژی"
         ]
 
         strategies = strategy.get("strategies", [])
@@ -656,7 +842,7 @@ class UltimateAI:
                 report.append(
                     f"{item.get('name', 'Strategy')}: "
                     f"{item.get('direction', 'N/A')} "
-                    f"(score: {item.get('score', 0)})"
+                    f"(امتیاز: {item.get('score', 0)})"
                 )
 
                 for reason in self.get_reasons(item):
@@ -669,20 +855,20 @@ class UltimateAI:
 
         report.extend([
             "",
-            "🏛 MARKET STRUCTURE INTELLIGENCE",
-            f"Status: {structure.get('status', 'Unavailable')}",
-            f"Market trend: {structure.get('trend', 'UNKNOWN')}",
-            f"Structure: {structure.get('structure', 'UNKNOWN')}",
-            f"Structure event: {structure_event}",
-            f"Swing high: {self.format_number(structure.get('swing_high'))}",
-            f"Swing low: {self.format_number(structure.get('swing_low'))}",
-            f"Liquidity sweep: {structure.get('liquidity_sweep', 'NONE')}",
-            f"Equal highs: {structure.get('equal_highs', False)}",
-            f"Equal lows: {structure.get('equal_lows', False)}",
+            "🏛 هوش ساختار بازار",
+            f"وضعیت: {structure.get('status', 'Unavailable')}",
+            f"روند بازار: {structure.get('trend', 'UNKNOWN')}",
+            f"ساختار: {structure.get('structure', 'UNKNOWN')}",
+            f"رویداد ساختاری: {structure_event}",
+            f"سقف نوسانی: {self.format_number(structure.get('swing_high'))}",
+            f"کف نوسانی: {self.format_number(structure.get('swing_low'))}",
+            f"جمع‌آوری نقدینگی: {structure.get('liquidity_sweep', 'NONE')}",
+            f"سقف‌های برابر: {structure.get('equal_highs', False)}",
+            f"کف‌های برابر: {structure.get('equal_lows', False)}",
             f"Fair Value Gap: {structure.get('fvg', 'NONE')}",
-            f"FVG size: {self.format_number(structure.get('fvg_size'))}",
+            f"اندازه FVG: {self.format_number(structure.get('fvg_size'))}",
             "",
-            "Structure observations:"
+            "مشاهدات ساختار بازار:"
         ])
 
         report.extend(
@@ -706,18 +892,18 @@ class UltimateAI:
 
         report.extend([
             "",
-            "💧 LIQUIDITY ENGINE",
-            f"Status: {liquidity.get('status', 'Unavailable')}",
-            f"Buy-side levels: {buy_levels}",
-            f"Sell-side levels: {sell_levels}",
-            f"Equal highs: {liquidity.get('equal_highs', False)}",
-            f"Equal lows: {liquidity.get('equal_lows', False)}",
-            f"Buy-side sweep: {liquidity.get('buy_side_sweep', False)}",
-            f"Sell-side sweep: {liquidity.get('sell_side_sweep', False)}",
-            f"Liquidity sweep: {liquidity.get('liquidity_sweep', 'NONE')}",
-            f"Volume expansion: {liquidity.get('volume_expansion', False)}",
+            "💧 موتور نقدینگی",
+            f"وضعیت: {liquidity.get('status', 'Unavailable')}",
+            f"سطوح نقدینگی سمت خرید: {buy_levels}",
+            f"سطوح نقدینگی سمت فروش: {sell_levels}",
+            f"سقف‌های برابر: {liquidity.get('equal_highs', False)}",
+            f"کف‌های برابر: {liquidity.get('equal_lows', False)}",
+            f"جمع‌آوری نقدینگی سمت خرید: {liquidity.get('buy_side_sweep', False)}",
+            f"جمع‌آوری نقدینگی سمت فروش: {liquidity.get('sell_side_sweep', False)}",
+            f"جمع‌آوری نقدینگی: {liquidity.get('liquidity_sweep', 'NONE')}",
+            f"افزایش حجم: {liquidity.get('volume_expansion', False)}",
             "",
-            "Liquidity observations:"
+            "مشاهدات نقدینگی:"
         ])
 
         report.extend(
@@ -727,9 +913,9 @@ class UltimateAI:
 
         report.extend([
             "",
-            "📦 ORDER BLOCK ENGINE",
-            f"Status: {order_blocks.get('status', 'Unavailable')}",
-            "Bullish order blocks:"
+            "📦 موتور اوردربلاک",
+            f"وضعیت: {order_blocks.get('status', 'Unavailable')}",
+            "اوردربلاک‌های صعودی:"
         ])
 
         report.extend(
@@ -738,7 +924,7 @@ class UltimateAI:
             )
         )
 
-        report.append("Bearish order blocks:")
+        report.append("اوردربلاک‌های نزولی:")
 
         report.extend(
             self.format_blocks(
@@ -751,20 +937,20 @@ class UltimateAI:
 
         report.extend([
             "",
-            "Nearest demand: " + (
+            "نزدیک‌ترین محدوده تقاضا: " + (
                 f"{self.format_number(demand.get('low'))} - "
                 f"{self.format_number(demand.get('high'))}"
                 if isinstance(demand, dict)
-                else "Unavailable"
+                else "ناموجود"
             ),
-            "Nearest supply: " + (
+            "نزدیک‌ترین محدوده عرضه: " + (
                 f"{self.format_number(supply.get('low'))} - "
                 f"{self.format_number(supply.get('high'))}"
                 if isinstance(supply, dict)
-                else "Unavailable"
+                else "ناموجود"
             ),
             "",
-            "Order block observations:"
+            "مشاهدات اوردربلاک:"
         ])
 
         report.extend(
@@ -774,13 +960,13 @@ class UltimateAI:
 
         report.extend([
             "",
-            "🕒 MULTI-TIMEFRAME ANALYSIS",
-            f"Overall trend: {mtf.get('overall_trend', 'UNAVAILABLE')}",
-            f"Alignment: {mtf.get('alignment', 'UNAVAILABLE')}",
-            f"Bullish timeframes: {mtf.get('bullish_timeframes', 0)}",
-            f"Bearish timeframes: {mtf.get('bearish_timeframes', 0)}",
-            f"Neutral timeframes: {mtf.get('neutral_timeframes', 0)}",
-            f"Valid timeframes: {mtf.get('valid_timeframes', 0)}"
+            "🕒 تحلیل چندتایم‌فریمی",
+            f"روند کلی: {mtf.get('overall_trend', 'UNAVAILABLE')}",
+            f"هم‌سویی: {mtf.get('alignment', 'UNAVAILABLE')}",
+            f"تایم‌فریم‌های صعودی: {mtf.get('bullish_timeframes', 0)}",
+            f"تایم‌فریم‌های نزولی: {mtf.get('bearish_timeframes', 0)}",
+            f"تایم‌فریم‌های خنثی: {mtf.get('neutral_timeframes', 0)}",
+            f"تایم‌فریم‌های معتبر: {mtf.get('valid_timeframes', 0)}"
         ])
 
         timeframe_results = mtf.get("timeframes", {})
@@ -797,24 +983,22 @@ class UltimateAI:
 
         if not timeframe_data:
             report.append(
-                "⚠️ Independent timeframe data unavailable."
+                "⚠️ اطلاعات مستقل تایم‌فریم‌ها در دسترس نیست."
             )
 
-        # AI decision report.
         report.extend([
             "",
-            "🤖 AI DECISION ENGINE",
-            f"Decision: {decision.get('decision', 'WAIT')}",
-            f"Analytical direction: {analytical_direction}",
-            f"Confirmed paper direction: {final_direction}",
-            f"Long score: {decision.get('long_score', 0)}",
-            f"Short score: {decision.get('short_score', 0)}",
-            f"Score difference: {decision.get('score_difference', 0)}",
-            f"Confirmation score: {decision.get('confidence', 0)}"
+            "🤖 موتور تصمیم‌گیری هوشمند",
+            f"تصمیم: {decision.get('decision', 'WAIT')}",
+            f"جهت تحلیلی: {analytical_direction}",
+            f"جهت تأییدشده آزمایشی: {final_direction}",
+            f"امتیاز خرید: {decision.get('long_score', 0)}",
+            f"امتیاز فروش: {decision.get('short_score', 0)}",
+            f"اختلاف امتیاز: {decision.get('score_difference', 0)}",
+            f"امتیاز تأیید: {decision.get('confidence', 0)}",
+            "",
+            "دلایل تصمیم‌گیری:"
         ])
-
-        report.append("")
-        report.append("Decision reasons:")
 
         report.extend(
             f"• {reason}"
@@ -824,18 +1008,17 @@ class UltimateAI:
         if missing_fields:
             report.extend([
                 "",
-                "Missing decision indicators: "
+                "اندیکاتورهای موردنیاز ناموجود: "
                 + ", ".join(missing_fields)
             ])
 
         if not analysis_components_ok:
             report.extend([
                 "",
-                "⚠️ Analysis component validation failed.",
-                "Signal confirmation blocked."
+                "⚠️ اعتبارسنجی اجزای تحلیل ناموفق بود.",
+                "تأیید سیگنال مسدود شد."
             ])
 
-        # Paper-only record creation.
         if final_direction in ("LONG", "SHORT"):
 
             try:
@@ -857,11 +1040,11 @@ class UltimateAI:
 
                     report.extend([
                         "",
-                        "⏸ PAPER SIGNAL NOT REGISTERED",
-                        "An open paper record already exists.",
-                        f"Existing record ID: {existing.get('id')}",
-                        f"Existing direction: {existing.get('direction')}",
-                        "Duplicate market record prevented."
+                        "⏸ سیگنال آزمایشی ثبت نشد",
+                        "یک معامله آزمایشی باز برای این بازار وجود دارد.",
+                        f"شناسه رکورد قبلی: {existing.get('id')}",
+                        f"جهت رکورد قبلی: {existing.get('direction')}",
+                        "از ثبت رکورد تکراری جلوگیری شد."
                     ])
 
                 else:
@@ -911,17 +1094,17 @@ class UltimateAI:
 
                     report.extend([
                         "",
-                        "🎯 PAPER SIGNAL LEVELS",
-                        f"Direction: {final_direction}",
-                        f"Entry: {self.format_number(risk['entry'])}",
-                        f"Stop Loss: {self.format_number(risk['stop_loss'])}",
-                        f"TP1: {self.format_number(take_profits[0])}",
-                        f"TP2: {self.format_number(take_profits[1])}",
-                        f"TP3: {self.format_number(take_profits[2])}",
-                        f"Risk Amount (paper): {risk['risk_amount']}",
-                        f"Risk Percentage: {risk['risk_percent']}%",
-                        f"Paper signal recorded: #{signal_id}",
-                        "No real order was placed."
+                        "🎯 سطوح سیگنال آزمایشی",
+                        f"جهت: {final_direction}",
+                        f"نقطه ورود: {self.format_number(risk['entry'])}",
+                        f"حد ضرر: {self.format_number(risk['stop_loss'])}",
+                        f"هدف اول: {self.format_number(take_profits[0])}",
+                        f"هدف دوم: {self.format_number(take_profits[1])}",
+                        f"هدف سوم: {self.format_number(take_profits[2])}",
+                        f"مقدار ریسک آزمایشی: {risk['risk_amount']}",
+                        f"درصد ریسک: {risk['risk_percent']}%",
+                        f"سیگنال آزمایشی ثبت شد: #{signal_id}",
+                        "هیچ سفارش واقعی ثبت نشده است."
                     ])
 
             except Exception:
@@ -930,17 +1113,17 @@ class UltimateAI:
 
                 report.extend([
                     "",
-                    "⚠️ No paper signal recorded.",
-                    "Risk calculation or registration failed."
+                    "⚠️ سیگنال آزمایشی ثبت نشد.",
+                    "محاسبه ریسک یا ثبت سیگنال ناموفق بود."
                 ])
 
         else:
 
             report.extend([
                 "",
-                "⏸ NO CONFIRMED DIRECTION",
-                "Waiting for stronger agreement.",
-                "No paper signal was registered."
+                "⏸ جهت تأییدشده‌ای وجود ندارد",
+                "در انتظار هم‌سویی و تأیید قوی‌تر.",
+                "هیچ سیگنال آزمایشی ثبت نشد."
             ])
 
         try:
@@ -955,44 +1138,44 @@ class UltimateAI:
 
             logger.exception("Performance statistics failed")
 
-            total_signals = "Unavailable"
-            open_signals = "Unavailable"
-            closed_signals = "Unavailable"
+            total_signals = "ناموجود"
+            open_signals = "ناموجود"
+            closed_signals = "ناموجود"
 
         report.extend([
             "",
-            "📚 PAPER PERFORMANCE",
-            f"Recorded signals: {total_signals}",
-            f"Open records: {open_signals}",
-            f"Closed records: {closed_signals}",
+            "📚 عملکرد معاملات آزمایشی",
+            f"تعداد سیگنال‌های ثبت‌شده: {total_signals}",
+            f"معاملات باز: {open_signals}",
+            f"معاملات بسته: {closed_signals}",
             "",
-            "Input validation: PASSED",
-            f"Decision readiness: {'BLOCKED' if missing_fields or not analysis_components_ok else 'INDICATORS AVAILABLE'}",
-            f"Data age: {self.format_number(age_minutes, 1)} minutes",
-            f"UTC: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}",
+            "اعتبارسنجی ورودی: موفق",
+            f"آمادگی تصمیم‌گیری: {'مسدود' if missing_fields or not analysis_components_ok else 'اندیکاتورها در دسترس‌اند'}",
+            f"سن داده: {self.format_number(age_minutes, 1)} دقیقه",
+            f"زمان UTC: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}",
             "",
-            "EDUCATIONAL PAPER ANALYSIS ONLY",
-            "No real orders. No live trading.",
-            "Confirmation score is not a probability.",
-            "Indicators are not guarantees."
+            "صرفاً تحلیل آموزشی و آزمایشی",
+            "هیچ سفارش واقعی ثبت نمی‌شود؛ معامله زنده غیرفعال است.",
+            "امتیاز تأیید، احتمال موفقیت نیست.",
+            "اندیکاتورها تضمین‌کننده نتیجه نیستند."
         ])
 
         if market == "XAU/USD":
             report.extend([
                 "",
-                "Gold volume may represent tick volume,",
-                "not centralized exchange trading volume."
+                "حجم طلای نمایش‌داده‌شده ممکن است حجم تیک باشد،",
+                "و لزوماً حجم معاملات یک صرافی متمرکز نیست."
             ])
 
-        return "\n".join(report)
+        return self.localize_report("\n".join(report))
 
     def run(self):
 
         try:
             self.telegram.send_status(
-                "FANDOGH ULTIMATE AI PRO\n"
-                "Educational analysis started.\n"
-                "PAPER ONLY."
+                "💎 فندق آلتیمیت AI پرو\n"
+                "تحلیل آموزشی آغاز شد.\n"
+                "فقط شبیه‌سازی؛ بدون معامله واقعی."
             )
         except Exception:
             logger.exception("Telegram start status failed")
@@ -1002,13 +1185,13 @@ class UltimateAI:
         except Exception:
             logger.exception("Market data collection failed")
             self.telegram.send_message(
-                "Market data collection failed."
+                "دریافت اطلاعات بازار ناموفق بود."
             )
             return
 
         if not isinstance(markets, dict):
             self.telegram.send_message(
-                "Invalid market data response."
+                "پاسخ اطلاعات بازار نامعتبر است."
             )
             return
 
@@ -1021,7 +1204,7 @@ class UltimateAI:
                 or item.get("status") != "OK"
             ):
                 self.telegram.send_message(
-                    f"{market}\nMarket data unavailable."
+                    f"{market}\nاطلاعات بازار در دسترس نیست."
                 )
                 continue
 
@@ -1029,7 +1212,6 @@ class UltimateAI:
 
                 candles = item.get("candles")
 
-                # Evaluate previous paper records before new analysis.
                 self.evaluate_market_performance(
                     market=market,
                     candles=candles
@@ -1052,14 +1234,14 @@ class UltimateAI:
 
                 self.telegram.send_message(
                     f"{market}\n"
-                    "Analysis failed. Check GitHub Actions logs."
+                    "تحلیل ناموفق بود؛ گزارش اجرای گیت‌هاب را بررسی کنید."
                 )
 
         try:
             self.telegram.send_status(
-                "FANDOGH ULTIMATE AI PRO\n"
-                "Analysis cycle completed.\n"
-                "PAPER ONLY."
+                "💎 فندق آلتیمیت AI پرو\n"
+                "چرخه تحلیل تکمیل شد.\n"
+                "فقط شبیه‌سازی؛ بدون معامله واقعی."
             )
         except Exception:
             logger.exception(
