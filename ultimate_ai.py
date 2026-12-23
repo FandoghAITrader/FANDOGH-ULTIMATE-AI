@@ -554,11 +554,13 @@ class UltimateAI:
             )
             return None
 
-        expected_trend = ( 
+        expected_trend = (
             "BULLISH"
             if proposed_direction == "LONG"
             else "BEARISH"
-        )         for timeframe in (
+        )
+
+        for timeframe in (
             self.MAIN_TIMEFRAME,
             self.ENTRY_TIMEFRAME,
         ):
