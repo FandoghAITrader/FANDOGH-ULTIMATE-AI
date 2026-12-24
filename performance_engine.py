@@ -1,12 +1,24 @@
+
 import json
 import os
 import math
 import copy
 import logging
+import tempfile
+import threading
+from functools import wraps
 from datetime import datetime, timezone
 from collections import defaultdict
 
 logger = logging.getLogger("FANDOGH_PERFORMANCE")
+
+
+def _synchronized(method):
+    @wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+    return wrapper
 
 
 class PerformanceEngine:
@@ -29,6 +41,7 @@ class PerformanceEngine:
     }
 
     def __init__(self, filename="performance.json"):
+        self._lock = threading.RLock()
         self.filename = filename
         self.records = []
         self.load_error = None
@@ -221,6 +234,7 @@ class PerformanceEngine:
                     f"Invalid confidence for record ID {record_id}"
                 )
 
+    @_synchronized
     def load(self):
         """
         Load storage atomically.
@@ -249,8 +263,6 @@ class PerformanceEngine:
 
             valid = []
             seen_ids = set()
-
-            # Global uniqueness across every record.
             seen_notification_ids = set()
 
             for index, original_record in enumerate(data):
@@ -317,8 +329,6 @@ class PerformanceEngine:
                             f"Invalid notification_id in record ID {rid}"
                         )
 
-                    # Reject duplicate notification IDs globally,
-                    # including duplicates belonging to different records.
                     if notification_id in seen_notification_ids:
                         raise ValueError(
                             "Duplicate notification_id found: "
@@ -347,7 +357,6 @@ class PerformanceEngine:
                 seen_ids.add(rid)
                 valid.append(record)
 
-            # Publish only after the entire file passes validation.
             self.records = valid
 
             logger.info(
@@ -364,6 +373,7 @@ class PerformanceEngine:
                 "storage is protected from overwrite"
             )
 
+    @_synchronized
     def save(self):
         """
         Atomically save records.
@@ -380,12 +390,18 @@ class PerformanceEngine:
         directory = os.path.dirname(
             os.path.abspath(self.filename)
         )
-        temporary = self.filename + ".tmp"
+        temporary = None
 
         try:
             os.makedirs(directory, exist_ok=True)
+            fd, temporary = tempfile.mkstemp(
+                prefix=os.path.basename(self.filename) + ".",
+                suffix=".tmp",
+                dir=directory,
+                text=True,
+            )
 
-            with open(temporary, "w", encoding="utf-8") as file:
+            with os.fdopen(fd, "w", encoding="utf-8") as file:
                 json.dump(
                     self.records,
                     file,
@@ -397,11 +413,12 @@ class PerformanceEngine:
                 os.fsync(file.fileno())
 
             os.replace(temporary, self.filename)
+            temporary = None
 
         except Exception:
             logger.exception("Performance data saving failed")
 
-            if os.path.exists(temporary):
+            if temporary is not None and os.path.exists(temporary):
                 try:
                     os.remove(temporary)
                 except OSError:
@@ -411,6 +428,7 @@ class PerformanceEngine:
 
             raise
 
+    @_synchronized
     def next_id(self):
         ids = [
             record["id"]
@@ -429,6 +447,7 @@ class PerformanceEngine:
         )
         return f"{signal_id}:{event_type}:{candle_time}:{level}"
 
+    @_synchronized
     def _queue_event(self, record, event):
         if not isinstance(record, dict) or not isinstance(event, dict):
             return False
@@ -472,6 +491,7 @@ class PerformanceEngine:
         )
         return True
 
+    @_synchronized
     def queue_event_notification(self, signal_id, event):
         if (
             isinstance(signal_id, bool)
@@ -495,6 +515,7 @@ class PerformanceEngine:
 
         raise ValueError("Signal not found")
 
+    @_synchronized
     def pending_event_notifications(self):
         notifications = []
 
@@ -518,6 +539,7 @@ class PerformanceEngine:
         )
         return notifications
 
+    @_synchronized
     def mark_event_notification_sent(self, notification_id):
         if (
             not isinstance(notification_id, str)
@@ -558,6 +580,7 @@ class PerformanceEngine:
 
         return False
 
+    @_synchronized
     def register_signal(self, report):
         if not isinstance(report, dict):
             raise ValueError("Report must be a dictionary")
@@ -706,6 +729,7 @@ class PerformanceEngine:
         )
         return record["id"]
 
+    @_synchronized
     def close_signal(self, signal_id, result, exit_price):
         if (
             isinstance(signal_id, bool)
@@ -753,6 +777,7 @@ class PerformanceEngine:
 
         raise ValueError("Signal not found")
 
+    @_synchronized
     def evaluate_open_signals(
         self, market, candles, interval_ms=300000
     ):
@@ -1029,6 +1054,7 @@ class PerformanceEngine:
 
         return copy.deepcopy(events)
 
+    @_synchronized
     def calculate_stats(self, records):
         closed = [
             record for record in records
@@ -1080,12 +1106,14 @@ class PerformanceEngine:
             ),
         }
 
+    @_synchronized
     def statistics(self):
         stats = self.calculate_stats(self.records)
         stats["markets"] = self.group_statistics("market")
         stats["strategies"] = self.group_statistics("strategy")
         return stats
 
+    @_synchronized
     def group_statistics(self, field):
         groups = defaultdict(list)
 
@@ -1099,6 +1127,7 @@ class PerformanceEngine:
             for name, items in groups.items()
         }
 
+    @_synchronized
     def open_signals(self):
         return [
             copy.deepcopy(record)
@@ -1106,6 +1135,7 @@ class PerformanceEngine:
             if record.get("status") == "OPEN"
         ]
 
+    @_synchronized
     def history(self, limit=50):
         if (
             isinstance(limit, bool)
