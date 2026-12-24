@@ -1,4 +1,3 @@
-
 import unittest
 
 from risk_engine import RiskEngine
@@ -125,6 +124,23 @@ class RiskEngineTests(unittest.TestCase):
             self.assertAlmostEqual(units, round(units), places=8)
 
         self.assertEqual(result["tick_size"], 0.25)
+
+    def test_custom_tick_size_rounding_keeps_risk_distance_consistent(self):
+        engine = RiskEngine(price_precision=4)
+
+        result = engine.calculate(
+            direction="LONG",
+            entry=100,
+            atr=0.13,
+            tick_size=0.1,
+        )
+
+        self.assertEqual(result["entry"], 100)
+        self.assertEqual(result["stop_loss"], 99.8)
+        self.assertAlmostEqual(result["risk_distance"], 0.195, places=4)
+        self.assertEqual(result["tick_size"], 0.1)
+        self.assertEqual(result["mode"], "PAPER_ONLY")
+        self.assertTrue(result["educational_only"])
 
     def test_invalid_tick_size_is_rejected(self):
         for tick_size in (0, -0.01, float("nan"), float("inf")):
