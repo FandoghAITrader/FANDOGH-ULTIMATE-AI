@@ -414,7 +414,6 @@ class UltimateAI:
         ):
             raise ValueError("Market data is stale")
 
-        # Primary analysis: closed 15m candles.
         indicators = TechnicalIndicators.calculate(
             candles
         )
@@ -543,7 +542,6 @@ class UltimateAI:
             )
             return None
 
-        # Explicit 15m trend and 5m entry confirmation.
         timeframe_results = mtf.get(
             "timeframes",
             {},
@@ -593,7 +591,6 @@ class UltimateAI:
                 )
                 return None
 
-            # A 5m pullback is not an entry confirmation.
             if timeframe == self.ENTRY_TIMEFRAME:
 
                 if result.get("is_pullback") is True:
@@ -625,7 +622,6 @@ class UltimateAI:
                     )
                     return None
 
-        # Structure must agree with the proposed direction.
         if (
             str(structure.get("trend", "")).upper()
             != expected_trend
@@ -697,7 +693,6 @@ class UltimateAI:
 
         self.log_decision_diagnostics(market, decision)
 
-        # Use the final decision engine direction.
         final_direction = decision.get("direction")
         quality_score = decision.get("confidence")
 
@@ -819,6 +814,60 @@ class UltimateAI:
             ),
         ]
 
+        market_context = {
+            "price": indicators.get("price"),
+            "adx": indicators.get("adx"),
+            "ema20": indicators.get("ema20"),
+            "ema50": indicators.get("ema50"),
+            "ema100": indicators.get("ema100"),
+            "ema200": indicators.get("ema200"),
+            "rsi": indicators.get("rsi"),
+            "macd_histogram": indicators.get("macd_hist"),
+            "atr": indicators.get("atr"),
+            "plus_di": indicators.get("plus_di"),
+            "minus_di": indicators.get("minus_di"),
+            "long_score": strategy.get("long_score"),
+            "short_score": strategy.get("short_score"),
+            "long_votes": strategy.get("long_votes"),
+            "short_votes": strategy.get("short_votes"),
+            "quality_score": float(quality_score),
+            "trend": structure.get("trend"),
+            "market_trend": decision_structure.get("market_trend"),
+            "structure_trend": structure.get("trend"),
+            "timeframe": self.MAIN_TIMEFRAME,
+            "signal_candle_time": (
+                str(candle_time)
+                if candle_time is not None
+                else None
+            ),
+            "valid_timeframes": valid_timeframes,
+            "main_timeframe_trend": (
+                timeframe_results.get(
+                    self.MAIN_TIMEFRAME, {}
+                ).get("trend")
+            ),
+            "entry_timeframe_trend": (
+                timeframe_results.get(
+                    self.ENTRY_TIMEFRAME, {}
+                ).get("trend")
+            ),
+            "price_position": (
+                timeframe_results.get(
+                    self.ENTRY_TIMEFRAME, {}
+                ).get("price_position")
+            ),
+            "is_pullback": (
+                timeframe_results.get(
+                    self.ENTRY_TIMEFRAME, {}
+                ).get("is_pullback")
+            ),
+            "liquidity_status": liquidity.get("status"),
+            "order_block_status": order_blocks.get("status"),
+            "multi_timeframe_status": mtf.get("status"),
+            "data_source": item.get("data_source"),
+            "data_age_minutes": age,
+        }
+
         return {
             "market": market,
             "signal": final_direction,
@@ -828,6 +877,7 @@ class UltimateAI:
             "reasons": reasons,
             "timeframe": self.MAIN_TIMEFRAME,
             "signal_candle_time": candle_time,
+            "market_context": market_context,
         }
 
     def register_and_send(self, payload):
@@ -840,6 +890,7 @@ class UltimateAI:
             "quality_score": payload["quality_score"],
             "timeframe": payload["timeframe"],
             "signal_candle_time": payload.get("signal_candle_time"),
+            "market_context": payload.get("market_context", {}),
             "notification_status": "PENDING",
             "notification_reasons": list(
                 payload.get("reasons", [])
@@ -928,7 +979,6 @@ class UltimateAI:
 
     def deliver_pending_notifications(self):
 
-        # First, retry any paper-signal notifications that were not delivered.
         for record in list(self.performance.records):
 
             if (
@@ -993,8 +1043,6 @@ class UltimateAI:
                 record.get("id"),
             )
 
-        # Then deliver durable performance events. Events remain PENDING
-        # unless Telegram confirms delivery and the SENT state is saved.
         try:
             pending_events = self.performance.pending_event_notifications()
         except Exception:
@@ -1067,7 +1115,6 @@ class UltimateAI:
                 interval_ms=self.PAPER_INTERVAL_MS,
             )
 
-            # Read from the persistent outbox, not the transient return value.
             self.deliver_pending_notifications()
 
         except Exception:
