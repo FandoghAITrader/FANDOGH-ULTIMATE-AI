@@ -1,4 +1,3 @@
-
 import json
 import logging
 import os
@@ -200,7 +199,6 @@ def market_summary(market, item, bot):
             if isinstance(item, dict)
             else "داده معتبر دریافت نشد"
         )
-
         return f"📊 {market}\nوضعیت: {error}"
 
     try:
@@ -223,7 +221,6 @@ def market_summary(market, item, bot):
             trend = "خنثی"
 
         age = item.get("age_minutes", "نامشخص")
-
         candle_time = (
             candles["time"].iloc[-1]
             if "time" in candles.columns else None
@@ -231,6 +228,40 @@ def market_summary(market, item, bot):
 
         source = item.get("data_source", "نامشخص")
         symbol = item.get("source_symbol", "نامشخص")
+
+        live_text = ""
+
+        if market == "XAU/USD":
+            live_price = item.get("live_price")
+            live_age = item.get("live_price_age_seconds")
+            live_time = item.get("live_price_time")
+
+            try:
+                live_price = float(live_price)
+                live_age = float(live_age)
+
+                if live_price > 0 and 0 <= live_age <= 120:
+                    live_text = (
+                        f"\n⚡ قیمت زنده قرارداد طلا: "
+                        f"{number(live_price, 4)}"
+                        f"\n🕒 تازگی قیمت زنده: "
+                        f"{number(live_age, 1)} ثانیه"
+                        f"\n⏱ زمان تیکر: "
+                        f"{timestamp_text(live_time)}"
+                        f"\n🔌 منبع قیمت زنده: "
+                        f"{item.get('live_price_source', 'نامشخص')}"
+                    )
+                else:
+                    live_text = (
+                        "\n⚠️ قیمت زنده طلا در دسترس نیست "
+                        "یا اعتبار زمانی آن تأیید نشد."
+                    )
+
+            except (TypeError, ValueError, OverflowError):
+                live_text = (
+                    "\n⚠️ قیمت زنده طلا دریافت نشد؛ "
+                    "از قیمت کندل به‌عنوان قیمت زنده استفاده نمی‌شود."
+                )
 
         source_note = ""
 
@@ -248,20 +279,18 @@ def market_summary(market, item, bot):
             f"💪 قدرت روند ADX: {number(adx)}\n"
             f"🕯 زمان آخرین کندل ۱۵ دقیقه: "
             f"{timestamp_text(candle_time)}\n"
-            f"🕒 تازگی داده: {number(age)} دقیقه\n"
-            f"🔌 منبع داده: {source} ({symbol})"
+            f"🕒 تازگی داده کندل: {number(age)} دقیقه\n"
+            f"🔌 منبع داده تحلیل: {source} ({symbol})"
+            f"{live_text}"
             f"{source_note}"
         )
 
-        opportunity_text = opportunity_summary(
-            market, candles
-        )
+        opportunity_text = opportunity_summary(market, candles)
 
         return technical_text + opportunity_text
 
     except Exception as error:
         logger.exception("%s summary failed", market)
-
         return (
             f"📊 {market}\n"
             f"وضعیت: خطا در تهیه خلاصه تحلیلی "
