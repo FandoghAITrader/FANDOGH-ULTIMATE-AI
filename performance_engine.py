@@ -1,4 +1,3 @@
-
 import json
 import os
 import math
@@ -351,8 +350,16 @@ class PerformanceEngine:
         """
         self.load_error = None
 
+        existing_by_id = {
+            record.get("id"): record
+            for record in self.records
+            if isinstance(record, dict)
+            and isinstance(record.get("id"), int)
+            and not isinstance(record.get("id"), bool)
+        }
+
         if not os.path.exists(self.filename):
-            self.records = []
+            self.records.clear()
             return
 
         try:
@@ -465,7 +472,21 @@ class PerformanceEngine:
                 seen_ids.add(rid)
                 valid.append(record)
 
-            self.records = valid
+            reconciled = []
+
+            for fresh_record in valid:
+                record_id = fresh_record["id"]
+                existing_record = existing_by_id.get(record_id)
+
+                if existing_record is None:
+                    reconciled.append(fresh_record)
+                    continue
+
+                existing_record.clear()
+                existing_record.update(fresh_record)
+                reconciled.append(existing_record)
+
+            self.records[:] = reconciled
 
             logger.info(
                 "Loaded %s performance records",
@@ -473,7 +494,7 @@ class PerformanceEngine:
             )
 
         except Exception as exc:
-            self.records = []
+            self.records.clear()
             self.load_error = f"{type(exc).__name__}: {exc}"
 
             logger.exception(
