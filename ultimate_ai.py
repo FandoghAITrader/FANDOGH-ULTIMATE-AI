@@ -1,6 +1,7 @@
 import logging
 import math
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 
 import pandas as pd
 
@@ -396,6 +397,7 @@ class UltimateAI:
 
     @classmethod
     def validate_risk_output(cls, risk, direction, tick_size):
+
         if not isinstance(risk, dict):
             return False
 
@@ -408,46 +410,111 @@ class UltimateAI:
         if risk.get("direction") != direction:
             return False
 
-        if not cls.valid_number(tick_size) or float(tick_size) <= 0:
+        if not cls.valid_number(tick_size):
             return False
 
-        entry = risk.get("entry")
-        stop = risk.get("stop_loss")
-        targets = risk.get("take_profits")
+        try:
+            tick = Decimal(str(tick_size))
 
-        if not isinstance(targets, list) or len(targets) != 3:
-            return False
+            if not tick.is_finite() or tick <= 0:
+                return False
 
-        values = [entry, stop, *targets]
+            risk_tick = Decimal(str(risk.get("tick_size")))
 
-        if not all(
-            cls.valid_number(value) and float(value) > 0
-            for value in values
+            if (
+                not risk_tick.is_finite()
+                or risk_tick != tick
+            ):
+                return False
+
+            precision = risk.get("price_precision")
+
+            if (
+                isinstance(precision, bool)
+                or not isinstance(precision, int)
+                or not 0 <= precision <= 10
+            ):
+                return False
+
+            entry = Decimal(str(risk.get("entry")))
+            stop = Decimal(str(risk.get("stop_loss")))
+            distance = Decimal(str(risk.get("risk_distance")))
+
+            targets_raw = risk.get("take_profits")
+
+            if (
+                not isinstance(targets_raw, list)
+                or len(targets_raw) != 3
+            ):
+                return False
+
+            targets = [
+                Decimal(str(value))
+                for value in targets_raw
+            ]
+
+            values = [entry, stop, distance, *targets]
+
+            if not all(
+                value.is_finite() and value > 0
+                for value in values
+            ):
+                return False
+
+            # تمام قیمت‌ها باید مضرب دقیق tick_size باشند.
+            prices = [entry, stop, *targets]
+
+            for price in prices:
+                if price % tick != 0:
+                    return False
+
+            # کنترل ترتیب قیمت‌ها
+            if direction == "LONG":
+
+                if not 0 < stop < entry:
+                    return False
+
+                if not (
+                    entry < targets[0]
+                    < targets[1]
+                    < targets[2]
+                ):
+                    return False
+
+            else:
+
+                if not stop > entry:
+                    return False
+
+                if not (
+                    entry > targets[0]
+                    > targets[1]
+                    > targets[2] > 0
+                ):
+                    return False
+
+            # تطبیق فاصله ریسک با فاصله واقعی ورود تا حد ضرر
+            actual_distance = abs(entry - stop)
+
+            rounding_unit = Decimal(1).scaleb(-precision)
+
+            tolerance = (
+                tick / Decimal("2")
+                + rounding_unit / Decimal("2")
+            )
+
+            if abs(actual_distance - distance) > tolerance:
+                return False
+
+            return True
+
+        except (
+            InvalidOperation,
+            TypeError,
+            ValueError,
+            OverflowError,
         ):
             return False
-
-        entry = float(entry)
-        stop = float(stop)
-        targets = [float(value) for value in targets]
-
-        if direction == "LONG":
-            if not 0 < stop < entry:
-                return False
-            if not entry < targets[0] < targets[1] < targets[2]:
-                return False
-        else:
-            if not stop > entry:
-                return False
-            if not entry > targets[0] > targets[1] > targets[2] > 0:
-                return False
-
-        if not cls.valid_number(risk.get("risk_distance")):
-            return False
-
-        if float(risk["risk_distance"]) <= 0:
-            return False
-
-        return True
 
     def analyze_market(self, market, item):
 
