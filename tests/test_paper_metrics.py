@@ -38,18 +38,16 @@ def make_record(
 class PaperMetricsTests(unittest.TestCase):
 
     def test_long_tp3_returns_two_r(self):
-        record = make_record()
-
         self.assertEqual(
-            PaperMetrics.trade_r_multiple(record),
+            PaperMetrics.trade_r_multiple(make_record()),
             2.0,
         )
 
     def test_short_tp3_returns_two_r(self):
-        record = make_record(direction="SHORT")
-
         self.assertEqual(
-            PaperMetrics.trade_r_multiple(record),
+            PaperMetrics.trade_r_multiple(
+                make_record(direction="SHORT")
+            ),
             2.0,
         )
 
@@ -59,7 +57,6 @@ class PaperMetricsTests(unittest.TestCase):
             evaluation="STOP_LOSS_TOUCHED",
             highest=0,
         )
-
         self.assertEqual(
             PaperMetrics.trade_r_multiple(record),
             -1.0,
@@ -71,7 +68,6 @@ class PaperMetricsTests(unittest.TestCase):
             evaluation="STOP_LOSS_TOUCHED",
             highest=1,
         )
-
         self.assertAlmostEqual(
             PaperMetrics.trade_r_multiple(record),
             -1 / 3,
@@ -83,13 +79,12 @@ class PaperMetricsTests(unittest.TestCase):
             evaluation="STOP_LOSS_TOUCHED",
             highest=2,
         )
-
         self.assertAlmostEqual(
             PaperMetrics.trade_r_multiple(record),
             2 / 3,
         )
 
-    def test_manual_close_uses_exit_price(self):
+    def test_manual_close_without_target_uses_exit_price(self):
         record = make_record(
             result="BREAKEVEN",
             evaluation="MANUALLY_CLOSED",
@@ -102,6 +97,60 @@ class PaperMetricsTests(unittest.TestCase):
             2.0,
         )
 
+    def test_long_manual_close_after_tp1(self):
+        record = make_record(
+            result="BREAKEVEN",
+            evaluation="MANUALLY_CLOSED",
+            highest=1,
+        )
+        record["exit_price"] = 110
+
+        self.assertAlmostEqual(
+            PaperMetrics.trade_r_multiple(record),
+            5 / 3,
+        )
+
+    def test_long_manual_close_after_tp2(self):
+        record = make_record(
+            result="BREAKEVEN",
+            evaluation="MANUALLY_CLOSED",
+            highest=2,
+        )
+        record["exit_price"] = 100
+
+        self.assertAlmostEqual(
+            PaperMetrics.trade_r_multiple(record),
+            1.0,
+        )
+
+    def test_short_manual_close_after_tp1(self):
+        record = make_record(
+            direction="SHORT",
+            result="BREAKEVEN",
+            evaluation="MANUALLY_CLOSED",
+            highest=1,
+        )
+        record["exit_price"] = 90
+
+        self.assertAlmostEqual(
+            PaperMetrics.trade_r_multiple(record),
+            5 / 3,
+        )
+
+    def test_short_manual_close_after_tp2(self):
+        record = make_record(
+            direction="SHORT",
+            result="BREAKEVEN",
+            evaluation="MANUALLY_CLOSED",
+            highest=2,
+        )
+        record["exit_price"] = 100
+
+        self.assertAlmostEqual(
+            PaperMetrics.trade_r_multiple(record),
+            1.0,
+        )
+
     def test_open_signal_is_not_measured(self):
         record = make_record(
             status="OPEN",
@@ -109,7 +158,6 @@ class PaperMetricsTests(unittest.TestCase):
             evaluation="PENDING",
             highest=0,
         )
-
         self.assertIsNone(
             PaperMetrics.trade_r_multiple(record)
         )
