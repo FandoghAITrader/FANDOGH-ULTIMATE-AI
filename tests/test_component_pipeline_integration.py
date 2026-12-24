@@ -6,6 +6,7 @@ import pandas as pd
 
 from ultimate_ai import UltimateAI
 from risk_engine import RiskEngine
+from telegram_bot import TelegramBot
 
 
 class ComponentPipelineIntegrationTests(unittest.TestCase):
@@ -130,7 +131,6 @@ class ComponentPipelineIntegrationTests(unittest.TestCase):
         self.assertEqual(result["risk"]["entry"], 100.2)
         self.assertEqual(len(result["risk"]["take_profits"]), 3)
 
-        # DataFrame comparison is intentionally avoided.
         calculate.assert_called_once()
 
         self.bot.strategy_engine.analyze.assert_called_once()
@@ -192,6 +192,57 @@ class ComponentPipelineIntegrationTests(unittest.TestCase):
         result = self.bot.analyze_market("BTC/USD", self.item)
 
         self.assertIsNone(result)
+
+    @patch("ultimate_ai.TechnicalIndicators.calculate")
+    def test_full_pipeline_output_is_accepted_by_telegram_formatter(
+        self, calculate
+    ):
+        calculate.return_value = self.indicators
+
+        payload = self.bot.analyze_market("BTC/USD", self.item)
+
+        self.assertIsInstance(payload, dict)
+
+        telegram = TelegramBot.__new__(TelegramBot)
+        telegram.send_message = Mock(return_value=True)
+
+        delivered = telegram.send_signal(payload)
+
+        self.assertTrue(delivered)
+        telegram.send_message.assert_called_once()
+
+        message = telegram.send_message.call_args.args[0]
+
+        self.assertIn("فندق آلتیمیت AI", message)
+        self.assertIn("بیت‌کوین", message)
+        self.assertIn("خرید (لانگ)", message)
+        self.assertIn("نقطه ورود", message)
+        self.assertIn("حد ضرر", message)
+        self.assertIn("حد سود اول", message)
+        self.assertIn("حد سود دوم", message)
+        self.assertIn("حد سود سوم", message)
+        self.assertIn("فقط تحلیل و شبیه‌سازی آزمایشی", message)
+
+        self.assertEqual(payload["risk"]["mode"], "PAPER_ONLY")
+        self.assertEqual(len(payload["risk"]["take_profits"]), 3)
+
+    @patch("ultimate_ai.TechnicalIndicators.calculate")
+    def test_telegram_formatter_rejects_invalid_risk_levels(
+        self, calculate
+    ):
+        calculate.return_value = self.indicators
+
+        payload = self.bot.analyze_market("BTC/USD", self.item)
+
+        telegram = TelegramBot.__new__(TelegramBot)
+        telegram.send_message = Mock(return_value=True)
+
+        payload["risk"]["stop_loss"] = 101.0
+
+        delivered = telegram.send_signal(payload)
+
+        self.assertFalse(delivered)
+        telegram.send_message.assert_not_called()
 
 
 if __name__ == "__main__":
