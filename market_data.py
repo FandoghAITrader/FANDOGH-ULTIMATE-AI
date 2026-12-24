@@ -10,6 +10,7 @@ TIMEOUT = 25
 MAX_DATA_AGE_MINUTES = 20
 MAX_LIVE_PRICE_AGE_SECONDS = 120.0
 MAIN_INTERVAL = "15m"
+EXCHANGE_INFO_CACHE_SECONDS = 300.0
 
 INTERVALS = {
     "5m": 300_000,
@@ -34,11 +35,124 @@ TOOBIT_KLINES_URL = "https://api.toobit.com/quote/v1/klines"
 TOOBIT_CONTRACT_TICKER_24HR_URL = (
     "https://api.toobit.com/quote/v1/contract/ticker/24hr"
 )
+TOOBIT_EXCHANGE_INFO_URL = "https://api.toobit.com/api/v1/exchangeInfo"
 
 MARKET_SYMBOLS = {
     "BTC/USD": {"symbol": "BTCUSDT", "source": "TOOBIT_SPOT"},
     "XAU/USD": {"symbol": "XAU-SWAP-USDT", "source": "TOOBIT_PERPETUAL"},
 }
+
+_EXCHANGE_INFO_CACHE = {
+    "expires_at": 0.0,
+    "payload": None,
+}
+
+
+def fetch_exchange_info(force_refresh=False):
+    """Fetch and briefly cache Toobit's public symbol trading rules."""
+    now = time.monotonic()
+    cached = _EXCHANGE_INFO_CACHE.get("payload")
+
+    if (
+        not force_refresh
+        and isinstance(cached, dict)
+        and now < _EXCHANGE_INFO_CACHE.get("expires_at", 0.0)
+    ):
+        return cached
+
+    response = SESSION.get(
+        TOOBIT_EXCHANGE_INFO_URL,
+        timeout=TIMEOUT,
+    )
+    response.raise_for_status()
+    payload = response.json()
+
+    if not isinstance(payload, dict):
+        raise ValueError("Invalid Toobit exchange information response")
+
+    if not isinstance(payload.get("symbols"), list):
+        raise ValueError("Toobit exchange information has no spot symbols list")
+
+    if not isinstance(payload.get("contracts"), list):
+        raise ValueError("Toobit exchange information has no contracts list")
+
+    _EXCHANGE_INFO_CACHE["payload"] = payload
+    _EXCHANGE_INFO_CACHE["expires_at"] = now + EXCHANGE_INFO_CACHE_SECONDS
+    return payload
+
+
+def fetch_market_tick_size(market, force_refresh=False):
+    """Return the live PRICE_FILTER tickSize for the configured market symbol.
+
+    Spot symbols are read from exchangeInfo.symbols; perpetual contracts are
+    read from exchangeInfo.contracts. Missing, ambiguous, inactive, or malformed
+    metadata is rejected rather than replaced with a guessed precision.
+    """
+    if market not in MARKET_SYMBOLS:
+        raise ValueError(f"Unsupported market: {market}")
+
+    config = MARKET_SYMBOLS[market]
+    symbol = config["symbol"]
+    source = config["source"]
+    collection_name = "symbols" if source == "TOOBIT_SPOT" else "contracts"
+
+    exchange_info = fetch_exchange_info(force_refresh=force_refresh)
+    instruments = exchange_info.get(collection_name)
+
+    if not isinstance(instruments, list):
+        raise ValueError(
+            f"Toobit {collection_name} metadata is unavailable for {market}"
+        )
+
+    matches = [
+        item for item in instruments
+        if isinstance(item, dict) and item.get("symbol") == symbol
+    ]
+
+    if len(matches) != 1:
+        raise ValueError(
+            f"Toobit symbol metadata missing or ambiguous: {symbol}"
+        )
+
+    instrument = matches[0]
+    status = instrument.get("status")
+    if status != "TRADING":
+        raise ValueError(
+            f"Toobit symbol is not active: {symbol} (status={status!r})"
+        )
+
+    filters = instrument.get("filters")
+    if not isinstance(filters, list):
+        raise ValueError(f"Toobit price filters missing for {symbol}")
+
+    price_filters = [
+        item for item in filters
+        if isinstance(item, dict)
+        and item.get("filterType") == "PRICE_FILTER"
+    ]
+
+    if len(price_filters) != 1:
+        raise ValueError(
+            f"Toobit PRICE_FILTER missing or ambiguous for {symbol}"
+        )
+
+    try:
+        tick_size = float(price_filters[0].get("tickSize"))
+    except (TypeError, ValueError, OverflowError) as error:
+        raise ValueError(
+            f"Invalid Toobit tickSize for {symbol}"
+        ) from error
+
+    if not np.isfinite(tick_size) or tick_size <= 0:
+        raise ValueError(f"Invalid Toobit tickSize for {symbol}")
+
+    logger.info(
+        "%s price increment loaded from Toobit: symbol=%s tick_size=%s",
+        market,
+        symbol,
+        tick_size,
+    )
+    return tick_size
 
 
 def _extract_rows(response_data):
@@ -398,6 +512,10 @@ def fetch_market_data():
                     f"({age_minutes:.1f} minutes)"
                 )
 
+            # A signal is not allowed unless the current exchange tick size
+            # for this exact spot/contract symbol is available and valid.
+            tick_size = fetch_market_tick_size(market)
+
             timeframe_data = fetch_timeframes(market, candles)
             config = MARKET_SYMBOLS[market]
 
@@ -410,6 +528,8 @@ def fetch_market_data():
                 "timeframes": timeframe_data,
                 "data_source": config["source"],
                 "source_symbol": config["symbol"],
+                "tick_size": tick_size,
+                "tick_size_source": "TOOBIT_EXCHANGE_INFO_PRICE_FILTER",
             }
 
             # Live ticker is supplemental display data. Its failure must not
@@ -440,11 +560,12 @@ def fetch_market_data():
 
             logger.info(
                 "%s 15m main data received: %s candles; "
-                "source=%s; symbol=%s; age=%.2f minutes",
+                "source=%s; symbol=%s; tick_size=%s; age=%.2f minutes",
                 market,
                 len(candles),
                 config["source"],
                 config["symbol"],
+                tick_size,
                 age_minutes,
             )
 
