@@ -1,4 +1,3 @@
-
 import json
 import logging
 import os
@@ -7,6 +6,7 @@ from datetime import datetime, timezone
 from ultimate_ai import UltimateAI, fetch_market_data
 from indicators import TechnicalIndicators
 from opportunity_engine import OpportunityEngine
+from paper_report import PaperPerformanceReporter
 
 
 logger = logging.getLogger("FANDOGH_CYCLE")
@@ -448,7 +448,10 @@ def build_report(bot, market_results):
         f"🏆 نتایج مثبت ثبت‌شده: {stats.get('wins', 0)}\n"
         f"🔻 نتایج منفی ثبت‌شده: {stats.get('losses', 0)}\n"
         f"⚠️ موارد نیازمند بررسی: {stats.get('review_required', 0)}\n\n"
-        + closed_history_report(bot)
+        + "\n\n━━━━━━━━━━━━━━━━━━\n"
+        + PaperPerformanceReporter.build_report(
+            getattr(bot.performance, "records", [])
+        )
         + "\n\n━━━━━━━━━━━━━━━━━━\n"
         + monitoring_report(bot, market_results)
         + "\n\n━━━━━━━━━━━━━━━━━━\n"
