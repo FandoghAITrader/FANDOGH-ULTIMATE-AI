@@ -1,3 +1,4 @@
+
 import math
 from collections import defaultdict
 
@@ -7,12 +8,12 @@ class PaperMetrics:
     PAPER ONLY performance metrics.
 
     Assumed exit model:
-    - Close one third of the position at TP1.
+    - Close one third at TP1.
     - Close one third at TP2.
     - Close the final third at TP3.
     - Any remaining position is stopped at SL.
 
-    All R results are gross estimates.
+    Results are gross estimates.
     Fees and slippage are not included.
     """
 
@@ -31,7 +32,54 @@ class PaperMetrics:
         return result if math.isfinite(result) else None
 
     @classmethod
-    def directional_r(cls, direction, entry, exit_price, risk):
+    def validated_levels(cls, direction, entry, stop, targets):
+        """
+        Validate the complete price geometry before measuring a trade.
+        """
+        entry = cls.number(entry)
+        stop = cls.number(stop)
+
+        if entry is None or stop is None:
+            return None
+
+        if entry <= 0 or stop <= 0 or entry == stop:
+            return None
+
+        if not isinstance(targets, (list, tuple)):
+            return None
+
+        if len(targets) != 3:
+            return None
+
+        targets = [cls.number(value) for value in targets]
+
+        if any(value is None or value <= 0 for value in targets):
+            return None
+
+        if direction == "LONG":
+            valid = (
+                stop < entry
+                and targets[0] > entry
+                and targets[1] > targets[0]
+                and targets[2] > targets[1]
+            )
+        elif direction == "SHORT":
+            valid = (
+                stop > entry
+                and targets[0] < entry
+                and targets[1] < targets[0]
+                and targets[2] < targets[1]
+            )
+        else:
+            return None
+
+        if not valid:
+            return None
+
+        return entry, stop, targets
+
+    @staticmethod
+    def directional_r(direction, entry, exit_price, risk):
         if risk <= 0:
             return None
 
@@ -59,15 +107,17 @@ class PaperMetrics:
         if direction not in ("LONG", "SHORT"):
             return None
 
-        entry = cls.number(record.get("entry"))
-        stop = cls.number(record.get("stop_loss"))
+        levels = cls.validated_levels(
+            direction,
+            record.get("entry"),
+            record.get("stop_loss"),
+            record.get("take_profits"),
+        )
 
-        if entry is None or stop is None:
+        if levels is None:
             return None
 
-        if entry <= 0 or stop <= 0:
-            return None
-
+        entry, stop, targets = levels
         risk = abs(entry - stop)
 
         if risk <= 0:
@@ -88,44 +138,13 @@ class PaperMetrics:
         ):
             return None
 
-        # Automatic stop before any target.
+        # Stop loss before any target.
         if evaluation == "STOP_LOSS_TOUCHED":
             if result == "LOSS" and highest == 0:
                 return -1.0
 
-            # Partial targets followed by stop.
+            # One or two targets reached before stop.
             if result == "MIXED" and 1 <= highest <= 2:
-                targets = record.get("take_profits")
-
-                if not isinstance(targets, (list, tuple)):
-                    return None
-
-                if len(targets) != 3:
-                    return None
-
-                targets = [
-                    cls.number(value) for value in targets
-                ]
-
-                if any(value is None or value <= 0 for value in targets):
-                    return None
-
-                if direction == "LONG":
-                    valid = (
-                        stop < entry
-                        and targets == sorted(targets)
-                        and all(value > entry for value in targets)
-                    )
-                else:
-                    valid = (
-                        stop > entry
-                        and targets == sorted(targets, reverse=True)
-                        and all(value < entry for value in targets)
-                    )
-
-                if not valid:
-                    return None
-
                 realized_r = 0.0
 
                 for index in range(highest):
@@ -148,40 +167,9 @@ class PaperMetrics:
 
             return None
 
-        # Automatic completion at TP3.
+        # All three targets reached.
         if evaluation == "TP3_TOUCHED" and result == "WIN":
             if highest != 3:
-                return None
-
-            targets = record.get("take_profits")
-
-            if not isinstance(targets, (list, tuple)):
-                return None
-
-            if len(targets) != 3:
-                return None
-
-            targets = [
-                cls.number(value) for value in targets
-            ]
-
-            if any(value is None or value <= 0 for value in targets):
-                return None
-
-            if direction == "LONG":
-                valid = (
-                    stop < entry
-                    and targets == sorted(targets)
-                    and all(value > entry for value in targets)
-                )
-            else:
-                valid = (
-                    stop > entry
-                    and targets == sorted(targets, reverse=True)
-                    and all(value < entry for value in targets)
-                )
-
-            if not valid:
                 return None
 
             total_r = 0.0
@@ -201,7 +189,7 @@ class PaperMetrics:
 
             return total_r
 
-        # Manually closed records use their recorded exit price.
+        # Manual close: use the recorded exit price.
         if evaluation == "MANUALLY_CLOSED":
             exit_price = cls.number(record.get("exit_price"))
 
