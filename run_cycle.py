@@ -92,9 +92,7 @@ def distance_percent(current, level):
 
 
 def opportunity_summary(market, candles):
-    """
-    Analyze market direction without creating a trading signal.
-    """
+    """Analyze market direction without creating a trading signal."""
     try:
         engine = OpportunityEngine()
         result = engine.evaluate(market, candles)
@@ -258,7 +256,7 @@ def monitoring_report(bot, market_results):
         next_target_index = min(max(highest, 0), 2)
         next_target = (
             targets[next_target_index]
-            if isinstance(targets, list)
+            if isinstance(targets, (list, tuple))
             and len(targets) > next_target_index
             else None
         )
@@ -341,6 +339,89 @@ def monitoring_report(bot, market_results):
     return "\n".join(sections)
 
 
+def closed_history_report(bot, limit=5):
+    """Show the latest closed paper trades with their recorded facts."""
+    records = getattr(bot.performance, "records", [])
+
+    closed = [
+        record for record in records
+        if isinstance(record, dict)
+        and record.get("status") == "CLOSED"
+    ]
+
+    closed.sort(
+        key=lambda record: str(record.get("closed_at") or ""),
+        reverse=True,
+    )
+
+    closed = closed[:limit]
+
+    if not closed:
+        return (
+            "🧾 جزئیات آخرین معاملات بسته‌شده\n"
+            "هنوز سابقه معامله بسته‌شده‌ای برای نمایش وجود ندارد."
+        )
+
+    result_labels = {
+        "WIN": "مثبت (TP3)",
+        "LOSS": "منفی (حد ضرر پیش از ثبت هدف)",
+        "MIXED": "مختلط (پس از لمس هدف، حد ضرر)",
+        "BREAKEVEN": "سربه‌سر",
+    }
+
+    sections = [
+        "🧾 جزئیات آخرین معاملات بسته‌شده",
+        "━━━━━━━━━━━━━━━━━━",
+    ]
+
+    for record in closed:
+        targets = record.get("take_profits", [])
+
+        if not isinstance(targets, (list, tuple)):
+            targets = []
+
+        target_values = [
+            number(targets[index], 4)
+            if len(targets) > index
+            else "نامشخص"
+            for index in range(3)
+        ]
+
+        result = str(
+            record.get("result") or "نامشخص"
+        ).upper()
+
+        reason = record.get(
+            "evaluation_status", "نامشخص"
+        )
+
+        sections.append(
+            f"\n🔢 معامله #{record.get('id', 'نامشخص')} | "
+            f"{record.get('market', 'نامشخص')} | "
+            f"{record.get('direction', 'نامشخص')}\n"
+            f"📥 ورود: {number(record.get('entry'), 4)}\n"
+            f"🛑 حد ضرر: {number(record.get('stop_loss'), 4)}\n"
+            f"🎯 TP1: {target_values[0]} | "
+            f"TP2: {target_values[1]} | "
+            f"TP3: {target_values[2]}\n"
+            f"📤 قیمت خروج ثبت‌شده: "
+            f"{number(record.get('exit_price'), 4)}\n"
+            f"📌 نتیجه: {result_labels.get(result, result)}\n"
+            f"🧩 علت/وضعیت ثبت‌شده: {reason}\n"
+            f"🕒 زمان ایجاد: "
+            f"{timestamp_text(record.get('created_at'))}\n"
+            f"🏁 زمان بسته‌شدن: "
+            f"{timestamp_text(record.get('closed_at'))}"
+        )
+
+    sections.append(
+        "\nتوجه: این اطلاعات از سوابق ذخیره‌شده PAPER خوانده شده‌اند؛ "
+        "قیمت خروج و نتیجه، مقادیر ثبت‌شده سامانه هستند."
+    )
+
+    return "\n".join(sections)
+
+
 def build_report(bot, market_results):
     sections = [
         market_summary(
@@ -354,7 +435,8 @@ def build_report(bot, market_results):
     stats = bot.performance.statistics()
 
     report = (
-        "📋 گزارش دوره‌ای فندق آلتیمیت AI\n"
+        "📋 گزارش دوره‌ای ۳۰ دقیقه‌ای فندق آلتیمیت AI\n"
+        "🕯 مبنای تحلیل تکنیکال: کندل‌های ۱۵ دقیقه‌ای\n"
         f"🕒 زمان تولید: "
         f"{datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}\n"
         "━━━━━━━━━━━━━━━━━━\n\n"
@@ -366,6 +448,8 @@ def build_report(bot, market_results):
         f"🏆 نتایج مثبت ثبت‌شده: {stats.get('wins', 0)}\n"
         f"🔻 نتایج منفی ثبت‌شده: {stats.get('losses', 0)}\n"
         f"⚠️ موارد نیازمند بررسی: {stats.get('review_required', 0)}\n\n"
+        + closed_history_report(bot)
+        + "\n\n━━━━━━━━━━━━━━━━━━\n"
         + monitoring_report(bot, market_results)
         + "\n\n━━━━━━━━━━━━━━━━━━\n"
         "امتیازهای تحلیلی احتمال موفقیت نیستند و "
@@ -489,7 +573,8 @@ def run_cycle():
 
         else:
             bot.telegram.send_status(
-                "🔎 گزارش بررسی ۱۵ دقیقه‌ای فندق\n"
+                "🔎 نتیجه تحلیل این چرخه "
+                "(بر پایه کندل‌های ۱۵ دقیقه‌ای)\n"
                 "━━━━━━━━━━━━━━━━━━\n\n"
                 "در این چرخه هیچ سیگنال واجد شرایطی تأیید نشد.\n"
                 "فیلترهای کنترل کیفیت برای جلوگیری از سیگنال ضعیف حفظ شدند.\n\n"
