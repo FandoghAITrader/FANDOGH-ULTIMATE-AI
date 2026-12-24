@@ -11,10 +11,9 @@ class PaperMetrics:
     - Close one third at TP1.
     - Close one third at TP2.
     - Close the final third at TP3.
-    - Any remaining position is stopped at SL.
+    - Remaining position is closed at SL or manual exit.
 
-    Results are gross estimates.
-    Fees and slippage are not included.
+    Gross estimates only. Fees and slippage are excluded.
     """
 
     EXIT_MODEL = "THREE_EQUAL_PARTIALS"
@@ -33,9 +32,6 @@ class PaperMetrics:
 
     @classmethod
     def validated_levels(cls, direction, entry, stop, targets):
-        """
-        Validate the complete price geometry before measuring a trade.
-        """
         entry = cls.number(entry)
         stop = cls.number(stop)
 
@@ -92,6 +88,24 @@ class PaperMetrics:
         return None
 
     @classmethod
+    def partial_target_r(
+        cls, direction, entry, targets, risk, highest
+    ):
+        total = 0.0
+
+        for index in range(highest):
+            value = cls.directional_r(
+                direction, entry, targets[index], risk
+            )
+
+            if value is None:
+                return None
+
+            total += value / 3.0
+
+        return total
+
+    @classmethod
     def trade_r_multiple(cls, record):
         if not isinstance(record, dict):
             return None
@@ -138,70 +152,60 @@ class PaperMetrics:
         ):
             return None
 
-        # Stop loss before any target.
+        # Automatic stop loss.
         if evaluation == "STOP_LOSS_TOUCHED":
-            if result == "LOSS" and highest == 0:
+            if highest == 0 and result == "LOSS":
                 return -1.0
 
-            # One or two targets reached before stop.
-            if result == "MIXED" and 1 <= highest <= 2:
-                realized_r = 0.0
+            if 1 <= highest <= 2 and result == "MIXED":
+                realized = cls.partial_target_r(
+                    direction, entry, targets, risk, highest
+                )
 
-                for index in range(highest):
-                    target_r = cls.directional_r(
-                        direction,
-                        entry,
-                        targets[index],
-                        risk,
-                    )
+                if realized is None:
+                    return None
 
-                    if target_r is None:
-                        return None
-
-                    realized_r += target_r / 3.0
-
-                remaining_fraction = (3 - highest) / 3.0
-                realized_r -= remaining_fraction
-
-                return realized_r
+                remaining = (3 - highest) / 3.0
+                return realized - remaining
 
             return None
 
-        # All three targets reached.
+        # Automatic completion at TP3.
         if evaluation == "TP3_TOUCHED" and result == "WIN":
             if highest != 3:
                 return None
 
-            total_r = 0.0
+            return cls.partial_target_r(
+                direction, entry, targets, risk, 3
+            )
 
-            for target in targets:
-                target_r = cls.directional_r(
-                    direction,
-                    entry,
-                    target,
-                    risk,
-                )
-
-                if target_r is None:
-                    return None
-
-                total_r += target_r / 3.0
-
-            return total_r
-
-        # Manual close: use the recorded exit price.
+        # Manual close: include previously realized target portions.
         if evaluation == "MANUALLY_CLOSED":
+            if highest >= 3:
+                return None
+
             exit_price = cls.number(record.get("exit_price"))
 
             if exit_price is None or exit_price <= 0:
                 return None
 
-            return cls.directional_r(
-                direction,
-                entry,
-                exit_price,
-                risk,
+            realized = cls.partial_target_r(
+                direction, entry, targets, risk, highest
             )
+
+            if realized is None:
+                return None
+
+            remaining = (3 - highest) / 3.0
+
+            remaining_r = cls.directional_r(
+                direction, entry, exit_price, risk
+            )
+
+            if remaining_r is None:
+                return None
+
+            return realized + remaining * remaining_r
 
         return None
 
