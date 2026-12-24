@@ -1,0 +1,104 @@
+import unittest
+from unittest.mock import Mock
+
+from risk_engine import RiskEngine
+from telegram_bot import TelegramBot
+
+
+class SystemIntegrationTests(unittest.TestCase):
+
+    def setUp(self):
+        self.risk_engine = RiskEngine()
+        self.telegram = TelegramBot.__new__(TelegramBot)
+        self.telegram.send_message = Mock(return_value=True)
+
+    def build_signal(self, direction):
+        risk = self.risk_engine.calculate(
+            direction=direction,
+            entry=100.0,
+            atr=2.0,
+            account_balance=1000.0,
+        )
+
+        return {
+            "market": "BTC/USD",
+            "signal": direction,
+            "risk": risk,
+            "quality_score": 85.0,
+            "reasons": ["Integration test"],
+            "market_context": {"data_source": "TEST"},
+        }
+
+    def test_long_risk_to_telegram_message(self):
+        signal = self.build_signal("LONG")
+        result = self.telegram.send_signal(signal)
+
+        self.assertTrue(result)
+        message = self.telegram.send_message.call_args.args[0]
+
+        self.assertIn("بیت‌کوین", message)
+        self.assertIn("خرید (لانگ)", message)
+        self.assertIn("نقطه ورود", message)
+        self.assertIn("حد ضرر", message)
+        self.assertIn("حد سود اول", message)
+        self.assertIn("حد سود دوم", message)
+        self.assertIn("حد سود سوم", message)
+        self.assertIn("شبیه‌سازی آزمایشی", message)
+
+    def test_short_risk_to_telegram_message(self):
+        signal = self.build_signal("SHORT")
+        result = self.telegram.send_signal(signal)
+
+        self.assertTrue(result)
+        message = self.telegram.send_message.call_args.args[0]
+
+        self.assertIn("فروش (شورت)", message)
+        self.assertIn("نقطه ورود", message)
+        self.assertIn("حد ضرر", message)
+        self.assertIn("حد سود سوم", message)
+
+    def test_risk_levels_are_ordered_for_long(self):
+        risk = self.risk_engine.calculate("LONG", 100.0, 2.0)
+
+        self.assertLess(risk["stop_loss"], risk["entry"])
+        self.assertEqual(len(risk["take_profits"]), 3)
+
+        self.assertTrue(
+            risk["entry"] < risk["take_profits"][0]
+            < risk["take_profits"][1]
+            < risk["take_profits"][2]
+        )
+
+    def test_risk_levels_are_ordered_for_short(self):
+        risk = self.risk_engine.calculate("SHORT", 100.0, 2.0)
+
+        self.assertGreater(risk["stop_loss"], risk["entry"])
+        self.assertEqual(len(risk["take_profits"]), 3)
+
+        self.assertTrue(
+            risk["entry"] > risk["take_profits"][0]
+            > risk["take_profits"][1]
+            > risk["take_profits"][2]
+        )
+
+    def test_direction_mismatch_is_rejected(self):
+        signal = self.build_signal("LONG")
+        signal["signal"] = "SHORT"
+
+        result = self.telegram.send_signal(signal)
+
+        self.assertFalse(result)
+        self.telegram.send_message.assert_not_called()
+
+    def test_invalid_risk_payload_is_rejected(self):
+        signal = self.build_signal("LONG")
+        signal["risk"]["take_profits"] = [103.0]
+
+        result = self.telegram.send_signal(signal)
+
+        self.assertFalse(result)
+        self.telegram.send_message.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
