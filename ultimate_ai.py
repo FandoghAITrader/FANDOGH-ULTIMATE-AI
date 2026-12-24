@@ -394,6 +394,61 @@ class UltimateAI:
                 "reasons": [name + " analysis failed"],
             }
 
+    @classmethod
+    def validate_risk_output(cls, risk, direction, tick_size):
+        if not isinstance(risk, dict):
+            return False
+
+        if direction not in ("LONG", "SHORT"):
+            return False
+
+        if risk.get("mode") != "PAPER_ONLY":
+            return False
+
+        if risk.get("direction") != direction:
+            return False
+
+        if not cls.valid_number(tick_size) or float(tick_size) <= 0:
+            return False
+
+        entry = risk.get("entry")
+        stop = risk.get("stop_loss")
+        targets = risk.get("take_profits")
+
+        if not isinstance(targets, list) or len(targets) != 3:
+            return False
+
+        values = [entry, stop, *targets]
+
+        if not all(
+            cls.valid_number(value) and float(value) > 0
+            for value in values
+        ):
+            return False
+
+        entry = float(entry)
+        stop = float(stop)
+        targets = [float(value) for value in targets]
+
+        if direction == "LONG":
+            if not 0 < stop < entry:
+                return False
+            if not entry < targets[0] < targets[1] < targets[2]:
+                return False
+        else:
+            if not stop > entry:
+                return False
+            if not entry > targets[0] > targets[1] > targets[2] > 0:
+                return False
+
+        if not cls.valid_number(risk.get("risk_distance")):
+            return False
+
+        if float(risk["risk_distance"]) <= 0:
+            return False
+
+        return True
+
     def analyze_market(self, market, item):
 
         candles = self.normalize_candles(
@@ -794,11 +849,10 @@ class UltimateAI:
             tick_size=float(tick_size),
         )
 
-        if (
-            not isinstance(risk, dict)
-            or risk.get("direction") != final_direction
-            or not isinstance(risk.get("take_profits"), list)
-            or len(risk.get("take_profits", [])) != 3
+        if not self.validate_risk_output(
+            risk,
+            final_direction,
+            tick_size,
         ):
 
             logger.error(
