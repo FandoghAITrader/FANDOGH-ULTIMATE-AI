@@ -1,4 +1,3 @@
-
 import json
 import os
 import math
@@ -138,6 +137,101 @@ class PerformanceEngine:
         except (TypeError, ValueError, OverflowError):
             return None
 
+    @classmethod
+    def _validate_loaded_record_prices(cls, record, record_id):
+        """
+        Validate stored entry, stop-loss and target prices.
+
+        Legacy records without any price fields remain supported.
+        Partially populated price data is rejected.
+        """
+        price_fields = ("entry", "stop_loss", "take_profits")
+        present = [field in record for field in price_fields]
+
+        # Preserve compatibility with legacy records.
+        if not any(present):
+            return
+
+        if not all(present):
+            raise ValueError(
+                f"Incomplete price fields for record ID {record_id}"
+            )
+
+        entry = record["entry"]
+        stop = record["stop_loss"]
+        targets = record["take_profits"]
+        direction = record["direction"]
+
+        if not cls.valid_number(entry) or float(entry) <= 0:
+            raise ValueError(
+                f"Invalid entry for record ID {record_id}"
+            )
+
+        if not cls.valid_number(stop) or float(stop) <= 0:
+            raise ValueError(
+                f"Invalid stop_loss for record ID {record_id}"
+            )
+
+        entry = float(entry)
+        stop = float(stop)
+
+        if not isinstance(targets, list) or len(targets) != 3:
+            raise ValueError(
+                f"Invalid take_profits for record ID {record_id}"
+            )
+
+        if not all(
+            cls.valid_number(value) and float(value) > 0
+            for value in targets
+        ):
+            raise ValueError(
+                f"Invalid target price for record ID {record_id}"
+            )
+
+        targets = [float(value) for value in targets]
+
+        if direction == "LONG":
+            valid_stop = stop < entry
+            valid_targets = (
+                all(value > entry for value in targets)
+                and targets == sorted(targets)
+            )
+        else:
+            valid_stop = stop > entry
+            valid_targets = (
+                all(value < entry for value in targets)
+                and targets == sorted(targets, reverse=True)
+            )
+
+        if not valid_stop:
+            raise ValueError(
+                f"Invalid {direction} stop_loss for record ID {record_id}"
+            )
+
+        if not valid_targets:
+            raise ValueError(
+                f"Invalid {direction} target order for record ID {record_id}"
+            )
+
+        if "highest_target_hit" in record:
+            highest = record["highest_target_hit"]
+            if (
+                isinstance(highest, bool)
+                or not isinstance(highest, int)
+                or highest < 0
+                or highest > 3
+            ):
+                raise ValueError(
+                    f"Invalid highest_target_hit for record ID {record_id}"
+                )
+
+        if "confidence" in record:
+            confidence = record["confidence"]
+            if confidence is not None and not cls.valid_number(confidence):
+                raise ValueError(
+                    f"Invalid confidence for record ID {record_id}"
+                )
+
     def load(self):
         """
         Load storage atomically.
@@ -201,6 +295,9 @@ class PerformanceEngine:
                     raise ValueError(
                         f"Invalid market for record ID {rid}"
                     )
+
+                # Validate stored price fields before accepting the record.
+                self._validate_loaded_record_prices(record, rid)
 
                 pending = record.get("pending_events", [])
                 if not isinstance(pending, list):
