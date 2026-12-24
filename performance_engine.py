@@ -53,10 +53,6 @@ class PerformanceEngine:
 
     @classmethod
     def sanitize_market_context(cls, context):
-        """
-        Keep only explicitly approved, JSON-safe market facts.
-        This is a snapshot, not a probability or performance claim.
-        """
         if context is None:
             return {}
 
@@ -139,16 +135,9 @@ class PerformanceEngine:
 
     @classmethod
     def _validate_loaded_record_prices(cls, record, record_id):
-        """
-        Validate stored entry, stop-loss and target prices.
-
-        Legacy records without any price fields remain supported.
-        Partially populated price data is rejected.
-        """
         price_fields = ("entry", "stop_loss", "take_profits")
         present = [field in record for field in price_fields]
 
-        # Preserve compatibility with legacy records.
         if not any(present):
             return
 
@@ -236,7 +225,8 @@ class PerformanceEngine:
         """
         Load storage atomically.
 
-        Any malformed record invalidates the complete file.
+        Any malformed record or duplicate notification ID
+        invalidates the complete file.
         The original file is never modified by this method.
         """
         self.load_error = None
@@ -259,6 +249,9 @@ class PerformanceEngine:
 
             valid = []
             seen_ids = set()
+
+            # Global uniqueness across every record.
+            seen_notification_ids = set()
 
             for index, original_record in enumerate(data):
                 if not isinstance(original_record, dict):
@@ -296,7 +289,6 @@ class PerformanceEngine:
                         f"Invalid market for record ID {rid}"
                     )
 
-                # Validate stored price fields before accepting the record.
                 self._validate_loaded_record_prices(record, rid)
 
                 pending = record.get("pending_events", [])
@@ -325,6 +317,16 @@ class PerformanceEngine:
                             f"Invalid notification_id in record ID {rid}"
                         )
 
+                    # Reject duplicate notification IDs globally,
+                    # including duplicates belonging to different records.
+                    if notification_id in seen_notification_ids:
+                        raise ValueError(
+                            "Duplicate notification_id found: "
+                            f"{notification_id}"
+                        )
+
+                    seen_notification_ids.add(notification_id)
+
                     notification_status = event.get(
                         "notification_status"
                     )
@@ -336,7 +338,6 @@ class PerformanceEngine:
 
                 record["pending_events"] = normalized_events
 
-                # Older records may not contain market_context.
                 record["market_context"] = (
                     self.sanitize_market_context(
                         record.get("market_context", {})
@@ -346,7 +347,7 @@ class PerformanceEngine:
                 seen_ids.add(rid)
                 valid.append(record)
 
-            # Assign only after every record has passed validation.
+            # Publish only after the entire file passes validation.
             self.records = valid
 
             logger.info(
@@ -356,9 +357,8 @@ class PerformanceEngine:
 
         except Exception as exc:
             self.records = []
-            self.load_error = (
-                f"{type(exc).__name__}: {exc}"
-            )
+            self.load_error = f"{type(exc).__name__}: {exc}"
+
             logger.exception(
                 "Performance data loading failed; "
                 "storage is protected from overwrite"
@@ -626,3 +626,510 @@ class PerformanceEngine:
                 not all(value < entry for value in targets)
                 or targets != sorted(targets, reverse=True)
             ):
+                raise ValueError(
+                    "SHORT targets must be descending and below entry"
+                )
+
+        market = str(report.get("market", "UNKNOWN")).strip()
+        if not market:
+            raise ValueError("Invalid market")
+
+        confidence = report.get(
+            "quality_score",
+            report.get("confidence"),
+        )
+
+        if confidence is not None and not self.valid_number(confidence):
+            raise ValueError("Invalid confidence score")
+
+        notification_reasons = report.get(
+            "notification_reasons",
+            [],
+        )
+        if not isinstance(notification_reasons, (list, tuple)):
+            raise ValueError("Invalid notification reasons")
+
+        market_context = self.sanitize_market_context(
+            report.get("market_context", {})
+        )
+
+        record = {
+            "id": self.next_id(),
+            "market": market,
+            "direction": direction,
+            "strategy": str(report.get("strategy", "UNKNOWN")),
+            "confidence": (
+                float(confidence)
+                if confidence is not None
+                else None
+            ),
+            "timeframe": report.get("timeframe"),
+            "entry": entry,
+            "stop_loss": stop,
+            "take_profits": targets,
+            "status": "OPEN",
+            "result": None,
+            "exit_price": None,
+            "created_at": self.now(),
+            "closed_at": None,
+            "mode": "PAPER_ONLY",
+            "highest_target_hit": 0,
+            "last_evaluated_candle_time": None,
+            "evaluation_status": "PENDING",
+            "pending_events": [],
+            "signal_candle_time": (
+                str(report.get("signal_candle_time"))
+                if report.get("signal_candle_time") is not None
+                else None
+            ),
+            "market_context": market_context,
+            "notification_status": report.get(
+                "notification_status"
+            ),
+            "notification_reasons": copy.deepcopy(
+                list(notification_reasons)
+            ),
+        }
+
+        snapshot = copy.deepcopy(self.records)
+
+        try:
+            self.records.append(record)
+            self.save()
+        except Exception:
+            self.records = snapshot
+            raise
+
+        logger.info(
+            "Paper signal registered: ID=%s",
+            record["id"],
+        )
+        return record["id"]
+
+    def close_signal(self, signal_id, result, exit_price):
+        if (
+            isinstance(signal_id, bool)
+            or not isinstance(signal_id, int)
+            or signal_id <= 0
+        ):
+            raise ValueError("Invalid signal ID")
+
+        result = str(result).upper()
+        if result not in self.VALID_RESULTS:
+            raise ValueError("Invalid result")
+
+        if (
+            not self.valid_number(exit_price)
+            or float(exit_price) <= 0
+        ):
+            raise ValueError("Invalid exit price")
+
+        for record in self.records:
+            if record.get("id") != signal_id:
+                continue
+
+            if record.get("status") not in (
+                "OPEN",
+                "REVIEW_REQUIRED",
+            ):
+                raise ValueError("Signal already closed")
+
+            snapshot = copy.deepcopy(self.records)
+
+            try:
+                record.update({
+                    "status": "CLOSED",
+                    "result": result,
+                    "exit_price": float(exit_price),
+                    "closed_at": self.now(),
+                    "evaluation_status": "MANUALLY_CLOSED",
+                })
+                self.save()
+            except Exception:
+                self.records = snapshot
+                raise
+
+            return True
+
+        raise ValueError("Signal not found")
+
+    def evaluate_open_signals(
+        self, market, candles, interval_ms=300000
+    ):
+        if not isinstance(market, str) or not market.strip():
+            raise ValueError("Invalid market")
+
+        if (
+            not self.valid_number(interval_ms)
+            or int(interval_ms) <= 0
+        ):
+            raise ValueError("Invalid candle interval")
+
+        if hasattr(candles, "to_dict"):
+            candles = candles.to_dict("records")
+
+        if not isinstance(candles, (list, tuple)):
+            return []
+
+        parsed = []
+
+        for candle in candles:
+            if not isinstance(candle, dict):
+                continue
+
+            stamp = self.timestamp_ms(
+                candle.get("time", candle.get("timestamp"))
+            )
+            high = candle.get("high")
+            low = candle.get("low")
+
+            if (
+                stamp is None
+                or not self.valid_number(high)
+                or not self.valid_number(low)
+            ):
+                continue
+
+            high = float(high)
+            low = float(low)
+
+            if low <= 0 or high < low:
+                continue
+
+            parsed.append((stamp, high, low))
+
+        parsed.sort(key=lambda item: item[0])
+
+        unique = {
+            candle[0]: candle
+            for candle in parsed
+        }
+        parsed = [
+            unique[key]
+            for key in sorted(unique)
+        ]
+
+        snapshot = copy.deepcopy(self.records)
+        events = []
+        changed = False
+
+        try:
+            for record in self.records:
+                if (
+                    record.get("market") != market
+                    or record.get("status") != "OPEN"
+                ):
+                    continue
+
+                created_ms = self.timestamp_ms(
+                    record.get("created_at")
+                )
+
+                if created_ms is None:
+                    record["evaluation_status"] = (
+                        "INVALID_CREATED_AT"
+                    )
+                    changed = True
+                    continue
+
+                last_seen_raw = record.get(
+                    "last_evaluated_candle_time"
+                )
+
+                last_seen = (
+                    int(last_seen_raw)
+                    if self.valid_number(last_seen_raw)
+                    else -1
+                )
+
+                direction = record["direction"]
+                stop = float(record["stop_loss"])
+                targets = [
+                    float(value)
+                    for value in record["take_profits"]
+                ]
+
+                highest = int(
+                    record.get("highest_target_hit", 0) or 0
+                )
+
+                if highest < 0 or highest > 3:
+                    record["status"] = "REVIEW_REQUIRED"
+                    record["evaluation_status"] = (
+                        "INVALID_TARGET_PROGRESS"
+                    )
+                    changed = True
+                    continue
+
+                for candle_time, high, low in parsed:
+                    if (
+                        candle_time < created_ms
+                        or candle_time <= last_seen
+                    ):
+                        continue
+
+                    stop_hit = (
+                        low <= stop
+                        if direction == "LONG"
+                        else high >= stop
+                    )
+
+                    hit_targets = [
+                        index + 1
+                        for index, target in enumerate(targets)
+                        if (
+                            high >= target
+                            if direction == "LONG"
+                            else low <= target
+                        )
+                    ]
+
+                    if stop_hit and hit_targets:
+                        record.update({
+                            "status": "REVIEW_REQUIRED",
+                            "evaluation_status": (
+                                "AMBIGUOUS_SAME_CANDLE"
+                            ),
+                            "ambiguous_candle_time": candle_time,
+                            "last_evaluated_candle_time": candle_time,
+                        })
+
+                        events.append({
+                            "id": record["id"],
+                            "market": market,
+                            "event": "REVIEW_REQUIRED",
+                            "candle_time": candle_time,
+                            "reason": (
+                                "Stop and target touched "
+                                "in the same candle"
+                            ),
+                        })
+
+                        changed = True
+                        break
+
+                    if stop_hit:
+                        result = (
+                            "MIXED"
+                            if highest > 0
+                            else "LOSS"
+                        )
+
+                        record.update({
+                            "status": "CLOSED",
+                            "result": result,
+                            "exit_price": stop,
+                            "closed_at": self.now(),
+                            "evaluation_status": (
+                                "STOP_LOSS_TOUCHED"
+                            ),
+                            "last_evaluated_candle_time": (
+                                candle_time
+                            ),
+                        })
+
+                        events.append({
+                            "id": record["id"],
+                            "market": market,
+                            "event": result,
+                            "level": "STOP_LOSS",
+                            "highest_target_hit": highest,
+                            "price": stop,
+                            "candle_time": candle_time,
+                        })
+
+                        changed = True
+                        break
+
+                    if hit_targets:
+                        reached = max(hit_targets)
+
+                        if reached > highest:
+                            for target_number in range(
+                                highest + 1,
+                                reached + 1,
+                            ):
+                                target_price = targets[
+                                    target_number - 1
+                                ]
+
+                                events.append({
+                                    "id": record["id"],
+                                    "market": market,
+                                    "event": "TARGET_HIT",
+                                    "level": f"TP{target_number}",
+                                    "target_number": target_number,
+                                    "price": target_price,
+                                    "candle_time": candle_time,
+                                })
+
+                            highest = reached
+                            record["highest_target_hit"] = highest
+                            record["last_target_hit_at"] = candle_time
+
+                        record["last_evaluated_candle_time"] = (
+                            candle_time
+                        )
+                        record["evaluation_status"] = (
+                            f"TP{highest}_TOUCHED"
+                        )
+                        changed = True
+
+                        if highest >= 3:
+                            record.update({
+                                "status": "CLOSED",
+                                "result": "WIN",
+                                "exit_price": targets[2],
+                                "closed_at": self.now(),
+                                "evaluation_status": (
+                                    "TP3_TOUCHED"
+                                ),
+                            })
+
+                            events.append({
+                                "id": record["id"],
+                                "market": market,
+                                "event": "WIN",
+                                "level": "TP3",
+                                "price": targets[2],
+                                "candle_time": candle_time,
+                            })
+                            break
+
+                    else:
+                        record["last_evaluated_candle_time"] = (
+                            candle_time
+                        )
+                        record["evaluation_status"] = (
+                            "NO_LEVEL_TOUCHED"
+                        )
+                        changed = True
+
+            if events:
+                records_by_id = {
+                    record.get("id"): record
+                    for record in self.records
+                }
+
+                for event in events:
+                    record = records_by_id.get(
+                        event.get("id")
+                    )
+
+                    if record is not None:
+                        self._queue_event(record, event)
+                        changed = True
+
+            if changed:
+                self.save()
+
+        except Exception:
+            self.records = snapshot
+            raise
+
+        return copy.deepcopy(events)
+
+    def calculate_stats(self, records):
+        closed = [
+            record for record in records
+            if record.get("status") == "CLOSED"
+        ]
+
+        wins = sum(
+            record.get("result") == "WIN"
+            for record in closed
+        )
+        losses = sum(
+            record.get("result") == "LOSS"
+            for record in closed
+        )
+        breakeven = sum(
+            record.get("result") == "BREAKEVEN"
+            for record in closed
+        )
+        mixed = sum(
+            record.get("result") == "MIXED"
+            for record in closed
+        )
+
+        decided = wins + losses + mixed
+        total = len(records)
+
+        return {
+            "total_signals": total,
+            "closed_signals": len(closed),
+            "open_signals": sum(
+                record.get("status") == "OPEN"
+                for record in records
+            ),
+            "wins": wins,
+            "losses": losses,
+            "breakeven": breakeven,
+            "mixed": mixed,
+            "review_required": sum(
+                record.get("status") == "REVIEW_REQUIRED"
+                for record in records
+            ),
+            "win_rate_percent": (
+                round(wins / decided * 100, 2)
+                if decided else 0
+            ),
+            "breakeven_percent": (
+                round(breakeven / total * 100, 2)
+                if total else 0
+            ),
+        }
+
+    def statistics(self):
+        stats = self.calculate_stats(self.records)
+        stats["markets"] = self.group_statistics("market")
+        stats["strategies"] = self.group_statistics("strategy")
+        return stats
+
+    def group_statistics(self, field):
+        groups = defaultdict(list)
+
+        for record in self.records:
+            groups[
+                str(record.get(field) or "UNKNOWN")
+            ].append(record)
+
+        return {
+            name: self.calculate_stats(items)
+            for name, items in groups.items()
+        }
+
+    def open_signals(self):
+        return [
+            copy.deepcopy(record)
+            for record in self.records
+            if record.get("status") == "OPEN"
+        ]
+
+    def history(self, limit=50):
+        if (
+            isinstance(limit, bool)
+            or not isinstance(limit, int)
+            or limit < 1
+        ):
+            raise ValueError("Invalid history limit")
+
+        return copy.deepcopy(self.records[-limit:])
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+
+    engine = PerformanceEngine()
+
+    print(
+        "FANDOGH ULTIMATE AI - PAPER PERFORMANCE ENGINE"
+    )
+
+    print(
+        json.dumps(
+            engine.statistics(),
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
