@@ -7,10 +7,82 @@ import logging
 import tempfile
 import threading
 from functools import wraps
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from collections import defaultdict
 
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
+
+try:
+    import msvcrt
+except ImportError:
+    msvcrt = None
+
+
 logger = logging.getLogger("FANDOGH_PERFORMANCE")
+
+_PATH_LOCKS_GUARD = threading.Lock()
+_PATH_LOCKS = {}
+
+
+def _path_lock(filename):
+    normalized = os.path.abspath(filename)
+
+    with _PATH_LOCKS_GUARD:
+        lock = _PATH_LOCKS.get(normalized)
+
+        if lock is None:
+            lock = threading.RLock()
+            _PATH_LOCKS[normalized] = lock
+
+        return lock
+
+
+@contextmanager
+def _process_file_lock(filename):
+    lock_path = os.path.abspath(filename) + ".lock"
+    os.makedirs(os.path.dirname(lock_path), exist_ok=True)
+
+    with open(lock_path, "a+b") as lock_file:
+        if fcntl is not None:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+
+            try:
+                yield
+            finally:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+        elif msvcrt is not None:
+            lock_file.seek(0)
+
+            if os.path.getsize(lock_path) == 0:
+                lock_file.write(b"\0")
+                lock_file.flush()
+
+            lock_file.seek(0)
+            msvcrt.locking(
+                lock_file.fileno(),
+                msvcrt.LK_LOCK,
+                1,
+            )
+
+            try:
+                yield
+            finally:
+                lock_file.seek(0)
+                msvcrt.locking(
+                    lock_file.fileno(),
+                    msvcrt.LK_UNLCK,
+                    1,
+                )
+
+        else:
+            raise RuntimeError(
+                "No supported file-locking backend is available"
+            )
 
 
 def _synchronized(method):
@@ -18,6 +90,26 @@ def _synchronized(method):
     def wrapper(self, *args, **kwargs):
         with self._lock:
             return method(self, *args, **kwargs)
+
+    return wrapper
+
+
+def _transactional(method):
+    @wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._lock:
+            with _path_lock(self.filename):
+                with _process_file_lock(self.filename):
+                    self.load()
+
+                    if self.load_error is not None:
+                        raise RuntimeError(
+                            "Cannot modify invalid performance storage: "
+                            f"{self.load_error}"
+                        )
+
+                    return method(self, *args, **kwargs)
+
     return wrapper
 
 
@@ -51,6 +143,7 @@ class PerformanceEngine:
     def valid_number(value):
         if isinstance(value, bool) or value is None:
             return False
+
         try:
             return math.isfinite(float(value))
         except (TypeError, ValueError, OverflowError):
@@ -91,6 +184,7 @@ class PerformanceEngine:
                     raise ValueError(
                         f"Non-finite market context value: {key}"
                     )
+
                 clean[key] = value
                 continue
 
@@ -102,12 +196,15 @@ class PerformanceEngine:
                         item, (str, bool, int)
                     ):
                         safe_items.append(item)
+
                     elif isinstance(item, float):
                         if not math.isfinite(item):
                             raise ValueError(
                                 f"Non-finite list value: {key}"
                             )
+
                         safe_items.append(item)
+
                     else:
                         raise ValueError(
                             f"Unsupported list value: {key}"
@@ -129,10 +226,13 @@ class PerformanceEngine:
 
         try:
             number = float(value)
+
             if math.isfinite(number):
                 if abs(number) < 100_000_000_000:
                     number *= 1000
+
                 return int(number)
+
         except (TypeError, ValueError, OverflowError):
             pass
 
@@ -140,9 +240,12 @@ class PerformanceEngine:
             parsed = datetime.fromisoformat(
                 str(value).replace("Z", "+00:00")
             )
+
             if parsed.tzinfo is None:
                 parsed = parsed.replace(tzinfo=timezone.utc)
+
             return int(parsed.timestamp() * 1000)
+
         except (TypeError, ValueError, OverflowError):
             return None
 
@@ -198,6 +301,7 @@ class PerformanceEngine:
                 all(value > entry for value in targets)
                 and targets == sorted(targets)
             )
+
         else:
             valid_stop = stop > entry
             valid_targets = (
@@ -217,6 +321,7 @@ class PerformanceEngine:
 
         if "highest_target_hit" in record:
             highest = record["highest_target_hit"]
+
             if (
                 isinstance(highest, bool)
                 or not isinstance(highest, int)
@@ -229,6 +334,7 @@ class PerformanceEngine:
 
         if "confidence" in record:
             confidence = record["confidence"]
+
             if confidence is not None and not cls.valid_number(confidence):
                 raise ValueError(
                     f"Invalid confidence for record ID {record_id}"
@@ -296,6 +402,7 @@ class PerformanceEngine:
                     )
 
                 market = record.get("market")
+
                 if not isinstance(market, str) or not market.strip():
                     raise ValueError(
                         f"Invalid market for record ID {rid}"
@@ -304,6 +411,7 @@ class PerformanceEngine:
                 self._validate_loaded_record_prices(record, rid)
 
                 pending = record.get("pending_events", [])
+
                 if not isinstance(pending, list):
                     raise ValueError(
                         f"Invalid pending_events for record ID {rid}"
@@ -390,10 +498,12 @@ class PerformanceEngine:
         directory = os.path.dirname(
             os.path.abspath(self.filename)
         )
+
         temporary = None
 
         try:
             os.makedirs(directory, exist_ok=True)
+
             fd, temporary = tempfile.mkstemp(
                 prefix=os.path.basename(self.filename) + ".",
                 suffix=".tmp",
@@ -409,6 +519,7 @@ class PerformanceEngine:
                     indent=2,
                     allow_nan=False,
                 )
+
                 file.flush()
                 os.fsync(file.fileno())
 
@@ -436,15 +547,18 @@ class PerformanceEngine:
             if isinstance(record.get("id"), int)
             and not isinstance(record.get("id"), bool)
         ]
+
         return max(ids, default=0) + 1
 
     @staticmethod
     def _event_notification_id(signal_id, event):
         event_type = str(event.get("event", "UNKNOWN"))
         candle_time = str(event.get("candle_time", ""))
+
         level = str(
             event.get("level", event.get("target_number", ""))
         )
+
         return f"{signal_id}:{event_type}:{candle_time}:{level}"
 
     @_synchronized
@@ -453,6 +567,7 @@ class PerformanceEngine:
             return False
 
         signal_id = record.get("id")
+
         if (
             isinstance(signal_id, bool)
             or not isinstance(signal_id, int)
@@ -465,6 +580,7 @@ class PerformanceEngine:
         )
 
         pending = record.setdefault("pending_events", [])
+
         if not isinstance(pending, list):
             raise ValueError("Invalid pending_events storage")
 
@@ -489,8 +605,10 @@ class PerformanceEngine:
             "Performance event queued: %s",
             notification_id,
         )
+
         return True
 
+    @_transactional
     @_synchronized
     def queue_event_notification(self, signal_id, event):
         if (
@@ -506,9 +624,12 @@ class PerformanceEngine:
 
                 try:
                     queued = self._queue_event(record, event)
+
                     if queued:
                         self.save()
+
                     return queued
+
                 except Exception:
                     self.records = snapshot
                     raise
@@ -519,8 +640,9 @@ class PerformanceEngine:
     def pending_event_notifications(self):
         notifications = []
 
-        for record in self.records:
+        for record in self.records_snapshot():
             pending = record.get("pending_events", [])
+
             if not isinstance(pending, list):
                 continue
 
@@ -537,8 +659,10 @@ class PerformanceEngine:
                 str(item.get("notification_id", "")),
             )
         )
+
         return notifications
 
+    @_transactional
     @_synchronized
     def mark_event_notification_sent(self, notification_id):
         if (
@@ -549,6 +673,7 @@ class PerformanceEngine:
 
         for record in self.records:
             pending = record.get("pending_events", [])
+
             if not isinstance(pending, list):
                 continue
 
@@ -568,6 +693,7 @@ class PerformanceEngine:
                     event["notification_status"] = "SENT"
                     event["sent_at"] = self.now()
                     self.save()
+
                 except Exception:
                     self.records = snapshot
                     raise
@@ -576,16 +702,70 @@ class PerformanceEngine:
                     "Performance notification marked SENT: %s",
                     notification_id,
                 )
+
                 return True
 
         return False
 
+    @_transactional
+    @_synchronized
+    def mark_signal_notification_sent(self, signal_id):
+        if (
+            isinstance(signal_id, bool)
+            or not isinstance(signal_id, int)
+            or signal_id <= 0
+        ):
+            raise ValueError("Invalid signal ID")
+
+        for record in self.records:
+            if record.get("id") != signal_id:
+                continue
+
+            if record.get("notification_status") == "SENT":
+                return True
+
+            snapshot = copy.deepcopy(self.records)
+
+            try:
+                record["notification_status"] = "SENT"
+                record["telegram_sent_at"] = self.now()
+                self.save()
+
+            except Exception:
+                self.records = snapshot
+                raise
+
+            logger.info(
+                "Paper signal notification marked SENT: %s",
+                signal_id,
+            )
+
+            return True
+
+        return False
+
+    @_synchronized
+    def records_snapshot(self):
+        with _path_lock(self.filename):
+            with _process_file_lock(self.filename):
+                self.load()
+
+                if self.load_error is not None:
+                    raise RuntimeError(
+                        "Cannot read invalid performance storage: "
+                        f"{self.load_error}"
+                    )
+
+                return copy.deepcopy(self.records)
+
+    @_transactional
     @_synchronized
     def register_signal(self, report):
         if not isinstance(report, dict):
             raise ValueError("Report must be a dictionary")
 
         risk = report.get("risk")
+
         if not isinstance(risk, dict):
             risk = report
 
@@ -604,6 +784,7 @@ class PerformanceEngine:
 
         entry = risk.get("entry", report.get("entry"))
         stop = risk.get("stop_loss", report.get("stop_loss"))
+
         targets = risk.get(
             "take_profits",
             report.get("take_profits", []),
@@ -644,6 +825,7 @@ class PerformanceEngine:
                 raise ValueError(
                     "LONG targets must be ascending and above entry"
                 )
+
         else:
             if (
                 not all(value < entry for value in targets)
@@ -654,6 +836,7 @@ class PerformanceEngine:
                 )
 
         market = str(report.get("market", "UNKNOWN")).strip()
+
         if not market:
             raise ValueError("Invalid market")
 
@@ -669,6 +852,7 @@ class PerformanceEngine:
             "notification_reasons",
             [],
         )
+
         if not isinstance(notification_reasons, (list, tuple)):
             raise ValueError("Invalid notification reasons")
 
@@ -719,6 +903,7 @@ class PerformanceEngine:
         try:
             self.records.append(record)
             self.save()
+
         except Exception:
             self.records = snapshot
             raise
@@ -727,8 +912,10 @@ class PerformanceEngine:
             "Paper signal registered: ID=%s",
             record["id"],
         )
+
         return record["id"]
 
+    @_transactional
     @_synchronized
     def close_signal(self, signal_id, result, exit_price):
         if (
@@ -739,6 +926,7 @@ class PerformanceEngine:
             raise ValueError("Invalid signal ID")
 
         result = str(result).upper()
+
         if result not in self.VALID_RESULTS:
             raise ValueError("Invalid result")
 
@@ -768,7 +956,9 @@ class PerformanceEngine:
                     "closed_at": self.now(),
                     "evaluation_status": "MANUALLY_CLOSED",
                 })
+
                 self.save()
+
             except Exception:
                 self.records = snapshot
                 raise
@@ -777,6 +967,7 @@ class PerformanceEngine:
 
         raise ValueError("Signal not found")
 
+    @_transactional
     @_synchronized
     def evaluate_open_signals(
         self, market, candles, interval_ms=300000
@@ -805,6 +996,7 @@ class PerformanceEngine:
             stamp = self.timestamp_ms(
                 candle.get("time", candle.get("timestamp"))
             )
+
             high = candle.get("high")
             low = candle.get("low")
 
@@ -829,6 +1021,7 @@ class PerformanceEngine:
             candle[0]: candle
             for candle in parsed
         }
+
         parsed = [
             unique[key]
             for key in sorted(unique)
@@ -869,6 +1062,7 @@ class PerformanceEngine:
 
                 direction = record["direction"]
                 stop = float(record["stop_loss"])
+
                 targets = [
                     float(value)
                     for value in record["take_profits"]
@@ -995,9 +1189,11 @@ class PerformanceEngine:
                         record["last_evaluated_candle_time"] = (
                             candle_time
                         )
+
                         record["evaluation_status"] = (
                             f"TP{highest}_TOUCHED"
                         )
+
                         changed = True
 
                         if highest >= 3:
@@ -1019,15 +1215,18 @@ class PerformanceEngine:
                                 "price": targets[2],
                                 "candle_time": candle_time,
                             })
+
                             break
 
                     else:
                         record["last_evaluated_candle_time"] = (
                             candle_time
                         )
+
                         record["evaluation_status"] = (
                             "NO_LEVEL_TOUCHED"
                         )
+
                         changed = True
 
             if events:
@@ -1065,14 +1264,17 @@ class PerformanceEngine:
             record.get("result") == "WIN"
             for record in closed
         )
+
         losses = sum(
             record.get("result") == "LOSS"
             for record in closed
         )
+
         breakeven = sum(
             record.get("result") == "BREAKEVEN"
             for record in closed
         )
+
         mixed = sum(
             record.get("result") == "MIXED"
             for record in closed
