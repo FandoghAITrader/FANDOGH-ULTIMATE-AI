@@ -1,7 +1,9 @@
+
 import logging
 import time
 import requests
 import pandas as pd
+import numpy as np
 
 logger = logging.getLogger("FANDOGH_MARKET_DATA")
 
@@ -17,7 +19,6 @@ INTERVALS = {
 }
 TIMEFRAME_MIN_CANDLES = {"5m": 60, "15m": 250, "1h": 60, "4h": 60}
 
-# Maximum age since the close of the latest completed candle.
 TIMEFRAME_MAX_AGE_MINUTES = {
     "5m": 10.0,
     "15m": 20.0,
@@ -50,66 +51,108 @@ def _extract_rows(response_data):
 
 def _normalize_candle_rows(rows, market):
     normalized = []
+
     for row in rows:
         try:
             if isinstance(row, (list, tuple)):
                 if len(row) < 6:
                     continue
+
                 timestamp, open_price, high_price, low_price, close_price, volume = row[:6]
+
             elif isinstance(row, dict):
                 timestamp = (
-                    row.get("time") or row.get("openTime")
-                    or row.get("timestamp") or row.get("t")
+                    row.get("time")
+                    or row.get("openTime")
+                    or row.get("timestamp")
+                    or row.get("t")
                 )
                 open_price = row.get("open", row.get("o"))
                 high_price = row.get("high", row.get("h"))
                 low_price = row.get("low", row.get("l"))
                 close_price = row.get("close", row.get("c"))
                 volume = row.get("volume", row.get("v", 0))
+
                 if timestamp is None:
                     continue
             else:
                 continue
 
-            timestamp = int(float(timestamp))
+            timestamp_float = float(timestamp)
+
+            if not np.isfinite(timestamp_float):
+                continue
+
+            timestamp = int(timestamp_float)
+
             if timestamp < 100_000_000_000:
                 timestamp *= 1000
+
+            values = [
+                float(open_price),
+                float(high_price),
+                float(low_price),
+                float(close_price),
+                float(volume),
+            ]
+
+            if not all(np.isfinite(value) for value in values):
+                continue
+
             normalized.append({
                 "time": timestamp,
-                "open": float(open_price),
-                "high": float(high_price),
-                "low": float(low_price),
-                "close": float(close_price),
-                "volume": float(volume),
+                "open": values[0],
+                "high": values[1],
+                "low": values[2],
+                "close": values[3],
+                "volume": values[4],
             })
+
         except (TypeError, ValueError, OverflowError):
             continue
 
     if not normalized:
         raise ValueError(f"{market}: no parseable Toobit candles")
+
     return pd.DataFrame(normalized)
 
 
 def validate_data(df, market, interval, now_ms=None):
-    """Validate OHLCV, completed-candle status, freshness and recent continuity."""
+    """Validate OHLCV, completed candles, finite values, freshness and continuity."""
+
     if interval not in INTERVALS:
         raise ValueError(f"Unsupported interval: {interval}")
+
     if not isinstance(df, pd.DataFrame):
         raise ValueError("Invalid candle dataframe")
 
     interval_ms = INTERVALS[interval]
     minimum = TIMEFRAME_MIN_CANDLES[interval]
+
     required = ["time", "open", "high", "low", "close", "volume"]
+
     df = df.copy()
 
     for column in required:
         if column not in df.columns:
             raise ValueError(f"{market}: missing {column}")
+
         df[column] = pd.to_numeric(df[column], errors="coerce")
 
+    # Reject infinity before dropping NaN or filtering candles.
+    numeric_values = df[required].to_numpy(dtype="float64")
+
+    if np.isinf(numeric_values).any():
+        raise ValueError(f"{market}: non-finite candle values")
+
     df = df.dropna(subset=required).copy()
+
     if df.empty:
         raise ValueError(f"{market}: no valid candles")
+
+    if not np.isfinite(df[required].to_numpy(dtype="float64")).all():
+        raise ValueError(f"{market}: non-finite candle values")
+
     if (df["time"] <= 0).any():
         raise ValueError(f"{market}: invalid candle timestamp")
 
@@ -121,8 +164,16 @@ def validate_data(df, market, interval, now_ms=None):
 
     current_ms = int(time.time() * 1000) if now_ms is None else int(now_ms)
 
-    # Discard the currently-forming candle; it must never confirm a signal.
-    df = df[df["time"] + interval_ms <= current_ms].copy().reset_index(drop=True)
+    if current_ms <= 0:
+        raise ValueError(f"{market}: invalid current timestamp")
+
+    # Discard the currently-forming candle.
+    df = (
+        df[df["time"] + interval_ms <= current_ms]
+        .copy()
+        .reset_index(drop=True)
+    )
+
     if len(df) < minimum:
         raise ValueError(
             f"{market} {interval}: insufficient completed candles "
@@ -130,22 +181,30 @@ def validate_data(df, market, interval, now_ms=None):
         )
 
     invalid = (
-        (df["open"] <= 0) | (df["high"] <= 0) | (df["low"] <= 0)
-        | (df["close"] <= 0) | (df["volume"] < 0)
+        (df["open"] <= 0)
+        | (df["high"] <= 0)
+        | (df["low"] <= 0)
+        | (df["close"] <= 0)
+        | (df["volume"] < 0)
         | (df["high"] < df["low"])
         | (df["high"] < df[["open", "close"]].max(axis=1))
         | (df["low"] > df[["open", "close"]].min(axis=1))
     )
+
     if invalid.any():
         raise ValueError(f"{market}: invalid OHLCV data")
 
     df["time"] = df["time"].astype("int64")
 
-    # Check recent bars, where a missing candle can distort entry confirmation.
+    # Check recent candle continuity.
     recent = df.tail(GAP_CHECK_CANDLES)
     differences = recent["time"].diff().dropna()
-    if not differences.empty and (differences > interval_ms * MAX_GAP_INTERVALS).any():
+
+    if not differences.empty and (
+        differences > interval_ms * MAX_GAP_INTERVALS
+    ).any():
         largest_gap = int(differences.max())
+
         raise ValueError(
             f"{market} {interval}: gap in recent candles "
             f"({largest_gap / 60000:.1f} minutes)"
@@ -153,39 +212,60 @@ def validate_data(df, market, interval, now_ms=None):
 
     last_open_ms = int(df["time"].iloc[-1])
     last_close_ms = last_open_ms + interval_ms
+
     age_minutes = (current_ms - last_close_ms) / 60000.0
+
     if age_minutes < -0.01:
         raise ValueError(f"{market}: future candle timestamp")
 
     max_age = TIMEFRAME_MAX_AGE_MINUTES[interval]
+
     if age_minutes > max_age:
         raise ValueError(
             f"{market}: stale {interval} data "
             f"({age_minutes:.1f} minutes; maximum {max_age:.1f})"
         )
+
     return df
 
 
 def fetch_toobit(market, interval="15m", limit=500):
     if market not in MARKET_SYMBOLS:
         raise ValueError(f"Unsupported market: {market}")
+
     if interval not in INTERVALS:
         raise ValueError(f"Unsupported interval: {interval}")
 
     config = MARKET_SYMBOLS[market]
+
     response = SESSION.get(
         TOOBIT_KLINES_URL,
-        params={"symbol": config["symbol"], "interval": interval, "limit": limit},
+        params={
+            "symbol": config["symbol"],
+            "interval": interval,
+            "limit": limit,
+        },
         timeout=TIMEOUT,
     )
+
     response.raise_for_status()
+
     rows = _extract_rows(response.json())
-    result = validate_data(_normalize_candle_rows(rows, market), market, interval)
+
+    result = validate_data(
+        _normalize_candle_rows(rows, market),
+        market,
+        interval,
+    )
 
     logger.info(
         "%s received %s valid closed %s candles from Toobit (%s)",
-        market, len(result), interval, config["symbol"],
+        market,
+        len(result),
+        interval,
+        config["symbol"],
     )
+
     return result
 
 
@@ -202,37 +282,69 @@ def fetch_interval(market, interval, limit=500):
 
 
 def fetch_timeframes(market, main_candles):
-    result = {MAIN_INTERVAL: main_candles.to_dict("records")}
+    result = {
+        MAIN_INTERVAL: main_candles.to_dict("records")
+    }
+
     for interval in ("5m", "1h", "4h"):
         try:
             candles = fetch_interval(market, interval, limit=500)
+
             result[interval] = candles.to_dict("records")
+
             logger.info(
                 "%s %s timeframe received: %s candles",
-                market, interval, len(candles),
+                market,
+                interval,
+                len(candles),
             )
+
         except Exception as error:
-            logger.warning("%s %s timeframe unavailable: %s", market, interval, error)
+            logger.warning(
+                "%s %s timeframe unavailable: %s",
+                market,
+                interval,
+                error,
+            )
+
             result[interval] = []
+
     return result
 
 
 def fetch_market_data():
     results = {}
+
     for market in ("BTC/USD", "XAU/USD"):
         try:
-            candles = fetch_interval(market, MAIN_INTERVAL, limit=500)
+            candles = fetch_interval(
+                market,
+                MAIN_INTERVAL,
+                limit=500,
+            )
+
             now_ms = int(time.time() * 1000)
-            last_close_time = int(candles["time"].iloc[-1]) + INTERVALS[MAIN_INTERVAL]
-            age_minutes = max(0.0, (now_ms - last_close_time) / 60000.0)
+
+            last_close_time = (
+                int(candles["time"].iloc[-1])
+                + INTERVALS[MAIN_INTERVAL]
+            )
+
+            age_minutes = max(
+                0.0,
+                (now_ms - last_close_time) / 60000.0,
+            )
 
             if age_minutes > TIMEFRAME_MAX_AGE_MINUTES[MAIN_INTERVAL]:
                 raise ValueError(
-                    f"{market}: main 15m candle is stale ({age_minutes:.1f} minutes)"
+                    f"{market}: main 15m candle is stale "
+                    f"({age_minutes:.1f} minutes)"
                 )
 
             timeframe_data = fetch_timeframes(market, candles)
+
             config = MARKET_SYMBOLS[market]
+
             results[market] = {
                 "status": "OK",
                 "candles": candles,
@@ -243,11 +355,17 @@ def fetch_market_data():
                 "data_source": config["source"],
                 "source_symbol": config["symbol"],
             }
+
             logger.info(
-                "%s 15m main data received: %s candles; source=%s; "
-                "symbol=%s; age=%.2f minutes",
-                market, len(candles), config["source"], config["symbol"], age_minutes,
+                "%s 15m main data received: %s candles; "
+                "source=%s; symbol=%s; age=%.2f minutes",
+                market,
+                len(candles),
+                config["source"],
+                config["symbol"],
+                age_minutes,
             )
+
         except Exception as error:
             results[market] = {
                 "status": "ERROR",
@@ -256,5 +374,11 @@ def fetch_market_data():
                 "data_source": MARKET_SYMBOLS[market]["source"],
                 "source_symbol": MARKET_SYMBOLS[market]["symbol"],
             }
-            logger.error("%s market data error: %s", market, error)
+
+            logger.error(
+                "%s market data error: %s",
+                market,
+                error,
+            )
+
     return results
