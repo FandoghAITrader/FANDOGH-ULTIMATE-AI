@@ -1,4 +1,3 @@
-
 import os
 import tempfile
 import unittest
@@ -36,7 +35,6 @@ class PerformanceMultiInstanceTests(unittest.TestCase):
             },
         }
 
-    @unittest.expectedFailure
     def test_independent_instances_preserve_each_others_records(self):
         # Both instances load the same initially empty file.
         engine_a = PerformanceEngine(filename=self.filename)
