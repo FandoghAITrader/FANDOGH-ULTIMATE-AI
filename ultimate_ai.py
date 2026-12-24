@@ -839,31 +839,14 @@ class UltimateAI:
             "risk": payload["risk"],
             "quality_score": payload["quality_score"],
             "timeframe": payload["timeframe"],
+            "signal_candle_time": payload.get("signal_candle_time"),
+            "notification_status": "PENDING",
+            "notification_reasons": list(
+                payload.get("reasons", [])
+            ),
         }
 
         signal_id = self.performance.register_signal(report)
-
-        record = next(
-            (
-                row
-                for row in self.performance.records
-                if row.get("id") == signal_id
-            ),
-            None,
-        )
-
-        if record is None:
-            raise RuntimeError("Paper signal record was not created")
-
-        record["signal_candle_time"] = (
-            str(payload["signal_candle_time"])
-            if payload.get("signal_candle_time") is not None
-            else None
-        )
-        record["notification_status"] = "PENDING"
-        record["notification_reasons"] = list(payload.get("reasons", []))
-
-        self.performance.save()
 
         logger.info(
             "Paper signal #%s registered: %s %s",
