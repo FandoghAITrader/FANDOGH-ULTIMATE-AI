@@ -1,0 +1,172 @@
+import unittest
+
+from paper_metrics import PaperMetrics
+
+
+def make_record(
+    direction="LONG",
+    status="CLOSED",
+    result="WIN",
+    evaluation="TP3_TOUCHED",
+    highest=3,
+):
+    if direction == "LONG":
+        entry = 100
+        stop = 95
+        targets = [105, 110, 115]
+    else:
+        entry = 100
+        stop = 105
+        targets = [95, 90, 85]
+
+    return {
+        "market": "BTC/USD",
+        "direction": direction,
+        "mode": "PAPER_ONLY",
+        "status": status,
+        "result": result,
+        "evaluation_status": evaluation,
+        "entry": entry,
+        "stop_loss": stop,
+        "take_profits": targets,
+        "highest_target_hit": highest,
+        "exit_price": targets[2],
+    }
+
+
+class PaperMetricsTests(unittest.TestCase):
+
+    def test_long_tp3_returns_three_r(self):
+        record = make_record()
+
+        self.assertEqual(
+            PaperMetrics.trade_r_multiple(record),
+            2.0,
+        )
+
+    def test_short_tp3_returns_three_r(self):
+        record = make_record(direction="SHORT")
+
+        self.assertEqual(
+            PaperMetrics.trade_r_multiple(record),
+            2.0,
+        )
+
+    def test_stop_before_any_target_returns_minus_one_r(self):
+        record = make_record(
+            result="LOSS",
+            evaluation="STOP_LOSS_TOUCHED",
+            highest=0,
+        )
+
+        self.assertEqual(
+            PaperMetrics.trade_r_multiple(record),
+            -1.0,
+        )
+
+    def test_tp1_then_stop_returns_negative_one_third_r(self):
+        record = make_record(
+            result="MIXED",
+            evaluation="STOP_LOSS_TOUCHED",
+            highest=1,
+        )
+
+        self.assertAlmostEqual(
+            PaperMetrics.trade_r_multiple(record),
+            -1 / 3,
+        )
+
+    def test_tp2_then_stop_returns_positive_two_thirds_r(self):
+        record = make_record(
+            result="MIXED",
+            evaluation="STOP_LOSS_TOUCHED",
+            highest=2,
+        )
+
+        self.assertAlmostEqual(
+            PaperMetrics.trade_r_multiple(record),
+            2 / 3,
+        )
+
+    def test_manual_close_uses_exit_price(self):
+        record = make_record(
+            result="BREAKEVEN",
+            evaluation="MANUALLY_CLOSED",
+            highest=0,
+        )
+        record["exit_price"] = 110
+
+        self.assertEqual(
+            PaperMetrics.trade_r_multiple(record),
+            2.0,
+        )
+
+    def test_open_signal_is_not_measured(self):
+        record = make_record(
+            status="OPEN",
+            result=None,
+            evaluation="PENDING",
+            highest=0,
+        )
+
+        self.assertIsNone(
+            PaperMetrics.trade_r_multiple(record)
+        )
+
+    def test_non_paper_record_is_not_measured(self):
+        record = make_record()
+        record["mode"] = "LIVE"
+
+        self.assertIsNone(
+            PaperMetrics.trade_r_multiple(record)
+        )
+
+    def test_invalid_target_order_is_rejected(self):
+        record = make_record()
+        record["take_profits"] = [110, 105, 115]
+
+        self.assertIsNone(
+            PaperMetrics.trade_r_multiple(record)
+        )
+
+    def test_summary_calculates_total_and_average_r(self):
+        records = [
+            make_record(),
+            make_record(
+                result="LOSS",
+                evaluation="STOP_LOSS_TOUCHED",
+                highest=0,
+            ),
+        ]
+
+        summary = PaperMetrics.summarize(records)
+
+        self.assertEqual(summary["measured_signals"], 2)
+        self.assertEqual(summary["positive_r"], 1)
+        self.assertEqual(summary["negative_r"], 1)
+        self.assertEqual(summary["total_gross_r"], 1.0)
+        self.assertEqual(summary["average_gross_r"], 0.5)
+
+    def test_market_summary_keeps_markets_separate(self):
+        btc = make_record()
+        gold = make_record(direction="SHORT")
+        gold["market"] = "XAU/USD"
+
+        summary = PaperMetrics.summarize_by_market(
+            [btc, gold]
+        )
+
+        self.assertIn("BTC/USD", summary)
+        self.assertIn("XAU/USD", summary)
+        self.assertEqual(
+            summary["BTC/USD"]["measured_signals"],
+            1,
+        )
+        self.assertEqual(
+            summary["XAU/USD"]["measured_signals"],
+            1,
+        )
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
