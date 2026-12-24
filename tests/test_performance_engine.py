@@ -298,6 +298,47 @@ class PerformanceEngineTests(unittest.TestCase):
             len(reloaded.pending_event_notifications()), 1
         )
 
+    def test_review_required_is_separate_from_open_and_closed_stats(self):
+        review_id = self.register_short()
+
+        self.engine.evaluate_open_signals(
+            "BTC/USD",
+            self.evaluate_future_candle(high=106, low=94),
+        )
+
+        open_id = self.register_long()
+        closed_id = self.register_long()
+
+        self.engine.close_signal(
+            closed_id,
+            result="WIN",
+            exit_price=115.0,
+        )
+
+        stats = self.engine.statistics()
+
+        self.assertEqual(stats["total_signals"], 3)
+        self.assertEqual(stats["open_signals"], 1)
+        self.assertEqual(stats["closed_signals"], 1)
+        self.assertEqual(stats["review_required"], 1)
+
+        self.assertEqual(stats["wins"], 1)
+        self.assertEqual(stats["losses"], 0)
+
+        open_records = self.engine.open_signals()
+        open_ids = [record["id"] for record in open_records]
+
+        self.assertEqual(open_ids, [open_id])
+        self.assertNotIn(review_id, open_ids)
+        self.assertNotIn(closed_id, open_ids)
+
+        market_stats = stats["markets"]["BTC/USD"]
+
+        self.assertEqual(market_stats["total_signals"], 3)
+        self.assertEqual(market_stats["open_signals"], 1)
+        self.assertEqual(market_stats["closed_signals"], 1)
+        self.assertEqual(market_stats["review_required"], 1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
