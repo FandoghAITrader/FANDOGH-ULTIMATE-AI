@@ -1,4 +1,5 @@
 import math
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 
 class RiskEngine:
@@ -8,7 +9,7 @@ class RiskEngine:
         risk_reward_ratios=(1.5, 2.0, 3.0),
         atr_multiplier=1.5,
         max_risk_percent=1.0,
-        price_precision=4
+        price_precision=4,
     ):
 
         self.ratios = tuple(
@@ -66,12 +67,39 @@ class RiskEngine:
         except (TypeError, ValueError, OverflowError):
             return False
 
+    @staticmethod
+    def round_to_tick(value, tick_size):
+
+        try:
+            value_decimal = Decimal(str(value))
+            tick_decimal = Decimal(str(tick_size))
+
+            if (
+                not value_decimal.is_finite()
+                or not tick_decimal.is_finite()
+                or tick_decimal <= 0
+            ):
+                raise ValueError("Invalid tick size or price")
+
+            units = (
+                value_decimal / tick_decimal
+            ).quantize(
+                Decimal("1"),
+                rounding=ROUND_HALF_UP,
+            )
+
+            return float(units * tick_decimal)
+
+        except (InvalidOperation, TypeError, ValueError):
+            raise ValueError("Price rounding failed")
+
     def calculate(
         self,
         direction,
         entry,
         atr,
-        account_balance=1000
+        account_balance=1000,
+        tick_size=None,
     ):
 
         if direction not in ("LONG", "SHORT"):
@@ -80,7 +108,7 @@ class RiskEngine:
         values = {
             "entry": entry,
             "atr": atr,
-            "account_balance": account_balance
+            "account_balance": account_balance,
         }
 
         for name, value in values.items():
@@ -98,6 +126,22 @@ class RiskEngine:
         entry = values["entry"]
         atr = values["atr"]
         account_balance = values["account_balance"]
+
+        if tick_size is None:
+            tick_size = 10 ** (-self.price_precision)
+
+        if (
+            not self.valid_number(tick_size)
+            or float(tick_size) <= 0
+        ):
+            raise ValueError("Invalid tick size")
+
+        tick_size = float(tick_size)
+
+        entry = self.round_to_tick(entry, tick_size)
+
+        if entry <= 0:
+            raise ValueError("Invalid rounded entry")
 
         risk_distance = atr * self.atr_multiplier
 
@@ -122,7 +166,16 @@ class RiskEngine:
                 for ratio in self.ratios
             ]
 
-        levels = [stop_loss, *take_profits]
+        stop_loss = self.round_to_tick(
+            stop_loss, tick_size
+        )
+
+        take_profits = [
+            self.round_to_tick(tp, tick_size)
+            for tp in take_profits
+        ]
+
+        levels = [entry, stop_loss, *take_profits]
 
         if not all(
             math.isfinite(level) and level > 0
@@ -130,13 +183,16 @@ class RiskEngine:
         ):
             raise ValueError("Invalid calculated price levels")
 
-        # Validate price direction
         if direction == "LONG":
 
-            if not stop_loss < entry:
+            if not 0 < stop_loss < entry:
                 raise ValueError("Invalid LONG stop loss")
 
-            if not all(tp > entry for tp in take_profits):
+            if not (
+                entry < take_profits[0]
+                < take_profits[1]
+                < take_profits[2]
+            ):
                 raise ValueError("Invalid LONG targets")
 
         else:
@@ -144,42 +200,13 @@ class RiskEngine:
             if not stop_loss > entry:
                 raise ValueError("Invalid SHORT stop loss")
 
-            if not all(tp < entry for tp in take_profits):
+            if not (
+                entry > take_profits[0]
+                > take_profits[1]
+                > take_profits[2] > 0
+            ):
                 raise ValueError("Invalid SHORT targets")
 
-        # Round price levels
-        stop_loss = round(
-            stop_loss,
-            self.price_precision
-        )
-
-        take_profits = [
-            round(tp, self.price_precision)
-            for tp in take_profits
-        ]
-
-        # Validate rounded prices
-        if direction == "LONG":
-
-            if not 0 < stop_loss < entry:
-                raise ValueError("Invalid rounded stop loss")
-
-            if not all(
-                tp > entry for tp in take_profits
-            ):
-                raise ValueError("Invalid rounded targets")
-
-        else:
-
-            if not stop_loss > entry:
-                raise ValueError("Invalid rounded stop loss")
-
-            if not all(
-                0 < tp < entry for tp in take_profits
-            ):
-                raise ValueError("Invalid rounded targets")
-
-        # Paper risk calculation
         risk_amount = (
             account_balance *
             self.max_risk_percent / 100
@@ -187,30 +214,18 @@ class RiskEngine:
 
         return {
             "direction": direction,
-            "entry": round(entry, self.price_precision),
+            "entry": entry,
             "stop_loss": stop_loss,
-
             "take_profits": take_profits,
-
             "risk_distance": round(
-                risk_distance,
-                self.price_precision
+                risk_distance, self.price_precision
             ),
-
             "risk_reward_ratios": list(self.ratios),
-
-            "account_balance": round(
-                account_balance, 2
-            ),
-
-            "risk_amount": round(
-                risk_amount, 2
-            ),
-
+            "account_balance": round(account_balance, 2),
+            "risk_amount": round(risk_amount, 2),
             "risk_percent": self.max_risk_percent,
-
             "price_precision": self.price_precision,
-
+            "tick_size": tick_size,
             "mode": "PAPER_ONLY",
-            "educational_only": True
+            "educational_only": True,
         }
