@@ -1,4 +1,3 @@
-
 import logging
 import time
 import requests
@@ -9,6 +8,7 @@ logger = logging.getLogger("FANDOGH_MARKET_DATA")
 
 TIMEOUT = 25
 MAX_DATA_AGE_MINUTES = 20
+MAX_LIVE_PRICE_AGE_SECONDS = 120.0
 MAIN_INTERVAL = "15m"
 
 INTERVALS = {
@@ -31,6 +31,9 @@ MAX_GAP_INTERVALS = 2
 SESSION = requests.Session()
 SESSION.headers.update({"User-Agent": "FANDOGH-ULTIMATE-AI/2.0"})
 TOOBIT_KLINES_URL = "https://api.toobit.com/quote/v1/klines"
+TOOBIT_CONTRACT_TICKER_24HR_URL = (
+    "https://api.toobit.com/quote/v1/contract/ticker/24hr"
+)
 
 MARKET_SYMBOLS = {
     "BTC/USD": {"symbol": "BTCUSDT", "source": "TOOBIT_SPOT"},
@@ -139,7 +142,6 @@ def validate_data(df, market, interval, now_ms=None):
 
         df[column] = pd.to_numeric(df[column], errors="coerce")
 
-    # Reject infinity before dropping NaN or filtering candles.
     numeric_values = df[required].to_numpy(dtype="float64")
 
     if np.isinf(numeric_values).any():
@@ -196,7 +198,6 @@ def validate_data(df, market, interval, now_ms=None):
 
     df["time"] = df["time"].astype("int64")
 
-    # Check recent candle continuity.
     recent = df.tail(GAP_CHECK_CANDLES)
     differences = recent["time"].diff().dropna()
 
@@ -204,7 +205,6 @@ def validate_data(df, market, interval, now_ms=None):
         differences > interval_ms * MAX_GAP_INTERVALS
     ).any():
         largest_gap = int(differences.max())
-
         raise ValueError(
             f"{market} {interval}: gap in recent candles "
             f"({largest_gap / 60000:.1f} minutes)"
@@ -212,7 +212,6 @@ def validate_data(df, market, interval, now_ms=None):
 
     last_open_ms = int(df["time"].iloc[-1])
     last_close_ms = last_open_ms + interval_ms
-
     age_minutes = (current_ms - last_close_ms) / 60000.0
 
     if age_minutes < -0.01:
@@ -227,6 +226,69 @@ def validate_data(df, market, interval, now_ms=None):
         )
 
     return df
+
+
+def fetch_live_contract_price(market, now_ms=None):
+    """
+    Fetch the latest traded price for a Toobit perpetual contract.
+    The ticker timestamp is validated; stale or malformed quotes are rejected.
+    """
+    if market != "XAU/USD":
+        raise ValueError(f"Live contract ticker is not configured for {market}")
+
+    symbol = MARKET_SYMBOLS[market]["symbol"]
+
+    response = SESSION.get(
+        TOOBIT_CONTRACT_TICKER_24HR_URL,
+        params={"symbol": symbol},
+        timeout=TIMEOUT,
+    )
+    response.raise_for_status()
+    payload = response.json()
+
+    if isinstance(payload, list):
+        matches = [
+            item for item in payload
+            if isinstance(item, dict) and item.get("s") == symbol
+        ]
+        if len(matches) != 1:
+            raise ValueError("Toobit live ticker symbol missing or ambiguous")
+        ticker = matches[0]
+    elif isinstance(payload, dict):
+        ticker = payload
+    else:
+        raise ValueError("Invalid Toobit live ticker response")
+
+    if ticker.get("s") != symbol:
+        raise ValueError("Toobit live ticker symbol mismatch")
+
+    price = float(ticker.get("c"))
+    timestamp = int(float(ticker.get("t")))
+
+    if not np.isfinite(price) or price <= 0:
+        raise ValueError("Invalid Toobit live ticker price")
+
+    if timestamp <= 0:
+        raise ValueError("Invalid Toobit live ticker timestamp")
+
+    current_ms = int(time.time() * 1000) if now_ms is None else int(now_ms)
+    age_seconds = (current_ms - timestamp) / 1000.0
+
+    if age_seconds < -5.0:
+        raise ValueError("Toobit live ticker timestamp is in the future")
+
+    if age_seconds > MAX_LIVE_PRICE_AGE_SECONDS:
+        raise ValueError(
+            f"Toobit live ticker is stale ({age_seconds:.1f} seconds)"
+        )
+
+    return {
+        "price": price,
+        "time": timestamp,
+        "age_seconds": max(0.0, age_seconds),
+        "source": "TOOBIT_PERPETUAL_LIVE_TICKER",
+        "symbol": symbol,
+    }
 
 
 def fetch_toobit(market, interval="15m", limit=500):
@@ -249,7 +311,6 @@ def fetch_toobit(market, interval="15m", limit=500):
     )
 
     response.raise_for_status()
-
     rows = _extract_rows(response.json())
 
     result = validate_data(
@@ -289,7 +350,6 @@ def fetch_timeframes(market, main_candles):
     for interval in ("5m", "1h", "4h"):
         try:
             candles = fetch_interval(market, interval, limit=500)
-
             result[interval] = candles.to_dict("records")
 
             logger.info(
@@ -306,7 +366,6 @@ def fetch_timeframes(market, main_candles):
                 interval,
                 error,
             )
-
             result[interval] = []
 
     return result
@@ -324,12 +383,10 @@ def fetch_market_data():
             )
 
             now_ms = int(time.time() * 1000)
-
             last_close_time = (
                 int(candles["time"].iloc[-1])
                 + INTERVALS[MAIN_INTERVAL]
             )
-
             age_minutes = max(
                 0.0,
                 (now_ms - last_close_time) / 60000.0,
@@ -342,7 +399,6 @@ def fetch_market_data():
                 )
 
             timeframe_data = fetch_timeframes(market, candles)
-
             config = MARKET_SYMBOLS[market]
 
             results[market] = {
@@ -355,6 +411,32 @@ def fetch_market_data():
                 "data_source": config["source"],
                 "source_symbol": config["symbol"],
             }
+
+            # Live ticker is supplemental display data. Its failure must not
+            # invalidate the closed-candle analysis or silently reuse an old quote.
+            if market == "XAU/USD":
+                try:
+                    live = fetch_live_contract_price(market)
+                    results[market].update({
+                        "live_price": live["price"],
+                        "live_price_time": live["time"],
+                        "live_price_age_seconds": live["age_seconds"],
+                        "live_price_source": live["source"],
+                        "live_price_symbol": live["symbol"],
+                    })
+                except Exception as live_error:
+                    results[market].update({
+                        "live_price": None,
+                        "live_price_time": None,
+                        "live_price_age_seconds": None,
+                        "live_price_source": None,
+                        "live_price_error": str(live_error),
+                    })
+                    logger.warning(
+                        "%s live price unavailable: %s",
+                        market,
+                        live_error,
+                    )
 
             logger.info(
                 "%s 15m main data received: %s candles; "
