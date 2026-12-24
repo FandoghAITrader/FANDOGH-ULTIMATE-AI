@@ -4,6 +4,7 @@ import tempfile
 import unittest
 
 from performance_engine import PerformanceEngine
+from paper_metrics import PaperMetrics
 
 
 class PerformanceEngineTests(unittest.TestCase):
@@ -30,6 +31,31 @@ class PerformanceEngineTests(unittest.TestCase):
                 "take_profits": [105.0, 110.0, 115.0],
             },
         })
+
+    def register_short(self):
+        return self.engine.register_signal({
+            "market": "BTC/USD",
+            "signal": "SHORT",
+            "strategy": "UNIT_TEST",
+            "quality_score": 85,
+            "risk": {
+                "entry": 100.0,
+                "stop_loss": 105.0,
+                "take_profits": [95.0, 90.0, 85.0],
+            },
+        })
+
+    def evaluate_future_candle(self, high, low):
+        candle_time = (
+            self.engine.timestamp_ms(self.engine.now())
+            + 60_000
+        )
+
+        return [{
+            "time": candle_time,
+            "high": high,
+            "low": low,
+        }]
 
     def test_signal_is_saved_and_reloaded(self):
         signal_id = self.register_long()
@@ -113,6 +139,76 @@ class PerformanceEngineTests(unittest.TestCase):
         saved = reloaded.records[0]["pending_events"][0]
         self.assertEqual(saved["notification_status"], "SENT")
         self.assertIsNotNone(saved["sent_at"])
+
+    def test_long_manual_close_after_tp1_preserves_metrics(self):
+        signal_id = self.register_long()
+
+        events = self.engine.evaluate_open_signals(
+            "BTC/USD",
+            self.evaluate_future_candle(high=106, low=101),
+        )
+
+        self.assertTrue(
+            any(event.get("level") == "TP1" for event in events)
+        )
+
+        record = self.engine.records[0]
+        self.assertEqual(record["highest_target_hit"], 1)
+        self.assertEqual(record["status"], "OPEN")
+
+        self.engine.close_signal(
+            signal_id,
+            result="BREAKEVEN",
+            exit_price=110,
+        )
+
+        reloaded = PerformanceEngine(filename=self.filename)
+        saved = reloaded.records[0]
+
+        self.assertEqual(saved["status"], "CLOSED")
+        self.assertEqual(saved["highest_target_hit"], 1)
+        self.assertEqual(
+            saved["evaluation_status"], "MANUALLY_CLOSED"
+        )
+
+        measured_r = PaperMetrics.trade_r_multiple(saved)
+
+        self.assertAlmostEqual(measured_r, 5 / 3)
+
+    def test_short_manual_close_after_tp1_preserves_metrics(self):
+        signal_id = self.register_short()
+
+        events = self.engine.evaluate_open_signals(
+            "BTC/USD",
+            self.evaluate_future_candle(high=99, low=94),
+        )
+
+        self.assertTrue(
+            any(event.get("level") == "TP1" for event in events)
+        )
+
+        record = self.engine.records[0]
+        self.assertEqual(record["highest_target_hit"], 1)
+        self.assertEqual(record["status"], "OPEN")
+
+        self.engine.close_signal(
+            signal_id,
+            result="BREAKEVEN",
+            exit_price=90,
+        )
+
+        reloaded = PerformanceEngine(filename=self.filename)
+        saved = reloaded.records[0]
+
+        self.assertEqual(saved["status"], "CLOSED")
+        self.assertEqual(saved["highest_target_hit"], 1)
+        self.assertEqual(
+            saved["evaluation_status"], "MANUALLY_CLOSED"
+        )
+
+        measured_r = PaperMetrics.trade_r_multiple(saved)
+
+        self.assertAlmostEqual(measured_r, 5 / 3)
 
 
 if __name__ == "__main__":
