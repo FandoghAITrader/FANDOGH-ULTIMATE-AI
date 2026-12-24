@@ -56,7 +56,6 @@ class PerformanceEndToEndTests(unittest.TestCase):
         )
 
     def test_complete_signal_lifecycle_and_durable_notifications(self):
-        # TP1
         events = self.evaluate_target(1, 106)
 
         self.assertEqual(len(events), 1)
@@ -69,7 +68,6 @@ class PerformanceEndToEndTests(unittest.TestCase):
             1,
         )
 
-        # TP2
         events = self.evaluate_target(2, 111)
 
         self.assertEqual(len(events), 1)
@@ -82,7 +80,6 @@ class PerformanceEndToEndTests(unittest.TestCase):
             2,
         )
 
-        # TP3 and final WIN
         events = self.evaluate_target(3, 116)
 
         self.assertEqual(
@@ -99,7 +96,6 @@ class PerformanceEndToEndTests(unittest.TestCase):
         self.assertEqual(record["highest_target_hit"], 3)
         self.assertEqual(record["exit_price"], 115.0)
 
-        # All four event notifications must be delivered.
         self.assertEqual(
             self.bot.telegram.send_status.call_count,
             4,
@@ -110,7 +106,6 @@ class PerformanceEndToEndTests(unittest.TestCase):
             [],
         )
 
-        # Verify durable state after reloading storage.
         restored = PerformanceEngine(self.filename)
 
         self.assertIsNone(restored.load_error)
@@ -121,7 +116,21 @@ class PerformanceEndToEndTests(unittest.TestCase):
         self.assertEqual(saved["status"], "CLOSED")
         self.assertEqual(saved["result"], "WIN")
         self.assertEqual(saved["highest_target_hit"], 3)
-        self.assertEqual(saved["pending_events"], [])
+
+        # Sent events remain in history for audit and deduplication.
+        self.assertEqual(len(saved["pending_events"]), 4)
+
+        self.assertTrue(
+            all(
+                event["notification_status"] == "SENT"
+                for event in saved["pending_events"]
+            )
+        )
+
+        self.assertEqual(
+            restored.pending_event_notifications(),
+            [],
+        )
 
     def test_reprocessing_same_candle_does_not_duplicate_events(self):
         candle_time = self.created_ms + 300000
