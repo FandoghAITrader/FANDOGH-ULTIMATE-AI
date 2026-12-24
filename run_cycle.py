@@ -1,3 +1,4 @@
+
 import json
 import logging
 import os
@@ -45,9 +46,11 @@ def timestamp_text(value):
         timestamp = float(value)
         if abs(timestamp) >= 100_000_000_000:
             timestamp /= 1000
+
         return datetime.fromtimestamp(
             timestamp, tz=timezone.utc
         ).strftime("%Y-%m-%d %H:%M:%S UTC")
+
     except (TypeError, ValueError, OverflowError, OSError):
         pass
 
@@ -55,13 +58,59 @@ def timestamp_text(value):
         parsed = datetime.fromisoformat(
             str(value).replace("Z", "+00:00")
         )
+
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=timezone.utc)
+
         return parsed.astimezone(timezone.utc).strftime(
             "%Y-%m-%d %H:%M:%S UTC"
         )
+
     except (TypeError, ValueError, OverflowError):
         return "نامشخص"
+
+
+def timestamp_sort_key(value):
+    """
+    Convert supported timestamp formats to Unix seconds.
+    Invalid timestamps are sorted last.
+    """
+    if value is None:
+        return float("-inf")
+
+    if isinstance(value, datetime):
+        parsed = value
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+
+        try:
+            return parsed.timestamp()
+        except (ValueError, OverflowError, OSError):
+            return float("-inf")
+
+    try:
+        numeric = float(value)
+
+        if abs(numeric) >= 100_000_000_000:
+            numeric /= 1000
+
+        return numeric
+
+    except (TypeError, ValueError, OverflowError):
+        pass
+
+    try:
+        parsed = datetime.fromisoformat(
+            str(value).replace("Z", "+00:00")
+        )
+
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+
+        return parsed.timestamp()
+
+    except (TypeError, ValueError, OverflowError, OSError):
+        return float("-inf")
 
 
 def latest_market_price(item, bot):
@@ -70,12 +119,15 @@ def latest_market_price(item, bot):
 
     try:
         candles = bot.normalize_candles(item.get("candles"))
+
         if candles.empty:
             return None, None
 
         price = float(candles["close"].iloc[-1])
         candle_time = candles["time"].iloc[-1]
+
         return price, candle_time
+
     except Exception:
         return None, None
 
@@ -84,9 +136,12 @@ def distance_percent(current, level):
     try:
         current = float(current)
         level = float(level)
+
         if current <= 0:
             return None
+
         return abs(level - current) / current * 100
+
     except (TypeError, ValueError, OverflowError):
         return None
 
@@ -108,6 +163,7 @@ def opportunity_summary(market, candles):
         )
 
         reasons = result.get("reasons", [])
+
         if reasons:
             reason_text = "\n".join(
                 f"• {reason}" for reason in reasons[:5]
@@ -129,6 +185,7 @@ def opportunity_summary(market, candles):
         logger.exception(
             "%s opportunity evaluation failed", market
         )
+
         return (
             "\n\n🧠 ارزیابی فرصت بازار\n"
             f"وضعیت: تحلیل فرصت انجام نشد "
@@ -143,6 +200,7 @@ def market_summary(market, item, bot):
             if isinstance(item, dict)
             else "داده معتبر دریافت نشد"
         )
+
         return f"📊 {market}\nوضعیت: {error}"
 
     try:
@@ -165,14 +223,17 @@ def market_summary(market, item, bot):
             trend = "خنثی"
 
         age = item.get("age_minutes", "نامشخص")
+
         candle_time = (
             candles["time"].iloc[-1]
             if "time" in candles.columns else None
         )
+
         source = item.get("data_source", "نامشخص")
         symbol = item.get("source_symbol", "نامشخص")
 
         source_note = ""
+
         if market == "XAU/USD" and source == "TOOBIT_PERPETUAL":
             source_note = (
                 "\n⚠️ منبع: قرارداد دائمی XAU در Toobit؛ "
@@ -200,6 +261,7 @@ def market_summary(market, item, bot):
 
     except Exception as error:
         logger.exception("%s summary failed", market)
+
         return (
             f"📊 {market}\n"
             f"وضعیت: خطا در تهیه خلاصه تحلیلی "
@@ -210,6 +272,10 @@ def market_summary(market, item, bot):
 def monitoring_report(bot, market_results):
     """Build a transparent status panel for unresolved paper signals."""
     records = getattr(bot.performance, "records", [])
+
+    if not isinstance(records, (list, tuple)):
+        records = []
+
     unresolved = [
         record for record in records
         if isinstance(record, dict)
@@ -235,7 +301,10 @@ def monitoring_report(bot, market_results):
         entry = record.get("entry")
         stop = record.get("stop_loss")
         targets = record.get("take_profits", [])
-        highest = int(record.get("highest_target_hit", 0) or 0)
+
+        highest = int(
+            record.get("highest_target_hit", 0) or 0
+        )
 
         item = market_results.get(market, {})
         current, current_candle = latest_market_price(item, bot)
@@ -254,12 +323,14 @@ def monitoring_report(bot, market_results):
             continue
 
         next_target_index = min(max(highest, 0), 2)
+
         next_target = (
             targets[next_target_index]
             if isinstance(targets, (list, tuple))
             and len(targets) > next_target_index
             else None
         )
+
         next_target_name = f"TP{next_target_index + 1}"
 
         if current is None:
@@ -267,23 +338,30 @@ def monitoring_report(bot, market_results):
             target_distance_text = "نامشخص"
             stop_distance_text = "نامشخص"
             current_candle_text = "نامشخص"
+
         else:
             current_text = number(current, 4)
+
             target_distance = distance_percent(
                 current, next_target
             )
-            stop_distance = distance_percent(current, stop)
+
+            stop_distance = distance_percent(
+                current, stop
+            )
 
             target_distance_text = (
                 f"{number(target_distance)}٪ تا {next_target_name}"
                 if target_distance is not None
                 else "نامشخص"
             )
+
             stop_distance_text = (
                 f"{number(stop_distance)}٪ تا حد ضرر"
                 if stop_distance is not None
                 else "نامشخص"
             )
+
             current_candle_text = timestamp_text(current_candle)
 
         if highest > 0:
@@ -343,16 +421,28 @@ def closed_history_report(bot, limit=5):
     """Show the latest closed paper trades with their recorded facts."""
     records = getattr(bot.performance, "records", [])
 
+    if not isinstance(records, (list, tuple)):
+        records = []
+
     closed = [
         record for record in records
         if isinstance(record, dict)
         and record.get("status") == "CLOSED"
     ]
 
+    # Sort by actual timestamp, newest first.
+    # Invalid timestamps are placed at the end.
     closed.sort(
-        key=lambda record: str(record.get("closed_at") or ""),
+        key=lambda record: timestamp_sort_key(
+            record.get("closed_at")
+        ),
         reverse=True,
     )
+
+    try:
+        limit = max(0, int(limit))
+    except (TypeError, ValueError, OverflowError):
+        limit = 5
 
     closed = closed[:limit]
 
@@ -455,6 +545,8 @@ def build_report(bot, market_results):
         + "\n\n━━━━━━━━━━━━━━━━━━\n"
         + monitoring_report(bot, market_results)
         + "\n\n━━━━━━━━━━━━━━━━━━\n"
+        + closed_history_report(bot, limit=5)
+        + "\n\n━━━━━━━━━━━━━━━━━━\n"
         "امتیازهای تحلیلی احتمال موفقیت نیستند و "
         "نتایج گذشته تضمین‌کننده آینده نیستند.\n"
         "حالت سیستم: PAPER ONLY"
@@ -483,6 +575,7 @@ def run_cycle():
 
         try:
             market_results = fetch_market_data()
+
         except Exception as error:
             logger.exception("Market data collection failed")
 
@@ -597,6 +690,7 @@ def run_cycle():
                 state["last_report_bucket"] = bucket
                 save_report_state(state)
                 logger.info("30-minute report sent.")
+
             else:
                 logger.warning(
                     "30-minute report delivery failed; it will be retried."
