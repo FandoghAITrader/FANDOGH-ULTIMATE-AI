@@ -1,4 +1,3 @@
-
 import unittest
 from unittest.mock import Mock, patch
 
@@ -97,6 +96,7 @@ class ComponentPipelineIntegrationTests(unittest.TestCase):
             "age_minutes": 1.0,
             "timeframes": {},
             "data_source": "TEST_FEED",
+            "tick_size": 0.1,
         }
 
         self.bot.strategy_engine.analyze.return_value = self.strategy
