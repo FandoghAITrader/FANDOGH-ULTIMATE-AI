@@ -1,3 +1,4 @@
+
 import unittest
 
 from risk_engine import RiskEngine
@@ -18,10 +19,7 @@ class RiskEngineTests(unittest.TestCase):
 
         self.assertEqual(result["entry"], 100)
         self.assertEqual(result["stop_loss"], 97)
-        self.assertEqual(
-            result["take_profits"],
-            [104.5, 106, 109],
-        )
+        self.assertEqual(result["take_profits"], [104.5, 106, 109])
         self.assertEqual(result["mode"], "PAPER_ONLY")
 
     def test_short_levels_are_correct(self):
@@ -34,10 +32,7 @@ class RiskEngineTests(unittest.TestCase):
 
         self.assertEqual(result["entry"], 100)
         self.assertEqual(result["stop_loss"], 103)
-        self.assertEqual(
-            result["take_profits"],
-            [95.5, 94, 91],
-        )
+        self.assertEqual(result["take_profits"], [95.5, 94, 91])
 
     def test_long_targets_are_strictly_ascending(self):
         result = self.engine.calculate("LONG", 100, 2)
@@ -57,15 +52,11 @@ class RiskEngineTests(unittest.TestCase):
 
     def test_duplicate_ratios_are_rejected(self):
         with self.assertRaises(ValueError):
-            RiskEngine(
-                risk_reward_ratios=(1.5, 1.5, 3.0)
-            )
+            RiskEngine(risk_reward_ratios=(1.5, 1.5, 3.0))
 
     def test_unsorted_ratios_are_rejected(self):
         with self.assertRaises(ValueError):
-            RiskEngine(
-                risk_reward_ratios=(2.0, 1.5, 3.0)
-            )
+            RiskEngine(risk_reward_ratios=(2.0, 1.5, 3.0))
 
     def test_invalid_direction_is_rejected(self):
         with self.assertRaises(ValueError):
@@ -97,20 +88,10 @@ class RiskEngineTests(unittest.TestCase):
 
     def test_invalid_balance_is_rejected(self):
         with self.assertRaises(ValueError):
-            self.engine.calculate(
-                "LONG",
-                100,
-                2,
-                account_balance=-100,
-            )
+            self.engine.calculate("LONG", 100, 2, account_balance=-100)
 
     def test_risk_amount_is_one_percent(self):
-        result = self.engine.calculate(
-            "LONG",
-            100,
-            2,
-            account_balance=1000,
-        )
+        result = self.engine.calculate("LONG", 100, 2, account_balance=1000)
 
         self.assertEqual(result["risk_amount"], 10)
         self.assertEqual(result["risk_percent"], 1.0)
@@ -125,11 +106,62 @@ class RiskEngineTests(unittest.TestCase):
         engine = RiskEngine(price_precision=4)
 
         with self.assertRaises(ValueError):
-            engine.calculate(
-                "LONG",
-                entry=100,
-                atr=0.00001,
-            )
+            engine.calculate("LONG", entry=100, atr=0.00001)
+
+    def test_custom_tick_size_is_used(self):
+        result = self.engine.calculate(
+            "LONG",
+            entry=100,
+            atr=2,
+            tick_size=0.25,
+        )
+
+        for price in [
+            result["entry"],
+            result["stop_loss"],
+            *result["take_profits"],
+        ]:
+            units = price / 0.25
+            self.assertAlmostEqual(units, round(units), places=8)
+
+        self.assertEqual(result["tick_size"], 0.25)
+
+    def test_invalid_tick_size_is_rejected(self):
+        for tick_size in (0, -0.01, float("nan"), float("inf")):
+            with self.subTest(tick_size=tick_size):
+                with self.assertRaises(ValueError):
+                    self.engine.calculate(
+                        "LONG",
+                        100,
+                        2,
+                        tick_size=tick_size,
+                    )
+
+    def test_custom_tick_size_preserves_long_order(self):
+        result = self.engine.calculate(
+            "LONG",
+            entry=100,
+            atr=2,
+            tick_size=0.25,
+        )
+
+        self.assertLess(result["stop_loss"], result["entry"])
+        self.assertLess(result["entry"], result["take_profits"][0])
+        self.assertLess(result["take_profits"][0], result["take_profits"][1])
+        self.assertLess(result["take_profits"][1], result["take_profits"][2])
+
+    def test_custom_tick_size_preserves_short_order(self):
+        result = self.engine.calculate(
+            "SHORT",
+            entry=100,
+            atr=2,
+            tick_size=0.25,
+        )
+
+        self.assertGreater(result["stop_loss"], result["entry"])
+        self.assertGreater(result["entry"], result["take_profits"][0])
+        self.assertGreater(result["take_profits"][0], result["take_profits"][1])
+        self.assertGreater(result["take_profits"][1], result["take_profits"][2])
 
 
 if __name__ == "__main__":
