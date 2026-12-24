@@ -1,4 +1,3 @@
-
 import logging
 import math
 from datetime import datetime, timezone
@@ -999,6 +998,7 @@ class UltimateAI:
                 "signal": direction,
                 "risk": risk,
                 "quality_score": record.get("confidence"),
+                "market_context": record.get("market_context", {}),
                 "reasons": record.get("notification_reasons", []),
             }
 
