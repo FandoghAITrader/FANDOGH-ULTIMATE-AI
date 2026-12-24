@@ -132,6 +132,31 @@ class TelegramBot:
         )
 
     @staticmethod
+    def _format_source(market, source=None):
+
+        market_key = str(market).upper()
+        source_key = str(source or "").upper()
+
+        if market_key in ("BTC/USD", "BTC/USDT"):
+
+            if "TOOBIT" in source_key:
+                return "Toobit Spot (بازار نقدی)"
+
+            return source or "منبع ثبت‌نشده"
+
+        if market_key in ("XAU/USD", "XAUUSD", "GC=F"):
+
+            if "PERPETUAL" in source_key or "SWAP" in source_key:
+                return "Toobit Perpetual (قرارداد دائمی)"
+
+            if "SPOT" in source_key:
+                return "Spot (بازار نقدی)"
+
+            return source or "منبع ثبت‌نشده"
+
+        return source or "منبع ثبت‌نشده"
+
+    @staticmethod
     def _format_score(score):
 
         try:
@@ -241,8 +266,18 @@ class TelegramBot:
         if not reasons_text.strip():
             reasons_text = "دلیل تکمیلی برای تحلیل ثبت نشده است."
 
-        market = self._format_market(
-            signal.get("market", "نامشخص")
+        market = signal.get("market", "نامشخص")
+
+        market_name = self._format_market(market)
+
+        market_context = signal.get("market_context", {})
+
+        if not isinstance(market_context, dict):
+            market_context = {}
+
+        source = self._format_source(
+            market,
+            market_context.get("data_source")
         )
 
         quality = self._format_score(
@@ -253,9 +288,10 @@ class TelegramBot:
             "💎 فندق آلتیمیت AI پرو\n"
             "━━━━━━━━━━━━━━━━━━\n\n"
 
-            f"📊 بازار: {market}\n"
-            f"📌 جهت معامله: {direction_text}\n"
-            f"⭐ امتیاز تأیید تحلیل: {quality}\n\n"
+            f"📊 بازار: {market_name}\n"
+            f"📡 منبع قیمت: {source}\n"
+            f"📌 جهت تحلیل: {direction_text}\n"
+            f"⭐ امتیاز کیفیت تحلیل: {quality}\n\n"
 
             "━━━━━━━━━━━━━━━━━━\n"
             "📍 سطوح معامله آزمایشی\n"
@@ -277,6 +313,7 @@ class TelegramBot:
             "━━━━━━━━━━━━━━━━━━\n"
             "⚠️ فقط تحلیل و شبیه‌سازی آزمایشی\n"
             "هیچ سفارش واقعی در بازار ثبت نمی‌شود.\n"
+            "امتیاز کیفیت، احتمال موفقیت نیست.\n"
             "این پیام توصیه قطعی معاملاتی نیست."
         )
 
