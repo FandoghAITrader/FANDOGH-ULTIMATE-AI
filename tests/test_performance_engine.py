@@ -210,6 +210,94 @@ class PerformanceEngineTests(unittest.TestCase):
 
         self.assertAlmostEqual(measured_r, 5 / 3)
 
+    def test_long_same_candle_stop_and_target_requires_review(self):
+        signal_id = self.register_long()
+
+        events = self.engine.evaluate_open_signals(
+            "BTC/USD",
+            self.evaluate_future_candle(high=106, low=94),
+        )
+
+        record = self.engine.records[0]
+
+        self.assertEqual(record["id"], signal_id)
+        self.assertEqual(record["status"], "REVIEW_REQUIRED")
+        self.assertEqual(
+            record["evaluation_status"],
+            "AMBIGUOUS_SAME_CANDLE",
+        )
+        self.assertEqual(record["highest_target_hit"], 0)
+        self.assertIsNone(record["result"])
+        self.assertIsNone(record["exit_price"])
+
+        review_events = [
+            event for event in events
+            if event.get("event") == "REVIEW_REQUIRED"
+        ]
+
+        self.assertEqual(len(review_events), 1)
+
+        pending = self.engine.pending_event_notifications()
+        self.assertEqual(len(pending), 1)
+        self.assertEqual(
+            pending[0]["event"], "REVIEW_REQUIRED"
+        )
+
+    def test_short_same_candle_stop_and_target_requires_review(self):
+        signal_id = self.register_short()
+
+        events = self.engine.evaluate_open_signals(
+            "BTC/USD",
+            self.evaluate_future_candle(high=106, low=94),
+        )
+
+        record = self.engine.records[0]
+
+        self.assertEqual(record["id"], signal_id)
+        self.assertEqual(record["status"], "REVIEW_REQUIRED")
+        self.assertEqual(
+            record["evaluation_status"],
+            "AMBIGUOUS_SAME_CANDLE",
+        )
+        self.assertEqual(record["highest_target_hit"], 0)
+        self.assertIsNone(record["result"])
+        self.assertIsNone(record["exit_price"])
+
+        review_events = [
+            event for event in events
+            if event.get("event") == "REVIEW_REQUIRED"
+        ]
+
+        self.assertEqual(len(review_events), 1)
+
+        pending = self.engine.pending_event_notifications()
+        self.assertEqual(len(pending), 1)
+        self.assertEqual(
+            pending[0]["event"], "REVIEW_REQUIRED"
+        )
+
+    def test_ambiguous_signal_is_persisted_after_reload(self):
+        self.register_long()
+
+        self.engine.evaluate_open_signals(
+            "BTC/USD",
+            self.evaluate_future_candle(high=106, low=94),
+        )
+
+        reloaded = PerformanceEngine(filename=self.filename)
+        saved = reloaded.records[0]
+
+        self.assertEqual(saved["status"], "REVIEW_REQUIRED")
+        self.assertEqual(
+            saved["evaluation_status"],
+            "AMBIGUOUS_SAME_CANDLE",
+        )
+        self.assertEqual(saved["highest_target_hit"], 0)
+
+        self.assertEqual(
+            len(reloaded.pending_event_notifications()), 1
+        )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
