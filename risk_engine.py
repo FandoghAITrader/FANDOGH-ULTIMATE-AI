@@ -1,4 +1,3 @@
-
 import math
 
 
@@ -29,8 +28,13 @@ class RiskEngine:
         ):
             raise ValueError("Invalid risk-reward ratios")
 
-        if tuple(sorted(self.ratios)) != self.ratios:
-            raise ValueError("Ratios must be ascending")
+        if any(
+            left >= right
+            for left, right in zip(
+                self.ratios, self.ratios[1:]
+            )
+        ):
+            raise ValueError("Ratios must be strictly ascending")
 
         if not math.isfinite(self.atr_multiplier):
             raise ValueError("Invalid ATR multiplier")
