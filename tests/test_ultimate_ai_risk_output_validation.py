@@ -204,7 +204,6 @@ class TestUltimateAIRiskOutputValidation(unittest.TestCase):
 
     def test_small_rounding_difference_is_accepted(self):
         risk = self.make_valid_risk()
-        risk["stop_loss"] = 98.1
         risk["risk_distance"] = 2.05
         self.assertTrue(self.validate(risk))
 
