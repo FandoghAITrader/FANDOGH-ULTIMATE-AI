@@ -1,0 +1,256 @@
+
+import unittest
+from unittest.mock import Mock, patch
+
+from ultimate_ai import UltimateAI
+from risk_engine import RiskEngine
+from telegram_bot import TelegramBot
+
+
+class SystemIntegrationTests(unittest.TestCase):
+
+    def setUp(self):
+        self.bot = UltimateAI.__new__(UltimateAI)
+
+        self.bot.strategy_engine = Mock()
+        self.bot.signal_engine = Mock()
+        self.bot.validator = Mock()
+
+        self.bot.market_intelligence = Mock()
+        self.bot.liquidity_engine = Mock()
+        self.bot.order_block_engine = Mock()
+        self.bot.multi_timeframe = Mock()
+        self.bot.decision_engine = Mock()
+
+        self.bot.risk_engine = RiskEngine()
+        self.bot.performance = Mock()
+        self.bot.performance.records = []
+
+        self.bot.existing_active_signal = Mock(return_value=False)
+        self.bot.is_in_cooldown = Mock(return_value=False)
+
+        self.bot.strategy_engine.analyze.return_value = {
+            "signal": "LONG",
+            "long_score": 12,
+            "short_score": 3,
+            "long_votes": 4,
+            "short_votes": 1,
+        }
+
+        self.bot.validator.validate_with_reasons.return_value = (
+            True,
+            [],
+        )
+
+        self.bot.signal_engine.analyze.return_value = {
+            "signal": "LONG",
+            "status": "EDUCATIONAL_ANALYSIS_ONLY",
+        }
+
+        self.bot.market_intelligence.analyze.return_value = {
+            "status": "OK",
+            "trend": "BULLISH",
+            "structure": "BULLISH",
+        }
+
+        self.bot.liquidity_engine.analyze.return_value = {
+            "status": "OK",
+            "liquidity_sweep": "NONE",
+        }
+
+        self.bot.order_block_engine.analyze.return_value = {
+            "status": "OK",
+            "nearest_demand": None,
+            "nearest_supply": None,
+        }
+
+        self.bot.multi_timeframe.analyze.return_value = {
+            "status": "OK",
+            "valid_timeframes": 4,
+            "timeframes": {
+                "15m": {
+                    "trend": "BULLISH",
+                },
+                "5m": {
+                    "trend": "BULLISH",
+                    "price_position": "ABOVE_EMA20",
+                    "is_pullback": False,
+                    "price": 100.0,
+                },
+                "1h": {
+                    "trend": "BULLISH",
+                },
+                "4h": {
+                    "trend": "BULLISH",
+                },
+            },
+        }
+
+        self.bot.decision_engine.analyze.return_value = {
+            "direction": "LONG",
+            "analytical_direction": "LONG",
+            "status": "PAPER_SIGNAL_CANDIDATE",
+            "confidence": 85.0,
+        }
+
+    @staticmethod
+    def candles():
+        return [
+            {
+                "time": 1_700_000_000_000 + index * 900_000,
+                "open": 100.0,
+                "high": 101.0,
+                "low": 99.0,
+                "close": 100.0,
+                "volume": 10.0,
+            }
+            for index in range(260)
+        ]
+
+    @staticmethod
+    def indicators():
+        return {
+            "price": 100.0,
+            "adx": 30.0,
+            "ema20": 99.0,
+            "ema50": 98.0,
+            "ema100": 97.0,
+            "ema200": 96.0,
+            "rsi": 55.0,
+            "macd_hist": 0.5,
+            "atr": 2.0,
+            "plus_di": 30.0,
+            "minus_di": 15.0,
+        }
+
+    def market_item(self):
+        return {
+            "status": "OK",
+            "candles": self.candles(),
+            "age_minutes": 1.0,
+            "data_source": "TEST_SOURCE",
+            "timeframes": {
+                "15m": self.candles(),
+                "5m": self.candles(),
+                "1h": self.candles(),
+                "4h": self.candles(),
+            },
+        }
+
+    @patch("ultimate_ai.resolve_entry_price", return_value=100.0)
+    @patch(
+        "ultimate_ai.TechnicalIndicators.calculate",
+        return_value=indicators(),
+    )
+    def test_complete_analysis_to_telegram_message(
+        self,
+        calculate_indicators,
+        resolve_entry,
+    ):
+        payload = self.bot.analyze_market(
+            "BTC/USD",
+            self.market_item(),
+        )
+
+        self.assertIsInstance(payload, dict)
+        self.assertEqual(payload["market"], "BTC/USD")
+        self.assertEqual(payload["signal"], "LONG")
+        self.assertEqual(payload["strategy"], "FANDOGH_MULTI_FACTOR")
+        self.assertEqual(payload["quality_score"], 85.0)
+
+        risk = payload["risk"]
+
+        self.assertEqual(risk["direction"], "LONG")
+        self.assertEqual(risk["entry"], 100.0)
+        self.assertLess(risk["stop_loss"], risk["entry"])
+        self.assertEqual(len(risk["take_profits"]), 3)
+        self.assertTrue(
+            all(
+                target > risk["entry"]
+                for target in risk["take_profits"]
+            )
+        )
+        self.assertEqual(risk["mode"], "PAPER_ONLY")
+
+        telegram = TelegramBot.__new__(TelegramBot)
+
+        with patch.object(
+            telegram,
+            "send_message",
+            return_value=True,
+        ) as send_message:
+
+            delivered = telegram.send_signal({
+                "market": payload["market"],
+                "signal": payload["signal"],
+                "risk": payload["risk"],
+                "quality_score": payload["quality_score"],
+                "market_context": payload["market_context"],
+                "reasons": payload["reasons"],
+            })
+
+        self.assertTrue(delivered)
+        send_message.assert_called_once()
+
+        message = send_message.call_args.args[0]
+
+        self.assertIn("بیت‌کوین", message)
+        self.assertIn("نقطه ورود", message)
+        self.assertIn("حد ضرر", message)
+        self.assertIn("حد سود اول", message)
+        self.assertIn("حد سود دوم", message)
+        self.assertIn("حد سود سوم", message)
+        self.assertIn("هیچ سفارش واقعی", message)
+
+        calculate_indicators.assert_called_once()
+        resolve_entry.assert_called_once()
+
+    @patch(
+        "ultimate_ai.TechnicalIndicators.calculate",
+        return_value=indicators(),
+    )
+    def test_wait_signal_is_not_promoted_to_candidate(
+        self,
+        calculate_indicators,
+    ):
+        self.bot.signal_engine.analyze.return_value = {
+            "signal": "WAIT",
+            "status": "EDUCATIONAL_ANALYSIS_ONLY",
+        }
+
+        payload = self.bot.analyze_market(
+            "BTC/USD",
+            self.market_item(),
+        )
+
+        self.assertIsNone(payload)
+        self.bot.multi_timeframe.analyze.assert_not_called()
+        self.bot.decision_engine.analyze.assert_not_called()
+
+    def test_stale_market_data_is_rejected(self):
+        item = self.market_item()
+        item["age_minutes"] = 25.0
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "Market data is stale",
+        ):
+            self.bot.analyze_market("BTC/USD", item)
+
+        self.bot.strategy_engine.analyze.assert_not_called()
+
+    def test_invalid_market_data_age_is_rejected(self):
+        item = self.market_item()
+        item["age_minutes"] = float("nan")
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "Invalid market data age",
+        ):
+            self.bot.analyze_market("BTC/USD", item)
+
+        self.bot.strategy_engine.analyze.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
