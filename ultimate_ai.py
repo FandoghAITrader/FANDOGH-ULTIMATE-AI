@@ -774,11 +774,24 @@ class UltimateAI:
             )
             return None
 
+        tick_size = item.get("tick_size")
+
+        if (
+            not self.valid_number(tick_size)
+            or float(tick_size) <= 0
+        ):
+            logger.error(
+                "%s: missing or invalid exchange tick size",
+                market,
+            )
+            return None
+
         risk = self.risk_engine.calculate(
             direction=final_direction,
             entry=entry,
             atr=atr,
             account_balance=self.PAPER_BALANCE,
+            tick_size=float(tick_size),
         )
 
         if (
