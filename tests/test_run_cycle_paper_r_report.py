@@ -1,3 +1,4 @@
+
 import unittest
 from types import SimpleNamespace
 
@@ -15,7 +16,8 @@ class RunCyclePaperRReportTests(unittest.TestCase):
                     "open_signals": 0,
                     "closed_signals": len([
                         item for item in records
-                        if item.get("status") == "CLOSED"
+                        if isinstance(item, dict)
+                        and item.get("status") == "CLOSED"
                     ]),
                     "wins": 1,
                     "losses": 1,
@@ -87,6 +89,92 @@ class RunCyclePaperRReportTests(unittest.TestCase):
         self.assertIn("سه بخش مساوی", report)
         self.assertIn("کارمزد و لغزش قیمت", report)
         self.assertIn("تضمین عملکرد آینده نیست", report)
+
+    def test_closed_history_shows_only_latest_five_closed_records(self):
+        records = [
+            {
+                "id": index,
+                "status": "CLOSED",
+                "closed_at": f"2026-12-{index:02d}T12:00:00+00:00",
+                "take_profits": [],
+            }
+            for index in range(1, 8)
+        ]
+
+        report = run_cycle.closed_history_report(
+            self.make_bot(records),
+            limit=5,
+        )
+
+        self.assertIn("معامله #7", report)
+        self.assertIn("معامله #3", report)
+        self.assertNotIn("معامله #2", report)
+        self.assertNotIn("معامله #1", report)
+
+    def test_closed_history_excludes_open_and_review_records(self):
+        records = [
+            {
+                "id": "CLOSED-1",
+                "status": "CLOSED",
+                "closed_at": "2026-12-24T12:00:00Z",
+                "take_profits": [],
+            },
+            {
+                "id": "OPEN-1",
+                "status": "OPEN",
+                "closed_at": "2026-12-24T13:00:00Z",
+                "take_profits": [],
+            },
+            {
+                "id": "REVIEW-1",
+                "status": "REVIEW_REQUIRED",
+                "closed_at": "2026-12-24T14:00:00Z",
+                "take_profits": [],
+            },
+        ]
+
+        report = run_cycle.closed_history_report(
+            self.make_bot(records)
+        )
+
+        self.assertIn("CLOSED-1", report)
+        self.assertNotIn("OPEN-1", report)
+        self.assertNotIn("REVIEW-1", report)
+
+    def test_closed_history_sorts_iso_and_numeric_timestamps(self):
+        records = [
+            {
+                "id": "OLDER",
+                "status": "CLOSED",
+                "closed_at": "2026-12-24T10:00:00Z",
+                "take_profits": [],
+            },
+            {
+                "id": "NEWER",
+                "status": "CLOSED",
+                "closed_at": 1798113600,
+                "take_profits": [],
+            },
+            {
+                "id": "INVALID",
+                "status": "CLOSED",
+                "closed_at": "not-a-date",
+                "take_profits": [],
+            },
+        ]
+
+        report = run_cycle.closed_history_report(
+            self.make_bot(records)
+        )
+
+        self.assertLess(
+            report.index("معامله #NEWER"),
+            report.index("معامله #OLDER"),
+        )
+        self.assertLess(
+            report.index("معامله #OLDER"),
+            report.index("معامله #INVALID"),
+        )
 
 
 if __name__ == "__main__":
