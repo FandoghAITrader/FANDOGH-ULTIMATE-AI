@@ -1,3 +1,4 @@
+
 import unittest
 
 from paper_metrics import PaperMetrics
@@ -36,7 +37,7 @@ def make_record(
 
 class PaperMetricsTests(unittest.TestCase):
 
-    def test_long_tp3_returns_three_r(self):
+    def test_long_tp3_returns_two_r(self):
         record = make_record()
 
         self.assertEqual(
@@ -44,7 +45,7 @@ class PaperMetricsTests(unittest.TestCase):
             2.0,
         )
 
-    def test_short_tp3_returns_three_r(self):
+    def test_short_tp3_returns_two_r(self):
         record = make_record(direction="SHORT")
 
         self.assertEqual(
@@ -165,6 +166,56 @@ class PaperMetricsTests(unittest.TestCase):
         self.assertEqual(
             summary["XAU/USD"]["measured_signals"],
             1,
+        )
+
+    def test_invalid_long_stop_is_rejected_for_loss(self):
+        record = make_record(
+            result="LOSS",
+            evaluation="STOP_LOSS_TOUCHED",
+            highest=0,
+        )
+        record["stop_loss"] = 105
+
+        self.assertIsNone(
+            PaperMetrics.trade_r_multiple(record)
+        )
+
+    def test_invalid_stop_is_rejected_for_manual_close(self):
+        record = make_record(
+            result="BREAKEVEN",
+            evaluation="MANUALLY_CLOSED",
+            highest=0,
+        )
+        record["stop_loss"] = 105
+        record["exit_price"] = 110
+
+        self.assertIsNone(
+            PaperMetrics.trade_r_multiple(record)
+        )
+
+    def test_invalid_targets_are_rejected_even_for_loss(self):
+        record = make_record(
+            result="LOSS",
+            evaluation="STOP_LOSS_TOUCHED",
+            highest=0,
+        )
+        record["take_profits"] = [105, 104, 115]
+
+        self.assertIsNone(
+            PaperMetrics.trade_r_multiple(record)
+        )
+
+    def test_invalid_short_stop_is_rejected(self):
+        record = make_record(
+            direction="SHORT",
+            result="LOSS",
+            evaluation="STOP_LOSS_TOUCHED",
+            highest=0,
+        )
+        record["stop_loss"] = 95
+
+        self.assertIsNone(
+            PaperMetrics.trade_r_multiple(record)
         )
 
 
