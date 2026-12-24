@@ -21,7 +21,11 @@ class RunCyclePaperRReportTests(unittest.TestCase):
                     ]),
                     "wins": 1,
                     "losses": 1,
-                    "review_required": 0,
+                    "review_required": sum(
+                        isinstance(item, dict)
+                        and item.get("status") == "REVIEW_REQUIRED"
+                        for item in records
+                    ),
                 },
             ),
             normalize_candles=lambda value: value,
@@ -175,6 +179,33 @@ class RunCyclePaperRReportTests(unittest.TestCase):
             report.index("معامله #OLDER"),
             report.index("معامله #INVALID"),
         )
+
+    def test_monitoring_report_explains_ambiguous_signal(self):
+        records = [
+            {
+                "id": 77,
+                "market": "BTC/USD",
+                "direction": "LONG",
+                "status": "REVIEW_REQUIRED",
+                "entry": 100,
+                "stop_loss": 95,
+                "take_profits": [105, 110, 115],
+                "highest_target_hit": 0,
+                "evaluation_status": "AMBIGUOUS_SAME_CANDLE",
+                "ambiguous_candle_time": 1798113600000,
+                "last_evaluated_candle_time": 1798113600000,
+            }
+        ]
+
+        bot = self.make_bot(records)
+
+        report = run_cycle.monitoring_report(bot, {})
+
+        self.assertIn("نیازمند بررسی", report)
+        self.assertIn("سیگنال شماره #77", report)
+        self.assertIn("حد سود و حد ضرر در یک کندل لمس شده‌اند", report)
+        self.assertIn("ترتیب برخورد از داده OHLC قابل تشخیص نیست", report)
+        self.assertNotIn("سیگنال شماره #77 — باز", report)
 
 
 if __name__ == "__main__":
