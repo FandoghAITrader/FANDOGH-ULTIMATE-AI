@@ -33,17 +33,17 @@ class UltimateAI:
 
     MARKETS = ("BTC/USD", "XAU/USD")
 
-    MAIN_TIMEFRAME = "15m"
-    ENTRY_TIMEFRAME = "5m"
+    MAIN_TIMEFRAME = "1h"
+    ENTRY_TIMEFRAME = "15m"
 
-    MAX_DATA_AGE_MINUTES = 20.0
+    MAX_DATA_AGE_MINUTES = 80.0
 
-    PAPER_INTERVAL_MS = 900_000
+    PAPER_INTERVAL_MS = 3_600_000
 
     MIN_SIGNAL_SCORE = 70.0
     SIGNAL_COOLDOWN_MINUTES = 60
 
-    MIN_VALID_TIMEFRAMES = 3
+    MIN_VALID_TIMEFRAMES = 2
     MIN_STRATEGY_VOTES = 2
 
     PAPER_BALANCE = 1000.0
@@ -232,7 +232,7 @@ class UltimateAI:
 
         if len(df) < 250:
             raise ValueError(
-                "At least 250 valid 15m candles are required"
+                "At least 250 valid 1h candles are required"
             )
 
         numeric = df[
@@ -583,7 +583,7 @@ class UltimateAI:
         if proposed_direction not in ("LONG", "SHORT"):
 
             logger.info(
-                "%s: no directional 15m setup; strategy_signal=%s "
+                "%s: no directional 1h setup; strategy_signal=%s "
                 "long_votes=%s short_votes=%s long_score=%s short_score=%s",
                 market,
                 strategy.get("signal"),
@@ -650,15 +650,20 @@ class UltimateAI:
             0,
         )
 
+        directional_valid_timeframes = mtf.get(
+            "directional_valid_timeframes",
+            0,
+        )
+
         if (
-            isinstance(valid_timeframes, bool)
-            or not isinstance(valid_timeframes, int)
-            or valid_timeframes < self.MIN_VALID_TIMEFRAMES
+            isinstance(directional_valid_timeframes, bool)
+            or not isinstance(directional_valid_timeframes, int)
+            or directional_valid_timeframes < self.MIN_VALID_TIMEFRAMES
         ):
             logger.info(
-                "%s: insufficient valid timeframes | received=%s required=%s",
+                "%s: insufficient directional timeframes | received=%s required=%s",
                 market,
-                valid_timeframes,
+                directional_valid_timeframes,
                 self.MIN_VALID_TIMEFRAMES,
             )
             return None
@@ -681,16 +686,14 @@ class UltimateAI:
             else "BEARISH"
         )
 
-        for timeframe in (
-            self.MAIN_TIMEFRAME,
-            self.ENTRY_TIMEFRAME,
-        ):
+        # 4h and 1h are the only directional authorities.
+        for timeframe in ("4h", "1h"):
 
             result = timeframe_results.get(timeframe)
 
             if not isinstance(result, dict):
                 logger.info(
-                    "%s: missing %s confirmation",
+                    "%s: missing %s directional confirmation",
                     market,
                     timeframe,
                 )
@@ -702,8 +705,8 @@ class UltimateAI:
 
             if actual_trend != expected_trend:
                 logger.info(
-                    "%s: %s trend does not confirm %s | "
-                    "actual_trend=%s expected=%s",
+                    "%s: %s direction does not confirm %s | "
+                    "actual=%s expected=%s",
                     market,
                     timeframe,
                     proposed_direction,
@@ -712,36 +715,58 @@ class UltimateAI:
                 )
                 return None
 
-            if timeframe == self.ENTRY_TIMEFRAME:
+        # 15m is used only for entry setup.
+        entry_result = timeframe_results.get(
+            self.ENTRY_TIMEFRAME
+        )
 
-                if result.get("is_pullback") is True:
-                    logger.info(
-                        "%s: 5m pullback detected; "
-                        "waiting for entry confirmation",
-                        market,
-                    )
-                    return None
+        if not isinstance(entry_result, dict):
+            logger.info(
+                "%s: missing 15m entry data",
+                market,
+            )
+            return None
 
-                expected_position = (
-                    "ABOVE_EMA20"
-                    if proposed_direction == "LONG"
-                    else "BELOW_EMA20"
-                )
+        entry_trend = str(
+            entry_result.get("trend", "")
+        ).upper()
 
-                actual_position = str(
-                    result.get("price_position", "")
-                ).upper()
+        if entry_trend != expected_trend:
+            logger.info(
+                "%s: 15m entry direction does not confirm %s",
+                market,
+                proposed_direction,
+            )
+            return None
 
-                if actual_position != expected_position:
-                    logger.info(
-                        "%s: 5m price position does not confirm %s | "
-                        "actual=%s expected=%s",
-                        market,
-                        proposed_direction,
-                        actual_position,
-                        expected_position,
-                    )
-                    return None
+        if entry_result.get("is_pullback") is True:
+            logger.info(
+                "%s: 15m pullback detected; "
+                "waiting for entry confirmation",
+                market,
+            )
+            return None
+
+        expected_position = (
+            "ABOVE_EMA20"
+            if proposed_direction == "LONG"
+            else "BELOW_EMA20"
+        )
+
+        actual_position = str(
+            entry_result.get("price_position", "")
+        ).upper()
+
+        if actual_position != expected_position:
+            logger.info(
+                "%s: 15m price position does not confirm %s | "
+                "actual=%s expected=%s",
+                market,
+                proposed_direction,
+                actual_position,
+                expected_position,
+            )
+            return None
 
         if (
             str(structure.get("trend", "")).upper()
@@ -930,16 +955,16 @@ class UltimateAI:
             return None
 
         reasons = [
-            "تحلیل اصلی بر اساس کندل بسته‌شده ۱۵ دقیقه انجام شده است.",
-            "جهت تایم‌فریم ۵ دقیقه با سیگنال هم‌جهت است.",
-            "قیمت ورود از آخرین قیمت تایم‌فریم ۵ دقیقه گرفته شده است.",
-            "اختلاف قیمت ورود ۵ دقیقه با مرجع ۱۵ دقیقه حداکثر یک ATR است.",
-            "ساختار بازار جهت سیگنال را تأیید می‌کند.",
-            "روندهای ۱ و ۴ ساعته در فیلتر چندتایم‌فریمی بررسی شده‌اند.",
+            "تحلیل اصلی بر اساس کندل بسته‌شده ۱ساعته انجام شده است.",
+            "جهت غالب بازار با بررسی هم‌زمان تایم‌فریم‌های ۴ساعته و ۱ساعته تعیین شده است.",
+            "تایم‌فریم ۱۵دقیقه‌ای فقط برای بررسی موقعیت ورود استفاده شده است.",
+            "قیمت ورود از آخرین قیمت معتبر تایم‌فریم ۱۵دقیقه‌ای گرفته شده است.",
+            "اختلاف قیمت ورود با مرجع ۱ساعته حداکثر یک ATR است.",
+            "ساختار بازار جهت تحلیل را تأیید می‌کند.",
             "شاخص‌های روند، مومنتوم و نوسان بررسی شده‌اند.",
             (
-                f"تعداد تایم‌فریم‌های معتبر: "
-                f"{valid_timeframes} از ۴"
+                f"تعداد تایم‌فریم‌های تأییدکننده جهت: "
+                f"{directional_valid_timeframes} از ۲"
             ),
             (
                 f"امتیاز کیفیت فنی: {float(quality_score):.1f} از ۱۰۰؛ "
@@ -959,44 +984,61 @@ class UltimateAI:
             "atr": indicators.get("atr"),
             "plus_di": indicators.get("plus_di"),
             "minus_di": indicators.get("minus_di"),
+
             "long_score": strategy.get("long_score"),
             "short_score": strategy.get("short_score"),
             "long_votes": strategy.get("long_votes"),
             "short_votes": strategy.get("short_votes"),
+
             "quality_score": float(quality_score),
+
             "trend": structure.get("trend"),
             "market_trend": decision_structure.get("market_trend"),
             "structure_trend": structure.get("trend"),
+
             "timeframe": self.MAIN_TIMEFRAME,
+            "main_timeframe": "1h",
+            "entry_timeframe": "15m",
+
             "signal_candle_time": (
                 str(candle_time)
                 if candle_time is not None
                 else None
             ),
+
             "valid_timeframes": valid_timeframes,
+            "directional_valid_timeframes": (
+                directional_valid_timeframes
+            ),
+
+            "four_hour_trend": (
+                timeframe_results.get("4h", {}).get("trend")
+            ),
+
+            "one_hour_trend": (
+                timeframe_results.get("1h", {}).get("trend")
+            ),
+
             "main_timeframe_trend": (
-                timeframe_results.get(
-                    self.MAIN_TIMEFRAME, {}
-                ).get("trend")
+                timeframe_results.get("1h", {}).get("trend")
             ),
+
             "entry_timeframe_trend": (
-                timeframe_results.get(
-                    self.ENTRY_TIMEFRAME, {}
-                ).get("trend")
+                entry_result.get("trend")
             ),
-            "price_position": (
-                timeframe_results.get(
-                    self.ENTRY_TIMEFRAME, {}
-                ).get("price_position")
+
+            "price_position": entry_result.get(
+                "price_position"
             ),
-            "is_pullback": (
-                timeframe_results.get(
-                    self.ENTRY_TIMEFRAME, {}
-                ).get("is_pullback")
+
+            "is_pullback": entry_result.get(
+                "is_pullback"
             ),
+
             "liquidity_status": liquidity.get("status"),
             "order_block_status": order_blocks.get("status"),
             "multi_timeframe_status": mtf.get("status"),
+
             "data_source": item.get("data_source"),
             "data_age_minutes": age,
         }
