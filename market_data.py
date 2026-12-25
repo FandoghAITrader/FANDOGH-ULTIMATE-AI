@@ -7,9 +7,9 @@ import numpy as np
 logger = logging.getLogger("FANDOGH_MARKET_DATA")
 
 TIMEOUT = 25
-MAX_DATA_AGE_MINUTES = 20
+MAX_DATA_AGE_MINUTES = 80
 MAX_LIVE_PRICE_AGE_SECONDS = 120.0
-MAIN_INTERVAL = "15m"
+MAIN_INTERVAL = "1h"
 EXCHANGE_INFO_CACHE_SECONDS = 300.0
 
 INTERVALS = {
@@ -405,7 +405,7 @@ def fetch_live_contract_price(market, now_ms=None):
     }
 
 
-def fetch_toobit(market, interval="15m", limit=500):
+def fetch_toobit(market, interval=MAIN_INTERVAL, limit=500):
     if market not in MARKET_SYMBOLS:
         raise ValueError(f"Unsupported market: {market}")
 
@@ -444,11 +444,11 @@ def fetch_toobit(market, interval="15m", limit=500):
     return result
 
 
-def fetch_btc(interval="15m", limit=500):
+def fetch_btc(interval=MAIN_INTERVAL, limit=500):
     return fetch_toobit("BTC/USD", interval=interval, limit=limit)
 
 
-def fetch_gold(interval="15m", limit=500):
+def fetch_gold(interval=MAIN_INTERVAL, limit=500):
     return fetch_toobit("XAU/USD", interval=interval, limit=limit)
 
 
@@ -461,7 +461,7 @@ def fetch_timeframes(market, main_candles):
         MAIN_INTERVAL: main_candles.to_dict("records")
     }
 
-    for interval in ("5m", "1h", "4h"):
+    for interval in ("5m", "15m", "4h"):
         try:
             candles = fetch_interval(market, interval, limit=500)
             result[interval] = candles.to_dict("records")
@@ -508,7 +508,7 @@ def fetch_market_data():
 
             if age_minutes > TIMEFRAME_MAX_AGE_MINUTES[MAIN_INTERVAL]:
                 raise ValueError(
-                    f"{market}: main 15m candle is stale "
+                    f"{market}: main 1h candle is stale "
                     f"({age_minutes:.1f} minutes)"
                 )
 
@@ -559,7 +559,7 @@ def fetch_market_data():
                     )
 
             logger.info(
-                "%s 15m main data received: %s candles; "
+                "%s 1h main data received: %s candles; "
                 "source=%s; symbol=%s; tick_size=%s; age=%.2f minutes",
                 market,
                 len(candles),
