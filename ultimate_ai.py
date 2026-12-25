@@ -1122,6 +1122,8 @@ class UltimateAI:
 
             direction = record.get("direction")
             risk = {
+                "mode": record.get("mode"),
+                "educational_only": record.get("mode") == "PAPER_ONLY",
                 "direction": direction,
                 "entry": record.get("entry"),
                 "stop_loss": record.get("stop_loss"),
