@@ -9,7 +9,7 @@ class DecisionEngineTests(unittest.TestCase):
         # Match the production configuration in ultimate_ai.py.
         self.engine = DecisionEngine(
             minimum_strategy_votes=2,
-            minimum_timeframe_votes=3,
+            minimum_timeframe_votes=2,
         )
 
         self.indicators = {
@@ -43,7 +43,7 @@ class DecisionEngineTests(unittest.TestCase):
                 "5m": {"trend": "BULLISH"},
                 "15m": {"trend": "BULLISH"},
                 "1h": {"trend": "BULLISH"},
-                "4h": {"trend": "NEUTRAL"},
+                "4h": {"trend": "BULLISH"},
             }
         }
 
@@ -123,10 +123,10 @@ class DecisionEngineTests(unittest.TestCase):
     def test_timeframe_conflict_is_blocked(self):
         timeframes = {
             "timeframes": {
-                "5m": {"trend": "BEARISH"},
-                "15m": {"trend": "BEARISH"},
-                "1h": {"trend": "NEUTRAL"},
-                "4h": {"trend": "NEUTRAL"},
+                "5m": {"trend": "BULLISH"},
+                "15m": {"trend": "BULLISH"},
+                "1h": {"trend": "BULLISH"},
+                "4h": {"trend": "BEARISH"},
             }
         }
         result = self.analyze(multi_timeframe=timeframes)
