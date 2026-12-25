@@ -15,7 +15,7 @@ class TestUltimateAIMarketDataGuard(unittest.TestCase):
             price = 100 + index * 0.1
 
             rows.append({
-                "time": 1_700_000_000_000 + index * 900_000,
+                "time": 1_700_000_000_000 + index * 3_600_000,
                 "open": price,
                 "high": price + 1,
                 "low": price - 1,
@@ -50,7 +50,7 @@ class TestUltimateAIMarketDataGuard(unittest.TestCase):
             calculate.assert_not_called()
 
     def test_stale_market_data_is_rejected(self):
-        self.assert_rejected_before_analysis(25.0)
+        self.assert_rejected_before_analysis(81.0)
 
     def test_negative_market_data_age_is_rejected(self):
         self.assert_rejected_before_analysis(-1.0)
