@@ -1,5 +1,3 @@
-
-
 import json
 import logging
 import os
@@ -279,7 +277,7 @@ def market_summary(market, item, bot):
             f"📈 وضعیت EMA20/EMA50: {trend}\n"
             f"📉 RSI: {number(rsi)}\n"
             f"💪 قدرت روند ADX: {number(adx)}\n"
-            f"🕯 زمان آخرین کندل ۱۵ دقیقه: "
+            f"🕯 زمان آخرین کندل ۱ ساعته: "
             f"{timestamp_text(candle_time)}\n"
             f"🕒 تازگی داده کندل: {number(age)} دقیقه\n"
             f"🔌 منبع داده تحلیل: {source} ({symbol})"
@@ -555,7 +553,7 @@ def build_report(bot, market_results):
 
     report = (
         "📋 گزارش دوره‌ای ۳۰ دقیقه‌ای فندق آلتیمیت AI\n"
-        "🕯 مبنای تحلیل تکنیکال: کندل‌های ۱۵ دقیقه‌ای\n"
+        "🕯 مبنای تحلیل اصلی: کندل ۱ ساعته | تأیید ورود: ۱۵ دقیقه‌ای\n"
         f"🕒 زمان تولید: "
         f"{datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}\n"
         "━━━━━━━━━━━━━━━━━━\n\n"
@@ -696,8 +694,8 @@ def run_cycle():
 
         else:
             bot.telegram.send_status(
-                "🔎 نتیجه تحلیل این چرخه "
-                "(بر پایه کندل‌های ۱۵ دقیقه‌ای)\n"
+                "🔎 نتیجه تحلیل این چرخه\n"
+                "🕯 تحلیل اصلی: ۱ ساعته | تأیید ورود: ۱۵ دقیقه‌ای\n"
                 "━━━━━━━━━━━━━━━━━━\n\n"
                 "در این چرخه هیچ سیگنال واجد شرایطی تأیید نشد.\n"
                 "فیلترهای کنترل کیفیت برای جلوگیری از سیگنال ضعیف حفظ شدند.\n\n"
