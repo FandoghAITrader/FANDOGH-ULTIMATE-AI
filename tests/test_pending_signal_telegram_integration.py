@@ -39,6 +39,7 @@ class PendingSignalTelegramIntegrationTests(unittest.TestCase):
             "signal": "LONG",
             "strategy": "RESTART_RECOVERY_TEST",
             "quality_score": 85,
+            "notification_status": "PENDING",
             "risk": {
                 "direction": "LONG",
                 "entry": 100.0,
