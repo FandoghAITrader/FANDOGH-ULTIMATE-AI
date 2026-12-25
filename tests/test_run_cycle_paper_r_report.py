@@ -1,4 +1,3 @@
-
 import unittest
 from types import SimpleNamespace
 
@@ -78,6 +77,42 @@ class RunCyclePaperRReportTests(unittest.TestCase):
         self.assertIn("طلای جهانی", report)
         self.assertIn("۲٫۰۰R", report)
         self.assertIn("-۱٫۰۰R", report)
+
+    def test_periodic_report_excludes_closed_trade_details_but_keeps_history_stats(self):
+        records = [
+            {
+                "id": "OLD-CLOSED-TRADE-987",
+                "market": "BTC/USD",
+                "direction": "LONG",
+                "mode": "PAPER_ONLY",
+                "status": "CLOSED",
+                "result": "WIN",
+                "evaluation_status": "TP3_TOUCHED",
+                "entry": 100,
+                "stop_loss": 95,
+                "take_profits": [105, 110, 115],
+                "highest_target_hit": 3,
+                "exit_price": 115,
+                "created_at": "2026-12-24T10:00:00Z",
+                "closed_at": "2026-12-24T11:00:00Z",
+            },
+        ]
+
+        bot = self.make_bot(records)
+
+        report = run_cycle.build_report(
+            bot,
+            {
+                "BTC/USD": {"status": "ERROR"},
+                "XAU/USD": {"status": "ERROR"},
+            },
+        )
+
+        self.assertIn("معاملات بسته‌شده: 1", report)
+        self.assertIn("عملکرد کلی", report)
+        self.assertNotIn("جزئیات آخرین معاملات بسته‌شده", report)
+        self.assertNotIn("OLD-CLOSED-TRADE-987", report)
+        self.assertNotIn("قیمت خروج ثبت‌شده", report)
 
     def test_periodic_report_discloses_r_calculation_assumptions(self):
         bot = self.make_bot([])
