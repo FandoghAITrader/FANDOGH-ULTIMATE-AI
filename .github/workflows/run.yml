@@ -1,3 +1,4 @@
+
 name: FANDOGH ULTIMATE AI
 
 on:
@@ -6,7 +7,7 @@ on:
     - cron: "*/15 * * * *"
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: fandogh-paper-state
@@ -20,6 +21,8 @@ jobs:
     steps:
       - name: Checkout project
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -31,7 +34,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Restore paper state
+      # Legacy cache is retained only for first-time migration.
+      - name: Restore legacy paper state
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -41,7 +45,39 @@ jobs:
           restore-keys: |
             fandogh-paper-state-
 
-      - name: Initialize state files
+      - name: Check encrypted state branch
+        id: state_branch
+        shell: bash
+        run: |
+          if git ls-remote --exit-code --heads origin paper-state >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Fetch encrypted state
+        if: steps.state_branch.outputs.exists == 'true'
+        shell: bash
+        run: |
+          git fetch origin paper-state
+          mkdir -p .paper-state
+
+          git show origin/paper-state:performance.json.enc \
+            > .paper-state/performance.json.enc
+
+          git show origin/paper-state:report_state.json.enc \
+            > .paper-state/report_state.json.enc
+
+      - name: Restore encrypted state
+        if: steps.state_branch.outputs.exists == 'true'
+        env:
+          PAPER_STATE_ENCRYPTION_KEY: ${{ secrets.PAPER_STATE_ENCRYPTION_KEY }}
+        run: |
+          python state_store.py restore --encrypted-dir .paper-state
+
+      - name: Initialize first-run state
+        if: steps.state_branch.outputs.exists != 'true'
+        shell: bash
         run: |
           if [ ! -f performance.json ]; then
             echo '[]' > performance.json
@@ -62,11 +98,40 @@ jobs:
         run: |
           python run_cycle.py
 
-      - name: Save paper state
+      - name: Encrypt paper state
         if: success()
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            performance.json
-            report_state.json
-          key: fandogh-paper-state-${{ github.run_id }}
+        env:
+          PAPER_STATE_ENCRYPTION_KEY: ${{ secrets.PAPER_STATE_ENCRYPTION_KEY }}
+        run: |
+          python state_store.py encrypt --output-dir .paper-state
+
+      - name: Publish encrypted state
+        if: success()
+        shell: bash
+        run: |
+          set -e
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if [ "${{ steps.state_branch.outputs.exists }}" = "true" ]; then
+            git worktree add --detach ../paper-state origin/paper-state
+            git -C ../paper-state switch -C paper-state --track origin/paper-state
+          else
+            git worktree add --detach ../paper-state HEAD
+            git -C ../paper-state switch --orphan paper-state
+            git -C ../paper-state rm -rf .
+          fi
+
+          cp .paper-state/performance.json.enc ../paper-state/
+          cp .paper-state/report_state.json.enc ../paper-state/
+
+          git -C ../paper-state add -f \
+            performance.json.enc report_state.json.enc
+
+          if ! git -C ../paper-state diff --cached --quiet; then
+            git -C ../paper-state commit -m "Update encrypted paper state"
+            git -C ../paper-state push origin paper-state
+          else
+            echo "Encrypted state is unchanged."
+          fi
