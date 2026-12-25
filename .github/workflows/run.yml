@@ -1,4 +1,3 @@
-
 name: FANDOGH ULTIMATE AI
 
 on:
@@ -120,7 +119,7 @@ jobs:
           else
             git worktree add --detach ../paper-state HEAD
             git -C ../paper-state switch --orphan paper-state
-            git -C ../paper-state rm -rf .
+            git -C ../paper-state rm -rf --ignore-unmatch .
           fi
 
           cp .paper-state/performance.json.enc ../paper-state/
