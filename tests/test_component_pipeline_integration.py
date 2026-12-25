@@ -70,6 +70,7 @@ class ComponentPipelineIntegrationTests(unittest.TestCase):
         self.timeframes = {
             "status": "OK",
             "valid_timeframes": 4,
+            "directional_valid_timeframes": 2,
             "timeframes": {
                 "5m": {
                     "trend": "BULLISH",
@@ -77,7 +78,12 @@ class ComponentPipelineIntegrationTests(unittest.TestCase):
                     "price_position": "ABOVE_EMA20",
                     "is_pullback": False,
                 },
-                "15m": {"trend": "BULLISH"},
+                "15m": {
+                    "trend": "BULLISH",
+                    "price": 100.2,
+                    "price_position": "ABOVE_EMA20",
+                    "is_pullback": False,
+                },
                 "1h": {"trend": "BULLISH"},
                 "4h": {"trend": "BULLISH"},
             },
@@ -94,7 +100,11 @@ class ComponentPipelineIntegrationTests(unittest.TestCase):
         self.item = {
             "candles": self.candles,
             "age_minutes": 1.0,
-            "timeframes": {},
+            "timeframes": {
+                "15m": {},
+                "1h": {},
+                "4h": {},
+            },
             "data_source": "TEST_FEED",
             "tick_size": 0.1,
         }
@@ -163,11 +173,8 @@ class ComponentPipelineIntegrationTests(unittest.TestCase):
 
         conflicting = dict(self.timeframes)
         conflicting["timeframes"] = dict(self.timeframes["timeframes"])
-        conflicting["timeframes"]["5m"] = {
+        conflicting["timeframes"]["4h"] = {
             "trend": "BEARISH",
-            "price": 100.2,
-            "price_position": "BELOW_EMA20",
-            "is_pullback": False,
         }
 
         self.bot.multi_timeframe.analyze.return_value = conflicting
