@@ -1324,8 +1324,8 @@ class PerformanceEngine:
                 if decided else 0
             ),
             "breakeven_percent": (
-                round(breakeven / total * 100, 2)
-                if total else 0
+                round(breakeven / len(closed) * 100, 2)
+                if closed else 0
             ),
         }
 
