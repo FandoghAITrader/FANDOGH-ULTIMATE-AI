@@ -11,7 +11,7 @@ def resolve_entry_price(
     Use the latest closed entry-timeframe price only when it remains
     reasonably aligned with the main-timeframe reference price.
 
-    The ATR is taken from the main analysis timeframe (15m).
+    The ATR is taken from the main analysis timeframe (1h).
     """
     values = {
         "main timeframe price": main_timeframe_price,
