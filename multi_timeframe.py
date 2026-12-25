@@ -9,7 +9,8 @@ logger = logging.getLogger("FANDOGH_MTF")
 
 class MultiTimeframeAnalyzer:
 
-    TIMEFRAMES = ("5m", "15m", "1h", "4h")
+    TIMEFRAMES = ("4h", "1h", "15m", "5m")
+    DIRECTION_TIMEFRAMES = ("4h", "1h")
     MIN_CANDLES = 60
     MIN_VALID_CLOSES = 50
 
@@ -30,7 +31,7 @@ class MultiTimeframeAnalyzer:
             "is_pullback": False,
             "price": None,
             "ema20": None,
-            "ema50": None
+            "ema50": None,
         }
 
     def analyze(self, timeframe_data):
@@ -43,6 +44,7 @@ class MultiTimeframeAnalyzer:
         bearish = 0
         neutral = 0
         valid_count = 0
+        directional_valid_count = 0
 
         for timeframe in self.TIMEFRAMES:
 
@@ -68,7 +70,7 @@ class MultiTimeframeAnalyzer:
 
                 df["close"] = pd.to_numeric(
                     df["close"],
-                    errors="coerce"
+                    errors="coerce",
                 )
 
                 close = df["close"].dropna()
@@ -86,12 +88,12 @@ class MultiTimeframeAnalyzer:
 
                 ema20_series = close.ewm(
                     span=20,
-                    adjust=False
+                    adjust=False,
                 ).mean()
 
                 ema50_series = close.ewm(
                     span=50,
-                    adjust=False
+                    adjust=False,
                 ).mean()
 
                 price = float(close.iloc[-1])
@@ -99,8 +101,8 @@ class MultiTimeframeAnalyzer:
                 ema50 = float(ema50_series.iloc[-1])
 
                 if not all(
-                    self.valid_number(x)
-                    for x in (price, ema20, ema50)
+                    self.valid_number(value)
+                    for value in (price, ema20, ema50)
                 ):
                     raise ValueError(
                         "Non-finite timeframe result"
@@ -108,10 +110,15 @@ class MultiTimeframeAnalyzer:
 
                 valid_count += 1
 
+                if timeframe in self.DIRECTION_TIMEFRAMES:
+                    directional_valid_count += 1
+
                 if ema20 > ema50:
                     trend = "BULLISH"
                     alignment = "BULLISH"
-                    bullish += 1
+
+                    if timeframe in self.DIRECTION_TIMEFRAMES:
+                        bullish += 1
 
                     if price >= ema20:
                         price_position = "ABOVE_EMA20"
@@ -123,7 +130,9 @@ class MultiTimeframeAnalyzer:
                 elif ema20 < ema50:
                     trend = "BEARISH"
                     alignment = "BEARISH"
-                    bearish += 1
+
+                    if timeframe in self.DIRECTION_TIMEFRAMES:
+                        bearish += 1
 
                     if price <= ema20:
                         price_position = "BELOW_EMA20"
@@ -135,9 +144,12 @@ class MultiTimeframeAnalyzer:
                 else:
                     trend = "NEUTRAL"
                     alignment = "NEUTRAL"
+
+                    if timeframe in self.DIRECTION_TIMEFRAMES:
+                        neutral += 1
+
                     price_position = "AT_EMA20"
                     is_pullback = False
-                    neutral += 1
 
                 results[timeframe] = {
                     "trend": trend,
@@ -146,14 +158,14 @@ class MultiTimeframeAnalyzer:
                     "is_pullback": is_pullback,
                     "price": round(price, 8),
                     "ema20": round(ema20, 8),
-                    "ema50": round(ema50, 8)
+                    "ema50": round(ema50, 8),
                 }
 
             except Exception as error:
                 logger.warning(
                     "%s timeframe analysis failed: %s",
                     timeframe,
-                    error
+                    error,
                 )
 
                 results[timeframe] = self.empty_result("ERROR")
@@ -165,17 +177,17 @@ class MultiTimeframeAnalyzer:
         else:
             status = "INSUFFICIENT_DATA"
 
-        if valid_count >= 3 and bullish >= 3:
+        if directional_valid_count < 2:
+            overall = "UNAVAILABLE"
+            alignment = "NOT_ALIGNED"
+
+        elif bullish == 2:
             overall = "BULLISH"
             alignment = "BULLISH"
 
-        elif valid_count >= 3 and bearish >= 3:
+        elif bearish == 2:
             overall = "BEARISH"
             alignment = "BEARISH"
-
-        elif valid_count == 0:
-            overall = "UNAVAILABLE"
-            alignment = "NOT_ALIGNED"
 
         else:
             overall = "MIXED"
@@ -188,7 +200,8 @@ class MultiTimeframeAnalyzer:
             "bearish_timeframes": bearish,
             "neutral_timeframes": neutral,
             "valid_timeframes": valid_count,
+            "directional_valid_timeframes": directional_valid_count,
             "alignment": alignment,
             "timeframes": results,
-            "educational_only": True
+            "educational_only": True,
         }
