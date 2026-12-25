@@ -358,6 +358,74 @@ class PerformanceEngineTests(unittest.TestCase):
         self.assertEqual(stats["breakeven"], 1)
         self.assertEqual(stats["breakeven_percent"], 100.0)
 
+    def test_same_candle_is_not_evaluated_twice(self):
+        self.register_long()
+
+        created_ms = self.engine.timestamp_ms(
+            self.engine.records[0]["created_at"]
+        )
+
+        candle_time = created_ms + 3_600_000
+
+        first = [{
+            "time": candle_time,
+            "high": 102.0,
+            "low": 99.0,
+        }]
+
+        second = [{
+            "time": candle_time,
+            "high": 106.0,
+            "low": 99.0,
+        }]
+
+        self.engine.evaluate_open_signals(
+            "BTC/USD",
+            first,
+            interval_ms=3_600_000,
+        )
+
+        events = self.engine.evaluate_open_signals(
+            "BTC/USD",
+            second,
+            interval_ms=3_600_000,
+        )
+
+        self.assertEqual(events, [])
+        self.assertEqual(
+            self.engine.records[0]["highest_target_hit"],
+            0,
+        )
+        self.assertEqual(
+            self.engine.records[0]["last_evaluated_candle_time"],
+            candle_time,
+        )
+
+    def test_candle_before_signal_is_not_evaluated(self):
+        self.register_long()
+
+        created_ms = self.engine.timestamp_ms(
+            self.engine.records[0]["created_at"]
+        )
+
+        candles = [{
+            "time": created_ms - 3_600_000,
+            "high": 106.0,
+            "low": 94.0,
+        }]
+
+        events = self.engine.evaluate_open_signals(
+            "BTC/USD",
+            candles,
+            interval_ms=3_600_000,
+        )
+
+        self.assertEqual(events, [])
+        self.assertEqual(
+            self.engine.records[0]["status"],
+            "OPEN",
+        )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
