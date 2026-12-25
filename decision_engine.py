@@ -31,14 +31,15 @@ class DecisionEngine:
         "order_block": 7.0,
     }
 
-    TIMEFRAMES = ("5m", "15m", "1h", "4h")
+    TIMEFRAMES = ("4h", "1h")
+    DIRECTION_TIMEFRAMES = ("4h", "1h")
 
     def __init__(
         self,
         minimum_adx=16.0,
         minimum_di_gap=1.5,
         minimum_strategy_votes=1,
-        minimum_timeframe_votes=3,
+        minimum_timeframe_votes=2,
         maximum_ema_distance_atr=2.5,
         minimum_score_difference=1
     ):
@@ -68,7 +69,7 @@ class DecisionEngine:
         if self.minimum_strategy_votes < 1:
             raise ValueError("Invalid minimum_strategy_votes")
 
-        if not 1 <= self.minimum_timeframe_votes <= 4:
+        if self.minimum_timeframe_votes != 2:
             raise ValueError("Invalid minimum_timeframe_votes")
 
         if (
@@ -532,73 +533,51 @@ class DecisionEngine:
                 "INVALID_TIMEFRAMES"
             )
 
-        aligned_tf = 0
-        opposing_tf = 0
-        neutral_tf = 0
-        valid_tf = 0
-
         expected_trend = (
             "BULLISH" if candidate == "LONG"
             else "BEARISH"
         )
 
-        opposite_trend = (
-            "BEARISH" if candidate == "LONG"
-            else "BULLISH"
-        )
+        aligned_tf = 0
+        timeframe_details = {}
 
-        for timeframe in self.TIMEFRAMES:
+        for timeframe in self.DIRECTION_TIMEFRAMES:
             item = timeframe_results.get(timeframe)
 
             if not isinstance(item, dict):
-                continue
+                return blocked(
+                    f"Missing {timeframe} directional data",
+                    "INSUFFICIENT_TIMEFRAMES"
+                )
 
             trend = self.word(item, "trend")
 
-            if trend not in (
-                "BULLISH",
-                "BEARISH",
-                "NEUTRAL"
-            ):
-                continue
+            if trend not in ("BULLISH", "BEARISH"):
+                return blocked(
+                    f"{timeframe} trend is neutral or unavailable",
+                    "TIMEFRAME_NOT_CONFIRMED"
+                )
 
-            valid_tf += 1
+            timeframe_details[timeframe] = trend
 
-            if trend == expected_trend:
-                aligned_tf += 1
-            elif trend == opposite_trend:
-                opposing_tf += 1
-            else:
-                neutral_tf += 1
+            if trend != expected_trend:
+                return blocked(
+                    f"{timeframe} trend conflicts with proposed direction",
+                    "TIMEFRAME_CONFLICT"
+                )
 
-        if valid_tf < self.minimum_timeframe_votes:
+            aligned_tf += 1
+
+        if aligned_tf != 2:
             return blocked(
-                "Insufficient valid timeframe data",
+                "Both 4h and 1h confirmation are required",
                 "INSUFFICIENT_TIMEFRAMES"
             )
 
-        # Important: detect conflict BEFORE no-confirmation.
-        if opposing_tf > 0 and opposing_tf >= aligned_tf:
-            return blocked(
-                "Opposing timeframes equal or outnumber aligned timeframes",
-                "TIMEFRAME_CONFLICT"
-            )
-
-        if aligned_tf == 0:
-            return blocked(
-                "No timeframe confirms the proposed direction",
-                "TIMEFRAME_NOT_CONFIRMED"
-            )
-
-        mtf_factor = (
-            aligned_tf + neutral_tf * 0.5
-        ) / valid_tf
+        mtf_factor = 1.0
 
         reasons.append(
-            f"MTF aligned={aligned_tf}, "
-            f"opposing={opposing_tf}, "
-            f"neutral={neutral_tf}, "
-            f"valid={valid_tf}"
+            "4h and 1h directional confirmation aligned"
         )
 
         # --------------------------------------------------
