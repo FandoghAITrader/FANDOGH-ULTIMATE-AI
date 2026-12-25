@@ -221,7 +221,7 @@ class ComponentPipelineIntegrationTests(unittest.TestCase):
         self.assertIn("حد سود اول", message)
         self.assertIn("حد سود دوم", message)
         self.assertIn("حد سود سوم", message)
-        self.assertIn("فقط تحلیل و شبیه‌سازی آزمایشی", message)
+        self.assertIn("فقط تحلیل و شبیه‌سازی آموزشی", message)
 
         self.assertEqual(payload["risk"]["mode"], "PAPER_ONLY")
         self.assertEqual(len(payload["risk"]["take_profits"]), 3)
