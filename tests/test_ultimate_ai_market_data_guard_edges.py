@@ -15,7 +15,7 @@ class TestUltimateAIMarketDataGuardEdges(unittest.TestCase):
             price = 100 + index * 0.1
 
             rows.append({
-                "time": 1_700_000_000_000 + index * 900_000,
+                "time": 1_700_000_000_000 + index * 3_600_000,
                 "open": price,
                 "high": price + 1,
                 "low": price - 1,
@@ -70,13 +70,13 @@ class TestUltimateAIMarketDataGuardEdges(unittest.TestCase):
         self.assert_accepted_by_age_guard(0)
 
     def test_exact_maximum_age_is_accepted(self):
-        self.assert_accepted_by_age_guard(20.0)
+        self.assert_accepted_by_age_guard(80.0)
 
     def test_numeric_string_age_is_accepted(self):
         self.assert_accepted_by_age_guard("5")
 
     def test_age_just_above_maximum_is_rejected(self):
-        self.assert_rejected_before_analysis(20.0001)
+        self.assert_rejected_before_analysis(80.0001)
 
     def test_positive_infinity_is_rejected(self):
         self.assert_rejected_before_analysis(float("inf"))
@@ -89,4 +89,4 @@ class TestUltimateAIMarketDataGuardEdges(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    unittest.main(verbosity=2)
