@@ -1,4 +1,3 @@
-
 import os
 import tempfile
 import unittest
@@ -338,6 +337,26 @@ class PerformanceEngineTests(unittest.TestCase):
         self.assertEqual(market_stats["open_signals"], 1)
         self.assertEqual(market_stats["closed_signals"], 1)
         self.assertEqual(market_stats["review_required"], 1)
+
+    def test_breakeven_percent_uses_closed_signals_only(self):
+        breakeven_id = self.register_long()
+
+        self.engine.close_signal(
+            breakeven_id,
+            result="BREAKEVEN",
+            exit_price=100.0,
+        )
+
+        self.register_long()
+        self.register_short()
+
+        stats = self.engine.statistics()
+
+        self.assertEqual(stats["total_signals"], 3)
+        self.assertEqual(stats["closed_signals"], 1)
+        self.assertEqual(stats["open_signals"], 2)
+        self.assertEqual(stats["breakeven"], 1)
+        self.assertEqual(stats["breakeven_percent"], 100.0)
 
 
 if __name__ == "__main__":
