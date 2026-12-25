@@ -1,4 +1,3 @@
-
 import os
 import math
 import logging
@@ -15,7 +14,6 @@ PERSIAN_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 class TelegramBot:
 
     def __init__(self):
-
         self.token = os.getenv("BOT_TOKEN")
         self.chat_id = os.getenv("CHAT_ID")
 
@@ -25,22 +23,15 @@ class TelegramBot:
         if not self.chat_id:
             raise ValueError("CHAT_ID is missing")
 
-        self.api_url = (
-            f"https://api.telegram.org/bot{self.token}"
-        )
-
+        self.api_url = f"https://api.telegram.org/bot{self.token}"
         self.session = requests.Session()
 
     def _split_message(self, message):
-
         message = str(message)
         chunks = []
 
         while len(message) > MAX_MESSAGE_LENGTH:
-
-            split_at = message.rfind(
-                "\n", 0, MAX_MESSAGE_LENGTH
-            )
+            split_at = message.rfind("\n", 0, MAX_MESSAGE_LENGTH)
 
             if split_at < 1:
                 split_at = MAX_MESSAGE_LENGTH
@@ -54,7 +45,6 @@ class TelegramBot:
         return chunks
 
     def send_message(self, message):
-
         if not isinstance(message, str) or not message.strip():
             return False
 
@@ -62,7 +52,6 @@ class TelegramBot:
         all_sent = True
 
         for chunk in chunks:
-
             url = f"{self.api_url}/sendMessage"
 
             payload = {
@@ -72,7 +61,6 @@ class TelegramBot:
             }
 
             try:
-
                 response = self.session.post(
                     url,
                     json=payload,
@@ -83,27 +71,17 @@ class TelegramBot:
                 result = response.json()
 
                 if not result.get("ok"):
-                    logger.error(
-                        "Telegram API rejected message"
-                    )
+                    logger.error("Telegram API rejected message")
                     all_sent = False
 
-            except (
-                requests.RequestException,
-                ValueError
-            ):
-
-                logger.exception(
-                    "Telegram message delivery failed"
-                )
-
+            except (requests.RequestException, ValueError):
+                logger.exception("Telegram message delivery failed")
                 all_sent = False
 
         return all_sent
 
     @staticmethod
     def _format_number(value):
-
         try:
             number = float(value)
 
@@ -117,7 +95,6 @@ class TelegramBot:
 
     @staticmethod
     def _format_market(market):
-
         markets = {
             "BTC/USD": "بیت‌کوین",
             "BTC/USDT": "بیت‌کوین",
@@ -126,26 +103,20 @@ class TelegramBot:
             "GC=F": "طلای جهانی",
         }
 
-        return markets.get(
-            str(market).upper(),
-            str(market)
-        )
+        return markets.get(str(market).upper(), str(market))
 
     @staticmethod
     def _format_source(market, source=None):
-
         market_key = str(market).upper()
         source_key = str(source or "").upper()
 
         if market_key in ("BTC/USD", "BTC/USDT"):
-
             if "TOOBIT" in source_key:
                 return "Toobit Spot (بازار نقدی)"
 
             return source or "منبع ثبت‌نشده"
 
         if market_key in ("XAU/USD", "XAUUSD", "GC=F"):
-
             if "PERPETUAL" in source_key or "SWAP" in source_key:
                 return "Toobit Perpetual (قرارداد دائمی)"
 
@@ -158,7 +129,6 @@ class TelegramBot:
 
     @staticmethod
     def _format_score(score):
-
         try:
             value = float(score)
 
@@ -188,6 +158,14 @@ class TelegramBot:
             logger.error("Missing risk calculation")
             return False
 
+        # Explicit educational paper-only enforcement
+        if (
+            risk.get("mode") != "PAPER_ONLY"
+            or risk.get("educational_only") is not True
+        ):
+            logger.error("Only explicitly educational paper signals are allowed")
+            return False
+
         if risk.get("direction") != direction:
             logger.error("Signal and risk direction mismatch")
             return False
@@ -204,7 +182,6 @@ class TelegramBot:
             return False
 
         try:
-
             values = [
                 float(entry),
                 float(stop_loss),
@@ -229,10 +206,12 @@ class TelegramBot:
             if not stop_value < entry_value:
                 return False
 
-            if not all(
-                tp > entry_value
-                for tp in target_values
+            if not (
+                entry_value < target_values[0]
+                < target_values[1]
+                < target_values[2]
             ):
+                logger.error("LONG targets must be strictly ascending")
                 return False
 
             direction_text = "🟢 خرید (لانگ)"
@@ -242,10 +221,12 @@ class TelegramBot:
             if not stop_value > entry_value:
                 return False
 
-            if not all(
-                0 < tp < entry_value
-                for tp in target_values
+            if not (
+                entry_value > target_values[0]
+                > target_values[1]
+                > target_values[2]
             ):
+                logger.error("SHORT targets must be strictly descending")
                 return False
 
             direction_text = "🔴 فروش (شورت)"
@@ -253,21 +234,17 @@ class TelegramBot:
         reasons = signal.get("reasons", [])
 
         if isinstance(reasons, (list, tuple)):
-
             reasons_text = "\n".join(
                 f"• {str(reason)[:200]}"
                 for reason in reasons[:10]
             )
-
         else:
-
             reasons_text = str(reasons)[:1000]
 
         if not reasons_text.strip():
             reasons_text = "دلیل تکمیلی برای تحلیل ثبت نشده است."
 
         market = signal.get("market", "نامشخص")
-
         market_name = self._format_market(market)
 
         market_context = signal.get("market_context", {})
@@ -287,31 +264,24 @@ class TelegramBot:
         message = (
             "💎 فندق آلتیمیت AI پرو\n"
             "━━━━━━━━━━━━━━━━━━\n\n"
-
             f"📊 بازار: {market_name}\n"
             f"📡 منبع قیمت: {source}\n"
             f"📌 جهت تحلیل: {direction_text}\n"
             f"⭐ امتیاز کیفیت تحلیل: {quality}\n\n"
-
             "━━━━━━━━━━━━━━━━━━\n"
             "📍 سطوح معامله آزمایشی\n"
             "━━━━━━━━━━━━━━━━━━\n\n"
-
             f"🟢 نقطه ورود: {self._format_number(entry)}\n"
             f"🛑 حد ضرر: {self._format_number(stop_loss)}\n\n"
-
             f"🎯 حد سود اول: {self._format_number(targets[0])}\n"
             f"🎯 حد سود دوم: {self._format_number(targets[1])}\n"
             f"🎯 حد سود سوم: {self._format_number(targets[2])}\n\n"
-
             "━━━━━━━━━━━━━━━━━━\n"
             "🧠 دلایل تحلیل\n"
             "━━━━━━━━━━━━━━━━━━\n\n"
-
             f"{reasons_text}\n\n"
-
             "━━━━━━━━━━━━━━━━━━\n"
-            "⚠️ فقط تحلیل و شبیه‌سازی آزمایشی\n"
+            "⚠️ فقط تحلیل و شبیه‌سازی آموزشی\n"
             "هیچ سفارش واقعی در بازار ثبت نمی‌شود.\n"
             "امتیاز کیفیت، احتمال موفقیت نیست.\n"
             "این پیام توصیه قطعی معاملاتی نیست."
@@ -320,12 +290,10 @@ class TelegramBot:
         return self.send_message(message)
 
     def send_status(self, message):
-
         return self.send_message(
             "💎 فندق آلتیمیت AI پرو\n\n"
             f"{message}"
         )
 
     def close(self):
-
         self.session.close()
