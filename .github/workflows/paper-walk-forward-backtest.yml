@@ -11,6 +11,8 @@ on:
       - "run_paper_backtest.py"
       - "walk_forward_backtest.py"
       - "production_signal_provider.py"
+      - "telegram_bot.py"
+      - "ultimate_ai.py"
   workflow_dispatch:
     inputs:
       market:
