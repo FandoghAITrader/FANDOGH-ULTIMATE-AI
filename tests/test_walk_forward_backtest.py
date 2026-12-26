@@ -1,0 +1,143 @@
+import unittest
+
+import pandas as pd
+
+from walk_forward_backtest import WalkForwardBacktester
+
+
+class FakeRiskEngine:
+    max_risk_percent = 1.0
+
+    def calculate(self, direction, entry, atr, account_balance, tick_size=None):
+        distance = 1.0
+        if direction == "LONG":
+            stop = entry - distance
+            targets = [entry + 1.0, entry + 2.0, entry + 3.0]
+        else:
+            stop = entry + distance
+            targets = [entry - 1.0, entry - 2.0, entry - 3.0]
+        return {
+            "entry": entry,
+            "stop_loss": stop,
+            "take_profits": targets,
+            "risk_amount": account_balance * 0.01,
+        }
+
+
+def candles(rows):
+    return pd.DataFrame([
+        {
+            "time": 1_700_000_000_000 + index * 60_000,
+            "open": row[0],
+            "high": row[1],
+            "low": row[2],
+            "close": row[3],
+            "volume": 10.0,
+        }
+        for index, row in enumerate(rows)
+    ])
+
+
+class WalkForwardBacktesterTests(unittest.TestCase):
+    def setUp(self):
+        self.engine = WalkForwardBacktester(risk_engine=FakeRiskEngine())
+
+    def test_entry_is_next_candle_open_and_only_closed_history_is_passed(self):
+        frame = candles([
+            (100, 101, 99, 100),
+            (100, 101, 99, 100),
+            (100, 101, 99, 100),
+            (100, 101.2, 99.5, 101),
+            (101, 102.2, 100.5, 102),
+            (102, 103.2, 101.5, 103),
+            (103, 103.5, 102.5, 103),
+            (103, 103.5, 102.5, 103),
+        ])
+        seen = []
+
+        def provider(history):
+            seen.append(history.copy())
+            if len(history) == 3:
+                return {"signal": "LONG", "atr": 1.0}
+            return {"signal": "WAIT"}
+
+        result = self.engine.run(
+            frame, provider, "BTC/USD", "1m",
+            warmup=3, test_window=5, step=5,
+        )
+
+        trade = result["trades"][0]
+        self.assertEqual(trade["entry_index"], 3)
+        self.assertEqual(trade["entry"], 100.0)
+        self.assertEqual(trade["entry_candle_time"], int(frame.iloc[3]["time"]))
+        self.assertEqual(trade["status"], "CLOSED")
+        self.assertEqual(trade["reason"], "TP3")
+        self.assertAlmostEqual(trade["gross_r"], 2.0)
+        self.assertEqual(result["summary"]["closed_trades"], 1)
+        self.assertFalse(result["costs_included"])
+        self.assertIsNone(result["net_pnl"])
+        self.assertTrue(all(
+            int(history.iloc[-1]["time"]) < int(frame.iloc[min(len(history), 7)]["time"])
+            for history in seen if len(history) == 3
+        ))
+
+    def test_stop_and_target_in_same_candle_are_excluded_as_ambiguous(self):
+        frame = candles([
+            (100, 101, 99, 100),
+            (100, 101, 99, 100),
+            (100, 101, 99, 100),
+            (100, 101.2, 98.5, 100),
+            (100, 101, 99.5, 100),
+        ])
+
+        def provider(history):
+            return {"signal": "LONG", "atr": 1.0} if len(history) == 3 else {"signal": "WAIT"}
+
+        result = self.engine.run(
+            frame, provider, "BTC/USD", "1m",
+            warmup=3, test_window=2,
+        )
+        self.assertEqual(result["trades"][0]["status"], "AMBIGUOUS")
+        self.assertEqual(result["summary"]["ambiguous_trades"], 1)
+        self.assertEqual(result["summary"]["closed_trades"], 0)
+
+    def test_open_trade_at_test_window_end_is_unresolved_not_a_win(self):
+        frame = candles([
+            (100, 101, 99, 100),
+            (100, 101, 99, 100),
+            (100, 101, 99, 100),
+            (100, 100.5, 99.5, 100),
+            (100, 100.5, 99.5, 100),
+        ])
+
+        def provider(history):
+            return {"signal": "LONG", "atr": 1.0} if len(history) == 3 else {"signal": "WAIT"}
+
+        result = self.engine.run(
+            frame, provider, "BTC/USD", "1m",
+            warmup=3, test_window=2,
+        )
+        self.assertEqual(result["trades"][0]["status"], "UNRESOLVED")
+        self.assertEqual(result["summary"]["unresolved_trades"], 1)
+        self.assertEqual(result["summary"]["closed_trades"], 0)
+
+    def test_overlapping_test_folds_are_rejected(self):
+        frame = candles([(100, 101, 99, 100)] * 10)
+        with self.assertRaises(ValueError):
+            self.engine.run(
+                frame, lambda history: {"signal": "WAIT"},
+                "BTC/USD", "1m", warmup=3,
+                test_window=4, step=3,
+            )
+
+    def test_invalid_ohlc_is_rejected(self):
+        frame = candles([(100, 99, 98, 100)] * 5)
+        with self.assertRaises(ValueError):
+            self.engine.run(
+                frame, lambda history: {"signal": "WAIT"},
+                "BTC/USD", "1m", warmup=3, test_window=2,
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
