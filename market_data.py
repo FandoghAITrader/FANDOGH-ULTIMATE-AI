@@ -431,6 +431,170 @@ def fetch_live_contract_price(market, now_ms=None):
     }
 
 
+
+def fetch_historical_funding_rates(market, start_time_ms, end_time_ms, limit=1000, max_pages=1000):
+    """Fetch settled Toobit USDT-M funding records using the documented ID cursor."""
+    if market not in MARKET_SYMBOLS:
+        raise ValueError(f"Unsupported market: {market}")
+    if MARKET_SYMBOLS[market]["source"] != "TOOBIT_PERPETUAL":
+        raise ValueError("Funding history is only available for configured perpetual markets")
+    if any(isinstance(v, bool) or not isinstance(v, int) or v <= 0 for v in (start_time_ms, end_time_ms)):
+        raise ValueError("Funding history timestamps must be positive integers")
+    if end_time_ms <= start_time_ms:
+        raise ValueError("Funding history end must be after start")
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
+        raise ValueError("Funding history limit must be between 1 and 1000")
+    if isinstance(max_pages, bool) or not isinstance(max_pages, int) or max_pages < 1:
+        raise ValueError("max_pages must be positive")
+
+    url = "https://api.toobit.com/api/v1/futures/historyFundingRate"
+    symbol = MARKET_SYMBOLS[market]["symbol"]
+    cursor = None
+    seen_ids = set()
+    records = []
+    reached_start = False
+
+    for _ in range(max_pages):
+        params = {"symbol": symbol, "limit": limit}
+        if cursor is not None:
+            params["fromId"] = cursor
+        response = _get_historical_page(url, params)
+        rows = _extract_rows(response.json())
+        if not rows:
+            break
+
+        page_ids = []
+        for row in rows:
+            if not isinstance(row, dict):
+                raise ValueError("Invalid Toobit funding history row")
+            try:
+                record_id = int(row["id"])
+                settle_time = int(row["settleTime"])
+                rate = float(row["settleRate"])
+                funding_type = int(row.get("fundingType", 0))
+            except (KeyError, TypeError, ValueError, OverflowError) as error:
+                raise ValueError("Malformed Toobit funding history record") from error
+            if (
+                record_id <= 0 or settle_time <= 0 or not np.isfinite(rate)
+                or funding_type not in (0, 1)
+                or row.get("symbol") != symbol
+            ):
+                raise ValueError("Invalid Toobit funding history values")
+            page_ids.append(record_id)
+            if record_id in seen_ids:
+                continue
+            seen_ids.add(record_id)
+            if start_time_ms <= settle_time <= end_time_ms:
+                records.append({
+                    "id": record_id,
+                    "symbol": symbol,
+                    "settle_time": settle_time,
+                    "settle_rate": rate,
+                    "period": str(row.get("period", "")),
+                    "funding_type": funding_type,
+                    "source": "TOOBIT_HISTORY_FUNDING_RATE",
+                })
+        if not page_ids:
+            break
+        smallest_id = min(page_ids)
+        oldest_time = min(int(row["settleTime"]) for row in rows)
+        if oldest_time < start_time_ms:
+            reached_start = True
+            break
+        next_cursor = smallest_id
+        if cursor is not None and next_cursor >= cursor:
+            raise ValueError("Toobit funding history cursor did not move backwards")
+        cursor = next_cursor
+    else:
+        raise RuntimeError("Toobit funding history exceeded maximum pagination pages")
+
+    records.sort(key=lambda item: (item["settle_time"], item["id"]))
+    return {
+        "market": market,
+        "symbol": symbol,
+        "start_time": start_time_ms,
+        "end_time": end_time_ms,
+        "records": records,
+        "reached_start": reached_start,
+        "pagination_complete": reached_start or len(records) == 0,
+        "source": "TOOBIT_PUBLIC_HISTORICAL_FUNDING_RATE",
+    }
+
+
+def fetch_historical_mark_prices(market, start_time_ms, end_time_ms, interval="1h", limit=2000, max_pages=1000):
+    """Fetch Toobit mark-price candles for settlement-time notional valuation."""
+    if market not in MARKET_SYMBOLS:
+        raise ValueError(f"Unsupported market: {market}")
+    if MARKET_SYMBOLS[market]["source"] != "TOOBIT_PERPETUAL":
+        raise ValueError("Mark-price history is only configured for perpetual markets")
+    if interval not in INTERVALS:
+        raise ValueError(f"Unsupported interval: {interval}")
+    if end_time_ms <= start_time_ms:
+        raise ValueError("Mark-price end must be after start")
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 2000:
+        raise ValueError("Mark-price limit must be between 1 and 2000")
+    if isinstance(max_pages, bool) or not isinstance(max_pages, int) or max_pages < 1:
+        raise ValueError("max_pages must be positive")
+
+    url = "https://api.toobit.com/quote/v1/markPrice/klines"
+    symbol = MARKET_SYMBOLS[market]["symbol"]
+    interval_ms = INTERVALS[interval]
+    cursor = start_time_ms
+    rows_by_time = {}
+
+    for _ in range(max_pages):
+        response = _get_historical_page(url, {
+            "symbol": symbol,
+            "interval": interval,
+            "from": cursor,
+            "to": end_time_ms,
+            "limit": limit,
+        })
+        payload = response.json()
+        rows = _extract_rows(payload)
+        if not rows:
+            break
+        latest_time = None
+        for row in rows:
+            if not isinstance(row, dict) or row.get("symbol") != symbol:
+                raise ValueError("Invalid Toobit mark-price row")
+            try:
+                timestamp = int(row["time"])
+                close = float(row["close"])
+            except (KeyError, TypeError, ValueError, OverflowError) as error:
+                raise ValueError("Malformed Toobit mark-price candle") from error
+            if timestamp <= 0 or not np.isfinite(close) or close <= 0:
+                raise ValueError("Invalid Toobit mark-price candle values")
+            if start_time_ms <= timestamp <= end_time_ms:
+                rows_by_time[timestamp] = {
+                    "time": timestamp,
+                    "close": close,
+                    "symbol": symbol,
+                }
+            latest_time = timestamp if latest_time is None else max(latest_time, timestamp)
+        if latest_time is None:
+            break
+        next_cursor = latest_time + interval_ms
+        if next_cursor <= cursor:
+            raise ValueError("Toobit mark-price pagination cursor did not advance")
+        if next_cursor > end_time_ms:
+            break
+        cursor = next_cursor
+    else:
+        raise RuntimeError("Toobit mark-price history exceeded maximum pagination pages")
+
+    candles = [rows_by_time[key] for key in sorted(rows_by_time)]
+    return {
+        "market": market,
+        "symbol": symbol,
+        "interval": interval,
+        "start_time": start_time_ms,
+        "end_time": end_time_ms,
+        "candles": candles,
+        "source": "TOOBIT_HISTORICAL_MARK_PRICE_KLINES",
+    }
+
+
 def fetch_toobit(market, interval=MAIN_INTERVAL, limit=500):
     if market not in MARKET_SYMBOLS:
         raise ValueError(f"Unsupported market: {market}")
