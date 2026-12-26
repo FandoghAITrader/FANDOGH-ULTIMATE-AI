@@ -41,11 +41,11 @@ class UltimateAI:
 
     PAPER_INTERVAL_MS = 3_600_000
 
-    MIN_SIGNAL_SCORE = 70.0
-    SIGNAL_COOLDOWN_MINUTES = 60
+    MIN_SIGNAL_SCORE = 65.0
+    SIGNAL_COOLDOWN_MINUTES = 15
 
-    MIN_VALID_TIMEFRAMES = 2
-    MIN_STRATEGY_VOTES = 2
+    MIN_VALID_TIMEFRAMES = 1
+    MIN_STRATEGY_VOTES = 1
 
     PAPER_BALANCE = 1000.0
 
@@ -707,33 +707,9 @@ class UltimateAI:
             else "BEARISH"
         )
 
-        for timeframe in ("4h", "1h"):
-
-            result = timeframe_results.get(timeframe)
-
-            if not isinstance(result, dict):
-                logger.info(
-                    "%s: missing %s directional confirmation",
-                    market,
-                    timeframe,
-                )
-                return None
-
-            actual_trend = str(
-                result.get("trend", "")
-            ).upper()
-
-            if actual_trend != expected_trend:
-                logger.info(
-                    "%s: %s direction does not confirm %s | "
-                    "actual=%s expected=%s",
-                    market,
-                    timeframe,
-                    proposed_direction,
-                    actual_trend,
-                    expected_trend,
-                )
-                return None
+        # 4h/1h are scored as context in DecisionEngine. They no longer
+        # veto a valid 15m trigger merely because one higher timeframe
+        # is temporarily pointing the other way.
 
         entry_result = timeframe_results.get(
             self.ENTRY_TIMEFRAME
@@ -787,19 +763,8 @@ class UltimateAI:
             )
             return None
 
-        if (
-            str(structure.get("trend", "")).upper()
-            != expected_trend
-        ):
-
-            logger.info(
-                "%s: market structure conflict | actual=%s expected=%s",
-                market,
-                structure.get("trend"),
-                expected_trend,
-            )
-
-            return None
+        # Market structure direction is scored in DecisionEngine;
+        # only unavailable/invalid structure remains a hard data failure.
 
         decision_indicators = {
             "price": indicators.get("price"),
@@ -975,14 +940,14 @@ class UltimateAI:
 
         reasons = [
             "تحلیل اصلی بر اساس کندل بسته‌شده ۱ساعته انجام شده است.",
-            "جهت غالب بازار با بررسی هم‌زمان تایم‌فریم‌های ۴ساعته و ۱ساعته تعیین شده است.",
-            "تایم‌فریم ۱۵دقیقه‌ای فقط برای بررسی موقعیت ورود استفاده شده است.",
+            "تایم‌فریم‌های ۴ساعته و ۱ساعته به‌عنوان شواهد زمینه‌ای در امتیاز نهایی لحاظ شده‌اند.",
+            "تایم‌فریم ۱۵دقیقه‌ای برای تأیید جهت و موقعیت ورود استفاده شده است.",
             "قیمت ورود از آخرین قیمت معتبر تایم‌فریم ۱۵دقیقه‌ای گرفته شده است.",
             "اختلاف قیمت ورود با مرجع ۱ساعته حداکثر یک ATR است.",
-            "ساختار بازار جهت تحلیل را تأیید می‌کند.",
+            "ساختار بازار در امتیاز کیفیت تحلیل لحاظ شده است.",
             "شاخص‌های روند، مومنتوم و نوسان بررسی شده‌اند.",
             (
-                f"تعداد تایم‌فریم‌های تأییدکننده جهت: "
+                f"تعداد تایم‌فریم‌های معتبر جهت‌دار: "
                 f"{directional_valid_timeframes} از ۲"
             ),
             (

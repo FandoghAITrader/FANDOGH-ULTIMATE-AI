@@ -69,7 +69,7 @@ class DecisionEngine:
         if self.minimum_strategy_votes < 1:
             raise ValueError("Invalid minimum_strategy_votes")
 
-        if self.minimum_timeframe_votes != 2:
+        if self.minimum_timeframe_votes not in (1, 2):
             raise ValueError("Invalid minimum_timeframe_votes")
 
         if (
@@ -410,19 +410,8 @@ class DecisionEngine:
                 "RANGE_STRUCTURE"
             )
 
-        # Fail closed when any supplied structural direction conflicts.
-        # This catches an opposing BOS even when the broader trend agrees.
-        if candidate == "LONG" and "BEARISH" in structure_text:
-            return blocked(
-                "Market structure contains bearish directional evidence",
-                "STRUCTURE_CONFLICT"
-            )
-
-        if candidate == "SHORT" and "BULLISH" in structure_text:
-            return blocked(
-                "Market structure contains bullish directional evidence",
-                "STRUCTURE_CONFLICT"
-            )
+        # Directional structure conflicts are scored below rather than
+        # treated as an automatic rejection. Ranging markets remain blocked.
 
         # --------------------------------------------------
         # 5. ADX minimum
@@ -450,62 +439,36 @@ class DecisionEngine:
         # 7. EMA directional alignment
         # --------------------------------------------------
 
+        # EMA, DI and momentum are evidence inputs, not independent
+        # all-or-nothing gates. This allows early setups while retaining
+        # a weighted penalty when evidence is mixed.
         bullish_ema = (
             price > ema200
             and ema20 > ema50
             and ema50 > ema200
         )
-
         bearish_ema = (
             price < ema200
             and ema20 < ema50
             and ema50 < ema200
         )
 
-        ema_aligned = (
-            bullish_ema if candidate == "LONG"
-            else bearish_ema
-        )
-
-        if not ema_aligned:
-            return blocked(
-                "EMA structure does not confirm the proposed direction",
-                "EMA_CONFLICT"
-            )
-
-        # --------------------------------------------------
-        # 8. Directional movement confirmation
-        # --------------------------------------------------
-
         di_gap = plus_di - minus_di
-
         di_aligned = (
             di_gap >= self.minimum_di_gap
             if candidate == "LONG"
             else di_gap <= -self.minimum_di_gap
         )
-
-        if not di_aligned:
-            return blocked(
-                "Directional movement does not confirm the proposed direction",
-                "DI_CONFLICT"
-            )
-
-        # --------------------------------------------------
-        # 9. Momentum confirmation
-        # --------------------------------------------------
-
-        momentum_aligned = (
-            rsi > 50 and macd > 0
-            if candidate == "LONG"
-            else rsi < 50 and macd < 0
+        di_directional = (
+            di_gap > 0 if candidate == "LONG" else di_gap < 0
         )
 
-        if not momentum_aligned:
-            return blocked(
-                "RSI and MACD momentum do not confirm the proposed direction",
-                "MOMENTUM_CONFLICT"
-            )
+        momentum_checks = (
+            (rsi > 50, macd > 0)
+            if candidate == "LONG"
+            else (rsi < 50, macd < 0)
+        )
+        momentum_hits = sum(bool(value) for value in momentum_checks)
 
         # --------------------------------------------------
         # 10. RSI overextension filter
@@ -541,45 +504,43 @@ class DecisionEngine:
         )
 
         aligned_tf = 0
+        opposed_tf = 0
+        valid_tf = 0
         timeframe_details = {}
 
         for timeframe in self.DIRECTION_TIMEFRAMES:
             item = timeframe_results.get(timeframe)
-
             if not isinstance(item, dict):
-                return blocked(
-                    f"Missing {timeframe} directional data",
-                    "INSUFFICIENT_TIMEFRAMES"
-                )
+                continue
 
             trend = self.word(item, "trend")
-
-            if trend not in ("BULLISH", "BEARISH"):
-                return blocked(
-                    f"{timeframe} trend is neutral or unavailable",
-                    "TIMEFRAME_NOT_CONFIRMED"
-                )
-
             timeframe_details[timeframe] = trend
 
-            if trend != expected_trend:
-                return blocked(
-                    f"{timeframe} trend conflicts with proposed direction",
-                    "TIMEFRAME_CONFLICT"
-                )
+            if trend not in ("BULLISH", "BEARISH"):
+                continue
 
-            aligned_tf += 1
+            valid_tf += 1
+            if trend == expected_trend:
+                aligned_tf += 1
+            else:
+                opposed_tf += 1
 
-        if aligned_tf != 2:
+        if valid_tf < self.minimum_timeframe_votes or aligned_tf < 1:
             return blocked(
-                "Both 4h and 1h confirmation are required",
+                "No valid higher-timeframe directional support",
                 "INSUFFICIENT_TIMEFRAMES"
             )
 
-        mtf_factor = 1.0
-
+        # One aligned higher timeframe is enough to keep a setup in play;
+        # opposing higher-timeframe evidence reduces quality instead of
+        # cancelling the setup automatically.
+        mtf_factor = self.clamp(
+            0.50 + 0.25 * aligned_tf - 0.25 * opposed_tf,
+            0.20,
+            1.0
+        )
         reasons.append(
-            "4h and 1h directional confirmation aligned"
+            f"MTF support: aligned={aligned_tf}, opposed={opposed_tf}"
         )
 
         # --------------------------------------------------
@@ -610,10 +571,39 @@ class DecisionEngine:
                 )
             )
 
-        factors["ema"] = 1.0
-        factors["di"] = 1.0
-        factors["momentum"] = 1.0
-        factors["rsi"] = 1.0
+        if candidate == "LONG":
+            ema_hits = sum((
+                price > ema200,
+                ema20 > ema50,
+                ema50 > ema200,
+            ))
+        else:
+            ema_hits = sum((
+                price < ema200,
+                ema20 < ema50,
+                ema50 < ema200,
+            ))
+        factors["ema"] = 0.25 + 0.75 * (ema_hits / 3.0)
+
+        if di_aligned:
+            factors["di"] = 1.0
+        elif di_directional:
+            factors["di"] = 0.65
+        else:
+            factors["di"] = 0.25
+
+        factors["momentum"] = (
+            1.0 if momentum_hits == 2
+            else 0.65 if momentum_hits == 1
+            else 0.25
+        )
+        factors["rsi"] = (
+            1.0 if (
+                (candidate == "LONG" and 52 <= rsi < 70)
+                or (candidate == "SHORT" and 30 < rsi <= 48)
+            )
+            else 0.65
+        )
 
         distance_factor = 1.0 - (
             ema_distance
@@ -633,7 +623,9 @@ class DecisionEngine:
             structure_aligned = "BEARISH" in structure_text
             structure_opposed = "BULLISH" in structure_text
 
-        if structure_aligned:
+        if structure_aligned and structure_opposed:
+            factors["structure"] = 0.55
+        elif structure_aligned:
             factors["structure"] = 1.0
         elif structure_opposed:
             factors["structure"] = 0.15

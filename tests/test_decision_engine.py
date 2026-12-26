@@ -7,7 +7,7 @@ class DecisionEngineTests(unittest.TestCase):
 
     def setUp(self):
         self.engine = DecisionEngine(
-            minimum_strategy_votes=2,
+            minimum_strategy_votes=1,
             minimum_timeframe_votes=2,
         )
 
@@ -85,11 +85,11 @@ class DecisionEngineTests(unittest.TestCase):
         result = self.analyze(indicators=indicators)
         self.assertEqual(result["status"], "INVALID_DATA")
 
-    def test_one_strategy_vote_is_blocked_in_production(self):
+    def test_single_directional_strategy_vote_can_pass_with_strong_confluence(self):
         strategy = dict(self.strategy, long_votes=1)
         result = self.analyze(strategy=strategy)
-        self.assertEqual(result["direction"], "NONE")
-        self.assertEqual(result["status"], "INSUFFICIENT_STRATEGY_VOTES")
+        self.assertEqual(result["direction"], "LONG")
+        self.assertEqual(result["status"], "PAPER_SIGNAL_CANDIDATE")
 
     def test_two_strategy_votes_can_pass_when_other_filters_align(self):
         strategy = dict(self.strategy, long_votes=2)
@@ -111,14 +111,15 @@ class DecisionEngineTests(unittest.TestCase):
         result = self.analyze(market_structure=structure)
         self.assertEqual(result["status"], "RANGE_STRUCTURE")
 
-    def test_long_is_blocked_when_structure_break_is_bearish(self):
+    def test_opposing_structure_evidence_is_scored_not_automatically_blocked(self):
         structure = {
             "trend": "BULLISH",
             "structure": "BEARISH_BOS",
         }
         result = self.analyze(market_structure=structure)
-        self.assertEqual(result["direction"], "NONE")
-        self.assertEqual(result["status"], "STRUCTURE_CONFLICT")
+        self.assertEqual(result["direction"], "LONG")
+        self.assertEqual(result["status"], "PAPER_SIGNAL_CANDIDATE")
+        self.assertLess(result["score_breakdown"]["structure"]["factor"], 1.0)
 
     def test_short_is_blocked_when_structure_break_is_bullish(self):
         structure = {
@@ -155,10 +156,11 @@ class DecisionEngineTests(unittest.TestCase):
             },
         )
 
-        self.assertEqual(result["direction"], "NONE")
-        self.assertEqual(result["status"], "STRUCTURE_CONFLICT")
+        self.assertEqual(result["direction"], "SHORT")
+        self.assertEqual(result["status"], "PAPER_SIGNAL_CANDIDATE")
+        self.assertLess(result["score_breakdown"]["structure"]["factor"], 1.0)
 
-    def test_timeframe_conflict_is_blocked(self):
+    def test_timeframe_conflict_is_scored_when_one_higher_timeframe_agrees(self):
         timeframes = {
             "timeframes": {
                 "5m": {"trend": "BULLISH"},
@@ -168,7 +170,55 @@ class DecisionEngineTests(unittest.TestCase):
             }
         }
         result = self.analyze(multi_timeframe=timeframes)
-        self.assertEqual(result["status"], "TIMEFRAME_CONFLICT")
+        self.assertEqual(result["direction"], "LONG")
+        self.assertEqual(result["status"], "PAPER_SIGNAL_CANDIDATE")
+        self.assertLess(result["score_breakdown"]["mtf"]["factor"], 1.0)
+
+    def test_both_higher_timeframes_opposing_are_still_blocked(self):
+        timeframes = {
+            "timeframes": {
+                "1h": {"trend": "BEARISH"},
+                "4h": {"trend": "BEARISH"},
+            }
+        }
+        result = self.analyze(multi_timeframe=timeframes)
+        self.assertEqual(result["direction"], "NONE")
+        self.assertEqual(result["status"], "INSUFFICIENT_TIMEFRAMES")
+
+    def test_short_setup_passes_symmetrically(self):
+        result = self.analyze(
+            strategy={
+                **self.strategy,
+                "signal": "SHORT",
+                "long_score": 0,
+                "short_score": 6,
+                "long_votes": 0,
+                "short_votes": 1,
+            },
+            market_structure={
+                "trend": "BEARISH",
+                "structure": "BEARISH",
+            },
+            indicators={
+                **self.indicators,
+                "price": 90.0,
+                "ema20": 91.0,
+                "ema50": 92.0,
+                "ema200": 95.0,
+                "rsi": 42.0,
+                "macd_histogram": -0.5,
+                "plus_di": 15.0,
+                "minus_di": 30.0,
+            },
+            multi_timeframe={
+                "timeframes": {
+                    "1h": {"trend": "BEARISH"},
+                    "4h": {"trend": "BEARISH"},
+                }
+            },
+        )
+        self.assertEqual(result["direction"], "SHORT")
+        self.assertEqual(result["status"], "PAPER_SIGNAL_CANDIDATE")
 
 
 if __name__ == "__main__":

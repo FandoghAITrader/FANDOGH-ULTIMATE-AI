@@ -168,7 +168,7 @@ class ComponentPipelineIntegrationTests(unittest.TestCase):
         self.bot.decision_engine.analyze.assert_not_called()
 
     @patch("ultimate_ai.TechnicalIndicators.calculate")
-    def test_timeframe_conflict_stops_pipeline(self, calculate):
+    def test_mixed_higher_timeframes_reach_weighted_decision_engine(self, calculate):
         calculate.return_value = self.indicators
 
         conflicting = dict(self.timeframes)
@@ -181,8 +181,9 @@ class ComponentPipelineIntegrationTests(unittest.TestCase):
 
         result = self.bot.analyze_market("BTC/USD", self.item)
 
-        self.assertIsNone(result)
-        self.bot.decision_engine.analyze.assert_not_called()
+        self.assertIsInstance(result, dict)
+        self.assertEqual(result["signal"], "LONG")
+        self.bot.decision_engine.analyze.assert_called_once()
 
     @patch("ultimate_ai.TechnicalIndicators.calculate")
     def test_direction_mismatch_stops_pipeline(self, calculate):
