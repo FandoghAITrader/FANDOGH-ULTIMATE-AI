@@ -801,12 +801,14 @@ def fetch_historical_toobit(
         last_time = int(page["time"].max())
         collected.append(page)
 
-        if len(rows) < limit:
-            break
-
+        # Some Toobit responses are shorter than the requested limit even
+        # when older candles remain available. Stop only when the requested
+        # time window is covered; otherwise continue from the next candle.
         next_cursor = last_time + interval_ms
         if next_cursor <= cursor:
             raise RuntimeError("Historical pagination did not advance")
+        if next_cursor >= end_time_ms:
+            break
         cursor = next_cursor
 
     if not collected:
