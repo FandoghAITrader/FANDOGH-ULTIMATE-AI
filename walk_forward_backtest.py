@@ -507,7 +507,10 @@ class WalkForwardBacktester:
             "lookahead_policy": "SIGNAL_PROVIDER_RECEIVES_ONLY_CLOSED_PREFIX",
             "costs_included": bool(cost_model),
             "cost_model_source": cost_model.get("source") if isinstance(cost_model, dict) else None,
-            "funding_policy": "PERPETUAL_NET_PNL_WITHHELD_WHEN_FUNDING_DATA_UNAVAILABLE",
+            "funding_policy": (
+                "HISTORICAL_SETTLEMENTS_AND_EXACT_MARK_OPEN; "
+                "WITHHOLD_ON_INCOMPLETE_OR_INTRABAR_AMBIGUITY"
+            ),
             "net_pnl": summary.get("net_pnl"),
             "net_pnl_before_funding": summary.get("net_pnl_before_funding"),
             "position_sizing": (
