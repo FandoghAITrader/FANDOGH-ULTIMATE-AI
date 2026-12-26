@@ -51,11 +51,6 @@ class MarketIntelligence:
         lower_high = latest_high < previous_high
         lower_low = latest_low < previous_low
 
-        if higher_high and higher_low:
-            return "BULLISH"
-        if lower_high and lower_low:
-            return "BEARISH"
-
         high_change = abs(latest_high - previous_high)
         low_change = abs(latest_low - previous_low)
         if (
@@ -63,6 +58,11 @@ class MarketIntelligence:
             and low_change <= atr * range_tolerance_atr
         ):
             return "RANGING"
+
+        if higher_high and higher_low:
+            return "BULLISH"
+        if lower_high and lower_low:
+            return "BEARISH"
 
         return "MIXED"
 
