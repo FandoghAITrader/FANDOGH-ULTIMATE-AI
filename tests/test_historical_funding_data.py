@@ -64,6 +64,25 @@ class HistoricalFundingDataTests(unittest.TestCase):
                     "XAU/USD", self.start, self.end, interval="1m"
                 )
 
+    def test_mark_price_history_accepts_one_minute_settlement_interval(self):
+        payload = {"data": [{
+            "symbol": "XAU-SWAP-USDT",
+            "time": self.start,
+            "open": "2025.4",
+            "close": "2025.5",
+        }]}
+        with patch(
+            "market_data._get_historical_page",
+            side_effect=[FakeResponse(payload), FakeResponse({"data": []})],
+        ) as get:
+            result = fetch_historical_mark_prices(
+                "XAU/USD", self.start, self.end, interval="1m"
+            )
+        self.assertEqual(result["interval"], "1m")
+        self.assertEqual(result["candles"][0]["time"], self.start)
+        self.assertEqual(result["candles"][0]["open"], 2025.4)
+        self.assertEqual(get.call_args_list[0].args[0]["interval"], "1m")
+
     def test_stale_latest_settlement_does_not_cover_requested_end(self):
         stale_rows = [
             {
