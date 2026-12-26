@@ -1187,9 +1187,26 @@ class PerformanceEngine:
 
     @_synchronized
     def statistics(self):
+        from paper_metrics import PaperMetrics
+
         stats = self.calculate_stats(self.records)
         stats["markets"] = self.group_statistics("market")
         stats["strategies"] = self.group_statistics("strategy")
+
+        # Keep operational counts and measured PAPER trade performance
+        # separate: unconfigured costs must never appear as net PnL.
+        stats["paper_performance"] = PaperMetrics.summarize(
+            self.records
+        )
+        stats["paper_performance_by_market"] = (
+            PaperMetrics.summarize_by_market(self.records)
+        )
+        stats["paper_performance_by_strategy"] = (
+            PaperMetrics.summarize_by_strategy(self.records)
+        )
+        stats["paper_performance_by_timeframe"] = (
+            PaperMetrics.summarize_by_timeframe(self.records)
+        )
         return stats
 
     @_synchronized
