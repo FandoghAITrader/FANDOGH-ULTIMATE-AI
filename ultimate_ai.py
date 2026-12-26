@@ -20,7 +20,7 @@ from position_sizing import calculate_position_size
 from entry_price_guard import resolve_entry_price
 from performance_engine import PerformanceEngine
 from decision_engine import DecisionEngine
-from signal_policy import MIN_SIGNAL_SCORE
+from signal_policy import MIN_SIGNAL_SCORE as SHARED_MIN_SIGNAL_SCORE
 from telegram_bot import TelegramBot
 
 
@@ -43,7 +43,7 @@ class UltimateAI:
 
     PAPER_INTERVAL_MS = 300_000
 
-    MIN_SIGNAL_SCORE = MIN_SIGNAL_SCORE
+    MIN_SIGNAL_SCORE = SHARED_MIN_SIGNAL_SCORE
     SIGNAL_COOLDOWN_MINUTES = 15
 
     MIN_VALID_TIMEFRAMES = 2
