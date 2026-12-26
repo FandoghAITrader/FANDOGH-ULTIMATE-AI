@@ -145,9 +145,10 @@ def run_market(market, args, start_ms, end_ms):
             "funding_history_complete": funding_history["pagination_complete"],
             "mark_price_source": mark_history["source"],
             "mark_price_interval": "1m",
+            "mark_price_method": "CANDLE_OPEN_MINUTE_LEVEL_PROXY_NOT_TICK_EXACT",
             "mark_price_candles": len(mark_history["candles"]),
             "error": funding_error,
-            "policy": "EXACT_SETTLEMENT_TIMESTAMP_MARK_OPEN_FAIL_CLOSED_ON_AMBIGUITY",
+            "policy": "SETTLEMENT_MINUTE_MARK_OPEN_PROXY_FAIL_CLOSED_ON_AMBIGUITY",
         }
 
     result["exchange_rules"] = {
@@ -163,7 +164,7 @@ def run_market(market, args, start_ms, end_ms):
     result["fees_and_slippage_limitation"] = (
         "Explicit configured fee and slippage assumptions are applied when "
         "available. Perpetual net PnL is reported only when historical "
-        "settlement records and exact settlement-time mark prices are complete "
+        "settlement records and settlement-minute mark-price proxy coverage is complete "
         "and funding exposure is unambiguous."
     )
     result["cost_model"] = cost_model
