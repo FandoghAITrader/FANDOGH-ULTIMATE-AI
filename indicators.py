@@ -151,13 +151,54 @@ class TechnicalIndicators:
 
         df["OBV"] = (direction * volume).cumsum()
 
-        # VWAP
+        # UTC session VWAP. Reset at each UTC calendar day so old
+        # sessions do not distort the current intraday reference.
         typical_price = (high + low + close) / 3
+        price_volume = typical_price * volume
 
-        cumulative_volume = volume.cumsum()
+        if "time" in df.columns:
+            timestamps = pd.to_numeric(
+                df["time"], errors="coerce"
+            )
+
+            if (
+                timestamps.isna().any()
+                or not np.isfinite(timestamps.to_numpy()).all()
+                or (timestamps <= 0).any()
+            ):
+                raise ValueError("Invalid candle timestamps for VWAP")
+
+            timestamps_ms = timestamps.where(
+                timestamps >= 100_000_000_000,
+                timestamps * 1000,
+            )
+
+            sessions = pd.to_datetime(
+                timestamps_ms.astype("int64"),
+                unit="ms",
+                utc=True,
+                errors="coerce",
+            ).dt.floor("D")
+
+            if sessions.isna().any():
+                raise ValueError("Invalid UTC session timestamps for VWAP")
+
+            cumulative_volume = volume.groupby(
+                sessions, sort=False
+            ).cumsum()
+
+            cumulative_price_volume = price_volume.groupby(
+                sessions, sort=False
+            ).cumsum()
+
+        else:
+            # Backward-compatible fallback for synthetic/offline data
+            # that does not carry candle timestamps.
+            cumulative_volume = volume.cumsum()
+            cumulative_price_volume = price_volume.cumsum()
 
         df["VWAP"] = (
-            (typical_price * volume).cumsum()
+            cumulative_price_volume
             / cumulative_volume.replace(0, np.nan)
         )
 
