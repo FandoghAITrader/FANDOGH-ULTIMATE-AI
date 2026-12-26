@@ -74,7 +74,10 @@ def parse_market_rules(exchange_info, market, config):
         "min_qty": str(min_qty),
         "max_qty": str(max_qty),
         "step_size": str(step_size),
+        # Order quantity is contracts for perpetuals, while Toobit LOT_SIZE
+        # filters for both markets are denominated in base/underlying units.
         "quantity_unit": "BASE_ASSET" if is_spot else "CONTRACTS",
+        "lot_size_unit": "BASE_ASSET",
         "underlying_step_size": str(step_size),
     }
 
