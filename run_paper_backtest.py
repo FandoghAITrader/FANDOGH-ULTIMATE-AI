@@ -8,7 +8,6 @@ from datetime import datetime, timedelta, timezone
 from market_data import (
     fetch_historical_toobit,
     fetch_market_rules,
-    INTERVALS,
 )
 from production_signal_provider import ProductionSignalProvider
 from walk_forward_backtest import WalkForwardBacktester
@@ -161,6 +160,9 @@ def main():
             for market, report in reports.items()
         },
     }, ensure_ascii=False, indent=2))
+
+    if not any("summary" in report for report in reports.values()):
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
