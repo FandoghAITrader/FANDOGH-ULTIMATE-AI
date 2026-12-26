@@ -27,6 +27,13 @@ Default settings are 90 days of history, 250 warm-up candles, 250-candle test fo
 - BTC and XAU are evaluated using Toobit USDT-M perpetual contract data, so both LONG and SHORT candidates can be evaluated. Funding and contract sizing limitations are still recorded explicitly.
 - The current exchange tick/quantity rules are recorded as a current snapshot; they are not represented as historical rule snapshots.
 
+## Higher-timeframe entry confirmation
+
+- When historical 15m candles are unavailable, the pipeline may confirm a continuation entry using the completed 4h context instead of rejecting every candidate solely because 15m data is absent.
+- A 4h pullback is still rejected unless the required lower-timeframe 15m/5m trigger is available; the fallback does not weaken pullback confirmation.
+- Signal timestamps use the 4h candle timestamp only when no 15m entry timestamp exists.
+- These rules are covered by the entry-confirmation test suite and are included in this branch's walk-forward evaluation.
+
 ## Explicit fee and slippage assumptions
 
 The workflow accepts optional GitHub Actions repository secrets. Configure them under **Settings → Secrets and variables → Actions → New repository secret**:
