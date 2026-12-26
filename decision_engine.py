@@ -555,8 +555,33 @@ class DecisionEngine:
             0.20,
             1.0
         )
+
+        # Daily trend is a soft context filter, never a hard veto.
+        # The 4h/1h requirements above remain the actual directional gate.
+        daily_item = timeframe_results.get("1d")
+        daily_trend = (
+            self.word(daily_item, "trend")
+            if isinstance(daily_item, dict)
+            else "UNKNOWN"
+        )
+        daily_adjustment = 0.0
+        if daily_trend in ("BULLISH", "BEARISH"):
+            timeframe_details["1d"] = daily_trend
+            if daily_trend == expected_trend:
+                daily_adjustment = 0.10
+                reasons.append("Daily trend supports the candidate direction")
+            else:
+                daily_adjustment = -0.10
+                reasons.append("Daily trend opposes the candidate; quality reduced")
+
+        mtf_factor = self.clamp(
+            mtf_factor + daily_adjustment,
+            0.20,
+            1.0
+        )
         reasons.append(
-            f"MTF support: aligned={aligned_tf}, opposed={opposed_tf}"
+            f"MTF support: aligned={aligned_tf}, opposed={opposed_tf}, "
+            f"daily={daily_trend}"
         )
 
         # --------------------------------------------------
