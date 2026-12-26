@@ -1,0 +1,68 @@
+name: FANDOGH PAPER WALK-FORWARD BACKTEST
+
+on:
+  workflow_dispatch:
+    inputs:
+      market:
+        description: Market to evaluate
+        required: true
+        type: choice
+        options:
+          - ALL
+          - BTC/USD
+          - XAU/USD
+        default: ALL
+      days:
+        description: Historical lookback window (30 to 365 days)
+        required: true
+        type: number
+        default: 90
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fandogh-paper-backtest-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  paper-backtest:
+    name: Historical PAPER evaluation
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run production-pipeline walk-forward backtest
+        run: |
+          python run_paper_backtest.py \
+            --market "${{ inputs.market }}" \
+            --days "${{ inputs.days }}" \
+            --warmup 250 \
+            --test-window 250 \
+            --step 250 \
+            --balance 1000 \
+            --risk-percent 1
+
+      - name: Upload PAPER backtest report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fandogh-paper-backtest-${{ github.run_id }}
+          path: backtest_results/*.json
+          if-no-files-found: ignore
+          retention-days: 30
