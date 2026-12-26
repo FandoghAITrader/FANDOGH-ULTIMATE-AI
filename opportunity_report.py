@@ -1,0 +1,130 @@
+import argparse
+import json
+from collections import Counter, defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+def _text(value, limit=240):
+    if value is None:
+        return ""
+    return str(value).strip()[:limit]
+
+
+def build_report(records, generated_at=None):
+    if not isinstance(records, list):
+        raise ValueError("Opportunity state must be a JSON list")
+
+    generated_at = generated_at or datetime.now(timezone.utc).isoformat()
+    market_counts = Counter()
+    direction_counts = Counter()
+    status_counts = Counter()
+    reason_counts = Counter()
+    event_status_counts = Counter()
+    by_market_status = defaultdict(Counter)
+    samples = []
+    total_events = 0
+    total_occurrences = 0
+
+    normalized = []
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        market = _text(record.get("market"), 40) or "UNKNOWN"
+        direction = _text(record.get("direction"), 12) or "UNKNOWN"
+        status = _text(record.get("latest_status"), 80) or "UNKNOWN"
+        reason = _text(record.get("latest_reason"), 240) or "No reason recorded"
+        events = record.get("events", [])
+        if not isinstance(events, list):
+            events = []
+
+        market_counts[market] += 1
+        direction_counts[direction] += 1
+        status_counts[status] += 1
+        by_market_status[market][status] += 1
+        reason_counts[reason] += 1
+
+        occurrence_count = 0
+        for event in events:
+            if not isinstance(event, dict):
+                continue
+            event_status = _text(event.get("status"), 80) or "UNKNOWN"
+            event_status_counts[event_status] += 1
+            raw_occurrences = event.get("occurrences", 1)
+            try:
+                parsed_occurrences = int(raw_occurrences)
+            except (TypeError, ValueError, OverflowError):
+                parsed_occurrences = 1
+            if isinstance(raw_occurrences, bool) or parsed_occurrences < 1:
+                parsed_occurrences = 1
+            occurrence_count += parsed_occurrences
+            total_events += 1
+        total_occurrences += occurrence_count
+
+        normalized.append({
+            "market": market,
+            "direction": direction,
+            "status": status,
+            "reason": reason,
+            "updated_at": _text(record.get("updated_at"), 80),
+            "event_count": len([e for e in events if isinstance(e, dict)]),
+            "occurrences": occurrence_count,
+        })
+
+    normalized.sort(key=lambda item: item["updated_at"], reverse=True)
+    for item in normalized[:25]:
+        samples.append(item)
+
+    return {
+        "generated_at": generated_at,
+        "scope": "all persisted live opportunity records; no market re-analysis",
+        "summary": {
+            "unique_opportunities": len(normalized),
+            "lifecycle_events": total_events,
+            "collapsed_observations": total_occurrences,
+            "markets": dict(sorted(market_counts.items())),
+            "directions": dict(sorted(direction_counts.items())),
+            "latest_statuses": dict(sorted(status_counts.items())),
+            "event_statuses": dict(sorted(event_status_counts.items())),
+            "top_latest_reasons": [
+                {"reason": reason, "count": count}
+                for reason, count in reason_counts.most_common(15)
+            ],
+            "market_status_breakdown": {
+                market: dict(sorted(counts.items()))
+                for market, counts in sorted(by_market_status.items())
+            },
+        },
+        "most_recent_opportunities": samples,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Summarize persisted FANDOGH opportunity audit")
+    parser.add_argument("--input", default="opportunities.json")
+    parser.add_argument("--output", default="opportunity_report.json")
+    args = parser.parse_args()
+
+    source = Path(args.input)
+    if not source.is_file():
+        raise SystemExit(f"Opportunity audit file not found: {source}")
+    try:
+        records = json.loads(source.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise SystemExit("Opportunity audit file is unreadable or invalid") from exc
+
+    report = build_report(records)
+    Path(args.output).write_text(
+        json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
+    summary = report["summary"]
+    print(
+        "Opportunity report generated: "
+        f"{summary['unique_opportunities']} unique opportunities, "
+        f"{summary['lifecycle_events']} lifecycle events."
+    )
+
+
+if __name__ == "__main__":
+    main()
