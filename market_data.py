@@ -590,7 +590,7 @@ def fetch_historical_mark_prices(market, start_time_ms, end_time_ms, interval="1
     url = "https://api.toobit.com/quote/v1/markPrice/klines"
     symbol = MARKET_SYMBOLS[market]["symbol"]
     interval_ms = mark_price_intervals[interval]
-    cursor = start_time_ms
+    cursor = start_time_ms - (start_time_ms % interval_ms)
     rows_by_time = {}
     pages = 0
 
@@ -626,7 +626,7 @@ def fetch_historical_mark_prices(market, start_time_ms, end_time_ms, interval="1
                 or not np.isfinite(close) or close <= 0
             ):
                 raise ValueError("Invalid Toobit mark-price candle values")
-            if cursor <= timestamp <= request_end:
+            if start_time_ms <= timestamp <= min(request_end, end_time_ms):
                 rows_by_time[timestamp] = {
                     "time": timestamp,
                     "open": open_price,
