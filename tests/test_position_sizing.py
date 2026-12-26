@@ -76,7 +76,7 @@ class PositionSizingTests(unittest.TestCase):
         self.assertLessEqual(result["estimated_stop_loss"], 10)
         self.assertEqual(result["quantity_unit"], "CONTRACTS")
 
-    def test_perpetual_minimum_quantity_is_checked_in_contract_units(self):
+    def test_perpetual_minimum_quantity_is_checked_in_underlying_units(self):
         rules = parse_market_rules(
             self.info, "XAU/USD",
             {"symbol": "XAU-SWAP-USDT", "source": "TOOBIT_PERPETUAL"},
@@ -91,7 +91,7 @@ class PositionSizingTests(unittest.TestCase):
         self.assertEqual(result["quantity"], 0.5)
         self.assertEqual(result["underlying_quantity"], 0.005)
 
-    def test_perpetual_max_quantity_is_capped_in_contract_units(self):
+    def test_perpetual_max_quantity_is_capped_in_underlying_units(self):
         rules = parse_market_rules(
             self.info, "XAU/USD",
             {"symbol": "XAU-SWAP-USDT", "source": "TOOBIT_PERPETUAL"},
