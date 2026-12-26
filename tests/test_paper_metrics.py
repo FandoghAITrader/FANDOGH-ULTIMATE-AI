@@ -178,6 +178,59 @@ class PaperMetricsTests(unittest.TestCase):
             PaperMetrics.trade_r_multiple(record)
         )
 
+    def test_cost_model_requires_both_explicit_inputs(self):
+        self.assertIsNone(PaperMetrics.configured_cost_model({}))
+        self.assertIsNone(PaperMetrics.configured_cost_model({
+            "PAPER_FEE_RATE": "0.001",
+        }))
+        model = PaperMetrics.configured_cost_model({
+            "PAPER_FEE_RATE": "0.001",
+            "PAPER_SLIPPAGE_BPS": "8",
+        })
+        self.assertEqual(model["fee_rate"], 0.001)
+        self.assertEqual(model["slippage_bps"], 8.0)
+
+    def test_invalid_cost_configuration_is_rejected(self):
+        with self.assertRaises(ValueError):
+            PaperMetrics.configured_cost_model({
+                "PAPER_FEE_RATE": "nan",
+                "PAPER_SLIPPAGE_BPS": "8",
+            })
+        with self.assertRaises(ValueError):
+            PaperMetrics.configured_cost_model({
+                "PAPER_FEE_RATE": "0.001",
+                "PAPER_SLIPPAGE_BPS": "1001",
+            })
+
+    def test_net_metrics_include_explicit_fees_and_slippage(self):
+        record = make_record()
+        record["position_size"] = {
+            "underlying_quantity": 3.0,
+            "estimated_stop_loss": 15.0,
+        }
+        record["cost_model"] = {
+            "fee_rate": 0.001,
+            "slippage_bps": 10,
+            "source": "TEST_EXPLICIT_CONFIG",
+        }
+        net = PaperMetrics.trade_net_metrics(record)
+        self.assertIsNotNone(net)
+        self.assertLess(net["net_pnl"], net["gross_pnl"])
+        self.assertGreater(net["fees"], 0)
+        self.assertGreater(net["slippage_cost"], 0)
+        self.assertLess(net["net_r"], 2.0)
+
+    def test_net_metrics_are_unavailable_without_explicit_costs(self):
+        record = make_record()
+        record["position_size"] = {
+            "underlying_quantity": 3.0,
+            "estimated_stop_loss": 15.0,
+        }
+        self.assertIsNone(PaperMetrics.trade_net_metrics(record))
+        summary = PaperMetrics.summarize([record])
+        self.assertFalse(summary["costs_included"])
+        self.assertIsNone(summary["total_net_r"])
+
     def test_summary_calculates_total_and_average_r(self):
         records = [
             make_record(),
