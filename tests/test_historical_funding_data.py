@@ -107,7 +107,7 @@ class HistoricalFundingDataTests(unittest.TestCase):
         self.assertFalse(result["end_coverage_complete"])
         self.assertFalse(result["pagination_complete"])
 
-    def test_funding_history_rejects_spot_market(self):
+    def test_btc_spot_does_not_request_perpetual_funding(self):
         with patch("market_data._get_historical_page") as get:
             with self.assertRaises(ValueError):
                 fetch_historical_funding_rates("BTC/USD", self.start, self.end)

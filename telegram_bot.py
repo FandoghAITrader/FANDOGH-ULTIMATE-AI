@@ -114,7 +114,10 @@ class TelegramBot:
         source_key = str(source or "").upper()
 
         if market_key in ("BTC/USD", "BTC/USDT"):
-            if "TOOBIT" in source_key:
+            if "PERPETUAL" in source_key or "SWAP" in source_key:
+                return "Toobit Perpetual (قرارداد دائمی)"
+
+            if "SPOT" in source_key or "TOOBIT" in source_key:
                 return "Toobit Spot (بازار نقدی)"
 
             return source or "منبع ثبت‌نشده"
@@ -382,6 +385,17 @@ class TelegramBot:
             "امتیاز کیفیت، احتمال موفقیت نیست.\n"
             "این پیام توصیه قطعی معاملاتی نیست."
         )
+
+        if (
+            market == "BTC/USD"
+            and direction == "SHORT"
+            and "SPOT" in str(market_context.get("data_source", "")).upper()
+        ):
+            message = message.replace(
+                "امتیاز کیفیت، احتمال موفقیت نیست.",
+                "⚠️ بیت‌کوین از بازار نقدی دریافت شده؛ SHORT فقط شبیه‌سازی است و اجرای مستقیم آن در بازار نقدی عادی ممکن نیست.\n"
+                "امتیاز کیفیت، احتمال موفقیت نیست.",
+            )
 
         return self.send_message(message)
 

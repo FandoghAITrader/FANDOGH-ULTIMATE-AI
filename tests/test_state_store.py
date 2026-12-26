@@ -32,6 +32,7 @@ class EncryptedStateRegressionTests(unittest.TestCase):
             json.dumps({"last_report_bucket": "bucket-1"}),
             encoding="utf-8",
         )
+        Path("opportunities.json").write_text("[]", encoding="utf-8")
 
     def encrypt_valid_state(self, encrypted_directory):
         self.write_valid_plaintext()
@@ -83,6 +84,7 @@ class EncryptedStateRegressionTests(unittest.TestCase):
 
         Path("performance.json").write_text("[]", encoding="utf-8")
         Path("report_state.json").write_text("{}", encoding="utf-8")
+        Path("opportunities.json").write_text('[{"market": "BTC/USD"}]', encoding="utf-8")
 
         with patch.dict(os.environ, {state_store.KEY_ENV: self.key.decode("ascii")}):
             state_store.restore_state(encrypted_directory)
@@ -94,6 +96,10 @@ class EncryptedStateRegressionTests(unittest.TestCase):
         self.assertEqual(
             json.loads(Path("report_state.json").read_text(encoding="utf-8")),
             {"last_report_bucket": "bucket-1"},
+        )
+        self.assertEqual(
+            json.loads(Path("opportunities.json").read_text(encoding="utf-8")),
+            [],
         )
 
     def test_invalid_second_encrypted_file_does_not_modify_plaintext(self):
@@ -168,7 +174,7 @@ class EncryptedStateRegressionTests(unittest.TestCase):
         self.assertEqual(Path("report_state.json").read_bytes(), original_report_state)
         self.assertEqual(
             sorted(path.name for path in self.root.iterdir()),
-            ["encrypted", "performance.json", "report_state.json"],
+            ["encrypted", "opportunities.json", "performance.json", "report_state.json"],
         )
 
     def test_restore_preserves_backup_when_rollback_fails(self):

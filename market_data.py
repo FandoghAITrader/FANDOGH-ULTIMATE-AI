@@ -11,7 +11,7 @@ logger = logging.getLogger("FANDOGH_MARKET_DATA")
 TIMEOUT = 25
 MAX_DATA_AGE_MINUTES = 80
 MAX_LIVE_PRICE_AGE_SECONDS = 120.0
-MAIN_INTERVAL = "1h"
+MAIN_INTERVAL = "15m"
 EXCHANGE_INFO_CACHE_SECONDS = 300.0
 
 INTERVALS = {
@@ -374,7 +374,7 @@ def fetch_live_contract_price(market, now_ms=None):
     Fetch the latest traded price for a Toobit perpetual contract.
     The ticker timestamp is validated; stale or malformed quotes are rejected.
     """
-    if market != "XAU/USD":
+    if market not in MARKET_SYMBOLS or MARKET_SYMBOLS[market]["source"] != "TOOBIT_PERPETUAL":
         raise ValueError(f"Live contract ticker is not configured for {market}")
 
     symbol = MARKET_SYMBOLS[market]["symbol"]
@@ -869,7 +869,7 @@ def fetch_timeframes(market, main_candles):
         MAIN_INTERVAL: main_candles.to_dict("records")
     }
 
-    for interval in ("5m", "15m", "4h", "1d"):
+    for interval in ("5m", "1h", "4h", "1d"):
         try:
             candles = fetch_interval(market, interval, limit=500)
             result[interval] = candles.to_dict("records")
@@ -916,7 +916,7 @@ def fetch_market_data():
 
             if age_minutes > TIMEFRAME_MAX_AGE_MINUTES[MAIN_INTERVAL]:
                 raise ValueError(
-                    f"{market}: main 1h candle is stale "
+                    f"{market}: main {MAIN_INTERVAL} candle is stale "
                     f"({age_minutes:.1f} minutes)"
                 )
 
@@ -944,7 +944,7 @@ def fetch_market_data():
 
             # Live ticker is supplemental display data. Its failure must not
             # invalidate the closed-candle analysis or silently reuse an old quote.
-            if market == "XAU/USD":
+            if config["source"] == "TOOBIT_PERPETUAL":
                 try:
                     live = fetch_live_contract_price(market)
                     results[market].update({
@@ -969,9 +969,10 @@ def fetch_market_data():
                     )
 
             logger.info(
-                "%s 1h main data received: %s candles; "
+                "%s %s main data received: %s candles; "
                 "source=%s; symbol=%s; tick_size=%s; age=%.2f minutes",
                 market,
+                MAIN_INTERVAL,
                 len(candles),
                 config["source"],
                 config["symbol"],

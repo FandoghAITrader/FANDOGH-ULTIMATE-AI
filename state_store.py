@@ -11,6 +11,7 @@ from cryptography.fernet import Fernet, InvalidToken
 STATE_FILES = {
     "performance.json": "performance.json.enc",
     "report_state.json": "report_state.json.enc",
+    "opportunities.json": "opportunities.json.enc",
 }
 
 KEY_ENV = "PAPER_STATE_ENCRYPTION_KEY"
@@ -178,6 +179,7 @@ def restore_state(encrypted_dir):
     expected_types = {
         "performance.json": list,
         "report_state.json": dict,
+        "opportunities.json": list,
     }
 
     encrypted_paths = {
@@ -191,7 +193,11 @@ def restore_state(encrypted_dir):
         if not path.is_file()
     ]
 
-    if missing:
+    legacy_opportunity_path = encrypted_paths["opportunities.json"]
+    if missing == [str(legacy_opportunity_path)]:
+        # Migrate existing encrypted two-file state without losing history.
+        missing = []
+    elif missing:
         raise RuntimeError(
             "Encrypted state is incomplete; refusing to reset data: "
             + ", ".join(missing)
@@ -200,6 +206,9 @@ def restore_state(encrypted_dir):
     restored = {}
 
     for name, encrypted_path in encrypted_paths.items():
+        if name == "opportunities.json" and not encrypted_path.is_file():
+            restored[name] = b"[]"
+            continue
         try:
             encrypted = encrypted_path.read_bytes()
             plaintext = cipher.decrypt(encrypted)
@@ -232,6 +241,7 @@ def encrypt_state(output_dir):
     expected_types = {
         "performance.json": list,
         "report_state.json": dict,
+        "opportunities.json": list,
     }
 
     encrypted_payloads = {}
