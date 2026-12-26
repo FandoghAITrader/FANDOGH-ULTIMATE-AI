@@ -51,6 +51,8 @@ class UltimateAI:
     MIN_STRATEGY_VOTES = 1
 
     PAPER_BALANCE = 1000.0
+    # Total reserved stop-loss risk across OPEN and REVIEW_REQUIRED paper positions.
+    MAX_AGGREGATE_RISK_PERCENT = 2.0
 
     REQUIRED_COLUMNS = (
         "open",
@@ -325,6 +327,79 @@ class UltimateAI:
                 return True
 
         return False
+
+    def portfolio_risk_budget(self):
+        """Return a fail-closed risk budget using all unresolved paper positions."""
+        try:
+            records = self.performance.records_snapshot()
+        except Exception:
+            logger.exception("Portfolio risk snapshot unavailable; rejecting new signal")
+            return None
+
+        aggregate_cap = (
+            float(self.PAPER_BALANCE)
+            * float(self.MAX_AGGREGATE_RISK_PERCENT) / 100.0
+        )
+        per_trade_cap = (
+            float(self.PAPER_BALANCE)
+            * float(self.risk_engine.max_risk_percent) / 100.0
+        )
+        if (
+            not self.valid_number(aggregate_cap)
+            or aggregate_cap <= 0
+            or not self.valid_number(per_trade_cap)
+            or per_trade_cap <= 0
+        ):
+            return None
+
+        active_reserved = 0.0
+        for record in records:
+            if (
+                not isinstance(record, dict)
+                or record.get("status") not in ("OPEN", "REVIEW_REQUIRED")
+            ):
+                continue
+
+            position_size = record.get("position_size")
+            if not isinstance(position_size, dict):
+                logger.error(
+                    "Portfolio risk unavailable: active record %s has no position sizing",
+                    record.get("id"),
+                )
+                return None
+
+            reserved = position_size.get("risk_budget")
+            estimated_loss = position_size.get("estimated_stop_loss")
+            if (
+                not self.valid_number(reserved)
+                or float(reserved) <= 0
+                or not self.valid_number(estimated_loss)
+                or float(estimated_loss) <= 0
+                or float(estimated_loss) > float(reserved) + 1e-8
+            ):
+                logger.error(
+                    "Portfolio risk unavailable: active record %s has invalid risk metadata",
+                    record.get("id"),
+                )
+                return None
+
+            active_reserved += float(reserved)
+
+        remaining = aggregate_cap - active_reserved
+        available = min(per_trade_cap, remaining)
+        if available <= 0.005:
+            logger.info(
+                "No portfolio risk budget remains: active=%.4f cap=%.4f",
+                active_reserved,
+                aggregate_cap,
+            )
+            return None
+
+        return {
+            "active_reserved": active_reserved,
+            "aggregate_cap": aggregate_cap,
+            "available": round(available, 2),
+        }
 
     def is_in_cooldown(self, market, candle_time):
 
@@ -916,14 +991,8 @@ class UltimateAI:
             timeframe_data,
         )
 
-        if self.existing_active_signal(market):
-
-            logger.info(
-                "%s: an unresolved paper signal already exists",
-                market,
-            )
-
-            return None
+        # Existing positions no longer block a market by themselves.
+        # The portfolio risk budget below controls whether another position fits.
 
         if self.is_in_cooldown(
             market,
@@ -979,12 +1048,18 @@ class UltimateAI:
             )
             return None
 
+        portfolio_budget = self.portfolio_risk_budget()
+        if portfolio_budget is None:
+            logger.info("%s: no safe aggregate paper risk budget remains", market)
+            return None
+
         risk = self.risk_engine.calculate(
             direction=final_direction,
             entry=entry,
             atr=atr,
             account_balance=self.PAPER_BALANCE,
             tick_size=float(tick_size),
+            risk_amount=portfolio_budget["available"],
         )
 
         if not self.validate_risk_output(
@@ -1119,6 +1194,7 @@ class UltimateAI:
             "timeframe": self.MAIN_TIMEFRAME,
             "signal_candle_time": candle_time,
             "market_context": market_context,
+            "aggregate_risk_cap": portfolio_budget["aggregate_cap"],
         }
 
     def register_and_send(self, payload):
@@ -1128,6 +1204,7 @@ class UltimateAI:
             "signal": payload["signal"],
             "strategy": payload["strategy"],
             "risk": payload["risk"],
+            "aggregate_risk_cap": payload.get("aggregate_risk_cap"),
             "quality_score": payload["quality_score"],
             "timeframe": payload["timeframe"],
             "signal_candle_time": payload.get("signal_candle_time"),
