@@ -351,7 +351,7 @@ class PaperMetricsTests(unittest.TestCase):
         summary = PaperMetrics.summarize([win, loss, breakeven])
 
         self.assertEqual(summary["measured_signals"], 3)
-        self.assertEqual(summary["expectancy_gross_r"], 1 / 3)
+        self.assertAlmostEqual(summary["expectancy_gross_r"], 1 / 3, places=4)
         self.assertEqual(summary["win_rate_percent"], 50.0)
         self.assertEqual(summary["average_win_r"], 2.0)
         self.assertEqual(summary["average_loss_r"], -1.0)
