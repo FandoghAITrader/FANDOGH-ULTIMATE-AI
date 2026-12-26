@@ -774,7 +774,8 @@ class UltimateAI:
             if audit is None:
                 return
             audit.record(
-                market, direction, candle_time, status, reason, context
+                market, direction, candle_time, status, reason, context,
+                timeframe=item.get("signal_timeframe", self.MAIN_TIMEFRAME),
             )
         except Exception:
             logger.exception("%s: opportunity audit write failed", market)
