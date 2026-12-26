@@ -1,4 +1,5 @@
 import unittest
+import pandas as pd
 
 from ultimate_ai import UltimateAI
 
@@ -103,6 +104,25 @@ class EntryConfirmationTests(unittest.TestCase):
         )
         self.assertFalse(accepted)
         self.assertEqual(reason, "MISSING_5M_PULLBACK_TRIGGER")
+
+
+    def test_pullback_signal_uses_latest_15m_entry_candle_time(self):
+        main = pd.DataFrame([{"time": 1_767_225_600_000}])
+        timeframes = {
+            "15m": [
+                {"time": 1_767_225_600_000},
+                {"time": 1_767_226_500_000},
+            ]
+        }
+        result = UltimateAI.resolve_signal_candle_time(main, timeframes)
+        self.assertEqual(result, 1_767_226_500_000)
+
+    def test_signal_time_falls_back_to_main_candle_when_15m_time_missing(self):
+        main = pd.DataFrame([{"time": 1_767_225_600_000}])
+        timeframes = {"15m": [{"close": 100.0}]}
+        result = UltimateAI.resolve_signal_candle_time(main, timeframes)
+        self.assertEqual(result, 1_767_225_600_000)
+
 
 
 if __name__ == "__main__":
