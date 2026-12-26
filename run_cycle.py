@@ -15,19 +15,53 @@ STATE_FILE = "report_state.json"
 
 
 def load_report_state():
+    if not os.path.exists(STATE_FILE):
+        return {}
+
     try:
         with open(STATE_FILE, "r", encoding="utf-8") as file:
             data = json.load(file)
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    except (OSError, ValueError) as error:
+        raise RuntimeError(
+            "Report state is unreadable; refusing to reset it."
+        ) from error
+
+    if not isinstance(data, dict):
+        raise RuntimeError(
+            "Report state has an invalid structure; refusing to reset it."
+        )
+
+    return data
 
 
 def save_report_state(state):
-    temporary = STATE_FILE + ".tmp"
-    with open(temporary, "w", encoding="utf-8") as file:
-        json.dump(state, file, ensure_ascii=False, indent=2)
-    os.replace(temporary, STATE_FILE)
+    if not isinstance(state, dict):
+        raise ValueError("Report state must be a dictionary")
+
+    state_path = os.path.abspath(STATE_FILE)
+    state_directory = os.path.dirname(state_path)
+    os.makedirs(state_directory, exist_ok=True)
+    temporary_path = None
+
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=state_directory,
+            prefix=os.path.basename(state_path) + ".",
+            suffix=".tmp",
+            delete=False,
+        ) as file:
+            temporary_path = file.name
+            json.dump(state, file, ensure_ascii=False, indent=2)
+            file.flush()
+            os.fsync(file.fileno())
+
+        os.replace(temporary_path, state_path)
+
+    finally:
+        if temporary_path and os.path.exists(temporary_path):
+            os.unlink(temporary_path)
 
 
 def number(value, digits=2):
