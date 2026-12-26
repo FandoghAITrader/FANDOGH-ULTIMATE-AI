@@ -455,5 +455,33 @@ class PerformanceEngineTests(unittest.TestCase):
         )
 
 
+    def test_statistics_exposes_measured_paper_performance(self):
+        signal_id = self.register_long()
+        self.engine.close_signal(
+            signal_id,
+            result="WIN",
+            exit_price=115.0,
+        )
+
+        stats = self.engine.statistics()
+
+        self.assertIn("paper_performance", stats)
+        self.assertIn("paper_performance_by_market", stats)
+        self.assertIn("paper_performance_by_strategy", stats)
+        self.assertIn("paper_performance_by_timeframe", stats)
+        self.assertEqual(
+            stats["paper_performance"]["measured_signals"],
+            1,
+        )
+        self.assertEqual(
+            stats["paper_performance"]["expectancy_gross_r"],
+            2.0,
+        )
+        self.assertIn(
+            "BTC/USD",
+            stats["paper_performance_by_market"],
+        )
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
