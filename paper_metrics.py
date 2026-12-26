@@ -1,5 +1,6 @@
 
 import math
+import os
 from collections import defaultdict
 
 
@@ -208,6 +209,32 @@ class PaperMetrics:
             return realized + remaining * remaining_r
 
         return None
+
+    @classmethod
+    def configured_cost_model(cls, environ=None):
+        """Read explicit paper cost assumptions; never invent exchange rates."""
+        source = os.environ if environ is None else environ
+        fee_raw = source.get("PAPER_FEE_RATE")
+        slippage_raw = source.get("PAPER_SLIPPAGE_BPS")
+
+        if fee_raw in (None, "") and slippage_raw in (None, ""):
+            return None
+        if fee_raw in (None, "") or slippage_raw in (None, ""):
+            return None
+
+        fee_rate = cls.number(fee_raw)
+        slippage_bps = cls.number(slippage_raw)
+        if (
+            fee_rate is None or fee_rate < 0 or fee_rate >= 0.05
+            or slippage_bps is None or slippage_bps < 0 or slippage_bps > 1000
+        ):
+            raise ValueError("Invalid PAPER_FEE_RATE or PAPER_SLIPPAGE_BPS")
+
+        return {
+            "fee_rate": fee_rate,
+            "slippage_bps": slippage_bps,
+            "source": "EXPLICIT_ENV_CONFIGURATION",
+        }
 
     @classmethod
     def trade_net_metrics(cls, record):
