@@ -38,6 +38,45 @@ class EncryptedStateRegressionTests(unittest.TestCase):
         with patch.dict(os.environ, {state_store.KEY_ENV: self.key.decode("ascii")}):
             state_store.encrypt_state(encrypted_directory)
 
+    def test_encrypt_fails_closed_when_encryption_key_is_missing(self):
+        self.write_valid_plaintext()
+        encrypted_directory = self.root / "encrypted"
+
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaisesRegex(RuntimeError, state_store.KEY_ENV):
+                state_store.encrypt_state(encrypted_directory)
+
+        self.assertFalse(encrypted_directory.exists())
+
+    def test_restore_fails_closed_when_encryption_key_is_missing(self):
+        encrypted_directory = self.root / "encrypted"
+        self.encrypt_valid_state(encrypted_directory)
+        original_performance = b'[{"keep": true}]'
+        original_report_state = b'{"keep": true}'
+        Path("performance.json").write_bytes(original_performance)
+        Path("report_state.json").write_bytes(original_report_state)
+
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaisesRegex(RuntimeError, state_store.KEY_ENV):
+                state_store.restore_state(encrypted_directory)
+
+        self.assertEqual(Path("performance.json").read_bytes(), original_performance)
+        self.assertEqual(Path("report_state.json").read_bytes(), original_report_state)
+
+    def test_invalid_encryption_key_is_not_echoed_in_error(self):
+        self.write_valid_plaintext()
+        secret_like_value = "definitely-not-a-valid-fernet-key"
+
+        with patch.dict(
+            os.environ,
+            {state_store.KEY_ENV: secret_like_value},
+            clear=True,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "key is invalid") as context:
+                state_store.encrypt_state(self.root / "encrypted")
+
+        self.assertNotIn(secret_like_value, str(context.exception))
+
     def test_encrypt_and_restore_round_trip(self):
         encrypted_directory = self.root / "encrypted"
         self.encrypt_valid_state(encrypted_directory)
