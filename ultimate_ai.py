@@ -16,6 +16,7 @@ from liquidity_engine import LiquidityEngine
 from order_block_engine import OrderBlockEngine
 from multi_timeframe import MultiTimeframeAnalyzer
 from risk_engine import RiskEngine
+from position_sizing import calculate_position_size
 from entry_price_guard import resolve_entry_price
 from performance_engine import PerformanceEngine
 from decision_engine import DecisionEngine
@@ -937,6 +938,26 @@ class UltimateAI:
             )
 
             return None
+
+        trading_rules = item.get("trading_rules")
+        if not isinstance(trading_rules, dict):
+            logger.error(
+                "%s: exchange quantity rules are unavailable; paper sizing rejected",
+                market,
+            )
+            return None
+
+        try:
+            position_size = calculate_position_size(risk, trading_rules)
+        except ValueError as error:
+            logger.info(
+                "%s: paper position sizing rejected: %s",
+                market,
+                error,
+            )
+            return None
+
+        risk["position_size"] = position_size
 
         reasons = [
             "تحلیل اصلی بر اساس کندل بسته‌شده ۱ساعته انجام شده است.",
