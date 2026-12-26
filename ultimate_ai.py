@@ -631,8 +631,15 @@ class UltimateAI:
             return False, "INVALID_TIMEFRAME_RESULTS"
 
         entry = timeframe_results.get("15m")
+        entry_timeframe = "15M"
         if not isinstance(entry, dict):
-            return False, "MISSING_15M_ENTRY_DATA"
+            # Historical 90-day feeds may lack 15m candles. Use a stricter
+            # completed 4h continuation check; never infer a 4h pullback
+            # trigger without lower-timeframe confirmation.
+            entry = timeframe_results.get("4h")
+            entry_timeframe = "4H"
+        if not isinstance(entry, dict):
+            return False, "MISSING_ENTRY_TIMEFRAME_DATA"
 
         expected_trend = (
             "BULLISH" if proposed_direction == "LONG" else "BEARISH"
@@ -643,7 +650,7 @@ class UltimateAI:
 
         entry_trend = str(entry.get("trend", "")).upper()
         if entry_trend != expected_trend:
-            return False, "15M_DIRECTION_NOT_CONFIRMED"
+            return False, f"{entry_timeframe}_DIRECTION_NOT_CONFIRMED"
 
         entry_position = str(
             entry.get("price_position", "")
@@ -652,8 +659,11 @@ class UltimateAI:
 
         if not is_pullback:
             if entry_position != expected_position:
-                return False, "15M_PRICE_POSITION_NOT_CONFIRMED"
-            return True, "15M_CONTINUATION_CONFIRMED"
+                return False, f"{entry_timeframe}_PRICE_POSITION_NOT_CONFIRMED"
+            return True, f"{entry_timeframe}_CONTINUATION_CONFIRMED"
+
+        if entry_timeframe == "4H":
+            return False, "4H_PULLBACK_REQUIRES_15M_5M_TRIGGER"
 
         trigger = timeframe_results.get("5m")
         if not isinstance(trigger, dict):
@@ -677,15 +687,16 @@ class UltimateAI:
     def resolve_signal_candle_time(main_candles, timeframe_data):
         """Use the 15m entry candle as the duplicate key, not the 1h context bar."""
         if isinstance(timeframe_data, dict):
-            entry_candles = timeframe_data.get("15m")
-            if (
-                isinstance(entry_candles, (list, tuple))
-                and entry_candles
-                and isinstance(entry_candles[-1], dict)
-            ):
-                entry_time = entry_candles[-1].get("time")
-                if entry_time is not None:
-                    return entry_time
+            for timeframe in ("15m", "4h"):
+                entry_candles = timeframe_data.get(timeframe)
+                if (
+                    isinstance(entry_candles, (list, tuple))
+                    and entry_candles
+                    and isinstance(entry_candles[-1], dict)
+                ):
+                    entry_time = entry_candles[-1].get("time")
+                    if entry_time is not None:
+                        return entry_time
 
         if hasattr(main_candles, "columns") and "time" in main_candles.columns:
             if not main_candles.empty:
@@ -867,13 +878,15 @@ class UltimateAI:
         # veto a valid 15m trigger merely because one higher timeframe
         # is temporarily pointing the other way.
 
-        entry_result = timeframe_results.get(
-            self.ENTRY_TIMEFRAME
-        )
+        entry_result = timeframe_results.get(self.ENTRY_TIMEFRAME)
+        entry_timeframe = self.ENTRY_TIMEFRAME
+        if not isinstance(entry_result, dict):
+            entry_result = timeframe_results.get("4h")
+            entry_timeframe = "4h"
 
         if not isinstance(entry_result, dict):
             logger.info(
-                "%s: missing 15m entry data",
+                "%s: missing 15m and 4h entry confirmation data",
                 market,
             )
             return None
