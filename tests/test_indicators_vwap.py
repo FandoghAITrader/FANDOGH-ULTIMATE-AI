@@ -16,10 +16,10 @@ class SessionVWAPTests(unittest.TestCase):
             freq="h",
         )
 
-        close = np.array(
-            [100.0] * 240 + [200.0] * 10,
-            dtype=float,
-        )
+        close = np.concatenate([
+            np.linspace(100.0, 120.0, 240),
+            np.array([200.0] * 10, dtype=float),
+        ])
 
         data = {
             "open": close.copy(),
