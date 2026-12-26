@@ -821,6 +821,12 @@ class PerformanceEngine:
             "entry": entry,
             "stop_loss": stop,
             "take_profits": targets,
+            "position_size": copy.deepcopy(
+                risk.get("position_size")
+            ) if isinstance(risk.get("position_size"), dict) else None,
+            "cost_model": copy.deepcopy(
+                report.get("cost_model")
+            ) if isinstance(report.get("cost_model"), dict) else None,
             "status": "OPEN",
             "result": None,
             "exit_price": None,
