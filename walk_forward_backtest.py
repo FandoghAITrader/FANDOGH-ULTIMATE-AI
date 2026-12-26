@@ -303,6 +303,8 @@ class WalkForwardBacktester:
             net_status = "INCOMPLETE_COST_COVERAGE" if closed else "NO_CLOSED_TRADES"
         elif has_perpetual:
             net_status = "FUNDING_NOT_INCLUDED"
+        elif all(item.get("funding_included") for item in cost_records):
+            net_status = "COMPLETE_WITH_HISTORICAL_FUNDING"
         else:
             net_status = "COMPLETE_FOR_SPOT_ASSUMPTIONS"
 
