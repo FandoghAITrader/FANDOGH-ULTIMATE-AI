@@ -8,6 +8,7 @@ class OpportunityReportTests(unittest.TestCase):
         records = [
             {
                 "market": "BTC/USD",
+                "timeframe": "4h",
                 "direction": "LONG",
                 "latest_status": "REJECTED_ENTRY_CONFIRMATION",
                 "latest_reason": "5m trigger not confirmed",
@@ -19,6 +20,7 @@ class OpportunityReportTests(unittest.TestCase):
             },
             {
                 "market": "XAU/USD",
+                "timeframe": "1h",
                 "direction": "LONG",
                 "latest_status": "REJECTED_DECISION",
                 "latest_reason": "Market structure is ranging",
@@ -36,6 +38,17 @@ class OpportunityReportTests(unittest.TestCase):
         self.assertEqual(summary["lifecycle_events"], 4)
         self.assertEqual(summary["collapsed_observations"], 7)
         self.assertEqual(summary["markets"], {"BTC/USD": 1, "XAU/USD": 1})
+        self.assertEqual(summary["timeframes"], {"1h": 1, "4h": 1})
+        self.assertEqual(
+            summary["market_timeframe_breakdown"],
+            {
+                "BTC/USD": {"4h": {"REJECTED_ENTRY_CONFIRMATION": 1}},
+                "XAU/USD": {"1h": {"REJECTED_DECISION": 1}},
+            },
+        )
+        self.assertEqual(
+            report["most_recent_opportunities"][0]["timeframe"], "1h"
+        )
         self.assertEqual(summary["directions"], {"LONG": 2})
         self.assertEqual(
             summary["latest_statuses"],
@@ -56,6 +69,7 @@ class OpportunityReportTests(unittest.TestCase):
         )
         self.assertEqual(report["summary"]["unique_opportunities"], 1)
         self.assertEqual(report["summary"]["latest_statuses"], {"UNKNOWN": 1})
+        self.assertEqual(report["summary"]["timeframes"], {"UNKNOWN": 1})
 
     def test_malformed_occurrence_values_fall_back_safely(self):
         report = build_report(
