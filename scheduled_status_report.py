@@ -187,9 +187,19 @@ def main():
     logging.basicConfig(level=logging.INFO)
     bot = UltimateAI()
     try:
-        market_results = fetch_market_data()
-        if not isinstance(market_results, dict):
-            market_results = {}
+        try:
+            market_results = fetch_market_data()
+            if not isinstance(market_results, dict):
+                market_results = {}
+        except Exception as error:
+            logging.exception("Market snapshot failed during scheduled reporting")
+            market_results = {
+                market: {
+                    "status": "ERROR",
+                    "error": f"خطا در دریافت داده ({type(error).__name__})",
+                }
+                for market in bot.MARKETS
+            }
         core = build_report(bot, market_results)
         report = build_two_hour_report(
             core,
