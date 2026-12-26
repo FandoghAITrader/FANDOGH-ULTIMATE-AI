@@ -911,7 +911,15 @@ class UltimateAI:
                 order_blocks.get("status"),
                 mtf.get("status"),
             )
-
+            self.record_opportunity(
+                market, proposed_direction, item, "REJECTED_COMPONENT",
+                "structure=%s liquidity=%s order_blocks=%s mtf=%s" % (
+                    structure.get("status"), liquidity.get("status"),
+                    order_blocks.get("status"), mtf.get("status"),
+                ),
+                indicators=indicators, strategy=strategy,
+                timeframe_results=mtf.get("timeframes"),
+            )
             return None
 
         valid_timeframes = mtf.get(
@@ -934,6 +942,14 @@ class UltimateAI:
                 market,
                 directional_valid_timeframes,
                 self.MIN_VALID_TIMEFRAMES,
+            )
+            self.record_opportunity(
+                market, proposed_direction, item, "REJECTED_TIMEFRAME_SUPPORT",
+                "Directional timeframes received=%s required=%s" % (
+                    directional_valid_timeframes, self.MIN_VALID_TIMEFRAMES,
+                ),
+                indicators=indicators, strategy=strategy,
+                timeframe_results=mtf.get("timeframes"),
             )
             return None
 
