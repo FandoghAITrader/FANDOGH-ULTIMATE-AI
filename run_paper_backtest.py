@@ -158,7 +158,7 @@ def run_market(market, args, start_ms, end_ms):
             1 for settlement in settlement_times
             if settlement in probe_times
         )
-        result["funding_data"]["mark_price_1h_probe"] = {
+        mark_price_1h_probe_report = {
             "source": mark_probe_1h.get("source"),
             "interval": "1h",
             "candles": len(probe_times),
@@ -249,6 +249,7 @@ def run_market(market, args, start_ms, end_ms):
             "mark_price_first_time": min(mark_times) if mark_times else None,
             "mark_price_last_time": max(mark_times) if mark_times else None,
             "funding_trade_status_counts": funding_status_counts,
+            "mark_price_1h_probe": mark_price_1h_probe_report,
             "error": funding_error,
             "policy": "SETTLEMENT_MINUTE_MARK_OPEN_PROXY_FAIL_CLOSED_ON_AMBIGUITY",
         }
