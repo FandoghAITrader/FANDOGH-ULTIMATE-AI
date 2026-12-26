@@ -1,4 +1,5 @@
 import unittest
+import time
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -15,74 +16,68 @@ class RunCycleDispatchTests(unittest.TestCase):
         )
 
         self.bot.telegram.send_status.return_value = True
-        self.bot.normalize_candles = Mock(
-            side_effect=lambda candles: candles
-        )
+        self.bot.normalize_candles = Mock(side_effect=lambda candles: candles)
         self.bot.evaluate_market_performance = Mock()
         self.bot.analyze_market = Mock()
         self.bot.register_and_send = Mock()
         self.bot.deliver_pending_notifications = Mock()
 
+        now_ms = int(time.time() * 1000)
+
+        def candle(open_time, price):
+            return {
+                "time": open_time, "open": price, "high": price + 1,
+                "low": price - 1, "close": price, "volume": 10,
+            }
+
         self.market_results = {
             "BTC/USD": {
                 "status": "OK",
-                "candles": [{"close": 100}],
+                "candles": [candle(now_ms - 960_000, 100)],
                 "timeframes": {
-                    "5m": [{"time": 1_800_000_000_000, "high": 101, "low": 99}]
+                    "1h": [candle(now_ms - 3_660_000, 100)],
+                    "4h": [candle(now_ms - 14_460_000, 100)],
                 },
             },
             "XAU/USD": {
                 "status": "OK",
-                "candles": [{"close": 200}],
+                "candles": [candle(now_ms - 960_000, 200)],
                 "timeframes": {
-                    "5m": [{"time": 1_800_000_000_000, "high": 201, "low": 199}]
+                    "1h": [candle(now_ms - 3_660_000, 200)],
+                    "4h": [candle(now_ms - 14_460_000, 200)],
                 },
             },
         }
 
         patches = [
             patch("run_cycle.UltimateAI", return_value=self.bot),
-            patch(
-                "run_cycle.fetch_market_data",
-                return_value=self.market_results,
-            ),
+            patch("run_cycle.fetch_market_data", return_value=self.market_results),
             patch("run_cycle.load_report_state", return_value={}),
-            patch(
-                "run_cycle.report_due",
-                return_value=("TEST_BUCKET", False),
-            ),
+            patch("run_cycle.report_due", return_value=("TEST_BUCKET", False)),
         ]
 
         for item in patches:
             item.start()
             self.addCleanup(item.stop)
 
-    def test_registers_approved_candidates_for_both_markets(self):
+    def test_registers_approved_candidates_for_both_markets_and_timeframes(self):
         btc_candidate = {
-            "market": "BTC/USD",
-            "signal": "LONG",
-            "quality_score": 75,
+            "market": "BTC/USD", "signal": "LONG",
+            "quality_score": 75, "timeframe": "4h",
         }
-
         gold_candidate = {
-            "market": "XAU/USD",
-            "signal": "SHORT",
-            "quality_score": 90,
+            "market": "XAU/USD", "signal": "SHORT",
+            "quality_score": 90, "timeframe": "1h",
         }
 
         self.bot.analyze_market.side_effect = [
-            btc_candidate,
-            gold_candidate,
+            btc_candidate, None, None, gold_candidate,
         ]
 
         run_cycle.run_cycle()
 
-        self.assertEqual(self.bot.analyze_market.call_count, 2)
-        self.assertEqual(
-            self.bot.evaluate_market_performance.call_count,
-            2,
-        )
-
+        self.assertEqual(self.bot.analyze_market.call_count, 4)
+        self.assertEqual(self.bot.evaluate_market_performance.call_count, 6)
         self.assertEqual(self.bot.register_and_send.call_count, 2)
         self.bot.register_and_send.assert_any_call(btc_candidate)
         self.bot.register_and_send.assert_any_call(gold_candidate)
@@ -97,7 +92,8 @@ class RunCycleDispatchTests(unittest.TestCase):
 
         run_cycle.run_cycle()
 
-        self.assertEqual(self.bot.analyze_market.call_count, 2)
+        self.assertEqual(self.bot.analyze_market.call_count, 4)
+        self.assertEqual(self.bot.evaluate_market_performance.call_count, 6)
         self.bot.register_and_send.assert_not_called()
         self.bot.telegram.send_status.assert_not_called()
 
