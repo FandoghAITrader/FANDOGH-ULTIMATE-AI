@@ -458,7 +458,7 @@ def fetch_historical_funding_rates(market, start_time_ms, end_time_ms, limit=100
         params = {"symbol": symbol, "limit": limit}
         if cursor is not None:
             params["fromId"] = cursor
-        response = _get_historical_page(url, params)
+        response = _get_historical_page(params, url=url)
         rows = _extract_rows(response.json())
         if not rows:
             break
@@ -543,13 +543,13 @@ def fetch_historical_mark_prices(market, start_time_ms, end_time_ms, interval="1
     rows_by_time = {}
 
     for _ in range(max_pages):
-        response = _get_historical_page(url, {
+        response = _get_historical_page({
             "symbol": symbol,
             "interval": interval,
             "from": cursor,
             "to": end_time_ms,
             "limit": limit,
-        })
+        }, url=url)
         payload = response.json()
         rows = _extract_rows(payload)
         if not rows:
@@ -636,12 +636,12 @@ def fetch_toobit(market, interval=MAIN_INTERVAL, limit=500):
 
 
 
-def _get_historical_page(params, retries=4):
+def _get_historical_page(params, retries=4, url=None):
     """Retry transient historical-data failures with bounded backoff."""
     for attempt in range(retries):
         try:
             response = SESSION.get(
-                TOOBIT_KLINES_URL,
+                url or TOOBIT_KLINES_URL,
                 params=params,
                 timeout=TIMEOUT,
             )
