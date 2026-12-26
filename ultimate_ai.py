@@ -20,6 +20,7 @@ from position_sizing import calculate_position_size
 from entry_price_guard import resolve_entry_price
 from performance_engine import PerformanceEngine
 from paper_metrics import PaperMetrics
+from daily_loss_guard import DailyPaperLossGuard
 from decision_engine import DecisionEngine
 from signal_policy import MIN_SIGNAL_SCORE as SHARED_MIN_SIGNAL_SCORE
 from telegram_bot import TelegramBot
@@ -54,6 +55,8 @@ class UltimateAI:
     PAPER_BALANCE = 1000.0
     # Total reserved stop-loss risk across OPEN and REVIEW_REQUIRED paper positions.
     MAX_AGGREGATE_RISK_PERCENT = 2.0
+    # Stop creating new PAPER entries after realized UTC-day losses reach 2%.
+    DAILY_LOSS_LIMIT_PERCENT = 2.0
 
     REQUIRED_COLUMNS = (
         "open",
@@ -1169,6 +1172,44 @@ class UltimateAI:
             logger.error(
                 "%s: missing or invalid exchange tick size",
                 market,
+            )
+            return None
+
+        try:
+            daily_loss = DailyPaperLossGuard.evaluate(
+                self.performance.records_snapshot(),
+                account_balance=self.PAPER_BALANCE,
+                limit_percent=self.DAILY_LOSS_LIMIT_PERCENT,
+            )
+        except Exception:
+            logger.exception(
+                "%s: daily PAPER loss guard unavailable; rejecting new signal",
+                market,
+            )
+            daily_loss = {
+                "blocked": True,
+                "reason": "DAILY_LOSS_GUARD_UNAVAILABLE",
+                "daily_pnl": None,
+                "limit_amount": self.PAPER_BALANCE * self.DAILY_LOSS_LIMIT_PERCENT / 100.0,
+                "unmeasured_trades": 0,
+            }
+
+        if daily_loss.get("blocked"):
+            reason = (
+                f"{daily_loss.get('reason')}; "
+                f"UTC daily realized PnL={daily_loss.get('daily_pnl')}; "
+                f"limit={daily_loss.get('limit_amount')}; "
+                f"unmeasured={daily_loss.get('unmeasured_trades', 0)}"
+            )
+            logger.warning(
+                "%s: new PAPER signal blocked by daily loss guard: %s",
+                market,
+                reason,
+            )
+            self.record_opportunity(
+                market, proposed_direction, item, "REJECTED_DAILY_LOSS_LIMIT",
+                reason, indicators=indicators, strategy=strategy,
+                timeframe_results=timeframe_results, decision=decision,
             )
             return None
 
