@@ -5,8 +5,10 @@ from market_data import fetch_historical_toobit
 
 
 class FakeResponse:
-    def __init__(self, payload):
+    def __init__(self, payload, status_code=200, headers=None):
         self.payload = payload
+        self.status_code = status_code
+        self.headers = headers or {}
 
     def raise_for_status(self):
         return None
@@ -81,6 +83,19 @@ class HistoricalMarketDataTests(unittest.TestCase):
         self.assertTrue(
             (result["time"] + self.hour <= cutoff).all()
         )
+
+    def test_rate_limit_response_is_retried_with_backoff(self):
+        limited = FakeResponse([], status_code=429, headers={"Retry-After": "1"})
+        success = FakeResponse([self.row(self.start), self.row(self.start + self.hour)])
+        with patch("market_data.SESSION.get", side_effect=[limited, success]) as get:
+            with patch("market_data.time.sleep") as sleep:
+                result = fetch_historical_toobit(
+                    "BTC/USD", "1h", self.start,
+                    self.start + 2 * self.hour, limit=100,
+                )
+        self.assertEqual(len(result), 2)
+        self.assertEqual(get.call_count, 2)
+        sleep.assert_called_once_with(1.0)
 
     def test_invalid_time_range_is_rejected_before_network(self):
         with patch("market_data.SESSION.get") as get:
