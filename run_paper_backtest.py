@@ -61,7 +61,7 @@ def run_market(market, args, start_ms, end_ms):
         market, "1h", start_ms, end_ms, limit=1000
     )
     auxiliary = {}
-    for timeframe in ("1d", "4h", "15m", "5m"):
+    for timeframe in ("1d", "4h"):
         auxiliary[timeframe] = fetch_historical_toobit(
             market, timeframe,
             auxiliary_history_start(start_ms, timeframe),
@@ -195,6 +195,8 @@ def run_market(market, args, start_ms, end_ms):
             for timeframe, frame in auxiliary.items()
         },
         "purpose": "PRE_TEST_CONTEXT_FOR_COMPLETED_MULTI_TIMEFRAME_INDICATORS",
+        "excluded_timeframes": ["15m", "5m"],
+        "coverage_note": "Lower timeframes are excluded from this 90-day comparison because the configured historical provider does not supply complete requested coverage; MTF evaluation uses 1d, 4h, and the 1h primary series.",
     }
     result["strategy_attribution_scope"] = (
         "MODEL_LEVEL_ONLY; COMPONENT_STRATEGIES_ARE_NOT_ISOLATED_COUNTERFACTUALS"
