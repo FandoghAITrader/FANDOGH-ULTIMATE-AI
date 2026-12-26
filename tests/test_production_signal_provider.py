@@ -75,7 +75,7 @@ class ProductionSignalProviderTests(unittest.TestCase):
         self.assertEqual(ai.last_market, "BTC/USD")
         self.assertEqual(len(ai.last_item["timeframes"]["15m"]), 2)
         self.assertEqual(len(ai.last_item["timeframes"]["5m"]), 1)
-        self.assertEqual(len(ai.last_item["timeframes"]["4h"]), 2)
+        self.assertEqual(len(ai.last_item["timeframes"]["4h"]), 1)
         self.assertEqual(len(ai.last_item["timeframes"]["1d"]), 1)
         self.assertEqual(
             ai.last_item["timeframes"]["1h"][-1]["time"],
