@@ -86,12 +86,32 @@ def parse_market_rules(exchange_info, market, config):
         ]
         if len(notional_filters) != 1:
             raise ValueError("Missing or ambiguous MIN_NOTIONAL")
-        rules["min_notional"] = str(_decimal(
-            notional_filters[0].get("minNotional"), "minNotional"
-        )) if Decimal(str(notional_filters[0].get("minNotional", "0"))) > 0 else "0"
-        rules["quantity_precision"] = int(
-            _decimal(instrument.get("baseAssetPrecision"), "baseAssetPrecision")
-                .as_tuple().exponent * -1
+        min_notional_value = Decimal(str(
+            notional_filters[0].get("minNotional", "0")
+        ))
+        if not min_notional_value.is_finite() or min_notional_value < 0:
+            raise ValueError("Invalid minNotional")
+        rules["min_notional"] = str(min_notional_value)
+
+        trade_amount = _filter(instrument, "TRADE_AMOUNT")
+        min_amount = Decimal(str(trade_amount.get("minAmount", "0")))
+        max_amount = Decimal(str(trade_amount.get("maxAmount", "0")))
+        if (
+            not min_amount.is_finite()
+            or not max_amount.is_finite()
+            or min_amount < 0
+            or max_amount < 0
+            or (max_amount > 0 and min_amount > max_amount)
+        ):
+            raise ValueError("Invalid TRADE_AMOUNT limits")
+        rules["min_trade_amount"] = str(min_amount)
+        rules["max_trade_amount"] = str(max_amount)
+
+        base_precision = _decimal(
+            instrument.get("baseAssetPrecision"), "baseAssetPrecision"
+        )
+        rules["quantity_precision"] = max(
+            0, -base_precision.as_tuple().exponent
         )
     else:
         multiplier = _decimal(instrument.get("contractMultiplier"), "contractMultiplier")
@@ -151,8 +171,14 @@ def calculate_position_size(risk, rules):
 
     min_notional = Decimal(str(rules.get("min_notional", "0")))
     notional = entry * underlying_quantity
-    if is_spot and min_notional > 0 and notional < min_notional:
-        raise ValueError("Position is below exchange minimum notional")
+    if is_spot:
+        min_trade_amount = Decimal(str(rules.get("min_trade_amount", "0")))
+        max_trade_amount = Decimal(str(rules.get("max_trade_amount", "0")))
+        minimum_value = max(min_notional, min_trade_amount)
+        if minimum_value > 0 and notional < minimum_value:
+            raise ValueError("Position is below exchange minimum notional")
+        if max_trade_amount > 0 and notional > max_trade_amount:
+            raise ValueError("Position exceeds exchange maximum trade amount")
 
     return {
         "quantity": float(quantity),
