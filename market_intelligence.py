@@ -19,6 +19,53 @@ class MarketIntelligence:
         self.break_atr = max(0.0, float(break_atr))
         self.liquidity_lookback = max(5, int(liquidity_lookback))
 
+    @staticmethod
+    def classify_swing_trend(
+        previous_high,
+        latest_high,
+        previous_low,
+        latest_low,
+        atr,
+        range_tolerance_atr=0.5,
+    ):
+        """
+        Separate a genuinely compressed range from mixed swing progression.
+
+        Mixed higher-high/lower-low combinations are transitional/unclear
+        structure, not proof that price is ranging. Only classify a range
+        when both recent swing boundaries remain close relative to ATR.
+        """
+        values = (
+            previous_high, latest_high,
+            previous_low, latest_low, atr,
+            range_tolerance_atr,
+        )
+        if any(
+            not math.isfinite(float(value))
+            for value in values
+        ) or atr <= 0 or range_tolerance_atr < 0:
+            raise ValueError("Invalid swing values for trend classification")
+
+        higher_high = latest_high > previous_high
+        higher_low = latest_low > previous_low
+        lower_high = latest_high < previous_high
+        lower_low = latest_low < previous_low
+
+        high_change = abs(latest_high - previous_high)
+        low_change = abs(latest_low - previous_low)
+        if (
+            high_change <= atr * range_tolerance_atr
+            and low_change <= atr * range_tolerance_atr
+        ):
+            return "RANGING"
+
+        if higher_high and higher_low:
+            return "BULLISH"
+        if lower_high and lower_low:
+            return "BEARISH"
+
+        return "MIXED"
+
     def analyze(self, candles):
 
         result = {
@@ -176,20 +223,13 @@ class MarketIntelligence:
             previous_low = swing_lows[-2][1]
             latest_low = swing_lows[-1][1]
 
-            higher_high = latest_high > previous_high
-            higher_low = latest_low > previous_low
-
-            lower_high = latest_high < previous_high
-            lower_low = latest_low < previous_low
-
-            if higher_high and higher_low:
-                result["trend"] = "BULLISH"
-
-            elif lower_high and lower_low:
-                result["trend"] = "BEARISH"
-
-            else:
-                result["trend"] = "RANGING"
+            result["trend"] = self.classify_swing_trend(
+                previous_high,
+                latest_high,
+                previous_low,
+                latest_low,
+                atr,
+            )
 
         # 5. BOS and CHOCH
         # A break is counted only when the close crosses
