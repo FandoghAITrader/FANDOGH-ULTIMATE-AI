@@ -598,6 +598,26 @@ class UltimateAI:
 
         return True, "15M_PULLBACK_CONFIRMED_BY_5M"
 
+    @staticmethod
+    def resolve_signal_candle_time(main_candles, timeframe_data):
+        """Use the 15m entry candle as the duplicate key, not the 1h context bar."""
+        if isinstance(timeframe_data, dict):
+            entry_candles = timeframe_data.get("15m")
+            if (
+                isinstance(entry_candles, (list, tuple))
+                and entry_candles
+                and isinstance(entry_candles[-1], dict)
+            ):
+                entry_time = entry_candles[-1].get("time")
+                if entry_time is not None:
+                    return entry_time
+
+        if hasattr(main_candles, "columns") and "time" in main_candles.columns:
+            if not main_candles.empty:
+                return main_candles["time"].iloc[-1]
+
+        return None
+
     def analyze_market(self, market, item):
 
         candles = self.normalize_candles(
@@ -891,10 +911,9 @@ class UltimateAI:
 
             return None
 
-        candle_time = (
-            candles["time"].iloc[-1]
-            if "time" in candles.columns
-            else None
+        candle_time = self.resolve_signal_candle_time(
+            candles,
+            timeframe_data,
         )
 
         if self.existing_active_signal(market):
