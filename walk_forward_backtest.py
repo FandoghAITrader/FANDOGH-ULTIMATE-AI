@@ -1,0 +1,306 @@
+"""Deterministic, no-lookahead PAPER walk-forward evaluator.
+
+The signal provider receives only candles that have fully closed before the
+entry candle. Orders are simulated at the following candle's open. No live
+orders, exchange calls, or parameter optimization are performed here.
+"""
+import math
+from datetime import datetime, timezone
+
+import pandas as pd
+
+from risk_engine import RiskEngine
+
+
+class WalkForwardBacktester:
+    REQUIRED_COLUMNS = ("time", "open", "high", "low", "close", "volume")
+
+    def __init__(self, risk_engine=None):
+        self.risk_engine = risk_engine or RiskEngine()
+
+    @staticmethod
+    def _finite(value):
+        if isinstance(value, bool):
+            return False
+        try:
+            return math.isfinite(float(value))
+        except (TypeError, ValueError, OverflowError):
+            return False
+
+    @classmethod
+    def _validate_candles(cls, candles):
+        if not isinstance(candles, pd.DataFrame):
+            raise ValueError("candles must be a pandas DataFrame")
+        missing = [name for name in cls.REQUIRED_COLUMNS if name not in candles]
+        if missing:
+            raise ValueError("Missing candle columns: " + ", ".join(missing))
+        frame = candles.loc[:, cls.REQUIRED_COLUMNS].copy()
+        for name in cls.REQUIRED_COLUMNS:
+            frame[name] = pd.to_numeric(frame[name], errors="coerce")
+        if frame.isna().any().any():
+            raise ValueError("Candle data contains missing or non-numeric values")
+        if not all(math.isfinite(float(x)) for x in frame.to_numpy().ravel()):
+            raise ValueError("Candle data contains non-finite values")
+        if (frame["time"] <= 0).any() or (frame["volume"] < 0).any():
+            raise ValueError("Invalid candle timestamp or volume")
+        if (frame[["open", "high", "low", "close"]] <= 0).any().any():
+            raise ValueError("Candle prices must be positive")
+        if (frame["high"] < frame["low"]).any():
+            raise ValueError("Candle high is below low")
+        if (frame["high"] < frame[["open", "close"]].max(axis=1)).any():
+            raise ValueError("Candle high is inconsistent with OHLC")
+        if (frame["low"] > frame[["open", "close"]].min(axis=1)).any():
+            raise ValueError("Candle low is inconsistent with OHLC")
+        frame = frame.sort_values("time").reset_index(drop=True)
+        if frame["time"].duplicated().any():
+            raise ValueError("Duplicate candle timestamps are not allowed")
+        if not frame["time"].is_monotonic_increasing:
+            raise ValueError("Candle timestamps must be chronological")
+        return frame
+
+    @staticmethod
+    def _trade_result(direction, entry, stop, targets, highest, exit_price=None):
+        risk = abs(entry - stop)
+        if risk <= 0:
+            return None
+        realized = sum(
+            ((targets[i] - entry) if direction == "LONG" else (entry - targets[i])) / risk / 3.0
+            for i in range(highest)
+        )
+        if exit_price is None:
+            return realized - (3 - highest) / 3.0
+        remaining_r = (
+            (exit_price - entry) / risk
+            if direction == "LONG"
+            else (entry - exit_price) / risk
+        )
+        return realized + remaining_r * (3 - highest) / 3.0
+
+    def _simulate_trade(self, frame, entry_index, direction, atr, balance, risk_percent, tick_size):
+        entry_bar = frame.iloc[entry_index]
+        entry = float(entry_bar["open"])
+        risk = self.risk_engine.calculate(
+            direction=direction,
+            entry=entry,
+            atr=atr,
+            account_balance=balance,
+            tick_size=tick_size,
+        )
+        stop = float(risk["stop_loss"])
+        targets = [float(value) for value in risk["take_profits"]]
+        highest = 0
+
+        for index in range(entry_index, len(frame)):
+            candle = frame.iloc[index]
+            if direction == "LONG":
+                stop_hit = float(candle["low"]) <= stop
+                hit_targets = [i + 1 for i, target in enumerate(targets) if float(candle["high"]) >= target]
+            else:
+                stop_hit = float(candle["high"]) >= stop
+                hit_targets = [i + 1 for i, target in enumerate(targets) if float(candle["low"]) <= target]
+
+            new_highest = max([highest] + hit_targets)
+            if stop_hit and new_highest > highest:
+                return {
+                    "status": "AMBIGUOUS",
+                    "entry_index": entry_index,
+                    "exit_index": index,
+                    "direction": direction,
+                    "entry": entry,
+                    "stop_loss": stop,
+                    "take_profits": targets,
+                    "highest_target_hit": highest,
+                    "gross_r": None,
+                    "reason": "STOP_AND_TARGET_TOUCHED_SAME_CANDLE",
+                }
+            if stop_hit:
+                return {
+                    "status": "CLOSED",
+                    "entry_index": entry_index,
+                    "exit_index": index,
+                    "direction": direction,
+                    "entry": entry,
+                    "stop_loss": stop,
+                    "take_profits": targets,
+                    "highest_target_hit": highest,
+                    "gross_r": self._trade_result(direction, entry, stop, targets, highest),
+                    "reason": "STOP_LOSS",
+                }
+            highest = new_highest
+            if highest == 3:
+                return {
+                    "status": "CLOSED",
+                    "entry_index": entry_index,
+                    "exit_index": index,
+                    "direction": direction,
+                    "entry": entry,
+                    "stop_loss": stop,
+                    "take_profits": targets,
+                    "highest_target_hit": highest,
+                    "gross_r": self._trade_result(direction, entry, stop, targets, highest),
+                    "reason": "TP3",
+                }
+
+        return {
+            "status": "UNRESOLVED",
+            "entry_index": entry_index,
+            "exit_index": None,
+            "direction": direction,
+            "entry": entry,
+            "stop_loss": stop,
+            "take_profits": targets,
+            "highest_target_hit": highest,
+            "gross_r": None,
+            "reason": "END_OF_TEST_WINDOW_BEFORE_EXIT",
+        }
+
+    @staticmethod
+    def _summarize(trades):
+        measured = [float(item["gross_r"]) for item in trades if item["status"] == "CLOSED" and item["gross_r"] is not None]
+        wins = [value for value in measured if value > 0]
+        losses = [value for value in measured if value < 0]
+        gross_profit = sum(wins)
+        gross_loss = abs(sum(losses))
+        equity = peak = max_drawdown = 0.0
+        for value in measured:
+            equity += value
+            peak = max(peak, equity)
+            max_drawdown = max(max_drawdown, peak - equity)
+        return {
+            "closed_trades": len(measured),
+            "wins": len(wins),
+            "losses": len(losses),
+            "win_rate_percent": round(len(wins) / len(measured) * 100, 2) if measured else None,
+            "expectancy_gross_r": round(sum(measured) / len(measured), 6) if measured else None,
+            "profit_factor": round(gross_profit / gross_loss, 6) if gross_loss > 0 else None,
+            "max_drawdown_r": round(max_drawdown, 6),
+            "total_gross_r": round(sum(measured), 6),
+            "ambiguous_trades": sum(item["status"] == "AMBIGUOUS" for item in trades),
+            "unresolved_trades": sum(item["status"] == "UNRESOLVED" for item in trades),
+            "costs_included": False,
+            "net_pnl": None,
+        }
+
+    def run(
+        self,
+        candles,
+        signal_provider,
+        market,
+        timeframe,
+        warmup=250,
+        test_window=250,
+        step=None,
+        account_balance=1000.0,
+        risk_percent=1.0,
+        tick_size=None,
+    ):
+        """Evaluate sequential test folds; provider sees only the past prefix.
+
+        signal_provider(history) must return a mapping with signal LONG/SHORT/WAIT
+        and ATR measured only from the supplied history. It must not access any
+        external future data. Entry is the next candle open.
+        """
+        frame = self._validate_candles(candles)
+        if not callable(signal_provider):
+            raise ValueError("signal_provider must be callable")
+        if not isinstance(market, str) or not market.strip():
+            raise ValueError("market is required")
+        if not isinstance(timeframe, str) or not timeframe.strip():
+            raise ValueError("timeframe is required")
+        for name, value in (("warmup", warmup), ("test_window", test_window)):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 2:
+                raise ValueError(f"{name} must be an integer >= 2")
+        if step is None:
+            step = test_window
+        if isinstance(step, bool) or not isinstance(step, int) or step < 1:
+            raise ValueError("step must be a positive integer")
+        if not self._finite(account_balance) or float(account_balance) <= 0:
+            raise ValueError("account_balance must be positive and finite")
+        if not self._finite(risk_percent) or not 0 < float(risk_percent) <= 1:
+            raise ValueError("risk_percent must be between 0 and 1")
+        if tick_size is not None and (not self._finite(tick_size) or float(tick_size) <= 0):
+            raise ValueError("tick_size must be positive and finite")
+
+        all_trades = []
+        folds = []
+        fold_number = 0
+        test_start = warmup
+
+        while test_start < len(frame) - 1:
+            fold_number += 1
+            test_end = min(test_start + test_window, len(frame))
+            fold_trades = []
+            cursor = test_start
+            while cursor < test_end - 1:
+                history = frame.iloc[:cursor + 1].copy()
+                candidate = signal_provider(history)
+                if candidate is None:
+                    cursor += 1
+                    continue
+                if not isinstance(candidate, dict):
+                    raise ValueError("signal_provider must return a dictionary or None")
+                direction = candidate.get("signal", "WAIT")
+                if direction == "WAIT":
+                    cursor += 1
+                    continue
+                if direction not in ("LONG", "SHORT"):
+                    raise ValueError("signal_provider returned an invalid direction")
+                atr = candidate.get("atr")
+                if not self._finite(atr) or float(atr) <= 0:
+                    raise ValueError("signal_provider returned invalid ATR")
+                entry_index = cursor + 1
+                trade = self._simulate_trade(
+                    frame.iloc[:test_end],
+                    entry_index,
+                    direction,
+                    float(atr),
+                    float(account_balance),
+                    float(risk_percent),
+                    tick_size,
+                )
+                trade.update({
+                    "market": market,
+                    "timeframe": timeframe,
+                    "fold": fold_number,
+                    "signal_candle_time": int(frame.iloc[cursor]["time"]),
+                    "entry_candle_time": int(frame.iloc[entry_index]["time"]),
+                })
+                fold_trades.append(trade)
+                all_trades.append(trade)
+                if trade["exit_index"] is None:
+                    break
+                cursor = trade["exit_index"] + 1
+
+            fold_summary = self._summarize(fold_trades)
+            folds.append({
+                "fold": fold_number,
+                "history_start_time": int(frame.iloc[0]["time"]),
+                "test_start_time": int(frame.iloc[test_start]["time"]),
+                "test_end_time": int(frame.iloc[test_end - 1]["time"]),
+                "trades": fold_summary,
+            })
+            test_start += step
+
+        summary = self._summarize(all_trades)
+        return {
+            "mode": "PAPER_BACKTEST_ONLY",
+            "method": "EXPANDING_HISTORY_NEXT_OPEN_ENTRY",
+            "market": market,
+            "timeframe": timeframe,
+            "candles": len(frame),
+            "warmup_candles": warmup,
+            "test_window_candles": test_window,
+            "step_candles": step,
+            "data_start_time": int(frame.iloc[0]["time"]),
+            "data_end_time": int(frame.iloc[-1]["time"]),
+            "risk_percent": float(risk_percent),
+            "entry_model": "NEXT_CANDLE_OPEN",
+            "exit_model": "THREE_EQUAL_PARTIALS_STOP_OR_TP3",
+            "same_candle_stop_target_policy": "AMBIGUOUS_EXCLUDED",
+            "lookahead_policy": "SIGNAL_PROVIDER_RECEIVES_ONLY_CLOSED_PREFIX",
+            "costs_included": False,
+            "net_pnl": None,
+            "summary": summary,
+            "folds": folds,
+            "trades": all_trades,
+        }
