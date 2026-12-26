@@ -259,7 +259,11 @@ class WalkForwardBacktester:
 
     @staticmethod
     def _summarize(trades):
-        measured = [float(item["gross_r"]) for item in trades if item["status"] == "CLOSED" and item["gross_r"] is not None]
+        measured = [
+            float(item["gross_r"])
+            for item in trades
+            if item.get("status") == "CLOSED" and item.get("gross_r") is not None
+        ]
         wins = [value for value in measured if value > 0]
         losses = [value for value in measured if value < 0]
         gross_profit = sum(wins)
@@ -269,6 +273,24 @@ class WalkForwardBacktester:
             equity += value
             peak = max(peak, equity)
             max_drawdown = max(max_drawdown, peak - equity)
+
+        closed = [item for item in trades if item.get("status") == "CLOSED"]
+        cost_records = [
+            item["costs"] for item in closed
+            if isinstance(item.get("costs"), dict)
+            and item["costs"].get("net_pnl_before_funding") is not None
+        ]
+        complete_cost_coverage = bool(closed) and len(cost_records) == len(closed)
+        has_perpetual = any(
+            item.get("net_pnl") is None for item in cost_records
+        )
+        if not complete_cost_coverage:
+            net_status = "INCOMPLETE_COST_COVERAGE" if closed else "NO_CLOSED_TRADES"
+        elif has_perpetual:
+            net_status = "FUNDING_NOT_INCLUDED"
+        else:
+            net_status = "COMPLETE_FOR_SPOT_ASSUMPTIONS"
+
         return {
             "closed_trades": len(measured),
             "wins": len(wins),
@@ -278,21 +300,23 @@ class WalkForwardBacktester:
             "profit_factor": round(gross_profit / gross_loss, 6) if gross_loss > 0 else None,
             "max_drawdown_r": round(max_drawdown, 6),
             "total_gross_r": round(sum(measured), 6),
-            "ambiguous_trades": sum(item["status"] == "AMBIGUOUS" for item in trades),
-            "unresolved_trades": sum(item["status"] == "UNRESOLVED" for item in trades),
-            "rejected_entries": sum(item["status"] == "REJECTED" for item in trades),
-            "costs_included": any(isinstance(item.get("costs"), dict) for item in trades),
+            "ambiguous_trades": sum(item.get("status") == "AMBIGUOUS" for item in trades),
+            "unresolved_trades": sum(item.get("status") == "UNRESOLVED" for item in trades),
+            "rejected_entries": sum(item.get("status") == "REJECTED" for item in trades),
+            "costs_included": complete_cost_coverage,
+            "cost_coverage_trades": len(cost_records),
+            "cost_missing_trades": len(closed) - len(cost_records),
+            "net_pnl_status": net_status,
             "net_pnl": (
-                round(sum(item["costs"]["net_pnl"] for item in trades if isinstance(item.get("costs"), dict) and item["costs"].get("net_pnl") is not None), 8)
-                if any(isinstance(item.get("costs"), dict) and item["costs"].get("net_pnl") is not None for item in trades) else None
+                round(sum(item["net_pnl"] for item in cost_records), 8)
+                if complete_cost_coverage and not has_perpetual else None
             ),
             "net_pnl_before_funding": (
-                round(sum(item["costs"]["net_pnl_before_funding"] for item in trades if isinstance(item.get("costs"), dict)), 8)
-                if any(isinstance(item.get("costs"), dict) for item in trades) else None
+                round(sum(item["net_pnl_before_funding"] for item in cost_records), 8)
+                if complete_cost_coverage else None
             ),
             "funding_excluded_trades": sum(
-                isinstance(item.get("costs"), dict) and item["costs"].get("net_pnl") is None
-                for item in trades
+                item.get("net_pnl") is None for item in cost_records
             ),
         }
 
