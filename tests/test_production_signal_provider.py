@@ -18,6 +18,7 @@ class FakeUltimateAI:
             "quality_score": 78.5,
             "strategy": "FANDOGH_MULTI_FACTOR",
             "signal_candle_time": item["candles"][-1]["time"],
+            "risk": {"entry": 100.5},
             "market_context": {"atr": 12.5},
         }
 
