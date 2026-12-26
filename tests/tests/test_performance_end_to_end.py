@@ -121,7 +121,20 @@ class PerformanceEndToEndTests(unittest.TestCase):
         self.assertEqual(saved["status"], "CLOSED")
         self.assertEqual(saved["result"], "WIN")
         self.assertEqual(saved["highest_target_hit"], 3)
-        self.assertEqual(saved["pending_events"], [])
+        # Sent events remain in durable history for auditability;
+        # only PENDING notifications should remain in the delivery queue.
+        self.assertEqual(len(saved["pending_events"]), 4)
+        self.assertTrue(all(
+            event["notification_status"] == "SENT"
+            for event in saved["pending_events"]
+        ))
+        self.assertEqual(
+            len({
+                event["notification_id"]
+                for event in saved["pending_events"]
+            }),
+            4,
+        )
 
     def test_reprocessing_same_candle_does_not_duplicate_events(self):
         candle_time = self.created_ms + 300000
