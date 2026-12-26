@@ -23,6 +23,7 @@ from paper_metrics import PaperMetrics
 from decision_engine import DecisionEngine
 from signal_policy import MIN_SIGNAL_SCORE as SHARED_MIN_SIGNAL_SCORE
 from telegram_bot import TelegramBot
+from opportunity_audit import OpportunityAudit
 
 
 logging.basicConfig(
@@ -65,6 +66,7 @@ class UltimateAI:
     def __init__(self, performance_filename="performance.json"):
 
         self.telegram = TelegramBot()
+        self.opportunity_audit = OpportunityAudit()
 
         self.strategy_engine = StrategyEngine()
         self.signal_engine = SignalEngine()
@@ -720,6 +722,43 @@ class UltimateAI:
 
         return None
 
+    def record_opportunity(self, market, direction, item, status, reason,
+                           indicators=None, strategy=None, timeframe_results=None,
+                           decision=None):
+        """Persist each directional setup and its gate outcome without Telegram noise."""
+        try:
+            timeframe_results = timeframe_results if isinstance(timeframe_results, dict) else {}
+            candle_time = self.resolve_signal_candle_time(
+                item.get("candles"), item.get("timeframes", {})
+            )
+            context = {
+                "price": (indicators or {}).get("price"),
+                "adx": (indicators or {}).get("adx"),
+                "rsi": (indicators or {}).get("rsi"),
+                "data_age_minutes": item.get("age_minutes"),
+                "data_source": item.get("data_source"),
+                "long_score": (strategy or {}).get("long_score"),
+                "short_score": (strategy or {}).get("short_score"),
+                "long_votes": (strategy or {}).get("long_votes"),
+                "short_votes": (strategy or {}).get("short_votes"),
+                "timeframes": {
+                    name: {
+                        "trend": value.get("trend"),
+                        "price_position": value.get("price_position"),
+                        "is_pullback": value.get("is_pullback"),
+                    }
+                    for name, value in timeframe_results.items()
+                    if isinstance(value, dict)
+                },
+                "decision_status": (decision or {}).get("status"),
+                "decision_score": (decision or {}).get("confidence"),
+            }
+            self.opportunity_audit.record(
+                market, direction, candle_time, status, reason, context
+            )
+        except Exception:
+            logger.exception("%s: opportunity audit write failed", market)
+
     def analyze_market(self, market, item):
 
         candles = self.normalize_candles(
@@ -783,6 +822,14 @@ class UltimateAI:
         proposed_direction = strategy_result.get(
             "signal"
         )
+
+        if proposed_direction in ("LONG", "SHORT"):
+            self.record_opportunity(
+                market, proposed_direction, item, "ANALYTICAL_SETUP",
+                "Directional setup produced by strategy engine",
+                indicators=indicators, strategy=strategy,
+                timeframe_results=item.get("timeframes"),
+            )
 
         if proposed_direction not in ("LONG", "SHORT"):
 
@@ -920,6 +967,11 @@ class UltimateAI:
                 proposed_direction,
                 entry_reason,
             )
+            self.record_opportunity(
+                market, proposed_direction, item, "REJECTED_ENTRY_CONFIRMATION",
+                entry_reason, indicators=indicators, strategy=strategy,
+                timeframe_results=timeframe_results,
+            )
             return None
 
         logger.info(
@@ -1011,7 +1063,12 @@ class UltimateAI:
                 self.MIN_SIGNAL_SCORE,
                 proposed_direction,
             )
-
+            self.record_opportunity(
+                market, proposed_direction, item, "REJECTED_DECISION",
+                "; ".join(str(x) for x in decision.get("reasons", [])[:5]),
+                indicators=indicators, strategy=strategy,
+                timeframe_results=timeframe_results, decision=decision,
+            )
             return None
 
         candle_time = self.resolve_signal_candle_time(
@@ -1031,7 +1088,12 @@ class UltimateAI:
                 "%s: duplicate/cooldown protection",
                 market,
             )
-
+            self.record_opportunity(
+                market, proposed_direction, item, "SUPPRESSED_COOLDOWN",
+                "Duplicate candle or signal cooldown",
+                indicators=indicators, strategy=strategy,
+                timeframe_results=timeframe_results, decision=decision,
+            )
             return None
 
         main_price = indicators.get("price")
@@ -1079,6 +1141,12 @@ class UltimateAI:
         portfolio_budget = self.portfolio_risk_budget()
         if portfolio_budget is None:
             logger.info("%s: no safe aggregate paper risk budget remains", market)
+            self.record_opportunity(
+                market, proposed_direction, item, "REJECTED_RISK_BUDGET",
+                "No safe aggregate paper risk budget remains",
+                indicators=indicators, strategy=strategy,
+                timeframe_results=timeframe_results, decision=decision,
+            )
             return None
 
         risk = self.risk_engine.calculate(
@@ -1211,6 +1279,13 @@ class UltimateAI:
             "data_source": item.get("data_source"),
             "data_age_minutes": age,
         }
+
+        self.record_opportunity(
+            market, final_direction, item, "APPROVED_PAPER_SIGNAL",
+            "All paper-signal gates passed",
+            indicators=indicators, strategy=strategy,
+            timeframe_results=timeframe_results, decision=decision,
+        )
 
         return {
             "market": market,
