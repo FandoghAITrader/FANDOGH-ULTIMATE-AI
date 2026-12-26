@@ -97,6 +97,30 @@ class DecisionEngineTests(unittest.TestCase):
         self.assertEqual(result["direction"], "LONG")
         self.assertEqual(result["status"], "PAPER_SIGNAL_CANDIDATE")
 
+    def test_tied_strategy_votes_can_pass_with_clear_score_dominance(self):
+        strategy = dict(
+            self.strategy,
+            long_score=4,
+            short_score=2,
+            long_votes=1,
+            short_votes=1,
+        )
+        result = self.analyze(strategy=strategy)
+        self.assertEqual(result["direction"], "LONG")
+        self.assertEqual(result["status"], "PAPER_SIGNAL_CANDIDATE")
+
+    def test_tied_strategy_votes_without_score_dominance_are_blocked(self):
+        strategy = dict(
+            self.strategy,
+            long_score=3,
+            short_score=2,
+            long_votes=1,
+            short_votes=1,
+        )
+        result = self.analyze(strategy=strategy)
+        self.assertEqual(result["direction"], "NONE")
+        self.assertEqual(result["status"], "STRATEGY_VOTE_CONFLICT")
+
     def test_zero_strategy_votes_are_blocked(self):
         strategy = dict(self.strategy, long_votes=0)
         result = self.analyze(strategy=strategy)
