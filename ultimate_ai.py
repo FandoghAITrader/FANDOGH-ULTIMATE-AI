@@ -1731,7 +1731,12 @@ class UltimateAI:
 
                         try:
                             candles = self.normalize_candles(raw_candles)
-                            last_open = candles["time"].iloc[-1]
+                            if hasattr(candles, "columns") and "time" in candles.columns:
+                                last_open = candles["time"].iloc[-1]
+                            elif isinstance(candles, (list, tuple)) and candles:
+                                last_open = candles[-1].get("time")
+                            else:
+                                raise ValueError("Signal timeframe candles have no timestamps")
                             last_open = float(last_open)
                             if last_open < 100_000_000_000:
                                 last_open *= 1000
