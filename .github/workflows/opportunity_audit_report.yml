@@ -43,6 +43,9 @@ jobs:
           PAPER_STATE_ENCRYPTION_KEY: ${{ secrets.PAPER_STATE_ENCRYPTION_KEY }}
         run: python state_store.py restore --encrypted-dir .paper-state
 
+      - name: Diagnose daily PAPER loss guard without exposing trade prices
+        run: python daily_loss_guard_diagnostic.py
+
       - name: Build sanitized opportunity summary
         run: python opportunity_report.py --input opportunities.json --output opportunity_report.json
 
@@ -50,6 +53,6 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: fandogh-live-opportunity-report
-          path: opportunity_report.json
+          path: |\n            opportunity_report.json\n            daily_loss_guard_diagnostic.json
           if-no-files-found: error
           retention-days: 7
