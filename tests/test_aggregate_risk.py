@@ -22,8 +22,12 @@ def paper_report(market="BTC/USD", budget=10.0, cap=20.0):
             "stop_loss": 95.0,
             "take_profits": [105.0, 110.0, 115.0],
             "position_size": {
-                "risk_budget": budget,
+                "quantity": budget / 5.0,
+                "quantity_unit": "BASE_ASSET",
+                "underlying_quantity": budget / 5.0,
                 "estimated_stop_loss": budget * 0.95,
+                "risk_budget": budget,
+                "instrument_type": "SPOT",
                 "sizing_mode": "PAPER_ONLY_EXCHANGE_RULES",
             },
         },
