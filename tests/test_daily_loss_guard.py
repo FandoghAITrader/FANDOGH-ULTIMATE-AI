@@ -89,6 +89,31 @@ class DailyPaperLossGuardTests(unittest.TestCase):
         self.assertEqual(result["reason"], "UNMEASURED_SAME_DAY_CLOSED_TRADE")
         self.assertEqual(result["unmeasured_trades"], 1)
 
+    def test_missing_close_timestamp_fails_closed(self):
+        bad = record(-1)
+        bad.pop("closed_at")
+        result = DailyPaperLossGuard.evaluate(
+            [bad],
+            account_balance=1000,
+            limit_percent=2,
+            now=NOW,
+        )
+        self.assertTrue(result["blocked"])
+        self.assertEqual(result["reason"], "UNMEASURED_SAME_DAY_CLOSED_TRADE")
+        self.assertEqual(result["unmeasured_trades"], 1)
+
+    def test_malformed_close_timestamp_fails_closed(self):
+        bad = record(-1, "not-a-timestamp")
+        result = DailyPaperLossGuard.evaluate(
+            [bad],
+            account_balance=1000,
+            limit_percent=2,
+            now=NOW,
+        )
+        self.assertTrue(result["blocked"])
+        self.assertEqual(result["reason"], "UNMEASURED_SAME_DAY_CLOSED_TRADE")
+        self.assertEqual(result["unmeasured_trades"], 1)
+
     def test_ignores_non_paper_and_open_records(self):
         live = record(-5)
         live["mode"] = "LIVE"
