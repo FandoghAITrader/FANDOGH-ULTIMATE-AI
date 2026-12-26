@@ -64,6 +64,30 @@ class HistoricalFundingDataTests(unittest.TestCase):
                     "XAU/USD", self.start, self.end, interval="1m"
                 )
 
+    def test_stale_latest_settlement_does_not_cover_requested_end(self):
+        stale_rows = [
+            {
+                "id": "105", "symbol": "XAU-SWAP-USDT",
+                "settleTime": str(self.start), "settleRate": "0.0002",
+                "period": "8H", "fundingType": 0,
+            },
+            {
+                "id": "104", "symbol": "XAU-SWAP-USDT",
+                "settleTime": str(self.start - 4 * 3_600_000),
+                "settleRate": "0.0001", "period": "8H", "fundingType": 0,
+            },
+        ]
+        with patch(
+            "market_data._get_historical_page",
+            return_value=FakeResponse(stale_rows),
+        ):
+            result = fetch_historical_funding_rates(
+                "XAU/USD", self.start, self.start + 24 * 3_600_000
+            )
+        self.assertTrue(result["reached_start"])
+        self.assertFalse(result["end_coverage_complete"])
+        self.assertFalse(result["pagination_complete"])
+
     def test_funding_history_rejects_spot_market(self):
         with patch("market_data._get_historical_page") as get:
             with self.assertRaises(ValueError):
