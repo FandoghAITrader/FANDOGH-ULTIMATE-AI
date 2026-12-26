@@ -696,9 +696,26 @@ def run_cycle():
                     item.get("candles")
                 )
 
-                bot.evaluate_market_performance(
-                    market, candles
+                evaluation_timeframes = item.get("timeframes", {})
+                evaluation_candles = (
+                    evaluation_timeframes.get("5m")
+                    if isinstance(evaluation_timeframes, dict)
+                    else None
                 )
+
+                if (
+                    isinstance(evaluation_candles, (list, tuple))
+                    and evaluation_candles
+                ):
+                    bot.evaluate_market_performance(
+                        market, evaluation_candles
+                    )
+                else:
+                    logger.warning(
+                        "%s: fresh 5m candles unavailable; "
+                        "paper trade evaluation skipped this cycle",
+                        market,
+                    )
 
                 payload = bot.analyze_market(
                     market,
