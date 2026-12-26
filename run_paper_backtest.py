@@ -86,12 +86,27 @@ def run_market(market, args, start_ms, end_ms):
     if rules.get("instrument_type") == "USDT_PERPETUAL":
         # Historical settlement rates and 1-minute mark candles are fetched
         # independently. Funding is never inferred from the current rate.
-        funding_history = fetch_historical_funding_rates(
-            market, start_ms, end_ms, limit=1000
-        )
-        mark_history = fetch_historical_mark_prices(
-            market, start_ms, end_ms, interval="1m", limit=2000
-        )
+        funding_error = None
+        try:
+            funding_history = fetch_historical_funding_rates(
+                market, start_ms, end_ms, limit=1000
+            )
+            mark_history = fetch_historical_mark_prices(
+                market, start_ms, end_ms, interval="1m", limit=2000
+            )
+        except Exception as error:
+            # Keep gross and pre-funding results if the supplemental history
+            # service is unavailable; final perpetual net PnL stays withheld.
+            funding_error = f"{type(error).__name__}: {error}"
+            funding_history = {
+                "records": [],
+                "pagination_complete": False,
+                "source": "TOOBIT_HISTORICAL_FUNDING_RATE_UNAVAILABLE",
+            }
+            mark_history = {
+                "candles": [],
+                "source": "TOOBIT_HISTORICAL_MARK_PRICE_UNAVAILABLE",
+            }
         for trade in result["trades"]:
             if trade.get("status") != "CLOSED":
                 continue
@@ -131,6 +146,7 @@ def run_market(market, args, start_ms, end_ms):
             "mark_price_source": mark_history["source"],
             "mark_price_interval": "1m",
             "mark_price_candles": len(mark_history["candles"]),
+            "error": funding_error,
             "policy": "EXACT_SETTLEMENT_TIMESTAMP_MARK_OPEN_FAIL_CLOSED_ON_AMBIGUITY",
         }
 
