@@ -14,6 +14,7 @@ class ShadowSeriesTests(unittest.TestCase):
                     "BTC/USD": {"data_status": "OK", "analysis_status": "OK", "candidate_signal": False},
                 },
                 "opportunity_audit": [{
+                    "opportunity_id": "BTC/USD|LONG|2026-12-27T10:00:00Z",
                     "market": "BTC/USD",
                     "events": [
                         {"status": "STRATEGY_DIRECTION", "reason": "direction"},
@@ -25,7 +26,13 @@ class ShadowSeriesTests(unittest.TestCase):
                 "markets": {
                     "BTC/USD": {"data_status": "OK", "analysis_status": "OK", "candidate_signal": True},
                 },
-                "opportunity_audit": [],
+                "opportunity_audit": [{
+                    "opportunity_id": "BTC/USD|LONG|2026-12-27T10:00:00Z",
+                    "market": "BTC/USD",
+                    "events": [
+                        {"status": "REJECTED_ENTRY_CONFIRMATION", "reason": "5M_RECOVERY"},
+                    ],
+                }],
             },
         ]
         runner = unittest.mock.Mock(side_effect=snapshots)
@@ -44,8 +51,10 @@ class ShadowSeriesTests(unittest.TestCase):
         self.assertEqual(result["cycle_count"], 2)
         self.assertEqual(result["markets"]["BTC/USD"]["data_ok_cycles"], 2)
         self.assertEqual(result["markets"]["BTC/USD"]["candidate_cycles"], 1)
+        self.assertEqual(result["markets"]["BTC/USD"]["unique_directional_opportunities"], 1)
+        self.assertEqual(result["markets"]["BTC/USD"]["opportunity_records_seen_across_snapshots"], 2)
         self.assertEqual(
-            result["markets"]["BTC/USD"]["rejection_reason_counts"]["5M_RECOVERY"], 1
+            result["markets"]["BTC/USD"]["rejection_reason_counts"]["5M_RECOVERY"], 2
         )
         sleeper.assert_called_once_with(300)
 
