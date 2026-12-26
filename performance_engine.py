@@ -946,9 +946,9 @@ class PerformanceEngine:
         ):
             raise ValueError("Invalid signal ID")
 
-        result = str(result).upper()
+        reported_result = str(result).upper()
 
-        if result not in self.VALID_RESULTS:
+        if reported_result not in self.VALID_RESULTS:
             raise ValueError("Invalid result")
 
         if (
@@ -956,6 +956,8 @@ class PerformanceEngine:
             or float(exit_price) <= 0
         ):
             raise ValueError("Invalid exit price")
+
+        from paper_metrics import PaperMetrics
 
         for record in self.records:
             if record.get("id") != signal_id:
@@ -970,9 +972,33 @@ class PerformanceEngine:
             snapshot = copy.deepcopy(self.records)
 
             try:
+                candidate = copy.deepcopy(record)
+                candidate.update({
+                    "status": "CLOSED",
+                    "exit_price": float(exit_price),
+                    "evaluation_status": "MANUALLY_CLOSED",
+                })
+
+                measured_r = PaperMetrics.trade_r_multiple(
+                    candidate
+                )
+
+                if measured_r is None:
+                    raise ValueError(
+                        "Manual close cannot be measured safely"
+                    )
+
+                if measured_r > 0:
+                    calculated_result = "WIN"
+                elif measured_r < 0:
+                    calculated_result = "LOSS"
+                else:
+                    calculated_result = "BREAKEVEN"
+
                 record.update({
                     "status": "CLOSED",
-                    "result": result,
+                    "result": calculated_result,
+                    "reported_result": reported_result,
                     "exit_price": float(exit_price),
                     "closed_at": self.now(),
                     "evaluation_status": "MANUALLY_CLOSED",
