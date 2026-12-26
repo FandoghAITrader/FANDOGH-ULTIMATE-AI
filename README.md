@@ -99,7 +99,7 @@ The same three discovery commands are included in the repository's regression wo
 ## Maintenance notes
 
 - Keep `run_cycle.py` as the single canonical workflow entry point.
-- Preserve the distinction between BTC/USDT spot data and the XAU-SWAP-USDT perpetual contract.
+- Preserve the distinction between BTC-SWAP-USDT and XAU-SWAP-USDT perpetual contracts and their USDT settlement.
 - Do not weaken the read-only permission boundary of the analysis job.
 - Do not pass plaintext state between jobs or commit plaintext state to the repository.
 - Review dependency and GitHub Action updates before adopting them; run the full test suite after changes.
