@@ -263,6 +263,20 @@ class WalkForwardBacktesterTests(unittest.TestCase):
         self.assertEqual(trade["position_size"]["sizing_mode"], "PAPER_ONLY_EXCHANGE_RULES")
         self.assertEqual(result["position_sizing"], "TOOBIT_CURRENT_EXCHANGE_RULES")
 
+    def test_spot_short_signal_is_rejected_as_unavailable(self):
+        frame = candles([
+            (100, 101, 99, 100),
+            (100, 101, 99, 100),
+            (100, 101, 99, 100),
+        ])
+        result = self.engine._simulate_trade(
+            frame, 0, "SHORT", 1.0, 1000.0, 1.0, None,
+            trading_rules={"instrument_type": "SPOT"},
+        )
+        self.assertEqual(result["status"], "REJECTED")
+        self.assertEqual(result["reason"], "SPOT_SHORT_NOT_SUPPORTED")
+        self.assertIsNone(result["position_size"])
+
     def test_gold_contract_multiplier_is_applied_to_paper_size(self):
         frame = candles([
             (100, 101, 99, 100),
