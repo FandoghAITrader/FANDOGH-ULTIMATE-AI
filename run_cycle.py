@@ -806,23 +806,13 @@ def run_cycle():
                 " | ".join(market_status),
             )
 
-        # Send the scheduled 30-minute report.
-        state = load_report_state()
-        now = datetime.now(timezone.utc)
-        bucket, due = report_due(state, now)
-
-        if due:
-            report = build_report(bot, market_results)
-
-            if bot.telegram.send_status(report):
-                state["last_report_bucket"] = bucket
-                save_report_state(state)
-                logger.info("30-minute report sent.")
-
-            else:
-                logger.warning(
-                    "30-minute report delivery failed; it will be retried."
-                )
+        # No periodic status/report messages are sent to Telegram.
+        # Telegram is reserved for actionable new paper signals and
+        # material trade lifecycle notifications.
+        logger.info(
+            "Cycle complete. Telegram is reserved for actionable signals "
+            "and trade events; periodic reports are disabled."
+        )
 
     finally:
         try:
