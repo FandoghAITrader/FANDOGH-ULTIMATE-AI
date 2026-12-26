@@ -181,8 +181,16 @@ def run_market(market, args, start_ms, end_ms):
             timeframe: {
                 "candles_downloaded": len(frame),
                 "requested_start_time": auxiliary_history_start(start_ms, timeframe),
-                "first_candle_time": int(frame["time"].iloc[0]),
-                "last_candle_time": int(frame["time"].iloc[-1]),
+                "first_candle_time": (
+                    int(frame["time"].iloc[0])
+                    if hasattr(frame, "iloc") and len(frame)
+                    else int(frame[0]["time"]) if len(frame) else None
+                ),
+                "last_candle_time": (
+                    int(frame["time"].iloc[-1])
+                    if hasattr(frame, "iloc") and len(frame)
+                    else int(frame[-1]["time"]) if len(frame) else None
+                ),
             }
             for timeframe, frame in auxiliary.items()
         },
