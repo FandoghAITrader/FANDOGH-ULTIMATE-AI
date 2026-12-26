@@ -23,15 +23,14 @@ class PaperBacktestWorkflowTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             auxiliary_history_start(1_800_000_000_000, "2h")
 
-    def test_cost_inputs_are_optional_repository_secrets(self):
-        for name in (
-            "PAPER_BTC_FEE_RATE",
-            "PAPER_BTC_SLIPPAGE_BPS",
-            "PAPER_XAU_FEE_RATE",
-            "PAPER_XAU_SLIPPAGE_BPS",
-        ):
-            self.assertIn(f"{name}: ${{{{ secrets.{name} }}}}", self.workflow)
-            self.assertIn(f"`{name}`", self.guide)
+    def test_cost_model_uses_vip0_taker_fee_and_slippage_matrix(self):
+        self.assertIn('PAPER_BTC_FEE_RATE: "0.0008"', self.workflow)
+        self.assertIn('PAPER_XAU_FEE_RATE: "0.0008"', self.workflow)
+        for scenario in (2, 5, 10):
+            self.assertIn(str(scenario), self.workflow)
+        self.assertIn("matrix.slippage_bps", self.workflow)
+        self.assertIn("0.08%", self.guide)
+        self.assertIn("2, 5, and 10 basis points", self.guide)
 
     def test_backtest_workflow_has_no_order_submission_credentials(self):
         self.assertIn("contents: read", self.workflow)
