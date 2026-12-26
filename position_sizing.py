@@ -107,12 +107,16 @@ def parse_market_rules(exchange_info, market, config):
         rules["min_trade_amount"] = str(min_amount)
         rules["max_trade_amount"] = str(max_amount)
 
-        base_precision = _decimal(
-            instrument.get("baseAssetPrecision"), "baseAssetPrecision"
-        )
-        rules["quantity_precision"] = max(
-            0, -base_precision.as_tuple().exponent
-        )
+        raw_precision = instrument.get("baseAssetPrecision")
+        if (
+            isinstance(raw_precision, bool)
+            or not str(raw_precision).isdigit()
+        ):
+            raise ValueError("Invalid baseAssetPrecision")
+        base_precision = int(raw_precision)
+        if base_precision < 0 or base_precision > 18:
+            raise ValueError("Invalid baseAssetPrecision")
+        rules["quantity_precision"] = base_precision
     else:
         multiplier = _decimal(instrument.get("contractMultiplier"), "contractMultiplier")
         precision = _decimal(instrument.get("minTradePrecision"), "minTradePrecision")
