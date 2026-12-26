@@ -1,12 +1,27 @@
 import unittest
 from pathlib import Path
 
+from run_paper_backtest import auxiliary_history_start, AUXILIARY_CONTEXT_CANDLES
+from market_data import INTERVALS
+
 
 class PaperBacktestWorkflowTests(unittest.TestCase):
     def setUp(self):
         root = Path(__file__).resolve().parents[1]
         self.workflow = (root / ".github" / "workflows" / "paper-walk-forward-backtest.yml").read_text(encoding="utf-8")
         self.guide = (root / "PAPER_BACKTEST_GUIDE.md").read_text(encoding="utf-8")
+
+    def test_auxiliary_timeframes_receive_pre_test_indicator_warmup(self):
+        start = 1_800_000_000_000
+        for timeframe in ("1d", "4h", "15m", "5m"):
+            expected = start - INTERVALS[timeframe] * AUXILIARY_CONTEXT_CANDLES
+            self.assertEqual(auxiliary_history_start(start, timeframe), expected)
+
+    def test_auxiliary_warmup_rejects_main_or_unknown_timeframe(self):
+        with self.assertRaises(ValueError):
+            auxiliary_history_start(1_800_000_000_000, "1h")
+        with self.assertRaises(ValueError):
+            auxiliary_history_start(1_800_000_000_000, "2h")
 
     def test_cost_inputs_are_optional_repository_secrets(self):
         for name in (
