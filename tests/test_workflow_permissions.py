@@ -35,6 +35,10 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
         self.assertNotIn(".paper-state/performance.json\n", artifact_step)
         self.assertNotIn(".paper-state/report_state.json\n", artifact_step)
 
+    def test_obsolete_cache_restore_is_not_used(self):
+        self.assertNotIn("actions/cache/restore", self.workflow)
+        self.assertNotIn("Restore legacy paper state", self.workflow)
+
     def test_checkout_precedes_artifact_download_in_publisher(self):
         checkout = self.publisher.index(
             "name: Checkout project for state publishing"
