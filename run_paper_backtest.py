@@ -20,6 +20,21 @@ from funding_engine import apply_historical_funding
 
 logger = logging.getLogger("FANDOGH_BACKTEST")
 
+# Auxiliary timeframe indicators need history before the first OOS 1h candle.
+# 200 bars stabilizes EMA50 and satisfies the MTF analyzer's minimum history.
+AUXILIARY_CONTEXT_CANDLES = 200
+
+
+def auxiliary_history_start(start_ms, timeframe):
+    if timeframe not in INTERVALS or timeframe == "1h":
+        raise ValueError("Unsupported auxiliary timeframe")
+    if isinstance(start_ms, bool) or not isinstance(start_ms, int) or start_ms <= 0:
+        raise ValueError("start_ms must be a positive integer")
+    return max(
+        1,
+        start_ms - INTERVALS[timeframe] * AUXILIARY_CONTEXT_CANDLES,
+    )
+
 
 def parse_args():
     parser = argparse.ArgumentParser(
@@ -48,7 +63,9 @@ def run_market(market, args, start_ms, end_ms):
     auxiliary = {}
     for timeframe in ("1d", "4h", "15m", "5m"):
         auxiliary[timeframe] = fetch_historical_toobit(
-            market, timeframe, start_ms, end_ms, limit=1000
+            market, timeframe,
+            auxiliary_history_start(start_ms, timeframe),
+            end_ms, limit=1000
         )
 
     # Quantity/tick rules are a current public exchange snapshot, not a
@@ -157,6 +174,23 @@ def run_market(market, args, start_ms, end_ms):
             "error": funding_error,
             "policy": "SETTLEMENT_MINUTE_MARK_OPEN_PROXY_FAIL_CLOSED_ON_AMBIGUITY",
         }
+
+    result["auxiliary_history_context"] = {
+        "requested_warmup_candles_per_timeframe": AUXILIARY_CONTEXT_CANDLES,
+        "timeframes": {
+            timeframe: {
+                "candles_downloaded": len(frame),
+                "requested_start_time": auxiliary_history_start(start_ms, timeframe),
+                "first_candle_time": int(frame["time"].iloc[0]),
+                "last_candle_time": int(frame["time"].iloc[-1]),
+            }
+            for timeframe, frame in auxiliary.items()
+        },
+        "purpose": "PRE_TEST_CONTEXT_FOR_COMPLETED_MULTI_TIMEFRAME_INDICATORS",
+    }
+    result["strategy_attribution_scope"] = (
+        "MODEL_LEVEL_ONLY; COMPONENT_STRATEGIES_ARE_NOT_ISOLATED_COUNTERFACTUALS"
+    )
 
     result["exchange_rules"] = {
         "source": "TOOBIT_CURRENT_EXCHANGE_INFO_SNAPSHOT",
