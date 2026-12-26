@@ -1,40 +1,21 @@
+"""Deprecated legacy launcher.
 
-import logging
-import time
+The supported scheduled/manual GitHub Actions entry point is run_cycle.py.
+This file intentionally refuses to start an independent analysis loop.
+"""
 
-from ultimate_ai import UltimateAI
-
-PROJECT = "FANDOGH ULTIMATE AI"
-INTERVAL_SECONDS = 300
-
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s | %(levelname)s | %(message)s"
-)
+import sys
 
 
 def main():
-
-    logging.info("%s started", PROJECT)
-
-    bot = UltimateAI()
-
-    while True:
-
-        try:
-            bot.run()
-
-            logging.info(
-                "Market analysis completed"
-            )
-
-        except Exception:
-            logging.exception(
-                "Market analysis failed"
-            )
-
-        time.sleep(INTERVAL_SECONDS)
+    print(
+        "This launcher is deprecated. Use the FANDOGH ULTIMATE AI "
+        "GitHub Actions workflow, which runs run_cycle.py and the full "
+        "test suite. No independent process was started.",
+        file=sys.stderr,
+    )
+    return 2
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
