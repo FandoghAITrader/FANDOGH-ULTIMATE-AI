@@ -153,6 +153,21 @@ class ComponentPipelineIntegrationTests(unittest.TestCase):
         self.bot.decision_engine.analyze.assert_called_once()
 
     @patch("ultimate_ai.TechnicalIndicators.calculate")
+    def test_signal_is_blocked_when_only_one_higher_timeframe_is_valid(
+        self, calculate
+    ):
+        calculate.return_value = self.indicators
+
+        partial_timeframes = dict(self.timeframes)
+        partial_timeframes["directional_valid_timeframes"] = 1
+        self.bot.multi_timeframe.analyze.return_value = partial_timeframes
+
+        result = self.bot.analyze_market("BTC/USD", self.item)
+
+        self.assertIsNone(result)
+        self.bot.decision_engine.analyze.assert_not_called()
+
+    @patch("ultimate_ai.TechnicalIndicators.calculate")
     def test_validation_failure_stops_pipeline(self, calculate):
         calculate.return_value = self.indicators
 
