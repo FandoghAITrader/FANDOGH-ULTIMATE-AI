@@ -704,7 +704,7 @@ class UltimateAI:
 
     @staticmethod
     def resolve_signal_candle_time(main_candles, timeframe_data):
-        """Use the 15m entry candle as the duplicate key, not the 1h context bar."""
+        """Use the 15m entry candle as the duplicate key."""
         if isinstance(timeframe_data, dict):
             entry_candles = timeframe_data.get("15m")
             if (
@@ -834,7 +834,7 @@ class UltimateAI:
         if proposed_direction not in ("LONG", "SHORT"):
 
             logger.info(
-                "%s: no directional 1h setup; strategy_signal=%s "
+                "%s: no directional 15m setup; strategy_signal=%s "
                 "long_votes=%s short_votes=%s long_score=%s short_score=%s",
                 market,
                 strategy.get("signal"),
