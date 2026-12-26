@@ -5,8 +5,6 @@ entry candle. Orders are simulated at the following candle's open. No live
 orders, exchange calls, or parameter optimization are performed here.
 """
 import math
-from datetime import datetime, timezone
-
 import pandas as pd
 
 from risk_engine import RiskEngine
@@ -79,11 +77,17 @@ class WalkForwardBacktester:
     def _simulate_trade(self, frame, entry_index, direction, atr, balance, risk_percent, tick_size):
         entry_bar = frame.iloc[entry_index]
         entry = float(entry_bar["open"])
+        engine_risk_percent = float(
+            getattr(self.risk_engine, "max_risk_percent", 1.0)
+        )
+        if not math.isfinite(engine_risk_percent) or engine_risk_percent <= 0:
+            raise ValueError("Risk engine has invalid max_risk_percent")
+        adjusted_balance = balance * risk_percent / engine_risk_percent
         risk = self.risk_engine.calculate(
             direction=direction,
             entry=entry,
             atr=atr,
-            account_balance=balance,
+            account_balance=adjusted_balance,
             tick_size=tick_size,
         )
         stop = float(risk["stop_loss"])
@@ -109,6 +113,7 @@ class WalkForwardBacktester:
                     "entry": entry,
                     "stop_loss": stop,
                     "take_profits": targets,
+                    "risk_budget": risk.get("risk_amount"),
                     "highest_target_hit": highest,
                     "gross_r": None,
                     "reason": "STOP_AND_TARGET_TOUCHED_SAME_CANDLE",
@@ -122,6 +127,7 @@ class WalkForwardBacktester:
                     "entry": entry,
                     "stop_loss": stop,
                     "take_profits": targets,
+                    "risk_budget": risk.get("risk_amount"),
                     "highest_target_hit": highest,
                     "gross_r": self._trade_result(direction, entry, stop, targets, highest),
                     "reason": "STOP_LOSS",
@@ -212,8 +218,8 @@ class WalkForwardBacktester:
                 raise ValueError(f"{name} must be an integer >= 2")
         if step is None:
             step = test_window
-        if isinstance(step, bool) or not isinstance(step, int) or step < 1:
-            raise ValueError("step must be a positive integer")
+        if isinstance(step, bool) or not isinstance(step, int) or step < test_window:
+            raise ValueError("step must be an integer >= test_window to prevent overlapping test folds")
         if not self._finite(account_balance) or float(account_balance) <= 0:
             raise ValueError("account_balance must be positive and finite")
         if not self._finite(risk_percent) or not 0 < float(risk_percent) <= 1:
