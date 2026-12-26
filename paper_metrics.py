@@ -211,11 +211,17 @@ class PaperMetrics:
         return None
 
     @classmethod
-    def configured_cost_model(cls, environ=None):
-        """Read explicit paper cost assumptions; never invent exchange rates."""
+    def configured_cost_model(cls, market, environ=None):
+        """Read market-specific explicit cost assumptions; never guess rates."""
         source = os.environ if environ is None else environ
-        fee_raw = source.get("PAPER_FEE_RATE")
-        slippage_raw = source.get("PAPER_SLIPPAGE_BPS")
+        suffix = {"BTC/USD": "BTC", "XAU/USD": "XAU"}.get(market)
+        if suffix is None:
+            return None
+
+        fee_key = f"PAPER_{suffix}_FEE_RATE"
+        slippage_key = f"PAPER_{suffix}_SLIPPAGE_BPS"
+        fee_raw = source.get(fee_key)
+        slippage_raw = source.get(slippage_key)
 
         if fee_raw in (None, "") and slippage_raw in (None, ""):
             return None
@@ -228,12 +234,12 @@ class PaperMetrics:
             fee_rate is None or fee_rate < 0 or fee_rate >= 0.05
             or slippage_bps is None or slippage_bps < 0 or slippage_bps > 1000
         ):
-            raise ValueError("Invalid PAPER_FEE_RATE or PAPER_SLIPPAGE_BPS")
+            raise ValueError(f"Invalid {fee_key} or {slippage_key}")
 
         return {
             "fee_rate": fee_rate,
             "slippage_bps": slippage_bps,
-            "source": "EXPLICIT_ENV_CONFIGURATION",
+            "source": f"EXPLICIT_ENV_CONFIGURATION:{suffix}",
         }
 
     @classmethod
