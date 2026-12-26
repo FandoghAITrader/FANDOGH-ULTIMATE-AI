@@ -32,6 +32,7 @@ def apply_historical_funding(
     base = {
         "funding_included": False,
         "funding_pnl": None,
+        "net_pnl": None,
         "funding_payments": [],
         "funding_status": None,
         "funding_source": "TOOBIT_HISTORICAL_SETTLEMENTS_AND_MARK_PRICE",
