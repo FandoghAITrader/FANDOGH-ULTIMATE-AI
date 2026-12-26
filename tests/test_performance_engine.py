@@ -550,6 +550,34 @@ class PerformanceEngineTests(unittest.TestCase):
         self.assertEqual(four_hour["highest_target_hit"], 0)
         self.assertEqual(four_hour["status"], "OPEN")
 
+    def test_signal_timeframe_context_is_preserved_for_notifications(self):
+        signal_id = self.engine.register_signal({
+            "market": "BTC/USD",
+            "signal": "LONG",
+            "strategy": "TIMEFRAME_CONTEXT_TEST",
+            "timeframe": "4h",
+            "risk": {
+                "entry": 100.0,
+                "stop_loss": 95.0,
+                "take_profits": [105.0, 110.0, 115.0],
+            },
+            "market_context": {
+                "timeframe": "4h",
+                "entry_timeframe": "1h",
+                "four_hour_trend": "BULLISH",
+                "one_hour_trend": "BULLISH",
+                "entry_timeframe_trend": "BULLISH",
+            },
+        })
+        record = next(
+            item for item in self.engine.records if item["id"] == signal_id
+        )
+        self.assertEqual(record["timeframe"], "4h")
+        self.assertEqual(record["market_context"]["timeframe"], "4h")
+        self.assertEqual(record["market_context"]["entry_timeframe"], "1h")
+        self.assertEqual(record["market_context"]["four_hour_trend"], "BULLISH")
+        self.assertEqual(record["market_context"]["one_hour_trend"], "BULLISH")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
