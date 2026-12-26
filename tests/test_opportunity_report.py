@@ -47,6 +47,17 @@ class OpportunityReportTests(unittest.TestCase):
             },
         )
         self.assertEqual(
+            summary["market_timeframe_top_reasons"],
+            {
+                "BTC/USD": {
+                    "4h": [{"reason": "5m trigger not confirmed", "count": 1}]
+                },
+                "XAU/USD": {
+                    "1h": [{"reason": "Market structure is ranging", "count": 1}]
+                },
+            },
+        )
+        self.assertEqual(
             report["most_recent_opportunities"][0]["timeframe"], "1h"
         )
         self.assertEqual(summary["directions"], {"LONG": 2})
