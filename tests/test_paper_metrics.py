@@ -334,5 +334,67 @@ class PaperMetricsTests(unittest.TestCase):
         )
 
 
+    def test_summary_reports_expectancy_win_rate_and_drawdown(self):
+        win = make_record()
+        loss = make_record(
+            result="LOSS",
+            evaluation="STOP_LOSS_TOUCHED",
+            highest=0,
+        )
+        breakeven = make_record(
+            result="BREAKEVEN",
+            evaluation="MANUALLY_CLOSED",
+            highest=0,
+        )
+        breakeven["exit_price"] = 100
+
+        summary = PaperMetrics.summarize([win, loss, breakeven])
+
+        self.assertEqual(summary["measured_signals"], 3)
+        self.assertEqual(summary["expectancy_gross_r"], 1 / 3)
+        self.assertEqual(summary["win_rate_percent"], 50.0)
+        self.assertEqual(summary["average_win_r"], 2.0)
+        self.assertEqual(summary["average_loss_r"], -1.0)
+        self.assertEqual(summary["max_drawdown_r"], 1.0)
+        self.assertEqual(
+            summary["drawdown_method"],
+            "CLOSED_TRADE_EQUITY_IN_R",
+        )
+
+    def test_summary_groups_by_strategy_and_timeframe(self):
+        trend = make_record()
+        trend["strategy"] = "TREND_FOLLOWING"
+        trend["market_context"] = {"timeframe": "1h"}
+
+        momentum = make_record(
+            result="LOSS",
+            evaluation="STOP_LOSS_TOUCHED",
+            highest=0,
+        )
+        momentum["strategy"] = "MOMENTUM"
+        momentum["market_context"] = {"timeframe": "15m"}
+
+        by_strategy = PaperMetrics.summarize_by_strategy(
+            [trend, momentum]
+        )
+        by_timeframe = PaperMetrics.summarize_by_timeframe(
+            [trend, momentum]
+        )
+
+        self.assertEqual(
+            set(by_strategy),
+            {"TREND_FOLLOWING", "MOMENTUM"},
+        )
+        self.assertEqual(set(by_timeframe), {"1h", "15m"})
+        self.assertEqual(
+            by_timeframe["1h"]["measured_signals"],
+            1,
+        )
+
+    def test_summary_grouping_rejects_unsupported_fields(self):
+        with self.assertRaises(ValueError):
+            PaperMetrics.summarize_by_field([], "account_balance")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
