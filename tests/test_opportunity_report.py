@@ -50,9 +50,28 @@ class OpportunityReportTests(unittest.TestCase):
         self.assertEqual(report["most_recent_opportunities"], [])
 
     def test_ignores_malformed_records_and_events(self):
-        report = build_report([None, {"market": "BTC/USD", "events": "bad"}], generated_at="fixed")
+        report = build_report(
+            [None, {"market": "BTC/USD", "events": "bad"}],
+            generated_at="fixed",
+        )
         self.assertEqual(report["summary"]["unique_opportunities"], 1)
         self.assertEqual(report["summary"]["latest_statuses"], {"UNKNOWN": 1})
+
+    def test_malformed_occurrence_values_fall_back_safely(self):
+        report = build_report(
+            [{
+                "market": "BTC/USD",
+                "direction": "LONG",
+                "events": [
+                    {"status": "ANALYTICAL_SETUP", "occurrences": "not-a-number"},
+                    {"status": "REJECTED_DECISION", "occurrences": -4},
+                    {"status": "COOLDOWN", "occurrences": True},
+                ],
+            }],
+            generated_at="fixed",
+        )
+        self.assertEqual(report["summary"]["lifecycle_events"], 3)
+        self.assertEqual(report["summary"]["collapsed_observations"], 3)
 
 
 if __name__ == "__main__":
