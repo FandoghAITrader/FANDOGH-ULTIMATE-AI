@@ -275,12 +275,27 @@ class TelegramBot:
             "INSUFFICIENT_DATA": "داده ناکافی",
             "ERROR": "خطای تحلیل",
         }
+        signal_timeframe = str(
+            market_context.get("timeframe", signal.get("timeframe", ""))
+        ).strip().lower()
+        timeframe_labels = {
+            "4h": "۴ ساعته",
+            "1h": "۱ ساعته",
+            "15m": "۱۵ دقیقه‌ای",
+        }
+        signal_timeframe_label = timeframe_labels.get(
+            signal_timeframe, "نامشخص"
+        )
+        entry_timeframe_label = timeframe_labels.get(
+            str(market_context.get("entry_timeframe", "")).strip().lower(),
+            "ورودی",
+        )
         timeframe_lines = []
 
         for key, label in (
             ("four_hour_trend", "۴ ساعته"),
             ("one_hour_trend", "۱ ساعته"),
-            ("entry_timeframe_trend", "۱۵ دقیقه‌ای"),
+            ("entry_timeframe_trend", entry_timeframe_label),
         ):
             value = str(market_context.get(key, "")).strip().upper()
             if value in trend_labels:
@@ -363,6 +378,7 @@ class TelegramBot:
             f"📊 بازار: {market_name}\n"
             f"📡 منبع قیمت: {source}\n"
             f"📌 جهت تحلیل: {direction_text}\n"
+            f"🕯 تایم‌فریم سیگنال: {signal_timeframe_label}\n"
             f"⭐ امتیاز کیفیت تحلیل: {quality}\n\n"
             f"{context_block}"
             "━━━━━━━━━━━━━━━━━━\n"
