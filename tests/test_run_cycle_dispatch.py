@@ -57,7 +57,7 @@ class RunCycleDispatchTests(unittest.TestCase):
             item.start()
             self.addCleanup(item.stop)
 
-    def test_selects_only_highest_quality_candidate(self):
+    def test_registers_approved_candidates_for_both_markets(self):
         btc_candidate = {
             "market": "BTC/USD",
             "signal": "LONG",
@@ -83,30 +83,23 @@ class RunCycleDispatchTests(unittest.TestCase):
             2,
         )
 
-        self.bot.register_and_send.assert_called_once_with(
-            gold_candidate
-        )
+        self.assertEqual(self.bot.register_and_send.call_count, 2)
+        self.bot.register_and_send.assert_any_call(btc_candidate)
+        self.bot.register_and_send.assert_any_call(gold_candidate)
 
         self.bot.telegram.send_status.assert_not_called()
         self.bot.deliver_pending_notifications.assert_called_once()
         self.bot.performance.save.assert_called_once()
         self.bot.telegram.close.assert_called_once()
 
-    def test_no_candidate_sends_status_without_registering_signal(self):
+    def test_no_candidate_does_not_send_repetitive_status(self):
         self.bot.analyze_market.return_value = None
 
         run_cycle.run_cycle()
 
         self.assertEqual(self.bot.analyze_market.call_count, 2)
         self.bot.register_and_send.assert_not_called()
-        self.bot.telegram.send_status.assert_called_once()
-
-        message = self.bot.telegram.send_status.call_args[0][0]
-
-        self.assertIn(
-            "هیچ سیگنال واجد شرایطی تأیید نشد",
-            message,
-        )
+        self.bot.telegram.send_status.assert_not_called()
 
         self.bot.performance.save.assert_called_once()
         self.bot.telegram.close.assert_called_once()
