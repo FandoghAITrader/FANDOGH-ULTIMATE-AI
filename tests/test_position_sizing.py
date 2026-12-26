@@ -14,6 +14,7 @@ class PositionSizingTests(unittest.TestCase):
                     {"filterType": "PRICE_FILTER", "tickSize": "0.01"},
                     {"filterType": "LOT_SIZE", "minQty": "0.0001", "maxQty": "10", "stepSize": "0.0001"},
                     {"filterType": "MIN_NOTIONAL", "minNotional": "5"},
+                    {"filterType": "TRADE_AMOUNT", "minAmount": "10", "maxAmount": "1000000"},
                 ],
             }],
             "contracts": [{
@@ -98,6 +99,29 @@ class PositionSizingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "below the exchange minimum"):
             calculate_position_size(
                 {"entry": 50000, "stop_loss": 49000, "risk_amount": 0.01},
+                rules,
+            )
+
+    def test_spot_min_trade_amount_is_enforced(self):
+        rules = parse_market_rules(
+            self.info, "BTC/USD",
+            {"symbol": "BTCUSDT", "source": "TOOBIT_SPOT"},
+        )
+        with self.assertRaisesRegex(ValueError, "below exchange minimum notional"):
+            calculate_position_size(
+                {"entry": 50000, "stop_loss": 49000, "risk_amount": 0.1},
+                rules,
+            )
+
+    def test_spot_max_trade_amount_is_enforced(self):
+        rules = parse_market_rules(
+            self.info, "BTC/USD",
+            {"symbol": "BTCUSDT", "source": "TOOBIT_SPOT"},
+        )
+        rules["max_trade_amount"] = "100"
+        with self.assertRaisesRegex(ValueError, "exceeds exchange maximum"):
+            calculate_position_size(
+                {"entry": 50000, "stop_loss": 49000, "risk_amount": 10},
                 rules,
             )
 
