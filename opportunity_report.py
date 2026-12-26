@@ -50,7 +50,14 @@ def build_report(records, generated_at=None):
                 continue
             event_status = _text(event.get("status"), 80) or "UNKNOWN"
             event_status_counts[event_status] += 1
-            occurrence_count += max(1, int(event.get("occurrences", 1) or 1))
+            raw_occurrences = event.get("occurrences", 1)
+            try:
+                parsed_occurrences = int(raw_occurrences)
+            except (TypeError, ValueError, OverflowError):
+                parsed_occurrences = 1
+            if isinstance(raw_occurrences, bool) or parsed_occurrences < 1:
+                parsed_occurrences = 1
+            occurrence_count += parsed_occurrences
             total_events += 1
         total_occurrences += occurrence_count
 
