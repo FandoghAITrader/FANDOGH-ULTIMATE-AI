@@ -74,8 +74,13 @@ class TelegramBot:
                     logger.error("Telegram API rejected message")
                     all_sent = False
 
-            except (requests.RequestException, ValueError):
-                logger.exception("Telegram message delivery failed")
+            except (requests.RequestException, ValueError) as error:
+                # Do not log exception text or traceback: requests errors may
+                # include the Telegram API URL, which contains BOT_TOKEN.
+                logger.error(
+                    "Telegram message delivery failed (%s)",
+                    type(error).__name__,
+                )
                 all_sent = False
 
         return all_sent
