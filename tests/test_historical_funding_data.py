@@ -38,7 +38,7 @@ class HistoricalFundingDataTests(unittest.TestCase):
         self.assertEqual(result["records"][1]["funding_type"], 0)
         self.assertEqual(result["records"][0]["funding_type"], 1)
         self.assertTrue(result["pagination_complete"])
-        self.assertEqual(get.call_args_list[1].args[1]["fromId"], 104)
+        self.assertEqual(get.call_args_list[1].args[0]["fromId"], 104)
         self.assertEqual(result["records"][0]["source"], "TOOBIT_HISTORY_FUNDING_RATE")
 
     def test_funding_history_rejects_spot_market(self):
