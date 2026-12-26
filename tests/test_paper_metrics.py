@@ -436,5 +436,32 @@ class PaperMetricsTests(unittest.TestCase):
         self.assertEqual(costs["net_pnl"], costs["net_pnl_before_funding"])
         self.assertEqual(costs["net_pnl_status"], "SPOT_COSTS_APPLIED")
 
+    def test_partial_exit_costs_charge_remaining_quantity_at_final_exit(self):
+        costs = WalkForwardBacktester._trade_costs(
+            direction="LONG",
+            entry=100.0,
+            exit_prices=[105.0, 95.0],
+            position_size={"underlying_quantity": 3.0},
+            cost_model={"fee_rate": 0.001, "slippage_bps": 0, "source": "TEST"},
+            instrument_type="USDT_PERPETUAL",
+        )
+        self.assertAlmostEqual(costs["gross_pnl"], -5.0)
+        self.assertAlmostEqual(costs["fees"], 0.595)
+        self.assertAlmostEqual(costs["net_pnl_before_funding"], -5.595)
+        self.assertIsNone(costs["net_pnl"])
+
+    def test_stop_before_first_target_closes_full_quantity_for_costs(self):
+        costs = WalkForwardBacktester._trade_costs(
+            direction="SHORT",
+            entry=100.0,
+            exit_prices=[105.0],
+            position_size={"underlying_quantity": 3.0},
+            cost_model={"fee_rate": 0.001, "slippage_bps": 0, "source": "TEST"},
+            instrument_type="USDT_PERPETUAL",
+        )
+        self.assertAlmostEqual(costs["gross_pnl"], -15.0)
+        self.assertAlmostEqual(costs["fees"], 0.615)
+        self.assertAlmostEqual(costs["net_pnl_before_funding"], -15.615)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
