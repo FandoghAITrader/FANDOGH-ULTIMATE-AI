@@ -39,6 +39,7 @@ class DecisionEngine:
     def __init__(
         self,
         minimum_adx=16.0,
+        minimum_adx_hard_floor=8.0,
         minimum_di_gap=1.5,
         minimum_strategy_votes=1,
         minimum_timeframe_votes=2,
@@ -46,6 +47,7 @@ class DecisionEngine:
         minimum_score_difference=1
     ):
         self.minimum_adx = float(minimum_adx)
+        self.minimum_adx_hard_floor = float(minimum_adx_hard_floor)
         self.minimum_di_gap = float(minimum_di_gap)
         self.minimum_strategy_votes = int(minimum_strategy_votes)
         self.minimum_timeframe_votes = int(minimum_timeframe_votes)
@@ -61,6 +63,13 @@ class DecisionEngine:
             or not 0 <= self.minimum_adx <= 100
         ):
             raise ValueError("Invalid minimum_adx")
+
+        if (
+            not math.isfinite(self.minimum_adx_hard_floor)
+            or not 0 <= self.minimum_adx_hard_floor < self.minimum_adx
+            or self.minimum_adx >= 25.0
+        ):
+            raise ValueError("Invalid ADX hard floor or soft reference")
 
         if (
             not math.isfinite(self.minimum_di_gap)
@@ -433,9 +442,11 @@ class DecisionEngine:
         # 5. ADX minimum
         # --------------------------------------------------
 
-        if adx < self.minimum_adx:
+        # ADX below the soft reference reduces quality; only extremely
+        # weak readings below the hard floor are rejected outright.
+        if adx < self.minimum_adx_hard_floor:
             return blocked(
-                "ADX is below configured minimum",
+                "ADX is below the hard minimum floor",
                 "RANGE_FILTER"
             )
 
@@ -602,15 +613,14 @@ class DecisionEngine:
 
         factors["strategy"] = self.clamp(vote_factor)
 
-        if adx >= 25:
-            factors["adx"] = 1.0
-        else:
-            factors["adx"] = self.clamp(
-                0.35 + 0.65 * (
-                    (adx - self.minimum_adx)
-                    / max(1.0, 25.0 - self.minimum_adx)
-                )
+        # Monotonic ADX quality: weak trend strength is penalized,
+        # not treated as an automatic veto until the hard floor.
+        factors["adx"] = self.clamp(
+            0.20 + 0.80 * (
+                (adx - self.minimum_adx_hard_floor)
+                / (25.0 - self.minimum_adx_hard_floor)
             )
+        )
 
         if candidate == "LONG":
             ema_hits = sum((
