@@ -131,6 +131,9 @@ def run_market(market, args, start_ms, end_ms):
 
         # Funding changes net PnL, so refresh both aggregate and fold summaries.
         result["summary"] = WalkForwardBacktester._summarize(result["trades"])
+        result["summary_by_strategy"] = (
+            WalkForwardBacktester._summarize_by_strategy(result["trades"])
+        )
         for fold in result["folds"]:
             fold_trades = [
                 trade for trade in result["trades"]
