@@ -107,6 +107,20 @@ class ComponentPipelineIntegrationTests(unittest.TestCase):
             },
             "data_source": "TEST_FEED",
             "tick_size": 0.1,
+            "trading_rules": {
+                "market": "BTC/USD",
+                "symbol": "BTCUSDT",
+                "instrument_type": "SPOT",
+                "tick_size": "0.1",
+                "min_qty": "0.0001",
+                "max_qty": "10",
+                "step_size": "0.0001",
+                "underlying_step_size": "0.0001",
+                "quantity_unit": "BASE_ASSET",
+                "contract_multiplier": "1",
+                "quantity_precision": 4,
+                "min_notional": "5",
+            },
         }
 
         self.bot.strategy_engine.analyze.return_value = self.strategy
