@@ -107,11 +107,18 @@ class HistoricalFundingDataTests(unittest.TestCase):
         self.assertFalse(result["end_coverage_complete"])
         self.assertFalse(result["pagination_complete"])
 
-    def test_funding_history_rejects_spot_market(self):
-        with patch("market_data._get_historical_page") as get:
-            with self.assertRaises(ValueError):
-                fetch_historical_funding_rates("BTC/USD", self.start, self.end)
-        get.assert_not_called()
+    def test_btc_perpetual_funding_history_uses_contract_symbol(self):
+        with patch(
+            "market_data._get_historical_page",
+            return_value=FakeResponse([]),
+        ) as get:
+            result = fetch_historical_funding_rates(
+                "BTC/USD", self.start, self.end
+            )
+        self.assertEqual(result["symbol"], "BTC-SWAP-USDT")
+        self.assertEqual(
+            get.call_args.args[0]["symbol"], "BTC-SWAP-USDT"
+        )
 
     def test_mark_price_history_normalizes_and_sorts_rows(self):
         payload = {"data": [
