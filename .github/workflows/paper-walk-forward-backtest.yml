@@ -48,6 +48,11 @@ jobs:
           pip install -r requirements.txt
 
       - name: Run production-pipeline walk-forward backtest
+        env:
+          PAPER_BTC_FEE_RATE: ${{ secrets.PAPER_BTC_FEE_RATE }}
+          PAPER_BTC_SLIPPAGE_BPS: ${{ secrets.PAPER_BTC_SLIPPAGE_BPS }}
+          PAPER_XAU_FEE_RATE: ${{ secrets.PAPER_XAU_FEE_RATE }}
+          PAPER_XAU_SLIPPAGE_BPS: ${{ secrets.PAPER_XAU_SLIPPAGE_BPS }}
         run: |
           python run_paper_backtest.py \
             --market "${{ inputs.market }}" \
