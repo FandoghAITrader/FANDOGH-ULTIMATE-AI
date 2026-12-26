@@ -77,7 +77,7 @@ class ProductionSignalProvider:
                 self._temporary_directory.name,
                 "isolated-performance.json",
             )
-            ai = UltimateAI(performance_filename=state_path)
+            ai = UltimateAI(performance_filename=state_path, telegram_enabled=False)
         self.ai = ai
 
         # The backtest engine already prevents overlapping trades. These
