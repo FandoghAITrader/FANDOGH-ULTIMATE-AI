@@ -2,7 +2,7 @@ import json
 import os
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 from run_shadow_cycle import run_shadow_cycle
 from ultimate_ai import UltimateAI
