@@ -381,6 +381,26 @@ class PaperMetrics:
             if net is not None:
                 net_measured.append(net)
 
+        winning_values = [value for value in values if value > 0]
+        losing_values = [value for value in values if value < 0]
+        decided = len(winning_values) + len(losing_values)
+
+        # Records are appended when signals are registered. Sort by close
+        # timestamp when available; retain stable input order for legacy data.
+        def close_sort_key(item):
+            record, _ = item
+            timestamp = record.get("closed_at") or record.get("created_at")
+            return str(timestamp or "")
+
+        chronological = sorted(measured, key=close_sort_key)
+        equity_r = 0.0
+        peak_r = 0.0
+        max_drawdown_r = 0.0
+        for _, trade_r in chronological:
+            equity_r += trade_r
+            peak_r = max(peak_r, equity_r)
+            max_drawdown_r = max(max_drawdown_r, peak_r - equity_r)
+
         return {
             "exit_model": cls.EXIT_MODEL,
             "closed_signals": len(closed),
@@ -394,6 +414,33 @@ class PaperMetrics:
                 round(average_r, 4)
                 if average_r is not None else None
             ),
+            "expectancy_gross_r": (
+                round(average_r, 4)
+                if average_r is not None else None
+            ),
+            "win_rate_percent": (
+                round(len(winning_values) / decided * 100, 2)
+                if decided else None
+            ),
+            "average_win_r": (
+                round(sum(winning_values) / len(winning_values), 4)
+                if winning_values else None
+            ),
+            "average_loss_r": (
+                round(sum(losing_values) / len(losing_values), 4)
+                if losing_values else None
+            ),
+            "largest_win_r": (
+                round(max(winning_values), 4)
+                if winning_values else None
+            ),
+            "largest_loss_r": (
+                round(min(losing_values), 4)
+                if losing_values else None
+            ),
+            "max_drawdown_r": round(max_drawdown_r, 4),
+            "drawdown_method": "CLOSED_TRADE_EQUITY_IN_R",
+
             "gross_profit_r": round(gross_profit, 4),
             "gross_loss_r": round(gross_loss, 4),
             "profit_factor": (
@@ -419,6 +466,37 @@ class PaperMetrics:
                 sum(item["slippage_cost"] for item in net_measured), 8
             ) if net_measured else None,
         }
+
+    @classmethod
+    def summarize_by_field(cls, records, field):
+        """Return independent PAPER metrics grouped by a record field."""
+        if field not in ("market", "strategy", "timeframe"):
+            raise ValueError("Unsupported summary grouping field")
+
+        groups = defaultdict(list)
+        if not isinstance(records, (list, tuple)):
+            return {}
+
+        for record in records:
+            if isinstance(record, dict):
+                context = record.get("market_context")
+                value = record.get(field)
+                if value is None and field == "timeframe" and isinstance(context, dict):
+                    value = context.get("timeframe")
+                groups[str(value or "UNKNOWN")].append(record)
+
+        return {
+            name: cls.summarize(items)
+            for name, items in groups.items()
+        }
+
+    @classmethod
+    def summarize_by_strategy(cls, records):
+        return cls.summarize_by_field(records, "strategy")
+
+    @classmethod
+    def summarize_by_timeframe(cls, records):
+        return cls.summarize_by_field(records, "timeframe")
 
     @classmethod
     def summarize_by_market(cls, records):
