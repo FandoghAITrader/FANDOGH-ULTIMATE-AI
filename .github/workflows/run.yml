@@ -73,6 +73,11 @@ jobs:
           git show origin/paper-state:report_state.json.enc \
             > .paper-state/report_state.json.enc
 
+          if git cat-file -e origin/paper-state:opportunities.json.enc 2>/dev/null; then
+            git show origin/paper-state:opportunities.json.enc \
+              > .paper-state/opportunities.json.enc
+          fi
+
       - name: Restore encrypted state
         if: steps.state_branch.outputs.exists == 'true'
         env:
@@ -90,6 +95,10 @@ jobs:
 
           if [ ! -f report_state.json ]; then
             echo '{}' > report_state.json
+          fi
+
+          if [ ! -f opportunities.json ]; then
+            echo '[]' > opportunities.json
           fi
 
       - name: Run FANDOGH paper analysis cycle
@@ -118,6 +127,7 @@ jobs:
           path: |
             .paper-state/performance.json.enc
             .paper-state/report_state.json.enc
+            .paper-state/opportunities.json.enc
           if-no-files-found: error
           retention-days: 1
 
@@ -168,9 +178,10 @@ jobs:
 
           cp .paper-state/performance.json.enc ../paper-state/
           cp .paper-state/report_state.json.enc ../paper-state/
+          cp .paper-state/opportunities.json.enc ../paper-state/
 
           git -C ../paper-state add -f \
-            performance.json.enc report_state.json.enc
+            performance.json.enc report_state.json.enc opportunities.json.enc
 
           if ! git -C ../paper-state diff --cached --quiet; then
             git -C ../paper-state commit -m "Update encrypted paper state"
