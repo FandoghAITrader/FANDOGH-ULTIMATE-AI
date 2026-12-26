@@ -1,39 +1,14 @@
 # Paper trading cost model
 
-The paper engine reports gross performance for legacy records and for any trade
-that does not have an explicit, valid cost configuration.
+The historical comparison uses explicit Toobit VIP0 USDT-perpetual taker fees and a three-case slippage sensitivity test.
 
-Net paper PnL is calculated only when both repository variables below are set:
+- Fee rate: `0.0008` (0.08%) per side, applied to entry and exit notional for BTC and XAU.
+- Slippage scenarios: 2, 5, and 10 basis points adverse per fill.
+- Slippage values are hypothetical sensitivity assumptions, not empirically measured fills.
+- The report records each scenario's assumptions and keeps the markets separate.
 
-For each market, configure its own pair of repository variables:
+The 0.08% taker rate is based on Toobit's published VIP0 futures schedule effective November 24, 2026. A user's actual rate depends on VIP tier and execution classification. A limit order may still incur taker fees if it immediately matches; maker/taker status is determined by actual execution. Check the live fee page/account tier before relying on a fee assumption.
 
-- BTC spot: `PAPER_BTC_FEE_RATE` and `PAPER_BTC_SLIPPAGE_BPS`.
-- XAU perpetual: `PAPER_XAU_FEE_RATE` and `PAPER_XAU_SLIPPAGE_BPS`.
+The backtest is PAPER ONLY. It does not submit orders or use trading API credentials. Fees and adverse slippage are applied to both entry and exit fills. For USDT perpetuals, final net PnL is withheld unless historical funding settlements and settlement-minute mark-price proxy coverage are complete and unambiguous. Net PnL before funding is reported separately when possible.
 
-The fee variable is the fee fraction per side (use the exact decimal rate from
-the exchange schedule for that account and product). The slippage variable is
-adverse execution slippage in basis points (1 basis point = 0.01%).
-
-The workflow passes these GitHub Actions repository variables to the paper
-analysis process. Configure them under **Settings → Secrets and variables →
-Actions → Variables**.
-
-Both values for a market are required. If either is missing, the engine
-deliberately leaves net PnL unavailable for that market and continues to report
-gross PnL only. It never substitutes a guessed exchange fee or slippage rate.
-BTC and XAU costs are configured independently because spot and perpetual
-products may have different fee schedules and execution characteristics.
-
-Validation limits:
-- Fee rate must be at least 0 and less than 0.05 (5%).
-- Slippage must be between 0 and 1000 basis points.
-
-The cost calculation uses the saved underlying position quantity, entry price,
-partial TP/stop/manual exit prices, the configured fee on entry and exit
-notional, and adverse slippage on both sides. Net R is normalized by the
-position's estimated stop-loss amount.
-
-These are PAPER estimates, not fills or a guarantee of actual execution costs.
-Use rates that match the actual Toobit product/account fee schedule. Spot and
-perpetual contract fee schedules may differ; one shared setting is therefore
-only appropriate if the same rate applies to both configured markets.
+These estimates are not actual fills, and the historical data does not reproduce queue position, latency, market impact, or tick-level settlement execution.
