@@ -32,7 +32,7 @@ class WalkForwardBacktester:
         missing = [name for name in cls.REQUIRED_COLUMNS if name not in candles]
         if missing:
             raise ValueError("Missing candle columns: " + ", ".join(missing))
-        frame = candles.loc[:, cls.REQUIRED_COLUMNS].copy()
+        frame = candles.loc[:, list(cls.REQUIRED_COLUMNS)].copy()
         for name in cls.REQUIRED_COLUMNS:
             frame[name] = pd.to_numeric(frame[name], errors="coerce")
         if frame.isna().any().any():
