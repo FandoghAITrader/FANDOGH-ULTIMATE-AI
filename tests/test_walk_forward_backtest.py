@@ -189,6 +189,15 @@ class WalkForwardBacktesterTests(unittest.TestCase):
         self.assertGreater(costs["fees"], 0)
         self.assertGreater(costs["slippage_cost"], 0)
 
+    def test_unknown_instrument_type_does_not_assume_spot_costs(self):
+        costs = self.engine._trade_costs(
+            "LONG", 100.0, [105.0, 110.0, 115.0],
+            {"underlying_quantity": 3.0},
+            {"fee_rate": 0.001, "slippage_bps": 10, "source": "TEST"},
+            None,
+        )
+        self.assertIsNone(costs)
+
     def test_perpetual_net_pnl_is_withheld_without_funding_data(self):
         costs = self.engine._trade_costs(
             "LONG", 100.0, [105.0, 110.0, 115.0],
