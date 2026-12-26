@@ -59,5 +59,55 @@ class MarketDataValidationTests(unittest.TestCase):
             validate_data(pd.DataFrame(), "BTC/USD", "2m", now_ms=2_000_000_000_000)
 
 
+    def test_live_candle_fetch_retries_rate_limit_response(self):
+        import time
+        from unittest.mock import patch
+
+        from market_data import fetch_toobit
+
+        class FakeResponse:
+            def __init__(self, payload, status_code=200, headers=None):
+                self.payload = payload
+                self.status_code = status_code
+                self.headers = headers or {}
+
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return self.payload
+
+        interval = INTERVALS["1h"]
+        now = int(time.time() * 1000)
+        latest_open = (now // interval) * interval - interval
+        rows = [
+            [
+                latest_open - interval * offset,
+                "100.0",
+                "102.0",
+                "99.0",
+                "101.0",
+                "10.0",
+            ]
+            for offset in reversed(range(60))
+        ]
+
+        limited = FakeResponse(
+            [],
+            status_code=429,
+            headers={"Retry-After": "1"},
+        )
+        success = FakeResponse(rows)
+
+        with patch("market_data.SESSION.get", side_effect=[limited, success]) as get:
+            with patch("market_data.time.sleep") as sleep:
+                result = fetch_toobit("BTC/USD", interval="1h", limit=60)
+
+        self.assertEqual(len(result), 60)
+        self.assertEqual(get.call_count, 2)
+        sleep.assert_called_once_with(1.0)
+
+
+
 if __name__ == "__main__":
     unittest.main()
