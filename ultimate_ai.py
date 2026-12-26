@@ -540,6 +540,64 @@ class UltimateAI:
         ):
             return False
 
+    @staticmethod
+    def validate_entry_confirmation(proposed_direction, timeframe_results):
+        """
+        Validate the 15m setup and 5m trigger.
+
+        A normal 15m continuation requires price on the trend side of EMA20.
+        A 15m pullback is allowed only after the 5m timeframe confirms a
+        same-direction recovery across its EMA20.
+        """
+        if proposed_direction not in ("LONG", "SHORT"):
+            return False, "INVALID_DIRECTION"
+
+        if not isinstance(timeframe_results, dict):
+            return False, "INVALID_TIMEFRAME_RESULTS"
+
+        entry = timeframe_results.get("15m")
+        if not isinstance(entry, dict):
+            return False, "MISSING_15M_ENTRY_DATA"
+
+        expected_trend = (
+            "BULLISH" if proposed_direction == "LONG" else "BEARISH"
+        )
+        expected_position = (
+            "ABOVE_EMA20" if proposed_direction == "LONG" else "BELOW_EMA20"
+        )
+
+        entry_trend = str(entry.get("trend", "")).upper()
+        if entry_trend != expected_trend:
+            return False, "15M_DIRECTION_NOT_CONFIRMED"
+
+        entry_position = str(
+            entry.get("price_position", "")
+        ).upper()
+        is_pullback = entry.get("is_pullback") is True
+
+        if not is_pullback:
+            if entry_position != expected_position:
+                return False, "15M_PRICE_POSITION_NOT_CONFIRMED"
+            return True, "15M_CONTINUATION_CONFIRMED"
+
+        trigger = timeframe_results.get("5m")
+        if not isinstance(trigger, dict):
+            return False, "MISSING_5M_PULLBACK_TRIGGER"
+
+        trigger_trend = str(trigger.get("trend", "")).upper()
+        trigger_position = str(
+            trigger.get("price_position", "")
+        ).upper()
+
+        if (
+            trigger_trend != expected_trend
+            or trigger_position != expected_position
+            or trigger.get("is_pullback") is True
+        ):
+            return False, "5M_PULLBACK_RECOVERY_NOT_CONFIRMED"
+
+        return True, "15M_PULLBACK_CONFIRMED_BY_5M"
+
     def analyze_market(self, market, item):
 
         candles = self.normalize_candles(
@@ -725,46 +783,28 @@ class UltimateAI:
             )
             return None
 
-        entry_trend = str(
-            entry_result.get("trend", "")
-        ).upper()
-
-        if entry_trend != expected_trend:
-            logger.info(
-                "%s: 15m entry direction does not confirm %s",
-                market,
+        entry_confirmed, entry_reason = (
+            self.validate_entry_confirmation(
                 proposed_direction,
+                timeframe_results,
             )
-            return None
-
-        if entry_result.get("is_pullback") is True:
-            logger.info(
-                "%s: 15m pullback detected; "
-                "waiting for entry confirmation",
-                market,
-            )
-            return None
-
-        expected_position = (
-            "ABOVE_EMA20"
-            if proposed_direction == "LONG"
-            else "BELOW_EMA20"
         )
 
-        actual_position = str(
-            entry_result.get("price_position", "")
-        ).upper()
-
-        if actual_position != expected_position:
+        if not entry_confirmed:
             logger.info(
-                "%s: 15m price position does not confirm %s | "
-                "actual=%s expected=%s",
+                "%s: entry confirmation rejected | direction=%s reason=%s",
                 market,
                 proposed_direction,
-                actual_position,
-                expected_position,
+                entry_reason,
             )
             return None
+
+        logger.info(
+            "%s: entry confirmation accepted | direction=%s reason=%s",
+            market,
+            proposed_direction,
+            entry_reason,
+        )
 
         # Market structure direction is scored in DecisionEngine;
         # only unavailable/invalid structure remains a hard data failure.
