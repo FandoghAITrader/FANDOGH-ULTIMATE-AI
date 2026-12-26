@@ -241,6 +241,7 @@ def encrypt_state(output_dir):
     expected_types = {
         "performance.json": list,
         "report_state.json": dict,
+        "opportunities.json": list,
     }
 
     encrypted_payloads = {}
