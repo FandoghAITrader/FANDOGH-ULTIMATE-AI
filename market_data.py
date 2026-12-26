@@ -471,6 +471,51 @@ def fetch_toobit(market, interval=MAIN_INTERVAL, limit=500):
 
 
 
+
+def _get_historical_page(params, retries=4):
+    """Retry transient historical-data failures with bounded backoff."""
+    for attempt in range(retries):
+        try:
+            response = SESSION.get(
+                TOOBIT_KLINES_URL,
+                params=params,
+                timeout=TIMEOUT,
+            )
+        except requests.RequestException:
+            if attempt + 1 >= retries:
+                raise
+            time.sleep(min(2 ** attempt, 8))
+            continue
+
+        status = int(getattr(response, "status_code", 200))
+        if status == 429 or 500 <= status < 600:
+            if attempt + 1 >= retries:
+                response.raise_for_status()
+
+            delay = min(2 ** attempt, 8)
+            headers = getattr(response, "headers", {}) or {}
+            if status == 429:
+                reset = headers.get("X-Api-Limit-Reset-Timestamp")
+                retry_after = headers.get("Retry-After")
+                try:
+                    if reset is not None:
+                        reset_value = float(reset)
+                        if reset_value > 10_000_000_000:
+                            reset_value /= 1000.0
+                        delay = max(1.0, reset_value - time.time())
+                    elif retry_after is not None:
+                        delay = max(1.0, float(retry_after))
+                except (TypeError, ValueError, OverflowError):
+                    delay = min(2 ** attempt, 8)
+                delay = min(delay, 60.0)
+            time.sleep(delay)
+            continue
+
+        response.raise_for_status()
+        return response
+
+    raise RuntimeError("Historical market data request exhausted retries")
+
 def fetch_historical_toobit(
     market,
     interval,
@@ -516,18 +561,13 @@ def fetch_historical_toobit(
         if pages > max_pages:
             raise RuntimeError("Historical download exceeded max_pages")
 
-        response = SESSION.get(
-            TOOBIT_KLINES_URL,
-            params={
-                "symbol": config["symbol"],
-                "interval": interval,
-                "startTime": cursor,
-                "endTime": end_time_ms,
-                "limit": limit,
-            },
-            timeout=TIMEOUT,
-        )
-        response.raise_for_status()
+        response = _get_historical_page({
+            "symbol": config["symbol"],
+            "interval": interval,
+            "startTime": cursor,
+            "endTime": end_time_ms,
+            "limit": limit,
+        })
         rows = _extract_rows(response.json())
         if not rows:
             break
