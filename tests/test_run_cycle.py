@@ -55,6 +55,6 @@ class RegisterApprovedCandidatesTests(unittest.TestCase):
         self.bot.register_and_send.assert_not_called()
 
 
-if __test__ if False else True:
-    if __name__ == "__main__":
-        unittest.main(verbosity=2)
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
