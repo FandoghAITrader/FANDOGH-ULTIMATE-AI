@@ -916,7 +916,7 @@ def fetch_market_data():
 
             if age_minutes > TIMEFRAME_MAX_AGE_MINUTES[MAIN_INTERVAL]:
                 raise ValueError(
-                    f"{market}: main 1h candle is stale "
+                    f"{market}: main {MAIN_INTERVAL} candle is stale "
                     f"({age_minutes:.1f} minutes)"
                 )
 
