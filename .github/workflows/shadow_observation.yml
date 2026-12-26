@@ -8,6 +8,7 @@ on:
     paths:
       - ".github/workflows/shadow_observation.yml"
       - "run_shadow_cycle.py"
+      - "run_shadow_series.py"
       - "opportunity_audit.py"
       - "ultimate_ai.py"
       - "market_data.py"
@@ -46,7 +47,7 @@ jobs:
         run: python run_shadow_series.py
 
       - name: Upload shadow observation
-        if: always() && hashFiles('shadow_observation.json') != ''
+        if: always() && hashFiles('shadow_series.json') != ''
         uses: actions/upload-artifact@v7
         with:
           name: fandogh-shadow-observation-${{ github.run_id }}
