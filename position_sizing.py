@@ -151,23 +151,27 @@ def calculate_position_size(risk, rules):
     raw_units = raw_underlying if is_spot else raw_underlying / multiplier
 
     if is_spot:
+        # Spot LOT_SIZE quantities are denominated in base-asset units.
         unit_step = underlying_step
     else:
+        # Perpetual LOT_SIZE and minTradePrecision constrain CONTRACTS,
+        # not the converted underlying-asset quantity.
         precision = _decimal(rules.get("min_trade_precision"), "min_trade_precision")
-        unit_step = _common_step(precision, underlying_step / multiplier)
+        contract_step = _decimal(rules.get("step_size"), "step_size")
+        unit_step = _common_step(precision, contract_step)
 
     quantity = (raw_units / unit_step).to_integral_value(rounding=ROUND_FLOOR) * unit_step
-    underlying_quantity = quantity if is_spot else quantity * multiplier
 
-    if quantity <= 0 or underlying_quantity < min_qty:
+    if quantity > max_qty:
+        quantity = (max_qty / unit_step).to_integral_value(rounding=ROUND_FLOOR) * unit_step
+
+    if quantity <= 0 or quantity < min_qty or quantity > max_qty:
         raise ValueError("Risk budget is below the exchange minimum quantity")
-    if underlying_quantity > max_qty:
-        quantity = (max_qty / (unit_step if is_spot else multiplier)).to_integral_value(rounding=ROUND_FLOOR) * unit_step
-        underlying_quantity = quantity if is_spot else quantity * multiplier
-    if quantity <= 0 or underlying_quantity < min_qty or underlying_quantity > max_qty:
-        raise ValueError("No valid quantity within exchange limits")
-    if underlying_quantity % underlying_step != 0:
-        raise ValueError("Calculated quantity violates LOT_SIZE stepSize")
+
+    if quantity % unit_step != 0:
+        raise ValueError("Calculated quantity violates exchange quantity precision or LOT_SIZE stepSize")
+
+    underlying_quantity = quantity if is_spot else quantity * multiplier
 
     estimated_loss = distance * underlying_quantity
     if estimated_loss > risk_amount:
