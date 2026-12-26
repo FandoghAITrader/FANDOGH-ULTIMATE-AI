@@ -286,6 +286,8 @@ class WalkForwardBacktester:
                     "fold": fold_number,
                     "signal_candle_time": int(frame.iloc[cursor]["time"]),
                     "entry_candle_time": int(frame.iloc[entry_index]["time"]),
+                    "quality_score": candidate.get("quality_score"),
+                    "strategy": candidate.get("strategy"),
                 })
                 fold_trades.append(trade)
                 all_trades.append(trade)
