@@ -105,6 +105,43 @@ class EntryConfirmationTests(unittest.TestCase):
         self.assertFalse(accepted)
         self.assertEqual(reason, "MISSING_5M_PULLBACK_TRIGGER")
 
+    def test_rejected_setup_logs_all_entry_timeframe_context(self):
+        timeframes = {
+            "4h": {
+                "trend": "BULLISH",
+                "price_position": "ABOVE_EMA20",
+                "is_pullback": False,
+            },
+            "1h": {
+                "trend": "BULLISH",
+                "price_position": "ABOVE_EMA20",
+                "is_pullback": False,
+            },
+            "15m": {
+                "trend": "BEARISH",
+                "price_position": "BELOW_EMA20",
+                "is_pullback": False,
+            },
+            "5m": {
+                "trend": "BULLISH",
+                "price_position": "ABOVE_EMA20",
+                "is_pullback": False,
+            },
+        }
+
+        with self.assertLogs("FANDOGH_ULTIMATE_AI", level="INFO") as captured:
+            accepted, reason = UltimateAI.validate_entry_confirmation(
+                "LONG", timeframes, market="BTC/USD"
+            )
+
+        self.assertFalse(accepted)
+        self.assertEqual(reason, "15M_DIRECTION_NOT_CONFIRMED")
+        log_text = "\n".join(captured.output)
+        self.assertIn("BTC/USD: ENTRY CONTEXT", log_text)
+        self.assertIn("4h[trend=BULLISH", log_text)
+        self.assertIn("15m[trend=BEARISH", log_text)
+        self.assertIn("5m[trend=BULLISH", log_text)
+
 
     def test_pullback_signal_uses_latest_15m_entry_candle_time(self):
         main = pd.DataFrame([{"time": 1_767_225_600_000}])
