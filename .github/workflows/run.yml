@@ -80,7 +80,7 @@ jobs:
         run: python -m unittest discover -s tests/tests -p "test*.py" -v
 
       - name: Run nested system integration tests
-        run: python -m unittest discover -s tests/test_system_integration.py -p "test*.py" -v
+        run: python -m unittest discover -s tests -p "system_integration_test.py" -v
 
       - name: Restore encrypted state
         if: steps.state_branch.outputs.exists == 'true'
