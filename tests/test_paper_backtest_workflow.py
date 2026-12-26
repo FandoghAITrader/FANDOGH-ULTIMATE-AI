@@ -39,8 +39,9 @@ class PaperBacktestWorkflowTests(unittest.TestCase):
         self.assertNotIn("TOOBIT_API_SECRET", self.workflow)
         self.assertIn("python run_paper_backtest.py", self.workflow)
 
-    def test_guide_discloses_spot_short_and_strategy_attribution_limits(self):
-        self.assertIn("cannot be shorted", self.guide)
+    def test_guide_discloses_perpetual_markets_and_strategy_attribution_limits(self):
+        self.assertIn("BTC and XAU", self.guide)
+        self.assertIn("LONG and SHORT", self.guide)
         self.assertIn("does **not** claim isolated counterfactual performance", self.guide)
         self.assertIn("200 completed candles", self.guide)
 
