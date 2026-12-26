@@ -121,6 +121,38 @@ class WalkForwardBacktesterTests(unittest.TestCase):
         self.assertEqual(result["summary"]["unresolved_trades"], 1)
         self.assertEqual(result["summary"]["closed_trades"], 0)
 
+    def test_excessive_next_open_gap_rejects_candidate(self):
+        frame = candles([
+            (100, 101, 99, 100),
+            (100, 101, 99, 100),
+            (100, 101, 99, 100),
+            (103, 104, 102, 103),
+            (103, 104, 102, 103),
+            (103, 104, 102, 103),
+        ])
+
+        def provider(history):
+            if len(history) == 3:
+                return {
+                    "signal": "LONG",
+                    "atr": 1.0,
+                    "reference_entry": 100.0,
+                    "quality_score": 80,
+                }
+            return {"signal": "WAIT"}
+
+        result = self.engine.run(
+            frame, provider, "BTC/USD", "1m",
+            warmup=3, test_window=3,
+        )
+        self.assertEqual(result["trades"][0]["status"], "REJECTED")
+        self.assertEqual(
+            result["trades"][0]["reason"],
+            "NEXT_OPEN_EXCEEDED_MAX_ATR_DEVIATION",
+        )
+        self.assertEqual(result["summary"]["rejected_entries"], 1)
+        self.assertEqual(result["summary"]["closed_trades"], 0)
+
     def test_gap_through_stop_uses_worse_open_fill(self):
         frame = candles([
             (100, 101, 99, 100),
