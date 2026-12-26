@@ -107,10 +107,10 @@ class HistoricalFundingDataTests(unittest.TestCase):
         self.assertFalse(result["end_coverage_complete"])
         self.assertFalse(result["pagination_complete"])
 
-    def test_funding_history_rejects_spot_market(self):
+    def test_funding_history_rejects_unconfigured_market(self):
         with patch("market_data._get_historical_page") as get:
-            with self.assertRaises(ValueError):
-                fetch_historical_funding_rates("BTC/USD", self.start, self.end)
+            with self.assertRaisesRegex(ValueError, "Unsupported market"):
+                fetch_historical_funding_rates("ETH/USD", self.start, self.end)
         get.assert_not_called()
 
     def test_mark_price_history_normalizes_and_sorts_rows(self):
