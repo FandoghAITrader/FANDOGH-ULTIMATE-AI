@@ -295,27 +295,36 @@ class PaperMetrics:
         entry_fill = entry * (1.0 + slip if direction == "LONG" else 1.0 - slip)
         entry_notional = quantity * entry_fill
         gross_pnl = 0.0
+        pnl_after_slippage = 0.0
         exit_notional = 0.0
         exit_quantity = quantity / 3.0
 
         for index, raw_exit in enumerate(exit_prices):
-            units = exit_quantity if index < len(exit_prices) - 1 else quantity - exit_quantity * (len(exit_prices) - 1)
-            exit_fill = raw_exit * (1.0 - slip if direction == "LONG" else 1.0 + slip)
+            units = (
+                exit_quantity
+                if index < len(exit_prices) - 1
+                else quantity - exit_quantity * (len(exit_prices) - 1)
+            )
+            exit_fill = raw_exit * (
+                1.0 - slip if direction == "LONG" else 1.0 + slip
+            )
             if direction == "LONG":
-                gross_pnl += units * (exit_fill - entry_fill)
+                gross_pnl += units * (raw_exit - entry)
+                pnl_after_slippage += units * (exit_fill - entry_fill)
             else:
-                gross_pnl += units * (entry_fill - exit_fill)
+                gross_pnl += units * (entry - raw_exit)
+                pnl_after_slippage += units * (entry_fill - exit_fill)
             exit_notional += units * exit_fill
 
         fees = fee_rate * (entry_notional + exit_notional)
-        net_pnl = gross_pnl - fees
+        slippage_cost = gross_pnl - pnl_after_slippage
+        net_pnl = pnl_after_slippage - fees
         return {
             "gross_pnl": round(gross_pnl, 8),
             "fees": round(fees, 8),
             "slippage_bps": slippage_bps,
-            "slippage_cost": round(
-                (entry_notional + exit_notional) * slip, 8
-            ),
+            "slippage_cost": round(slippage_cost, 8),
+            "pnl_after_slippage_before_fees": round(pnl_after_slippage, 8),
             "net_pnl": round(net_pnl, 8),
             "net_r": round(net_pnl / risk_amount, 8),
             "fee_rate": fee_rate,
