@@ -72,6 +72,13 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
             / "regression.yml"
         ).read_text(encoding="utf-8")
         self.assertIn(expected, regression)
+        full_suite = (
+            Path(__file__).resolve().parents[1]
+            / ".github"
+            / "workflows"
+            / "full_project_tests.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn(expected, full_suite)
 
     def test_regression_tests_run_before_persistent_state_restore(self):
         tests = self.workflow.index("name: Run root regression tests")
