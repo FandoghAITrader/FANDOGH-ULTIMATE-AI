@@ -231,8 +231,8 @@ def market_instrument_label(market, source, symbol):
     """Describe the exact provider instrument instead of implying a different market."""
     source = str(source or "").upper()
     symbol = str(symbol or "").upper()
-    if market == "BTC/USD" and source == "TOOBIT_SPOT" and symbol == "BTCUSDT":
-        return "بیت‌کوین (BTC/USDT؛ مظنه USDT، بازار نقدی)"
+    if market == "BTC/USD" and source == "TOOBIT_PERPETUAL" and symbol == "BTC-SWAP-USDT":
+        return "قرارداد دائمی بیت‌کوین (BTC-SWAP-USDT؛ تسویه با USDT)"
     if market == "XAU/USD" and source == "TOOBIT_PERPETUAL" and symbol == "XAU-SWAP-USDT":
         return "قرارداد دائمی طلا (XAU-SWAP-USDT؛ تسویه با USDT)"
     return str(market)
