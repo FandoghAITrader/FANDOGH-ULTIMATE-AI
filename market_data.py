@@ -432,6 +432,25 @@ def fetch_live_contract_price(market, now_ms=None):
 
 
 
+def _funding_period_to_ms(value):
+    """Parse documented settlement periods such as 1H, 4H, or 8H."""
+    text = str(value or "").strip().upper()
+    if len(text) < 2:
+        return None
+    unit = text[-1]
+    try:
+        amount = int(text[:-1])
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if amount <= 0:
+        return None
+    if unit == "H":
+        return amount * 3_600_000
+    if unit == "D":
+        return amount * 86_400_000
+    return None
+
+
 def fetch_historical_funding_rates(market, start_time_ms, end_time_ms, limit=1000, max_pages=1000):
     """Fetch settled Toobit USDT-M funding records using the documented ID cursor."""
     if market not in MARKET_SYMBOLS:
@@ -453,6 +472,8 @@ def fetch_historical_funding_rates(market, start_time_ms, end_time_ms, limit=100
     seen_ids = set()
     records = []
     reached_start = False
+    newest_settle_time = None
+    newest_period_ms = None
 
     for _ in range(max_pages):
         params = {"symbol": symbol, "limit": limit}
@@ -481,6 +502,12 @@ def fetch_historical_funding_rates(market, start_time_ms, end_time_ms, limit=100
             ):
                 raise ValueError("Invalid Toobit funding history values")
             page_ids.append(record_id)
+            period_ms = _funding_period_to_ms(row.get("period"))
+            if newest_settle_time is None or settle_time > newest_settle_time:
+                newest_settle_time = settle_time
+                newest_period_ms = period_ms
+            elif settle_time == newest_settle_time and newest_period_ms is None:
+                newest_period_ms = period_ms
             if record_id in seen_ids:
                 continue
             seen_ids.add(record_id)
@@ -509,6 +536,17 @@ def fetch_historical_funding_rates(market, start_time_ms, end_time_ms, limit=100
         raise RuntimeError("Toobit funding history exceeded maximum pagination pages")
 
     records.sort(key=lambda item: (item["settle_time"], item["id"]))
+    end_coverage_complete = bool(
+        newest_settle_time is not None
+        and (
+            newest_settle_time >= end_time_ms
+            or (
+                newest_period_ms is not None
+                and 0 <= end_time_ms - newest_settle_time
+                <= newest_period_ms + 60_000
+            )
+        )
+    )
     return {
         "market": market,
         "symbol": symbol,
@@ -516,9 +554,12 @@ def fetch_historical_funding_rates(market, start_time_ms, end_time_ms, limit=100
         "end_time": end_time_ms,
         "records": records,
         "reached_start": reached_start,
-        # Empty pages do not prove the requested historical window was covered.
-        # Only crossing the requested start timestamp proves complete pagination.
-        "pagination_complete": reached_start,
+        "newest_settlement_time": newest_settle_time,
+        "latest_period_ms": newest_period_ms,
+        "end_coverage_complete": end_coverage_complete,
+        # Both ends must be covered: old enough to cross the requested start,
+        # and recent enough to cover the requested end within one settlement cycle.
+        "pagination_complete": reached_start and end_coverage_complete,
         "source": "TOOBIT_PUBLIC_HISTORICAL_FUNDING_RATE",
     }
 
