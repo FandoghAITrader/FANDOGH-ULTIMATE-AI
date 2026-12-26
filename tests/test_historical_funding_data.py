@@ -1,0 +1,72 @@
+import unittest
+from unittest.mock import patch
+
+from market_data import (
+    fetch_historical_funding_rates,
+    fetch_historical_mark_prices,
+)
+
+
+class FakeResponse:
+    def __init__(self, payload):
+        self.payload = payload
+
+    def raise_for_status(self):
+        return None
+
+    def json(self):
+        return self.payload
+
+
+class HistoricalFundingDataTests(unittest.TestCase):
+    def setUp(self):
+        self.start = 1_800_000_000_000
+        self.end = self.start + 10 * 3_600_000
+
+    def test_funding_history_uses_id_cursor_and_keeps_special_dividends(self):
+        first = FakeResponse([
+            {"id": "105", "symbol": "XAU-SWAP-USDT", "settleTime": str(self.start + 8 * 3_600_000), "settleRate": "0.0002", "period": "8H", "fundingType": 0},
+            {"id": "104", "symbol": "XAU-SWAP-USDT", "settleTime": str(self.start + 4 * 3_600_000), "settleRate": "-0.0001", "period": "8H", "fundingType": 1},
+        ])
+        second = FakeResponse([
+            {"id": "103", "symbol": "XAU-SWAP-USDT", "settleTime": str(self.start - 3_600_000), "settleRate": "0.0001", "period": "8H", "fundingType": 0},
+        ])
+        with patch("market_data._get_historical_page", side_effect=[first, second]) as get:
+            result = fetch_historical_funding_rates("XAU/USD", self.start, self.end, limit=2)
+
+        self.assertEqual(len(result["records"]), 2)
+        self.assertEqual(result["records"][1]["funding_type"], 0)
+        self.assertEqual(result["records"][0]["funding_type"], 1)
+        self.assertTrue(result["pagination_complete"])
+        self.assertEqual(get.call_args_list[1].args[1]["fromId"], 104)
+        self.assertEqual(result["records"][0]["source"], "TOOBIT_HISTORY_FUNDING_RATE")
+
+    def test_funding_history_rejects_spot_market(self):
+        with patch("market_data._get_historical_page") as get:
+            with self.assertRaises(ValueError):
+                fetch_historical_funding_rates("BTC/USD", self.start, self.end)
+        get.assert_not_called()
+
+    def test_mark_price_history_normalizes_and_sorts_rows(self):
+        payload = {"data": [
+            {"symbol": "XAU-SWAP-USDT", "time": self.start + 3_600_000, "close": "2025.5"},
+            {"symbol": "XAU-SWAP-USDT", "time": self.start, "close": "2024.5"},
+        ]}
+        with patch("market_data._get_historical_page", return_value=FakeResponse(payload)):
+            result = fetch_historical_mark_prices("XAU/USD", self.start, self.end)
+        self.assertEqual([row["time"] for row in result["candles"]], [self.start, self.start + 3_600_000])
+        self.assertEqual(result["candles"][0]["close"], 2024.5)
+        self.assertEqual(result["source"], "TOOBIT_HISTORICAL_MARK_PRICE_KLINES")
+
+    def test_invalid_funding_record_is_rejected(self):
+        response = FakeResponse([{
+            "id": "5", "symbol": "WRONG", "settleTime": str(self.start),
+            "settleRate": "0.001", "period": "8H", "fundingType": 0,
+        }])
+        with patch("market_data._get_historical_page", return_value=response):
+            with self.assertRaises(ValueError):
+                fetch_historical_funding_rates("XAU/USD", self.start, self.end)
+
+
+if __name__ == "__main__":
+    unittest.main()
