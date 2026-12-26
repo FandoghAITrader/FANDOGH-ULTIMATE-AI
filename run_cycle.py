@@ -312,10 +312,10 @@ def market_summary(market, item, bot):
 
         source_note = ""
 
-        if market == "BTC/USD" and source == "TOOBIT_SPOT" and symbol == "BTCUSDT":
+        if market == "BTC/USD" and source == "TOOBIT_PERPETUAL" and symbol == "BTC-SWAP-USDT":
             source_note = (
-                "\nℹ️ نماد واقعی منبع BTCUSDT است؛ "
-                "قیمت بر حسب USDT گزارش می‌شود، نه USD."
+                "\n⚠️ منبع: قرارداد دائمی BTC در Toobit با تسویه USDT؛ "
+                "این داده قیمت نقدی مستقل BTC/USD نیست."
             )
         elif market == "XAU/USD" and source == "TOOBIT_PERPETUAL":
             source_note = (
