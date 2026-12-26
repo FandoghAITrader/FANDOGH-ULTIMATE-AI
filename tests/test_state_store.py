@@ -1,0 +1,118 @@
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from cryptography.fernet import Fernet
+
+import state_store
+
+
+class EncryptedStateRegressionTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary_directory = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary_directory.name)
+        self.previous_directory = Path.cwd()
+        os.chdir(self.root)
+        self.key = Fernet.generate_key()
+        self.cipher = Fernet(self.key)
+
+    def tearDown(self):
+        os.chdir(self.previous_directory)
+        self.temporary_directory.cleanup()
+
+    def write_valid_plaintext(self):
+        Path("performance.json").write_text(
+            json.dumps([{"id": 1, "mode": "PAPER_ONLY"}]),
+            encoding="utf-8",
+        )
+        Path("report_state.json").write_text(
+            json.dumps({"last_report_bucket": "bucket-1"}),
+            encoding="utf-8",
+        )
+
+    def encrypt_valid_state(self, encrypted_directory):
+        self.write_valid_plaintext()
+        with patch.dict(os.environ, {state_store.KEY_ENV: self.key.decode("ascii")}):
+            state_store.encrypt_state(encrypted_directory)
+
+    def test_encrypt_and_restore_round_trip(self):
+        encrypted_directory = self.root / "encrypted"
+        self.encrypt_valid_state(encrypted_directory)
+
+        Path("performance.json").write_text("[]", encoding="utf-8")
+        Path("report_state.json").write_text("{}", encoding="utf-8")
+
+        with patch.dict(os.environ, {state_store.KEY_ENV: self.key.decode("ascii")}):
+            state_store.restore_state(encrypted_directory)
+
+        self.assertEqual(
+            json.loads(Path("performance.json").read_text(encoding="utf-8")),
+            [{"id": 1, "mode": "PAPER_ONLY"}],
+        )
+        self.assertEqual(
+            json.loads(Path("report_state.json").read_text(encoding="utf-8")),
+            {"last_report_bucket": "bucket-1"},
+        )
+
+    def test_invalid_second_encrypted_file_does_not_modify_plaintext(self):
+        encrypted_directory = self.root / "encrypted"
+        encrypted_directory.mkdir()
+        encrypted_directory.joinpath("performance.json.enc").write_bytes(
+            self.cipher.encrypt(b'[{"id": 2}]')
+        )
+        encrypted_directory.joinpath("report_state.json.enc").write_bytes(
+            b"not-a-valid-fernet-token"
+        )
+
+        original_performance = b'[{"id": 1}]'
+        original_report_state = b'{"last_report_bucket": "original"}'
+        Path("performance.json").write_bytes(original_performance)
+        Path("report_state.json").write_bytes(original_report_state)
+
+        with patch.dict(os.environ, {state_store.KEY_ENV: self.key.decode("ascii")}):
+            with self.assertRaisesRegex(RuntimeError, "Decryption failed"):
+                state_store.restore_state(encrypted_directory)
+
+        self.assertEqual(Path("performance.json").read_bytes(), original_performance)
+        self.assertEqual(Path("report_state.json").read_bytes(), original_report_state)
+
+    def test_missing_encrypted_file_fails_without_modifying_plaintext(self):
+        encrypted_directory = self.root / "encrypted"
+        encrypted_directory.mkdir()
+        original_performance = b'[{"id": 1}]'
+        Path("performance.json").write_bytes(original_performance)
+
+        with patch.dict(os.environ, {state_store.KEY_ENV: self.key.decode("ascii")}):
+            with self.assertRaisesRegex(RuntimeError, "incomplete"):
+                state_store.restore_state(encrypted_directory)
+
+        self.assertEqual(Path("performance.json").read_bytes(), original_performance)
+
+    def test_encrypt_validates_all_plaintext_before_writing_outputs(self):
+        Path("performance.json").write_text("[]", encoding="utf-8")
+        Path("report_state.json").write_text("[]", encoding="utf-8")
+        encrypted_directory = self.root / "encrypted"
+
+        with patch.dict(os.environ, {state_store.KEY_ENV: self.key.decode("ascii")}):
+            with self.assertRaisesRegex(RuntimeError, "Unexpected JSON structure"):
+                state_store.encrypt_state(encrypted_directory)
+
+        self.assertFalse(encrypted_directory.exists())
+
+    def test_atomic_write_failure_preserves_existing_file_and_cleans_temp(self):
+        destination = self.root / "state.json"
+        destination.write_bytes(b"original")
+
+        with patch("state_store.os.replace", side_effect=OSError("simulated failure")):
+            with self.assertRaises(OSError):
+                state_store.atomic_write(destination, b"replacement")
+
+        self.assertEqual(destination.read_bytes(), b"original")
+        self.assertEqual(list(self.root.iterdir()), [destination])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
