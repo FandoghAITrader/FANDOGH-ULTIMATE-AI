@@ -175,6 +175,33 @@ class WalkForwardBacktesterTests(unittest.TestCase):
         self.assertEqual(trade["exit_price"], 97.0)
         self.assertEqual(trade["gross_r"], -3.0)
 
+    def test_explicit_fee_and_slippage_costs_are_applied_for_spot(self):
+        costs = self.engine._trade_costs(
+            "LONG", 100.0, [105.0, 110.0, 115.0],
+            {"underlying_quantity": 3.0},
+            {"fee_rate": 0.001, "slippage_bps": 10, "source": "TEST"},
+            "SPOT",
+        )
+        self.assertIsNotNone(costs)
+        self.assertEqual(costs["net_pnl_status"], "SPOT_COSTS_APPLIED")
+        self.assertIsNotNone(costs["net_pnl"])
+        self.assertLess(costs["net_pnl"], costs["gross_pnl"])
+        self.assertGreater(costs["fees"], 0)
+        self.assertGreater(costs["slippage_cost"], 0)
+
+    def test_perpetual_net_pnl_is_withheld_without_funding_data(self):
+        costs = self.engine._trade_costs(
+            "LONG", 100.0, [105.0, 110.0, 115.0],
+            {"underlying_quantity": 3.0},
+            {"fee_rate": 0.001, "slippage_bps": 10, "source": "TEST"},
+            "USDT_PERPETUAL",
+        )
+        self.assertIsNotNone(costs)
+        self.assertIsNone(costs["net_pnl"])
+        self.assertIsNotNone(costs["net_pnl_before_funding"])
+        self.assertFalse(costs["funding_included"])
+        self.assertEqual(costs["net_pnl_status"], "FUNDING_NOT_INCLUDED")
+
     def test_exchange_rules_attach_realistic_position_size(self):
         frame = candles([
             (100, 101, 99, 100),
