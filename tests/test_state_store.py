@@ -102,6 +102,36 @@ class EncryptedStateRegressionTests(unittest.TestCase):
 
         self.assertFalse(encrypted_directory.exists())
 
+    def test_restore_rolls_back_first_file_if_second_replace_fails(self):
+        encrypted_directory = self.root / "encrypted"
+        self.encrypt_valid_state(encrypted_directory)
+
+        original_performance = b'[{"id": 10}]'
+        original_report_state = b'{"previous": true}'
+        Path("performance.json").write_bytes(original_performance)
+        Path("report_state.json").write_bytes(original_report_state)
+
+        real_replace = os.replace
+        replace_calls = {"count": 0}
+
+        def fail_second_replace(source, destination):
+            replace_calls["count"] += 1
+            if replace_calls["count"] == 2:
+                raise OSError("simulated second-file replacement failure")
+            return real_replace(source, destination)
+
+        with patch.dict(os.environ, {state_store.KEY_ENV: self.key.decode("ascii")}):
+            with patch("state_store.os.replace", side_effect=fail_second_replace):
+                with self.assertRaisesRegex(OSError, "second-file"):
+                    state_store.restore_state(encrypted_directory)
+
+        self.assertEqual(Path("performance.json").read_bytes(), original_performance)
+        self.assertEqual(Path("report_state.json").read_bytes(), original_report_state)
+        self.assertEqual(
+            sorted(path.name for path in self.root.iterdir()),
+            ["encrypted", "performance.json", "report_state.json"],
+        )
+
     def test_atomic_write_failure_preserves_existing_file_and_cleans_temp(self):
         destination = self.root / "state.json"
         destination.write_bytes(b"original")
