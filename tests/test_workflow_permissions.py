@@ -39,6 +39,26 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
         self.assertNotIn("actions/cache/restore", self.workflow)
         self.assertNotIn("Restore legacy paper state", self.workflow)
 
+    def test_analysis_fails_closed_when_state_branch_lookup_fails(self):
+        branch_check = self.analysis.split(
+            "name: Check encrypted state branch", 1
+        )[1].split("name: Fetch encrypted state", 1)[0]
+        self.assertIn("if ! STATE_REF=$(", branch_check)
+        self.assertIn("ls-remote --heads origin refs/heads/paper-state", branch_check)
+        self.assertIn("Unable to check the encrypted state branch", branch_check)
+        self.assertIn("exit 1", branch_check)
+        self.assertIn('[ -n "$STATE_REF" ]', branch_check)
+
+    def test_publisher_fails_closed_when_state_branch_lookup_fails(self):
+        publisher_step = self.publisher.split(
+            "name: Publish encrypted state", 1
+        )[1]
+        self.assertIn("if ! STATE_REF=$(", publisher_step)
+        self.assertIn("ls-remote --heads origin refs/heads/paper-state", publisher_step)
+        self.assertIn("Unable to check the encrypted state branch", publisher_step)
+        self.assertIn("exit 1", publisher_step)
+        self.assertIn('[ -n "$STATE_REF" ]', publisher_step)
+
     def test_checkout_precedes_artifact_download_in_publisher(self):
         checkout = self.publisher.index(
             "name: Checkout project for state publishing"
