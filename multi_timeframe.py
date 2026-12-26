@@ -9,7 +9,7 @@ logger = logging.getLogger("FANDOGH_MTF")
 
 class MultiTimeframeAnalyzer:
 
-    TIMEFRAMES = ("4h", "1h", "15m", "5m")
+    TIMEFRAMES = ("1d", "4h", "1h", "15m", "5m")
     DIRECTION_TIMEFRAMES = ("4h", "1h")
     MIN_CANDLES = 60
     MIN_VALID_CLOSES = 50
