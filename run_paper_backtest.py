@@ -6,12 +6,16 @@ import os
 from datetime import datetime, timedelta, timezone
 
 from market_data import (
+    INTERVALS,
     fetch_historical_toobit,
+    fetch_historical_funding_rates,
+    fetch_historical_mark_prices,
     fetch_market_rules,
 )
 from production_signal_provider import ProductionSignalProvider
 from walk_forward_backtest import WalkForwardBacktester
 from paper_metrics import PaperMetrics
+from funding_engine import apply_historical_funding
 
 
 logger = logging.getLogger("FANDOGH_BACKTEST")
@@ -79,6 +83,57 @@ def run_market(market, args, start_ms, end_ms):
     finally:
         provider.close()
 
+    if rules.get("instrument_type") == "USDT_PERPETUAL":
+        # Historical settlement rates and 1-minute mark candles are fetched
+        # independently. Funding is never inferred from the current rate.
+        funding_history = fetch_historical_funding_rates(
+            market, start_ms, end_ms, limit=1000
+        )
+        mark_history = fetch_historical_mark_prices(
+            market, start_ms, end_ms, interval="1m", limit=2000
+        )
+        for trade in result["trades"]:
+            if trade.get("status") != "CLOSED":
+                continue
+            funding = apply_historical_funding(
+                trade=trade,
+                funding_records=funding_history["records"],
+                mark_price_candles=mark_history["candles"],
+                history_complete=funding_history["pagination_complete"],
+                candle_interval_ms=INTERVALS["1h"],
+            )
+            trade["funding"] = funding
+            if isinstance(trade.get("costs"), dict):
+                trade["costs"]["funding_included"] = funding["funding_included"]
+                trade["costs"]["funding_pnl"] = funding["funding_pnl"]
+                trade["costs"]["funding_status"] = funding["funding_status"]
+                if funding["funding_included"]:
+                    trade["costs"]["net_pnl"] = funding["net_pnl"]
+                    trade["costs"]["net_pnl_status"] = "FUNDING_APPLIED"
+                else:
+                    trade["costs"]["net_pnl"] = None
+                    trade["costs"]["net_pnl_status"] = funding["funding_status"]
+
+        # Funding changes net PnL, so refresh both aggregate and fold summaries.
+        result["summary"] = WalkForwardBacktester._summarize(result["trades"])
+        for fold in result["folds"]:
+            fold_trades = [
+                trade for trade in result["trades"]
+                if trade.get("fold") == fold["fold"]
+            ]
+            fold["trades"] = WalkForwardBacktester._summarize(fold_trades)
+        result["net_pnl"] = result["summary"]["net_pnl"]
+        result["net_pnl_before_funding"] = result["summary"]["net_pnl_before_funding"]
+        result["funding_data"] = {
+            "funding_source": funding_history["source"],
+            "funding_records": len(funding_history["records"]),
+            "funding_history_complete": funding_history["pagination_complete"],
+            "mark_price_source": mark_history["source"],
+            "mark_price_interval": "1m",
+            "mark_price_candles": len(mark_history["candles"]),
+            "policy": "EXACT_SETTLEMENT_TIMESTAMP_MARK_OPEN_FAIL_CLOSED_ON_AMBIGUITY",
+        }
+
     result["exchange_rules"] = {
         "source": "TOOBIT_CURRENT_EXCHANGE_INFO_SNAPSHOT",
         "symbol": rules.get("symbol"),
@@ -91,8 +146,9 @@ def run_market(market, args, start_ms, end_ms):
     )
     result["fees_and_slippage_limitation"] = (
         "Explicit configured fee and slippage assumptions are applied when "
-        "available. Perpetual net PnL remains unavailable without historical "
-        "funding data; net_pnl_before_funding is reported separately."
+        "available. Perpetual net PnL is reported only when historical "
+        "settlement records and exact settlement-time mark prices are complete "
+        "and funding exposure is unambiguous."
     )
     result["cost_model"] = cost_model
     return result
