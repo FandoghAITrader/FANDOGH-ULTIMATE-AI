@@ -6,6 +6,7 @@ on:
   push:
     branches:
       - main
+      - experiment/baseline-adx
       - "experiment/soft-adx-filter"
     paths:
       - "**.py"
