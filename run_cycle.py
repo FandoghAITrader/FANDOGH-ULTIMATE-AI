@@ -5,6 +5,7 @@ import tempfile
 from datetime import datetime, timezone
 
 from ultimate_ai import UltimateAI, fetch_market_data
+from market_data import INTERVALS, TIMEFRAME_MAX_AGE_MINUTES
 from indicators import TechnicalIndicators
 from opportunity_engine import OpportunityEngine
 from paper_report import PaperPerformanceReporter
@@ -723,66 +724,102 @@ def run_cycle():
         candidates = []
         market_status = []
 
+        now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+
         for market in bot.MARKETS:
             item = market_results.get(market)
 
-            if (
-                not isinstance(item, dict)
-                or item.get("status") != "OK"
-            ):
+            if not isinstance(item, dict) or item.get("status") != "OK":
                 market_status.append(
                     f"❌ {market}: داده معتبر در دسترس نیست."
                 )
                 continue
 
             try:
-                candles = bot.normalize_candles(
-                    item.get("candles")
+                # Continue evaluating legacy 15m PAPER positions separately.
+                main_candles = bot.normalize_candles(item.get("candles"))
+                bot.evaluate_market_performance(
+                    market, main_candles, timeframe="15m"
                 )
 
-                evaluation_timeframes = item.get("timeframes", {})
-                evaluation_candles = (
-                    evaluation_timeframes.get("5m")
-                    if isinstance(evaluation_timeframes, dict)
-                    else None
-                )
-
-                if (
-                    isinstance(evaluation_candles, (list, tuple))
-                    and evaluation_candles
-                ):
-                    bot.evaluate_market_performance(
-                        market, evaluation_candles
-                    )
-                else:
-                    logger.warning(
-                        "%s: fresh 5m candles unavailable; "
-                        "paper trade evaluation skipped this cycle",
-                        market,
-                    )
-
-                payload = bot.analyze_market(
-                    market,
-                    {**item, "candles": candles},
-                )
-
-                if payload is not None:
-                    candidates.append(payload)
+                timeframe_data = item.get("timeframes")
+                if not isinstance(timeframe_data, dict):
                     market_status.append(
-                        f"✅ {market}: نامزد سیگنال تأییدشده."
+                        f"⚠️ {market}: داده تایم‌فریم‌های سیگنال موجود نیست."
                     )
-                else:
-                    market_status.append(
-                        f"⏳ {market}: شرایط صدور سیگنال کامل نبود."
-                    )
+                    continue
+
+                for signal_timeframe in ("4h", "1h"):
+                    raw_candles = timeframe_data.get(signal_timeframe)
+                    if not isinstance(raw_candles, (list, tuple)) or not raw_candles:
+                        market_status.append(
+                            f"⏳ {market} {signal_timeframe}: کندل کافی دریافت نشد."
+                        )
+                        continue
+
+                    try:
+                        candles = bot.normalize_candles(raw_candles)
+                        if hasattr(candles, "columns") and "time" in candles.columns:
+                            last_open = candles["time"].iloc[-1]
+                        elif isinstance(candles, (list, tuple)) and candles:
+                            last_open = candles[-1].get("time")
+                        else:
+                            raise ValueError("Signal timeframe candles have no timestamps")
+
+                        last_open = float(last_open)
+                        if last_open < 100_000_000_000:
+                            last_open *= 1000
+                        last_close_time = int(last_open) + INTERVALS[signal_timeframe]
+                        age_minutes = max(
+                            0.0, (now_ms - last_close_time) / 60000.0
+                        )
+                        max_age = TIMEFRAME_MAX_AGE_MINUTES[signal_timeframe]
+                        if age_minutes > max_age:
+                            market_status.append(
+                                f"⏳ {market} {signal_timeframe}: داده بسته‌شده قدیمی است."
+                            )
+                            continue
+
+                        bot.evaluate_market_performance(
+                            market, candles, timeframe=signal_timeframe
+                        )
+
+                        signal_item = {
+                            **item,
+                            "candles": candles,
+                            "age_minutes": age_minutes,
+                            "signal_timeframe": signal_timeframe,
+                        }
+                        payload = bot.analyze_market(
+                            market,
+                            signal_item,
+                            timeframe=signal_timeframe,
+                        )
+
+                        if payload is not None:
+                            candidates.append(payload)
+                            market_status.append(
+                                f"✅ {market} {signal_timeframe}: نامزد سیگنال تأییدشده."
+                            )
+                        else:
+                            market_status.append(
+                                f"⏳ {market} {signal_timeframe}: شرایط صدور سیگنال کامل نبود."
+                            )
+
+                    except Exception as error:
+                        logger.exception(
+                            "%s %s analysis cycle failed",
+                            market, signal_timeframe,
+                        )
+                        market_status.append(
+                            f"⚠️ {market} {signal_timeframe}: خطا در تحلیل "
+                            f"({type(error).__name__})."
+                        )
 
             except Exception as error:
-                logger.exception(
-                    "%s analysis cycle failed", market
-                )
-
+                logger.exception("%s market cycle failed", market)
                 market_status.append(
-                    f"⚠️ {market}: خطا در تحلیل "
+                    f"⚠️ {market}: خطا در آماده‌سازی داده "
                     f"({type(error).__name__})."
                 )
 
