@@ -68,6 +68,30 @@ class HistoricalMarketDataTests(unittest.TestCase):
             self.end,
         )
 
+    def test_continues_after_short_page_when_requested_window_is_not_covered(self):
+        end = self.start + 5 * self.hour
+        first = FakeResponse([
+            self.row(self.start),
+            self.row(self.start + self.hour),
+        ])
+        second = FakeResponse([
+            self.row(self.start + 2 * self.hour),
+            self.row(self.start + 3 * self.hour),
+            self.row(self.start + 4 * self.hour),
+        ])
+
+        with patch("market_data.SESSION.get", side_effect=[first, second]) as get:
+            result = fetch_historical_toobit(
+                "BTC/USD", "1h", self.start, end, limit=3
+            )
+
+        self.assertEqual(len(result), 5)
+        self.assertEqual(get.call_count, 2)
+        self.assertEqual(
+            get.call_args_list[1].kwargs["params"]["startTime"],
+            self.start + 2 * self.hour,
+        )
+
     def test_drops_candle_that_was_not_closed_by_end_cutoff(self):
         cutoff = self.start + 2 * self.hour + 30 * 60_000
         response = FakeResponse([
