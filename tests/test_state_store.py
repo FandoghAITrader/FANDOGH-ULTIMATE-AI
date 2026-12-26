@@ -132,6 +132,42 @@ class EncryptedStateRegressionTests(unittest.TestCase):
             ["encrypted", "performance.json", "report_state.json"],
         )
 
+    def test_encrypt_rolls_back_first_output_if_second_replace_fails(self):
+        encrypted_directory = self.root / "encrypted"
+        encrypted_directory.mkdir()
+        original_performance = b"old-performance-encrypted"
+        original_report_state = b"old-report-encrypted"
+        (encrypted_directory / "performance.json.enc").write_bytes(original_performance)
+        (encrypted_directory / "report_state.json.enc").write_bytes(original_report_state)
+        self.write_valid_plaintext()
+
+        real_replace = os.replace
+        replace_calls = {"count": 0}
+
+        def fail_second_replace(source, destination):
+            replace_calls["count"] += 1
+            if replace_calls["count"] == 2:
+                raise OSError("simulated second encrypted-output replacement failure")
+            return real_replace(source, destination)
+
+        with patch.dict(os.environ, {state_store.KEY_ENV: self.key.decode("ascii")}):
+            with patch("state_store.os.replace", side_effect=fail_second_replace):
+                with self.assertRaisesRegex(OSError, "second encrypted-output"):
+                    state_store.encrypt_state(encrypted_directory)
+
+        self.assertEqual(
+            (encrypted_directory / "performance.json.enc").read_bytes(),
+            original_performance,
+        )
+        self.assertEqual(
+            (encrypted_directory / "report_state.json.enc").read_bytes(),
+            original_report_state,
+        )
+        self.assertEqual(
+            sorted(path.name for path in encrypted_directory.iterdir()),
+            ["performance.json.enc", "report_state.json.enc"],
+        )
+
     def test_atomic_write_failure_preserves_existing_file_and_cleans_temp(self):
         destination = self.root / "state.json"
         destination.write_bytes(b"original")
