@@ -127,6 +127,26 @@ class WalkForwardBacktester:
         }
 
     def _simulate_trade(self, frame, entry_index, direction, atr, balance, risk_percent, tick_size, trading_rules=None, cost_model=None):
+        if (
+            isinstance(trading_rules, dict)
+            and trading_rules.get("instrument_type") == "SPOT"
+            and direction == "SHORT"
+        ):
+            return {
+                "status": "REJECTED",
+                "entry_index": entry_index,
+                "exit_index": None,
+                "direction": direction,
+                "entry": float(frame.iloc[entry_index]["open"]),
+                "stop_loss": None,
+                "take_profits": [],
+                "risk_budget": None,
+                "highest_target_hit": 0,
+                "gross_r": None,
+                "position_size": None,
+                "reason": "SPOT_SHORT_NOT_SUPPORTED",
+            }
+
         entry_bar = frame.iloc[entry_index]
         entry = float(entry_bar["open"])
         engine_risk_percent = float(
