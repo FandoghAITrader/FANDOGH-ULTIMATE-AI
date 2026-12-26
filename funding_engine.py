@@ -1,7 +1,8 @@
 """Historical Toobit funding settlement accounting for PAPER backtests.
 
-Funding is applied only from settled historical records and an exact mark-price
-observation at the settlement timestamp. Ambiguous intrabar exposure changes
+Funding is applied only from settled historical records and a one-minute mark-price
+candle whose timestamp matches the settlement minute. Its open is a minute-level
+proxy, not a tick-level settlement quote. Ambiguous intrabar exposure changes
 fail closed instead of inventing an execution order.
 """
 import math
@@ -35,7 +36,7 @@ def apply_historical_funding(
         "net_pnl": None,
         "funding_payments": [],
         "funding_status": None,
-        "funding_source": "TOOBIT_HISTORICAL_SETTLEMENTS_AND_MARK_PRICE",
+        "funding_source": "TOOBIT_HISTORICAL_SETTLEMENTS_AND_1M_MARK_OPEN_PROXY",
     }
     if not isinstance(trade, dict) or trade.get("status") != "CLOSED":
         return {**base, "funding_status": "NOT_A_CLOSED_TRADE"}
