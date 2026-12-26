@@ -178,28 +178,42 @@ class PaperMetricsTests(unittest.TestCase):
             PaperMetrics.trade_r_multiple(record)
         )
 
-    def test_cost_model_requires_both_explicit_inputs(self):
-        self.assertIsNone(PaperMetrics.configured_cost_model({}))
-        self.assertIsNone(PaperMetrics.configured_cost_model({
-            "PAPER_FEE_RATE": "0.001",
+    def test_cost_model_requires_both_market_specific_inputs(self):
+        self.assertIsNone(PaperMetrics.configured_cost_model("BTC/USD", {}))
+        self.assertIsNone(PaperMetrics.configured_cost_model("BTC/USD", {
+            "PAPER_BTC_FEE_RATE": "0.001",
         }))
-        model = PaperMetrics.configured_cost_model({
-            "PAPER_FEE_RATE": "0.001",
-            "PAPER_SLIPPAGE_BPS": "8",
+        model = PaperMetrics.configured_cost_model("BTC/USD", {
+            "PAPER_BTC_FEE_RATE": "0.001",
+            "PAPER_BTC_SLIPPAGE_BPS": "8",
         })
         self.assertEqual(model["fee_rate"], 0.001)
         self.assertEqual(model["slippage_bps"], 8.0)
+        self.assertIn("BTC", model["source"])
+
+    def test_cost_models_are_isolated_by_market(self):
+        env = {
+            "PAPER_BTC_FEE_RATE": "0.001",
+            "PAPER_BTC_SLIPPAGE_BPS": "8",
+            "PAPER_XAU_FEE_RATE": "0.002",
+            "PAPER_XAU_SLIPPAGE_BPS": "12",
+        }
+        btc = PaperMetrics.configured_cost_model("BTC/USD", env)
+        xau = PaperMetrics.configured_cost_model("XAU/USD", env)
+        self.assertEqual(btc["fee_rate"], 0.001)
+        self.assertEqual(xau["fee_rate"], 0.002)
+        self.assertEqual(xau["slippage_bps"], 12.0)
 
     def test_invalid_cost_configuration_is_rejected(self):
         with self.assertRaises(ValueError):
-            PaperMetrics.configured_cost_model({
-                "PAPER_FEE_RATE": "nan",
-                "PAPER_SLIPPAGE_BPS": "8",
+            PaperMetrics.configured_cost_model("BTC/USD", {
+                "PAPER_BTC_FEE_RATE": "nan",
+                "PAPER_BTC_SLIPPAGE_BPS": "8",
             })
         with self.assertRaises(ValueError):
-            PaperMetrics.configured_cost_model({
-                "PAPER_FEE_RATE": "0.001",
-                "PAPER_SLIPPAGE_BPS": "1001",
+            PaperMetrics.configured_cost_model("BTC/USD", {
+                "PAPER_BTC_FEE_RATE": "0.001",
+                "PAPER_BTC_SLIPPAGE_BPS": "1001",
             })
 
     def test_net_metrics_include_explicit_fees_and_slippage(self):
