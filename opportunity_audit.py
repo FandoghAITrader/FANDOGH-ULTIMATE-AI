@@ -12,6 +12,8 @@ class OpportunityAudit:
     def __init__(self, filename="opportunities.json", max_records=2000):
         self.filename = filename
         self.max_records = int(max_records)
+        if self.max_records < 1:
+            raise ValueError("max_records must be positive")
         self._lock = threading.RLock()
         if not os.path.exists(self.filename):
             self._write([])
@@ -53,11 +55,15 @@ class OpportunityAudit:
         candle_key = str(candle_time) if candle_time is not None else "UNKNOWN"
         key = f"{market}|{direction}|{candle_key}"
         now = datetime.now(timezone.utc).isoformat()
+        safe_context = self._safe(context or {})
+        safe_reason = str(reason or "")[:500]
         event = {
             "time": now,
+            "last_seen": now,
+            "occurrences": 1,
             "status": status[:80],
-            "reason": str(reason or "")[:500],
-            "context": self._safe(context or {}),
+            "reason": safe_reason,
+            "context": safe_context,
         }
 
         with self._lock:
@@ -87,8 +93,23 @@ class OpportunityAudit:
 
             target["updated_at"] = now
             target["latest_status"] = status[:80]
-            target["latest_reason"] = str(reason or "")[:500]
-            target["latest_context"] = self._safe(context or {})
-            target.setdefault("events", []).append(event)
-            target["events"] = target["events"][-20:]
+            target["latest_reason"] = safe_reason
+            target["latest_context"] = safe_context
+            events = target.setdefault("events", [])
+
+            # Collapse consecutive identical observations across workflow runs.
+            # Lifecycle changes or changed context remain separate audit events.
+            previous = events[-1] if events and isinstance(events[-1], dict) else None
+            if (
+                previous is not None
+                and previous.get("status") == event["status"]
+                and previous.get("reason") == safe_reason
+                and previous.get("context", {}) == safe_context
+            ):
+                previous["last_seen"] = now
+                previous["occurrences"] = int(previous.get("occurrences", 1)) + 1
+            else:
+                events.append(event)
+
+            target["events"] = events[-20:]
             self._write(records[-self.max_records:])
