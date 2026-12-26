@@ -121,6 +121,36 @@ class WalkForwardBacktesterTests(unittest.TestCase):
         self.assertEqual(result["summary"]["unresolved_trades"], 1)
         self.assertEqual(result["summary"]["closed_trades"], 0)
 
+    def test_gap_through_stop_uses_worse_open_fill(self):
+        frame = candles([
+            (100, 101, 99, 100),
+            (100, 101, 99, 100),
+            (100, 101, 99, 100),
+            (100, 100.5, 99.5, 100),
+            (97, 98, 96, 97),
+            (97, 98, 96, 97),
+        ])
+
+        def provider(history):
+            return {"signal": "LONG", "atr": 1.0} if len(history) == 3 else {"signal": "WAIT"}
+
+        result = self.engine.run(
+            frame, provider, "BTC/USD", "1m",
+            warmup=3, test_window=3,
+        )
+        trade = result["trades"][0]
+        self.assertEqual(trade["reason"], "STOP_LOSS")
+        self.assertEqual(trade["exit_price"], 97.0)
+        self.assertEqual(trade["gross_r"], -3.0)
+
+    def test_insufficient_out_of_sample_data_is_rejected(self):
+        frame = candles([(100, 101, 99, 100)] * 4)
+        with self.assertRaises(ValueError):
+            self.engine.run(
+                frame, lambda history: {"signal": "WAIT"},
+                "BTC/USD", "1m", warmup=3, test_window=2,
+            )
+
     def test_overlapping_test_folds_are_rejected(self):
         frame = candles([(100, 101, 99, 100)] * 10)
         with self.assertRaises(ValueError):
