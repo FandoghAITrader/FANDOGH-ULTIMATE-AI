@@ -71,6 +71,7 @@ def run_market(market, args, start_ms, end_ms):
             risk_percent=args.risk_percent,
             tick_size=tick_size,
             data_source="TOOBIT_HISTORICAL_KLINES",
+            trading_rules=rules,
         )
     finally:
         provider.close()
