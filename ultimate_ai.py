@@ -306,7 +306,9 @@ class UltimateAI:
 
     def existing_active_signal(self, market):
 
-        for record in self.performance.records:
+        records = self.performance.records_snapshot()
+
+        for record in records:
 
             if (
                 isinstance(record, dict)
@@ -328,15 +330,21 @@ class UltimateAI:
             self.SIGNAL_COOLDOWN_MINUTES * 60
         )
 
+        candle_timestamp = (
+            PerformanceEngine.timestamp_ms(candle_time)
+            if candle_time is not None
+            else None
+        )
+
         candle_key = (
             str(candle_time)
             if candle_time is not None
             else None
         )
 
-        for record in reversed(
-            self.performance.records
-        ):
+        records = self.performance.records_snapshot()
+
+        for record in records:
 
             if (
                 not isinstance(record, dict)
@@ -344,13 +352,31 @@ class UltimateAI:
             ):
                 continue
 
-            if (
-                candle_key
-                and str(
-                    record.get("signal_candle_time")
-                ) == candle_key
-            ):
-                return True
+            stored_candle = record.get(
+                "signal_candle_time"
+            )
+
+            if stored_candle is not None:
+
+                stored_timestamp = (
+                    PerformanceEngine.timestamp_ms(
+                        stored_candle
+                    )
+                )
+
+                if (
+                    candle_timestamp is not None
+                    and stored_timestamp is not None
+                    and stored_timestamp == candle_timestamp
+                ):
+                    return True
+
+                if (
+                    candle_timestamp is None
+                    and candle_key is not None
+                    and str(stored_candle) == candle_key
+                ):
+                    return True
 
             created = self.parse_datetime(
                 record.get("created_at")
@@ -365,9 +391,6 @@ class UltimateAI:
 
             if -60 <= age < cooldown_seconds:
                 return True
-
-            if age >= cooldown_seconds:
-                break
 
         return False
 
