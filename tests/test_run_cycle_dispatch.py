@@ -27,10 +27,16 @@ class RunCycleDispatchTests(unittest.TestCase):
             "BTC/USD": {
                 "status": "OK",
                 "candles": [{"close": 100}],
+                "timeframes": {
+                    "5m": [{"time": 1_800_000_000_000, "high": 101, "low": 99}]
+                },
             },
             "XAU/USD": {
                 "status": "OK",
                 "candles": [{"close": 200}],
+                "timeframes": {
+                    "5m": [{"time": 1_800_000_000_000, "high": 201, "low": 199}]
+                },
             },
         }
 
