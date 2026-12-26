@@ -73,6 +73,15 @@ jobs:
           git show origin/paper-state:report_state.json.enc \
             > .paper-state/report_state.json.enc
 
+      - name: Run root regression tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Run nested performance tests
+        run: python -m unittest discover -s tests/tests -p "test*.py" -v
+
+      - name: Run nested system integration tests
+        run: python -m unittest discover -s tests/test_system_integration.py -p "test*.py" -v
+
       - name: Restore encrypted state
         if: steps.state_branch.outputs.exists == 'true'
         env:
@@ -91,15 +100,6 @@ jobs:
           if [ ! -f report_state.json ]; then
             echo '{}' > report_state.json
           fi
-
-      - name: Run root regression tests
-        run: python -m unittest discover -s tests -v
-
-      - name: Run nested performance tests
-        run: python -m unittest discover -s tests/tests -p "test*.py" -v
-
-      - name: Run nested system integration tests
-        run: python -m unittest discover -s tests/test_system_integration.py -p "test*.py" -v
 
       - name: Run FANDOGH paper analysis cycle
         env:
