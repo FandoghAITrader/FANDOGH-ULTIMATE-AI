@@ -49,8 +49,6 @@ class TelegramBot:
             return False
 
         chunks = self._split_message(message)
-        all_sent = True
-
         for chunk in chunks:
             url = f"{self.api_url}/sendMessage"
 
@@ -72,7 +70,7 @@ class TelegramBot:
 
                 if not isinstance(result, dict) or result.get("ok") is not True:
                     logger.error("Telegram API returned an invalid or rejected response")
-                    all_sent = False
+                    return False
 
             except (requests.RequestException, ValueError) as error:
                 # Do not log exception text or traceback: requests errors may
@@ -81,9 +79,9 @@ class TelegramBot:
                     "Telegram message delivery failed (%s)",
                     type(error).__name__,
                 )
-                all_sent = False
+                return False
 
-        return all_sent
+        return True
 
     @staticmethod
     def _format_number(value):

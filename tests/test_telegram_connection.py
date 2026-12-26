@@ -52,6 +52,21 @@ class TelegramConnectionTests(unittest.TestCase):
         bot.close()
 
     @patch.dict(os.environ, ENV, clear=True)
+    def test_chunked_message_stops_after_first_failed_chunk(self):
+        bot = TelegramBot()
+
+        response = Mock()
+        response.raise_for_status.return_value = None
+        response.json.return_value = {"ok": False}
+        bot.session.post = Mock(return_value=response)
+
+        result = bot.send_message("x" * 8001)
+
+        self.assertFalse(result)
+        bot.session.post.assert_called_once()
+        bot.close()
+
+    @patch.dict(os.environ, ENV, clear=True)
     def test_api_rejection_returns_false(self):
         bot = TelegramBot()
 
