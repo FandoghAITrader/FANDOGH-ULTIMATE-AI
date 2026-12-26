@@ -5,11 +5,11 @@ from run_cycle import market_instrument_label
 
 class MarketInstrumentLabelTests(unittest.TestCase):
 
-    def test_btc_label_discloses_usdt_quote_and_spot_source(self):
-        label = market_instrument_label("BTC/USD", "TOOBIT_SPOT", "BTCUSDT")
-        self.assertIn("BTC/USDT", label)
+    def test_btc_label_discloses_usdt_perpetual_contract(self):
+        label = market_instrument_label("BTC/USD", "TOOBIT_PERPETUAL", "BTC-SWAP-USDT")
+        self.assertIn("BTC-SWAP-USDT", label)
         self.assertIn("USDT", label)
-        self.assertIn("بازار نقدی", label)
+        self.assertIn("قرارداد دائمی", label)
 
     def test_gold_label_discloses_perpetual_contract(self):
         label = market_instrument_label("XAU/USD", "TOOBIT_PERPETUAL", "XAU-SWAP-USDT")
