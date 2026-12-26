@@ -1,0 +1,33 @@
+# Paper trading cost model
+
+The paper engine reports gross performance for legacy records and for any trade
+that does not have an explicit, valid cost configuration.
+
+Net paper PnL is calculated only when both repository variables below are set:
+
+- `PAPER_FEE_RATE`: fee fraction per side (for example, enter the exact decimal
+  rate supplied by the exchange for the account and market).
+- `PAPER_SLIPPAGE_BPS`: assumed adverse execution slippage in basis points
+  (1 basis point = 0.01%).
+
+The workflow passes these GitHub Actions repository variables to the paper
+analysis process. Configure them under **Settings → Secrets and variables →
+Actions → Variables**.
+
+Both values are required. If either is missing, the engine deliberately leaves
+net PnL unavailable and continues to report gross PnL only. It never substitutes
+a guessed exchange fee or slippage rate.
+
+Validation limits:
+- Fee rate must be at least 0 and less than 0.05 (5%).
+- Slippage must be between 0 and 1000 basis points.
+
+The cost calculation uses the saved underlying position quantity, entry price,
+partial TP/stop/manual exit prices, the configured fee on entry and exit
+notional, and adverse slippage on both sides. Net R is normalized by the
+position's estimated stop-loss amount.
+
+These are PAPER estimates, not fills or a guarantee of actual execution costs.
+Use rates that match the actual Toobit product/account fee schedule. Spot and
+perpetual contract fee schedules may differ; one shared setting is therefore
+only appropriate if the same rate applies to both configured markets.
