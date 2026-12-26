@@ -35,10 +35,12 @@ The workflow accepts optional GitHub Actions repository secrets. Configure them 
 
 A market's fee model is used only when both of its values are present and valid. If either is missing, costs for that market remain unavailable; the runner does not substitute a guessed rate. The report records the cost-model source.
 
-For BTC spot, the report can calculate net PnL under the configured fee and slippage assumptions. For XAU perpetual, the report separately shows PnL after fees and slippage but **withholds final net PnL** because historical funding payments are not yet modeled. Funding is time-varying and must not be guessed from a single static rate.
+For BTC spot, the report can calculate net PnL under the configured fee and slippage assumptions. For XAU perpetual, the runner retrieves settled historical funding records from Toobit and 1-minute historical mark-price candles. Each settlement is applied only when its exact timestamp has a matching mark-candle open and the position exposure at that settlement is unambiguous. Positive funding rates are a payment by longs and a receipt by shorts; negative rates reverse the cash flow. Partial TP exits reduce the remaining funding exposure after the target candle has fully elapsed.
+
+The report **withholds final perpetual net PnL** if funding history pagination is incomplete, a settlement-time mark price is missing, or a settlement falls inside an entry, partial-exit, or exit candle whose intrabar ordering cannot be established from the 1-hour simulation. In those cases, gross PnL and PnL after fees/slippage but before funding remain separately available.
 
 ## Interpreting results
 
 The report includes trade count, win rate, gross expectancy in R, profit factor, maximum drawdown in R, ambiguous trades, unresolved trades, rejected entries, fold-level results, and—when explicit cost inputs exist—fee and slippage estimates.
 
-**Important:** A green software test does not establish trading profitability. Evaluate BTC and XAU separately and require sufficient out-of-sample trades before drawing conclusions. Current exchange rules are used for historical position sizing; historical rule snapshots and historical funding are not available in this report.
+**Important:** A green software test does not establish trading profitability. Evaluate BTC and XAU separately and require sufficient out-of-sample trades before drawing conclusions. Current exchange rules are used for historical position sizing; historical rule snapshots are not available in this report. Historical funding is included only when the funding-history and exact mark-price coverage checks pass.
