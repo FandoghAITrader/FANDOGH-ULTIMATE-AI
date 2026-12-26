@@ -792,6 +792,15 @@ class UltimateAI:
 
         self.log_strategy_diagnostics(market, strategy)
 
+        raw_direction = strategy.get("signal") if isinstance(strategy, dict) else None
+        if raw_direction in ("LONG", "SHORT"):
+            self.record_opportunity(
+                market, raw_direction, item, "STRATEGY_DIRECTION",
+                "Directional strategy output before validation",
+                indicators=indicators, strategy=strategy,
+                timeframe_results=item.get("timeframes"),
+            )
+
         valid, errors = (
             self.validator.validate_with_reasons(
                 market,
@@ -807,7 +816,13 @@ class UltimateAI:
                 market,
                 errors[:5],
             )
-
+            if raw_direction in ("LONG", "SHORT"):
+                self.record_opportunity(
+                    market, raw_direction, item, "REJECTED_STRATEGY_VALIDATION",
+                    "; ".join(str(error) for error in errors[:5]),
+                    indicators=indicators, strategy=strategy,
+                    timeframe_results=item.get("timeframes"),
+                )
             return None
 
         strategy_result = self.signal_engine.analyze(
