@@ -1,0 +1,53 @@
+name: FANDOGH Live Opportunity Audit Report
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  opportunity-report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Install state encryption dependency
+        run: |
+          python -m pip install --upgrade pip
+          pip install cryptography
+
+      - name: Fetch encrypted paper state
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch origin paper-state
+          mkdir -p .paper-state
+          git show origin/paper-state:performance.json.enc > .paper-state/performance.json.enc
+          git show origin/paper-state:report_state.json.enc > .paper-state/report_state.json.enc
+          git show origin/paper-state:opportunities.json.enc > .paper-state/opportunities.json.enc
+
+      - name: Restore encrypted state without modifying it
+        env:
+          PAPER_STATE_ENCRYPTION_KEY: ${{ secrets.PAPER_STATE_ENCRYPTION_KEY }}
+        run: python state_store.py restore --encrypted-dir .paper-state
+
+      - name: Build sanitized opportunity summary
+        run: python opportunity_report.py --input opportunities.json --output opportunity_report.json
+
+      - name: Upload opportunity report
+        uses: actions/upload-artifact@v7
+        with:
+          name: fandogh-live-opportunity-report
+          path: opportunity_report.json
+          if-no-files-found: error
+          retention-days: 7
