@@ -105,7 +105,7 @@ def main():
     records = json.loads(source.read_text(encoding="utf-8"))
     report = diagnose_records(records)
     Path("daily_loss_guard_diagnostic.json").write_text(
-        json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\\n",
+        json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
         encoding="utf-8",
     )
     print("Daily PAPER loss guard diagnostic summary:")
