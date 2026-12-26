@@ -1,3 +1,4 @@
+
 import json
 import os
 import math
@@ -860,6 +861,34 @@ class PerformanceEngine:
 
         if not market:
             raise ValueError("Invalid market")
+
+        # Atomic market-level duplicate protection.
+        # This check runs after transactional reload and while
+        # thread, path, and process locks are held.
+        enforce_uniqueness = report.get(
+            "enforce_market_uniqueness",
+            True,
+        )
+
+        if not isinstance(enforce_uniqueness, bool):
+            raise ValueError("Invalid enforce_market_uniqueness")
+
+        if enforce_uniqueness:
+            for existing in self.records:
+                if (
+                    str(existing.get("market", "")).strip() == market
+                    and existing.get("status") in (
+                        "OPEN",
+                        "REVIEW_REQUIRED",
+                    )
+                ):
+                    logger.info(
+                        "Duplicate active paper signal rejected: "
+                        "market=%s id=%s",
+                        market,
+                        existing.get("id"),
+                    )
+                    return None
 
         confidence = report.get(
             "quality_score",
