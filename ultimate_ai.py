@@ -1,3 +1,4 @@
+
 import logging
 import math
 from datetime import datetime, timezone
@@ -484,14 +485,12 @@ class UltimateAI:
             ):
                 return False
 
-            # تمام قیمت‌ها باید مضرب دقیق tick_size باشند.
             prices = [entry, stop, *targets]
 
             for price in prices:
                 if price % tick != 0:
                     return False
 
-            # کنترل ترتیب قیمت‌ها
             if direction == "LONG":
 
                 if not 0 < stop < entry:
@@ -516,7 +515,6 @@ class UltimateAI:
                 ):
                     return False
 
-            # تطبیق فاصله ریسک با فاصله واقعی ورود تا حد ضرر
             actual_distance = abs(entry - stop)
 
             rounding_unit = Decimal(1).scaleb(-precision)
@@ -709,7 +707,6 @@ class UltimateAI:
             else "BEARISH"
         )
 
-        # 4h and 1h are the only directional authorities.
         for timeframe in ("4h", "1h"):
 
             result = timeframe_results.get(timeframe)
@@ -738,7 +735,6 @@ class UltimateAI:
                 )
                 return None
 
-        # 15m is used only for entry setup.
         entry_result = timeframe_results.get(
             self.ENTRY_TIMEFRAME
         )
@@ -1097,6 +1093,16 @@ class UltimateAI:
 
         signal_id = self.performance.register_signal(report)
 
+        # ثبت نشدن سیگنال یعنی سیگنال تکراری یا ردشده است.
+        # در این حالت هیچ اعلان تلگرامی نباید ارسال شود.
+        if signal_id is None:
+            logger.info(
+                "%s: duplicate active paper signal rejected; "
+                "Telegram delivery suppressed",
+                payload.get("market", "UNKNOWN"),
+            )
+            return None
+
         logger.info(
             "Paper signal #%s registered: %s %s",
             signal_id,
@@ -1105,6 +1111,8 @@ class UltimateAI:
         )
 
         self.deliver_pending_notifications()
+
+        return signal_id
 
     @staticmethod
     def format_performance_event(event):
