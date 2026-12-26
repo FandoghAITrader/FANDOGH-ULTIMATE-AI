@@ -105,6 +105,8 @@ jobs:
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           CHAT_ID: ${{ secrets.CHAT_ID }}
+          PAPER_FEE_RATE: ${{ vars.PAPER_FEE_RATE }}
+          PAPER_SLIPPAGE_BPS: ${{ vars.PAPER_SLIPPAGE_BPS }}
         run: |
           python run_cycle.py
 
