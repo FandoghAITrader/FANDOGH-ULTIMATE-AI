@@ -616,19 +616,46 @@ class UltimateAI:
             return False
 
     @staticmethod
-    def validate_entry_confirmation(proposed_direction, timeframe_results):
+    def validate_entry_confirmation(
+        proposed_direction, timeframe_results, market=None
+    ):
         """
         Validate the 15m setup and 5m trigger.
 
         A normal 15m continuation requires price on the trend side of EMA20.
         A 15m pullback is allowed only after the 5m timeframe confirms a
         same-direction recovery across its EMA20.
+
+        Diagnostic logging is observational only; it does not alter decisions.
         """
         if proposed_direction not in ("LONG", "SHORT"):
             return False, "INVALID_DIRECTION"
 
         if not isinstance(timeframe_results, dict):
             return False, "INVALID_TIMEFRAME_RESULTS"
+
+        def describe_timeframe(name):
+            item = timeframe_results.get(name)
+            if not isinstance(item, dict):
+                return "missing"
+            trend = item.get("trend", "UNKNOWN")
+            position = item.get("price_position", "UNKNOWN")
+            pullback = item.get("is_pullback", "UNKNOWN")
+            return (
+                f"trend={trend},position={position},"
+                f"pullback={pullback}"
+            )
+
+        logger.info(
+            "%s: ENTRY CONTEXT | proposed=%s | 4h[%s] | 1h[%s] | "
+            "15m[%s] | 5m[%s]",
+            market or "UNKNOWN_MARKET",
+            proposed_direction,
+            describe_timeframe("4h"),
+            describe_timeframe("1h"),
+            describe_timeframe("15m"),
+            describe_timeframe("5m"),
+        )
 
         entry = timeframe_results.get("15m")
         if not isinstance(entry, dict):
@@ -882,6 +909,7 @@ class UltimateAI:
             self.validate_entry_confirmation(
                 proposed_direction,
                 timeframe_results,
+                market=market,
             )
         )
 
