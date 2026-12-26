@@ -58,7 +58,11 @@ class WalkForwardBacktesterTests(unittest.TestCase):
         def provider(history):
             seen.append(history.copy())
             if len(history) == 3:
-                return {"signal": "LONG", "atr": 1.0}
+                return {
+                    "signal": "LONG",
+                    "atr": 1.0,
+                    "strategy": "TREND_FOLLOWING",
+                }
             return {"signal": "WAIT"}
 
         result = self.engine.run(
@@ -79,6 +83,9 @@ class WalkForwardBacktesterTests(unittest.TestCase):
         ))
         self.assertAlmostEqual(trade["gross_r"], 2.0)
         self.assertEqual(result["summary"]["closed_trades"], 1)
+        self.assertEqual(
+            result["summary_by_strategy"]["TREND_FOLLOWING"]["closed_trades"], 1
+        )
         self.assertFalse(result["costs_included"])
         self.assertIsNone(result["net_pnl"])
         self.assertTrue(all(
