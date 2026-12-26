@@ -119,6 +119,56 @@ class EntryConfirmationTests(unittest.TestCase):
         self.assertFalse(accepted)
         self.assertEqual(reason, "4H_PULLBACK_REQUIRES_15M_5M_TRIGGER")
 
+    def test_insufficient_15m_placeholder_falls_back_to_four_hour_continuation(self):
+        timeframes = {
+            "15m": {
+                "trend": "INSUFFICIENT_DATA",
+                "price_position": "UNKNOWN",
+                "is_pullback": False,
+                "price": None,
+                "ema20": None,
+                "ema50": None,
+            },
+            "4h": {
+                "trend": "BULLISH",
+                "price_position": "ABOVE_EMA20",
+                "is_pullback": False,
+                "price": 101.0,
+                "ema20": 100.0,
+                "ema50": 99.0,
+            },
+        }
+        accepted, reason = UltimateAI.validate_entry_confirmation(
+            "LONG", timeframes
+        )
+        self.assertTrue(accepted)
+        self.assertEqual(reason, "4H_CONTINUATION_CONFIRMED")
+
+    def test_insufficient_15m_placeholder_does_not_hide_four_hour_pullback(self):
+        timeframes = {
+            "15m": {
+                "trend": "INSUFFICIENT_DATA",
+                "price_position": "UNKNOWN",
+                "is_pullback": False,
+                "price": None,
+                "ema20": None,
+                "ema50": None,
+            },
+            "4h": {
+                "trend": "BULLISH",
+                "price_position": "BELOW_EMA20",
+                "is_pullback": True,
+                "price": 99.0,
+                "ema20": 100.0,
+                "ema50": 98.0,
+            },
+        }
+        accepted, reason = UltimateAI.validate_entry_confirmation(
+            "LONG", timeframes
+        )
+        self.assertFalse(accepted)
+        self.assertEqual(reason, "4H_PULLBACK_REQUIRES_15M_5M_TRIGGER")
+
     def test_pullback_without_five_minute_data_is_rejected(self):
         timeframes = {
             "15m": {
