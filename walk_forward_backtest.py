@@ -337,6 +337,20 @@ class WalkForwardBacktester:
             ),
         }
 
+    @classmethod
+    def _summarize_by_strategy(cls, trades):
+        """Keep strategy performance separate; never hide weak strategies in a total."""
+        grouped = {}
+        for trade in trades:
+            if not isinstance(trade, dict):
+                continue
+            strategy = str(trade.get("strategy") or "UNKNOWN")
+            grouped.setdefault(strategy, []).append(trade)
+        return {
+            strategy: cls._summarize(items)
+            for strategy, items in sorted(grouped.items())
+        }
+
     def run(
         self,
         candles,
@@ -519,6 +533,7 @@ class WalkForwardBacktester:
             ),
             "exchange_rules_snapshot": trading_rules,
             "summary": summary,
+            "summary_by_strategy": self._summarize_by_strategy(all_trades),
             "folds": folds,
             "trades": all_trades,
         }
