@@ -171,7 +171,7 @@ def build_two_hour_report(
         "━━━━━━━━━━━━━━━━━━",
         "🧾 جزئیات آخرین معاملات بسته‌شده",
     ])
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 def main():
@@ -207,7 +207,7 @@ def main():
             _load_opportunities(),
             market_results,
         )
-        report += "\\n" + closed_history_report(bot, limit=5)
+        report += "\n" + closed_history_report(bot, limit=5)
         if not bot.telegram.send_message(report):
             raise RuntimeError("Telegram rejected the two-hour status report")
         logging.info("Two-hour PAPER status report delivered.")
