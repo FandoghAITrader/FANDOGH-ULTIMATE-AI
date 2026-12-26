@@ -24,8 +24,21 @@ Default settings are 90 days of history, 250 warm-up candles, 250-candle test fo
 - Test folds do not overlap; the strategy is not optimized on the test data.
 - The current exchange tick/quantity rules are recorded as a current snapshot; they are not represented as historical rule snapshots.
 
+## Explicit fee and slippage assumptions
+
+The workflow accepts optional GitHub Actions repository secrets. Configure them under **Settings → Secrets and variables → Actions → New repository secret**:
+
+- `PAPER_BTC_FEE_RATE`: decimal fee rate applied to both entry and exit notionals (for example, enter the rate supplied by your venue; do not copy an illustrative value).
+- `PAPER_BTC_SLIPPAGE_BPS`: explicit assumed slippage in basis points per fill.
+- `PAPER_XAU_FEE_RATE`: decimal fee rate applied to both entry and exit notionals.
+- `PAPER_XAU_SLIPPAGE_BPS`: explicit assumed slippage in basis points per fill.
+
+A market's fee model is used only when both of its values are present and valid. If either is missing, costs for that market remain unavailable; the runner does not substitute a guessed rate. The report records the cost-model source.
+
+For BTC spot, the report can calculate net PnL under the configured fee and slippage assumptions. For XAU perpetual, the report separately shows PnL after fees and slippage but **withholds final net PnL** because historical funding payments are not yet modeled. Funding is time-varying and must not be guessed from a single static rate.
+
 ## Interpreting results
 
-The report includes trade count, win rate, gross expectancy in R, profit factor, maximum drawdown in R, ambiguous trades, unresolved trades, rejected entries, and fold-level results.
+The report includes trade count, win rate, gross expectancy in R, profit factor, maximum drawdown in R, ambiguous trades, unresolved trades, rejected entries, fold-level results, and—when explicit cost inputs exist—fee and slippage estimates.
 
-**Important:** Results are gross, not net. Fees, slippage, funding, and contract-specific execution effects are not included unless a future version explicitly models and validates them. A green software test does not establish trading profitability. Evaluate BTC and XAU separately and require sufficient out-of-sample trades before drawing conclusions.
+**Important:** A green software test does not establish trading profitability. Evaluate BTC and XAU separately and require sufficient out-of-sample trades before drawing conclusions. Current exchange rules are used for historical position sizing; historical rule snapshots and historical funding are not available in this report.
