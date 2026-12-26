@@ -42,7 +42,7 @@ TOOBIT_CONTRACT_TICKER_24HR_URL = (
 TOOBIT_EXCHANGE_INFO_URL = "https://api.toobit.com/api/v1/exchangeInfo"
 
 MARKET_SYMBOLS = {
-    "BTC/USD": {"symbol": "BTCUSDT", "source": "TOOBIT_SPOT"},
+    "BTC/USD": {"symbol": "BTC-SWAP-USDT", "source": "TOOBIT_PERPETUAL"},
     "XAU/USD": {"symbol": "XAU-SWAP-USDT", "source": "TOOBIT_PERPETUAL"},
 }
 
@@ -374,7 +374,7 @@ def fetch_live_contract_price(market, now_ms=None):
     Fetch the latest traded price for a Toobit perpetual contract.
     The ticker timestamp is validated; stale or malformed quotes are rejected.
     """
-    if market != "XAU/USD":
+    if market not in MARKET_SYMBOLS or MARKET_SYMBOLS[market]["source"] != "TOOBIT_PERPETUAL":
         raise ValueError(f"Live contract ticker is not configured for {market}")
 
     symbol = MARKET_SYMBOLS[market]["symbol"]
@@ -944,7 +944,7 @@ def fetch_market_data():
 
             # Live ticker is supplemental display data. Its failure must not
             # invalidate the closed-candle analysis or silently reuse an old quote.
-            if market == "XAU/USD":
+            if config["source"] == "TOOBIT_PERPETUAL":
                 try:
                     live = fetch_live_contract_price(market)
                     results[market].update({
