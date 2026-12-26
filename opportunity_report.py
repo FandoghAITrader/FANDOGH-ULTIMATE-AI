@@ -17,11 +17,14 @@ def build_report(records, generated_at=None):
 
     generated_at = generated_at or datetime.now(timezone.utc).isoformat()
     market_counts = Counter()
+    timeframe_counts = Counter()
     direction_counts = Counter()
     status_counts = Counter()
     reason_counts = Counter()
     event_status_counts = Counter()
     by_market_status = defaultdict(Counter)
+    by_market_timeframe_status = defaultdict(lambda: defaultdict(Counter))
+    by_market_timeframe_reasons = defaultdict(lambda: defaultdict(Counter))
     samples = []
     total_events = 0
     total_occurrences = 0
@@ -31,6 +34,7 @@ def build_report(records, generated_at=None):
         if not isinstance(record, dict):
             continue
         market = _text(record.get("market"), 40) or "UNKNOWN"
+        timeframe = _text(record.get("timeframe"), 12).lower() or "UNKNOWN"
         direction = _text(record.get("direction"), 12) or "UNKNOWN"
         status = _text(record.get("latest_status"), 80) or "UNKNOWN"
         reason = _text(record.get("latest_reason"), 240) or "No reason recorded"
@@ -39,9 +43,12 @@ def build_report(records, generated_at=None):
             events = []
 
         market_counts[market] += 1
+        timeframe_counts[timeframe] += 1
         direction_counts[direction] += 1
         status_counts[status] += 1
         by_market_status[market][status] += 1
+        by_market_timeframe_status[market][timeframe][status] += 1
+        by_market_timeframe_reasons[market][timeframe][reason] += 1
         reason_counts[reason] += 1
 
         occurrence_count = 0
@@ -63,6 +70,7 @@ def build_report(records, generated_at=None):
 
         normalized.append({
             "market": market,
+            "timeframe": timeframe,
             "direction": direction,
             "status": status,
             "reason": reason,
@@ -83,6 +91,24 @@ def build_report(records, generated_at=None):
             "lifecycle_events": total_events,
             "collapsed_observations": total_occurrences,
             "markets": dict(sorted(market_counts.items())),
+            "timeframes": dict(sorted(timeframe_counts.items())),
+            "market_timeframe_breakdown": {
+                market: {
+                    timeframe: dict(sorted(statuses.items()))
+                    for timeframe, statuses in sorted(timeframes.items())
+                }
+                for market, timeframes in sorted(by_market_timeframe_status.items())
+            },
+            "market_timeframe_top_reasons": {
+                market: {
+                    timeframe: [
+                        {"reason": reason, "count": count}
+                        for reason, count in reasons.most_common(10)
+                    ]
+                    for timeframe, reasons in sorted(timeframes.items())
+                }
+                for market, timeframes in sorted(by_market_timeframe_reasons.items())
+            },
             "directions": dict(sorted(direction_counts.items())),
             "latest_statuses": dict(sorted(status_counts.items())),
             "event_statuses": dict(sorted(event_status_counts.items())),
