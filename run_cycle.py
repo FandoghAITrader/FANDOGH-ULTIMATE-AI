@@ -798,14 +798,12 @@ def run_cycle():
                 )
 
         else:
-            bot.telegram.send_status(
-                "🔎 نتیجه تحلیل این چرخه\n"
-                "🕯 تحلیل اصلی: ۱ ساعته | تأیید ورود: ۱۵ دقیقه‌ای\n"
-                "━━━━━━━━━━━━━━━━━━\n\n"
-                "در این چرخه هیچ سیگنال واجد شرایطی تأیید نشد.\n"
-                "فیلترهای کنترل کیفیت برای جلوگیری از سیگنال ضعیف حفظ شدند.\n\n"
-                + "\n".join(market_status)
-                + "\n\nوضعیت: فقط تحلیل آزمایشی؛ بدون سفارش واقعی."
+            # Do not send a low-value "no signal" Telegram message every
+            # five-minute cycle. Detailed market status remains in logs and
+            # the scheduled 30-minute report.
+            logger.info(
+                "No approved paper signal this cycle: %s",
+                " | ".join(market_status),
             )
 
         # Send the scheduled 30-minute report.
