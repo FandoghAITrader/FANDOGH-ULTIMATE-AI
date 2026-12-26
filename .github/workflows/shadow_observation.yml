@@ -13,12 +13,13 @@ on:
       - "ultimate_ai.py"
       - "market_data.py"
 
+concurrency:
+  # Reuse the legacy v3 group once so GitHub cancels stale stuck v3 runs.
+  group: fandogh-shadow-observation-v3
+  cancel-in-progress: true
+
 permissions:
   contents: read
-
-concurrency:
-  group: fandogh-shadow-observation-v4
-  cancel-in-progress: true
 
 jobs:
   shadow-analysis:
