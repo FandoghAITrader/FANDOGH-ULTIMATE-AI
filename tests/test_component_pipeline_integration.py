@@ -24,6 +24,8 @@ class ComponentPipelineIntegrationTests(unittest.TestCase):
         self.bot.multi_timeframe = Mock()
         self.bot.decision_engine = Mock()
         self.bot.risk_engine = RiskEngine()
+        self.bot.performance = Mock()
+        self.bot.performance.records_snapshot.return_value = []
 
         self.bot.existing_active_signal = Mock(return_value=False)
         self.bot.is_in_cooldown = Mock(return_value=False)
