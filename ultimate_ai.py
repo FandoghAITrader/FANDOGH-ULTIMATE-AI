@@ -60,7 +60,7 @@ class UltimateAI:
         "volume",
     )
 
-    def __init__(self):
+    def __init__(self, performance_filename="performance.json"):
 
         self.telegram = TelegramBot()
 
@@ -81,7 +81,7 @@ class UltimateAI:
         )
 
         self.performance = PerformanceEngine(
-            filename="performance.json"
+            filename=performance_filename
         )
 
     @staticmethod
