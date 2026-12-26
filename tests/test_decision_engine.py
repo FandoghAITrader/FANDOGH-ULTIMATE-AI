@@ -73,11 +73,26 @@ class DecisionEngineTests(unittest.TestCase):
             "CONFIRMATION_SCORE_NOT_PROBABILITY",
         )
 
-    def test_very_weak_adx_is_blocked(self):
-        indicators = dict(self.indicators, adx=8.64)
+    def test_extremely_weak_adx_below_hard_floor_is_blocked(self):
+        indicators = dict(self.indicators, adx=7.99)
         result = self.analyze(indicators=indicators)
         self.assertEqual(result["direction"], "NONE")
         self.assertEqual(result["status"], "RANGE_FILTER")
+
+    def test_low_adx_above_hard_floor_is_scored_instead_of_hard_blocked(self):
+        indicators = dict(self.indicators, adx=8.64)
+        result = self.analyze(indicators=indicators)
+        self.assertNotEqual(result["status"], "RANGE_FILTER")
+        self.assertIn("adx", result["score_breakdown"])
+        self.assertLess(result["score_breakdown"]["adx"]["factor"], 0.30)
+
+    def test_adx_quality_score_increases_monotonically(self):
+        scores = []
+        for adx in (8.64, 12.0, 16.0, 25.0):
+            indicators = dict(self.indicators, adx=adx)
+            result = self.analyze(indicators=indicators)
+            scores.append(result["score_breakdown"]["adx"]["factor"])
+        self.assertEqual(scores, sorted(scores))
 
     def test_missing_indicator_is_rejected(self):
         indicators = dict(self.indicators)
