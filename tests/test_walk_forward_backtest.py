@@ -214,6 +214,43 @@ class WalkForwardBacktesterTests(unittest.TestCase):
         self.assertEqual(trade["position_size"]["sizing_mode"], "PAPER_ONLY_EXCHANGE_RULES")
         self.assertEqual(result["position_sizing"], "TOOBIT_CURRENT_EXCHANGE_RULES")
 
+    def test_gold_contract_multiplier_is_applied_to_paper_size(self):
+        frame = candles([
+            (100, 101, 99, 100),
+            (100, 101, 99, 100),
+            (100, 101, 99, 100),
+            (100, 101.2, 99.5, 101),
+            (101, 102.2, 100.5, 102),
+            (102, 103.2, 101.5, 103),
+            (103, 103.5, 102.5, 103),
+            (103, 103.5, 102.5, 103),
+        ])
+        rules = {
+            "market": "XAU/USD",
+            "symbol": "XAU-SWAP-USDT",
+            "instrument_type": "USDT_PERPETUAL",
+            "quantity_unit": "CONTRACTS",
+            "contract_multiplier": "0.01",
+            "min_trade_precision": "0.1",
+            "min_qty": "0.01",
+            "max_qty": "2000",
+            "underlying_step_size": "0.01",
+            "min_notional": "0",
+        }
+
+        def provider(history):
+            return {"signal": "LONG", "atr": 1.0} if len(history) == 3 else {"signal": "WAIT"}
+
+        result = self.engine.run(
+            frame, provider, "XAU/USD", "1m",
+            warmup=3, test_window=5, trading_rules=rules,
+        )
+        size = result["trades"][0]["position_size"]
+        self.assertEqual(size["quantity_unit"], "CONTRACTS")
+        self.assertEqual(size["quantity"], 1000.0)
+        self.assertEqual(size["underlying_quantity"], 10.0)
+        self.assertEqual(size["contract_multiplier"], 0.01)
+
     def test_exchange_minimum_rejects_unfillable_paper_position(self):
         frame = candles([
             (100, 101, 99, 100),
