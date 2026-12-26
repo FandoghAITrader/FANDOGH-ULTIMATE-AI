@@ -56,12 +56,22 @@ def run_shadow_series(
         ]
         statuses = {}
         rejection_reasons = {}
-        directional_setups = 0
-        for snapshot in snapshots:
-            for opportunity in snapshot.get("opportunity_audit", []):
+        unique_opportunities = set()
+        opportunity_records_seen = 0
+        for snapshot_index, snapshot in enumerate(snapshots):
+            for opportunity_index, opportunity in enumerate(snapshot.get("opportunity_audit", [])):
                 if opportunity.get("market") != market:
                     continue
-                directional_setups += 1
+                opportunity_records_seen += 1
+                opportunity_id = opportunity.get("opportunity_id")
+                if not opportunity_id:
+                    opportunity_id = "|".join(str(opportunity.get(field, "")) for field in (
+                        "market", "direction", "signal_candle_time"
+                    ))
+                if opportunity_id.strip("|"):
+                    unique_opportunities.add(opportunity_id)
+                else:
+                    unique_opportunities.add(f"snapshot:{snapshot_index}:record:{opportunity_index}")
                 for event in opportunity.get("events", []):
                     status = str(event.get("status", "UNKNOWN"))
                     statuses[status] = statuses.get(status, 0) + 1
@@ -73,7 +83,8 @@ def run_shadow_series(
             "data_ok_cycles": sum(row.get("data_status") == "OK" for row in market_rows),
             "analysis_ok_cycles": sum(row.get("analysis_status") == "OK" for row in market_rows),
             "candidate_cycles": sum(bool(row.get("candidate_signal")) for row in market_rows),
-            "directional_opportunities": directional_setups,
+            "unique_directional_opportunities": len(unique_opportunities),
+            "opportunity_records_seen_across_snapshots": opportunity_records_seen,
             "audit_status_counts": statuses,
             "rejection_reason_counts": rejection_reasons,
         }
