@@ -169,6 +169,7 @@ class WalkForwardBacktester:
                     "sizing_error": str(error),
                 }
         highest = 0
+        target_hit_indices = [None, None, None]
 
         for index in range(entry_index, len(frame)):
             candle = frame.iloc[index]
@@ -195,6 +196,8 @@ class WalkForwardBacktester:
                     "gross_r": None,
                     "reason": "STOP_AND_TARGET_TOUCHED_SAME_CANDLE",
                 }
+            for target_index in range(highest, new_highest):
+                target_hit_indices[target_index] = index
             if stop_hit:
                 stop_fill = (
                     min(stop, float(candle["open"]))
@@ -205,6 +208,12 @@ class WalkForwardBacktester:
                     "status": "CLOSED",
                     "entry_index": entry_index,
                     "exit_index": index,
+                    "exit_candle_time": int(candle["time"]),
+                    "target_hit_candle_times": [
+                        int(frame.iloc[target_index]["time"])
+                        if target_index is not None else None
+                        for target_index in target_hit_indices
+                    ],
                     "direction": direction,
                     "entry": entry,
                     "stop_loss": stop,
@@ -227,6 +236,12 @@ class WalkForwardBacktester:
                     "status": "CLOSED",
                     "entry_index": entry_index,
                     "exit_index": index,
+                    "exit_candle_time": int(candle["time"]),
+                    "target_hit_candle_times": [
+                        int(frame.iloc[target_index]["time"])
+                        if target_index is not None else None
+                        for target_index in target_hit_indices
+                    ],
                     "direction": direction,
                     "entry": entry,
                     "stop_loss": stop,
