@@ -753,7 +753,10 @@ class UltimateAI:
                 "decision_status": (decision or {}).get("status"),
                 "decision_score": (decision or {}).get("confidence"),
             }
-            self.opportunity_audit.record(
+            audit = getattr(self, "opportunity_audit", None)
+            if audit is None:
+                return
+            audit.record(
                 market, direction, candle_time, status, reason, context
             )
         except Exception:
