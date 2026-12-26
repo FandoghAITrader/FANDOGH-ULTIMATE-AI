@@ -19,6 +19,7 @@ from risk_engine import RiskEngine
 from position_sizing import calculate_position_size
 from entry_price_guard import resolve_entry_price
 from performance_engine import PerformanceEngine
+from paper_metrics import PaperMetrics
 from decision_engine import DecisionEngine
 from signal_policy import MIN_SIGNAL_SCORE as SHARED_MIN_SIGNAL_SCORE
 from telegram_bot import TelegramBot
@@ -1073,6 +1074,7 @@ class UltimateAI:
             "signal_candle_time": payload.get("signal_candle_time"),
             "market_context": payload.get("market_context", {}),
             "notification_status": "PENDING",
+            "cost_model": PaperMetrics.configured_cost_model(),
             "notification_reasons": list(
                 payload.get("reasons", [])
             ),
