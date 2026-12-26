@@ -46,6 +46,8 @@ class TelegramSignalValidationTests(unittest.TestCase):
     def test_message_includes_timeframe_and_strategy_evidence(self):
         signal = self.make_signal("LONG")
         signal["market_context"].update({
+            "timeframe": "1h",
+            "entry_timeframe": "15m",
             "four_hour_trend": "BULLISH",
             "one_hour_trend": "BEARISH",
             "entry_timeframe_trend": "BULLISH",
@@ -59,6 +61,7 @@ class TelegramSignalValidationTests(unittest.TestCase):
         message = self.telegram.send_message.call_args.args[0]
 
         self.assertIn("شواهد چندتایم‌فریمی", message)
+        self.assertIn("تایم‌فریم سیگنال: ۱ ساعته", message)
         self.assertIn("۴ ساعته: صعودی", message)
         self.assertIn("۱ ساعته: نزولی", message)
         self.assertIn("۱۵ دقیقه‌ای: صعودی", message)
