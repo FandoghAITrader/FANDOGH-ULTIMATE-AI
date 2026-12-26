@@ -62,14 +62,16 @@ def run_shadow_cycle(
             original_request = market_data._get_historical_page
 
             def bounded_request(params, retries=4, url=None):
+                # One short attempt per endpoint in shadow mode. Live mode keeps
+                # its independent retry policy and timeout unchanged.
                 return original_request(
                     params,
-                    retries=min(int(retries), 2),
+                    retries=1,
                     url=url,
                 )
 
             try:
-                with patch("market_data.TIMEOUT", 12), patch(
+                with patch("market_data.TIMEOUT", 8), patch(
                     "market_data._get_historical_page", bounded_request
                 ):
                     market_results = fetcher()
