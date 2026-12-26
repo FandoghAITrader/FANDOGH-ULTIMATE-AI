@@ -43,6 +43,37 @@ class TelegramSignalValidationTests(unittest.TestCase):
         self.assertTrue(result)
         self.telegram.send_message.assert_called_once()
 
+    def test_message_includes_timeframe_and_strategy_evidence(self):
+        signal = self.make_signal("LONG")
+        signal["market_context"].update({
+            "four_hour_trend": "BULLISH",
+            "one_hour_trend": "BEARISH",
+            "entry_timeframe_trend": "BULLISH",
+            "price_position": "ABOVE_EMA20",
+            "long_votes": 2,
+            "short_votes": 1,
+            "data_age_minutes": 3.5,
+        })
+
+        self.assertTrue(self.telegram.send_signal(signal))
+        message = self.telegram.send_message.call_args.args[0]
+
+        self.assertIn("شواهد چندتایم‌فریمی", message)
+        self.assertIn("۴ ساعته: صعودی", message)
+        self.assertIn("۱ ساعته: نزولی", message)
+        self.assertIn("۱۵ دقیقه‌ای: صعودی", message)
+        self.assertIn("لانگ 2 | شورت 1", message)
+        self.assertIn("سن داده اصلی", message)
+
+    def test_missing_optional_context_does_not_block_signal(self):
+        signal = self.make_signal("SHORT")
+        signal["market_context"] = {"data_source": "TEST_FEED"}
+
+        self.assertTrue(self.telegram.send_signal(signal))
+        message = self.telegram.send_message.call_args.args[0]
+        self.assertIn("فروش (شورت)", message)
+        self.assertNotIn("شواهد چندتایم‌فریمی", message)
+
     def test_live_mode_is_rejected(self):
         signal = self.make_signal()
         signal["risk"]["mode"] = "LIVE"
