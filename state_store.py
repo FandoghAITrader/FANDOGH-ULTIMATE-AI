@@ -84,6 +84,7 @@ def transactional_write_files(payloads):
     staged = {}
     backups = {}
     replaced = []
+    preserved_backups = set()
 
     try:
         for destination, content in payloads.items():
@@ -137,16 +138,28 @@ def transactional_write_files(payloads):
                 )
 
         if rollback_errors:
+            preserved_backups = {
+                backups[destination]
+                for destination in replaced
+                if backups[destination] is not None
+                and any(
+                    item.startswith(f"{destination}:")
+                    for item in rollback_errors
+                )
+            }
             raise RuntimeError(
-                "State restore failed and rollback was incomplete: "
+                "State restore failed and rollback was incomplete; "
+                "recovery backups were preserved: "
                 + ", ".join(rollback_errors)
             ) from exc
         raise
 
     finally:
-        for temporary_path in list(staged.values()) + [
-            path for path in backups.values() if path is not None
-        ]:
+        temporary_paths = list(staged.values()) + [
+            path for path in backups.values()
+            if path is not None and path not in preserved_backups
+        ]
+        for temporary_path in temporary_paths:
             try:
                 temporary_path.unlink(missing_ok=True)
             except OSError:
@@ -233,11 +246,10 @@ def encrypt_state(output_dir):
 
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    for encrypted_name, encrypted in encrypted_payloads.items():
-        atomic_write(
-            output_dir / encrypted_name,
-            encrypted,
-        )
+    transactional_write_files({
+        output_dir / encrypted_name: encrypted
+        for encrypted_name, encrypted in encrypted_payloads.items()
+    })
 
     print("Paper state encrypted successfully.")
 
