@@ -70,8 +70,8 @@ class TelegramBot:
                 response.raise_for_status()
                 result = response.json()
 
-                if not result.get("ok"):
-                    logger.error("Telegram API rejected message")
+                if not isinstance(result, dict) or result.get("ok") is not True:
+                    logger.error("Telegram API returned an invalid or rejected response")
                     all_sent = False
 
             except (requests.RequestException, ValueError) as error:
