@@ -1,6 +1,16 @@
 name: FANDOGH PAPER WALK-FORWARD BACKTEST
 
 on:
+  push:
+    branches:
+      - "experiment/baseline-adx"
+      - "experiment/soft-adx-filter"
+    paths:
+      - ".github/workflows/paper-walk-forward-backtest.yml"
+      - "decision_engine.py"
+      - "run_paper_backtest.py"
+      - "walk_forward_backtest.py"
+      - "production_signal_provider.py"
   workflow_dispatch:
     inputs:
       market:
@@ -55,8 +65,8 @@ jobs:
           PAPER_XAU_SLIPPAGE_BPS: ${{ secrets.PAPER_XAU_SLIPPAGE_BPS }}
         run: |
           python run_paper_backtest.py \
-            --market "${{ inputs.market }}" \
-            --days "${{ inputs.days }}" \
+            --market "${{ inputs.market || 'ALL' }}" \
+            --days "${{ inputs.days || '90' }}" \
             --warmup 250 \
             --test-window 250 \
             --step 250 \
