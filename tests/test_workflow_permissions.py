@@ -15,7 +15,7 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
         )
 
     def test_analysis_job_has_read_only_repository_permissions(self):
-        self.assertIn("permissions:\\n      contents: read", self.analysis)
+        self.assertIn("permissions:\n      contents: read", self.analysis)
         self.assertNotIn("contents: write", self.analysis)
         self.assertIn("persist-credentials: false", self.analysis)
 
@@ -32,8 +32,8 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
         artifact_step = self.analysis.split(
             "name: Upload encrypted state artifact", 1
         )[1]
-        self.assertNotIn(".paper-state/performance.json\\n", artifact_step)
-        self.assertNotIn(".paper-state/report_state.json\\n", artifact_step)
+        self.assertNotIn(".paper-state/performance.json\n", artifact_step)
+        self.assertNotIn(".paper-state/report_state.json\n", artifact_step)
 
     def test_checkout_precedes_artifact_download_in_publisher(self):
         checkout = self.publisher.index(
