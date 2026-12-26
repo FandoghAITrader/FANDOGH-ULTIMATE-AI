@@ -566,13 +566,17 @@ def fetch_historical_funding_rates(market, start_time_ms, end_time_ms, limit=100
 
 
 def fetch_historical_mark_prices(market, start_time_ms, end_time_ms, interval="1h", limit=2000, max_pages=1000):
-    """Fetch Toobit mark-price candles for settlement-time notional valuation."""
+    """Fetch mark-price candles in bounded time windows.
+
+    The mark-price endpoint can cap a wide-range response at its newest
+    candles even when an older start time is supplied. Bound each request to
+    at most the configured number of intervals so older settlement minutes
+    are not silently omitted by a single 2000-candle response.
+    """
     if market not in MARKET_SYMBOLS:
         raise ValueError(f"Unsupported market: {market}")
     if MARKET_SYMBOLS[market]["source"] != "TOOBIT_PERPETUAL":
         raise ValueError("Mark-price history is only configured for perpetual markets")
-    # Mark-price history supports 1m settlement valuation even though 1m
-    # is intentionally excluded from the live signal-analysis intervals.
     mark_price_intervals = {**INTERVALS, "1m": 60_000}
     if interval not in mark_price_intervals:
         raise ValueError(f"Unsupported mark-price interval: {interval}")
@@ -588,20 +592,25 @@ def fetch_historical_mark_prices(market, start_time_ms, end_time_ms, interval="1
     interval_ms = mark_price_intervals[interval]
     cursor = start_time_ms
     rows_by_time = {}
+    pages = 0
 
-    for _ in range(max_pages):
+    while cursor <= end_time_ms:
+        pages += 1
+        if pages > max_pages:
+            raise RuntimeError("Toobit mark-price history exceeded maximum pagination pages")
+        request_end = min(
+            end_time_ms,
+            cursor + limit * interval_ms - 1,
+        )
         response = _get_historical_page({
             "symbol": symbol,
             "interval": interval,
             "from": cursor,
-            "to": end_time_ms,
+            "to": request_end,
             "limit": limit,
         }, url=url)
         payload = response.json()
         rows = _extract_rows(payload)
-        if not rows:
-            break
-        latest_time = None
         for row in rows:
             if not isinstance(row, dict) or row.get("symbol") != symbol:
                 raise ValueError("Invalid Toobit mark-price row")
@@ -617,24 +626,17 @@ def fetch_historical_mark_prices(market, start_time_ms, end_time_ms, interval="1
                 or not np.isfinite(close) or close <= 0
             ):
                 raise ValueError("Invalid Toobit mark-price candle values")
-            if start_time_ms <= timestamp <= end_time_ms:
+            if cursor <= timestamp <= request_end:
                 rows_by_time[timestamp] = {
                     "time": timestamp,
                     "open": open_price,
                     "close": close,
                     "symbol": symbol,
                 }
-            latest_time = timestamp if latest_time is None else max(latest_time, timestamp)
-        if latest_time is None:
-            break
-        next_cursor = latest_time + interval_ms
-        if next_cursor <= cursor:
-            raise ValueError("Toobit mark-price pagination cursor did not advance")
-        if next_cursor > end_time_ms:
-            break
-        cursor = next_cursor
-    else:
-        raise RuntimeError("Toobit mark-price history exceeded maximum pagination pages")
+        # Advance by the requested window, not by the last returned candle.
+        # This also makes sparse/empty windows finite and prevents an endpoint
+        # that ignores the old start time from looping on the newest page.
+        cursor = request_end + 1
 
     candles = [rows_by_time[key] for key in sorted(rows_by_time)]
     return {
@@ -644,6 +646,7 @@ def fetch_historical_mark_prices(market, start_time_ms, end_time_ms, interval="1
         "start_time": start_time_ms,
         "end_time": end_time_ms,
         "candles": candles,
+        "pages_requested": pages,
         "source": "TOOBIT_HISTORICAL_MARK_PRICE_KLINES",
     }
 
