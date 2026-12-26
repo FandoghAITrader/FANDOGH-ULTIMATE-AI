@@ -8,6 +8,7 @@ import math
 import pandas as pd
 
 from risk_engine import RiskEngine
+from position_sizing import calculate_position_size
 
 
 class WalkForwardBacktester:
@@ -74,7 +75,7 @@ class WalkForwardBacktester:
         )
         return realized + remaining_r * (3 - highest) / 3.0
 
-    def _simulate_trade(self, frame, entry_index, direction, atr, balance, risk_percent, tick_size):
+    def _simulate_trade(self, frame, entry_index, direction, atr, balance, risk_percent, tick_size, trading_rules=None):
         entry_bar = frame.iloc[entry_index]
         entry = float(entry_bar["open"])
         engine_risk_percent = float(
@@ -92,6 +93,30 @@ class WalkForwardBacktester:
         )
         stop = float(risk["stop_loss"])
         targets = [float(value) for value in risk["take_profits"]]
+        position_size = None
+        if trading_rules is not None:
+            try:
+                position_size = calculate_position_size({
+                    "entry": entry,
+                    "stop_loss": stop,
+                    "risk_amount": risk["risk_amount"],
+                }, trading_rules)
+            except (KeyError, TypeError, ValueError) as error:
+                return {
+                    "status": "REJECTED",
+                    "entry_index": entry_index,
+                    "exit_index": None,
+                    "direction": direction,
+                    "entry": entry,
+                    "stop_loss": stop,
+                    "take_profits": targets,
+                    "risk_budget": risk.get("risk_amount"),
+                    "highest_target_hit": 0,
+                    "gross_r": None,
+                    "position_size": None,
+                    "reason": "EXCHANGE_POSITION_SIZE_REJECTED",
+                    "sizing_error": str(error),
+                }
         highest = 0
 
         for index in range(entry_index, len(frame)):
@@ -114,6 +139,7 @@ class WalkForwardBacktester:
                     "stop_loss": stop,
                     "take_profits": targets,
                     "risk_budget": risk.get("risk_amount"),
+                    "position_size": position_size,
                     "highest_target_hit": highest,
                     "gross_r": None,
                     "reason": "STOP_AND_TARGET_TOUCHED_SAME_CANDLE",
@@ -163,6 +189,7 @@ class WalkForwardBacktester:
             "stop_loss": stop,
             "take_profits": targets,
             "risk_budget": risk.get("risk_amount"),
+            "position_size": position_size,
             "highest_target_hit": highest,
             "gross_r": None,
             "reason": "END_OF_TEST_WINDOW_BEFORE_EXIT",
@@ -209,6 +236,7 @@ class WalkForwardBacktester:
         risk_percent=1.0,
         tick_size=None,
         data_source="USER_SUPPLIED_CANDLES",
+        trading_rules=None,
     ):
         """Evaluate sequential test folds; provider sees only the past prefix.
 
@@ -313,6 +341,7 @@ class WalkForwardBacktester:
                         float(account_balance),
                         float(risk_percent),
                         tick_size,
+                        trading_rules=trading_rules,
                     )
                 trade.update({
                     "market": market,
@@ -362,6 +391,11 @@ class WalkForwardBacktester:
             "lookahead_policy": "SIGNAL_PROVIDER_RECEIVES_ONLY_CLOSED_PREFIX",
             "costs_included": False,
             "net_pnl": None,
+            "position_sizing": (
+                "TOOBIT_CURRENT_EXCHANGE_RULES"
+                if trading_rules is not None else "NOT_APPLIED"
+            ),
+            "exchange_rules_snapshot": trading_rules,
             "summary": summary,
             "folds": folds,
             "trades": all_trades,
