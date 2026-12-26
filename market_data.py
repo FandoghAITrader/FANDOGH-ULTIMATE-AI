@@ -739,10 +739,11 @@ def fetch_historical_toobit(
     limit=1000,
     max_pages=1000,
 ):
-    """Fetch complete historical OHLCV candles using startTime/endTime paging.
+    """Fetch historical OHLCV candles across the full requested time window.
 
-    Unlike live fetch_toobit(), historical data is not rejected for being old.
-    Candle structure and completion boundaries are still validated strictly.
+    Toobit caps each response at 1000 candles. Depending on the requested
+    range, the endpoint can return the newest page first or an earlier page.
+    This fetcher supports both forward and backward time-window pagination.
     """
     if market not in MARKET_SYMBOLS:
         raise ValueError(f"Unsupported market: {market}")
@@ -768,19 +769,28 @@ def fetch_historical_toobit(
     config = MARKET_SYMBOLS[market]
     interval_ms = INTERVALS[interval]
     cursor = start_time_ms
+    backward_end = end_time_ms
+    direction = "forward"
     pages = 0
     collected = []
 
-    while cursor < end_time_ms:
+    while True:
         pages += 1
         if pages > max_pages:
             raise RuntimeError("Historical download exceeded max_pages")
 
+        if direction == "forward":
+            request_start = cursor
+            request_end = end_time_ms
+        else:
+            request_start = start_time_ms
+            request_end = backward_end
+
         response = _get_historical_page({
             "symbol": config["symbol"],
             "interval": interval,
-            "startTime": cursor,
-            "endTime": end_time_ms,
+            "startTime": request_start,
+            "endTime": request_end,
             "limit": limit,
         })
         rows = _extract_rows(response.json())
@@ -789,8 +799,8 @@ def fetch_historical_toobit(
 
         page = _normalize_candle_rows(rows, market)
         page = page[
-            (page["time"] >= cursor)
-            & (page["time"] <= end_time_ms)
+            (page["time"] >= request_start)
+            & (page["time"] <= request_end)
         ].copy()
         if page.empty:
             break
@@ -798,18 +808,36 @@ def fetch_historical_toobit(
         page = page.sort_values("time").drop_duplicates(
             "time", keep="last"
         )
+        first_time = int(page["time"].min())
         last_time = int(page["time"].max())
         collected.append(page)
 
-        # Some Toobit responses are shorter than the requested limit even
-        # when older candles remain available. Stop only when the requested
-        # time window is covered; otherwise continue from the next candle.
-        next_cursor = last_time + interval_ms
-        if next_cursor <= cursor:
-            raise RuntimeError("Historical pagination did not advance")
-        if next_cursor >= end_time_ms:
+        if direction == "forward":
+            next_cursor = last_time + interval_ms
+            if next_cursor <= cursor:
+                raise RuntimeError("Historical pagination did not advance")
+
+            if next_cursor < end_time_ms:
+                cursor = next_cursor
+                continue
+
+            # If a full page reaches the requested end but starts after the
+            # requested beginning, the API has returned the newest page.
+            # Walk backward to retrieve the omitted older candles.
+            if len(page) >= limit and first_time > start_time_ms:
+                direction = "backward"
+                backward_end = first_time - 1
+                continue
             break
-        cursor = next_cursor
+
+        # Backward pagination: move the inclusive upper bound to immediately
+        # before the oldest candle returned by this page.
+        if first_time <= start_time_ms:
+            break
+        next_end = first_time - 1
+        if next_end >= backward_end:
+            raise RuntimeError("Historical backward pagination did not advance")
+        backward_end = next_end
 
     if not collected:
         raise ValueError(f"{market} {interval}: no historical candles returned")
@@ -849,8 +877,10 @@ def fetch_historical_toobit(
 
     result["time"] = result["time"].astype("int64")
     logger.info(
-        "%s downloaded %s completed historical %s candles from Toobit in %s pages",
+        "%s downloaded %s completed historical %s candles from Toobit in %s pages "
+        "(requested_start=%s actual_start=%s actual_end=%s)",
         market, len(result), interval, pages,
+        start_time_ms, int(result["time"].iloc[0]), int(result["time"].iloc[-1]),
     )
     return result
 
