@@ -135,6 +135,20 @@ class DecisionEngineTests(unittest.TestCase):
         result = self.analyze(market_structure=structure)
         self.assertEqual(result["status"], "RANGE_STRUCTURE")
 
+    def test_mixed_structure_is_scored_instead_of_hard_blocked(self):
+        structure = {
+            "trend": "MIXED",
+            "structure": "MIXED",
+        }
+        result = self.analyze(market_structure=structure)
+        self.assertNotEqual(result["status"], "RANGE_STRUCTURE")
+        self.assertEqual(result["direction"], "LONG")
+        self.assertEqual(result["status"], "PAPER_SIGNAL_CANDIDATE")
+        self.assertEqual(
+            result["score_breakdown"]["structure"]["factor"],
+            0.50,
+        )
+
     def test_opposing_structure_evidence_is_scored_not_automatically_blocked(self):
         structure = {
             "trend": "BULLISH",
