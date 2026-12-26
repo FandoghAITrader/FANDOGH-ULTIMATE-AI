@@ -11,6 +11,7 @@ from market_data import (
 )
 from production_signal_provider import ProductionSignalProvider
 from walk_forward_backtest import WalkForwardBacktester
+from paper_metrics import PaperMetrics
 
 
 logger = logging.getLogger("FANDOGH_BACKTEST")
@@ -50,6 +51,7 @@ def run_market(market, args, start_ms, end_ms):
     # claim that historical exchange rules were identical.
     rules = fetch_market_rules(market)
     tick_size = float(rules["tick_size"])
+    cost_model = PaperMetrics.configured_cost_model(market)
     provider = ProductionSignalProvider(
         market=market,
         timeframe_candles=auxiliary,
@@ -72,6 +74,7 @@ def run_market(market, args, start_ms, end_ms):
             tick_size=tick_size,
             data_source="TOOBIT_HISTORICAL_KLINES",
             trading_rules=rules,
+            cost_model=cost_model,
         )
     finally:
         provider.close()
@@ -87,9 +90,11 @@ def run_market(market, args, start_ms, end_ms):
         "historical rule snapshots are not available in this report."
     )
     result["fees_and_slippage_limitation"] = (
-        "Gross R only. No net PnL is claimed because historical market-specific "
-        "fee and slippage assumptions have not been explicitly supplied."
+        "Explicit configured fee and slippage assumptions are applied when "
+        "available. Perpetual net PnL remains unavailable without historical "
+        "funding data; net_pnl_before_funding is reported separately."
     )
+    result["cost_model"] = cost_model
     return result
 
 
