@@ -522,7 +522,7 @@ class WalkForwardBacktester:
             "costs_included": bool(cost_model),
             "cost_model_source": cost_model.get("source") if isinstance(cost_model, dict) else None,
             "funding_policy": (
-                "HISTORICAL_SETTLEMENTS_AND_EXACT_MARK_OPEN; "
+                "HISTORICAL_SETTLEMENTS_AND_1M_MARK_OPEN_PROXY; "
                 "WITHHOLD_ON_INCOMPLETE_OR_INTRABAR_AMBIGUITY"
             ),
             "net_pnl": summary.get("net_pnl"),
