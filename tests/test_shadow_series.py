@@ -39,6 +39,7 @@ class ShadowSeriesTests(unittest.TestCase):
                     cycle_runner=runner,
                     output_path=output,
                 )
+                self.assertTrue(os.path.exists(output))
 
         self.assertEqual(result["cycle_count"], 2)
         self.assertEqual(result["markets"]["BTC/USD"]["data_ok_cycles"], 2)
@@ -47,7 +48,6 @@ class ShadowSeriesTests(unittest.TestCase):
             result["markets"]["BTC/USD"]["rejection_reason_counts"]["5M_RECOVERY"], 1
         )
         sleeper.assert_called_once_with(300)
-        self.assertTrue(os.path.exists(output))
 
     def test_rejects_excessive_cycle_count(self):
         with self.assertRaises(ValueError):
