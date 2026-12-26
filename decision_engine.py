@@ -410,15 +410,17 @@ class DecisionEngine:
                 "RANGE_STRUCTURE"
             )
 
-        if candidate == "LONG" and "BEARISH" in structure_trend:
+        # Fail closed when any supplied structural direction conflicts.
+        # This catches an opposing BOS even when the broader trend agrees.
+        if candidate == "LONG" and "BEARISH" in structure_text:
             return blocked(
-                "Market structure opposes LONG direction",
+                "Market structure contains bearish directional evidence",
                 "STRUCTURE_CONFLICT"
             )
 
-        if candidate == "SHORT" and "BULLISH" in structure_trend:
+        if candidate == "SHORT" and "BULLISH" in structure_text:
             return blocked(
-                "Market structure opposes SHORT direction",
+                "Market structure contains bullish directional evidence",
                 "STRUCTURE_CONFLICT"
             )
 
