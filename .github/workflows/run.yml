@@ -142,17 +142,17 @@ jobs:
       contents: write
 
     steps:
-      - name: Download encrypted state artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: encrypted-paper-state
-          path: .paper-state
-
       - name: Checkout project for state publishing
         uses: actions/checkout@v4
         with:
           ref: ${{ github.ref }}
           fetch-depth: 0
+
+      - name: Download encrypted state artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: encrypted-paper-state
+          path: .paper-state
 
       - name: Publish encrypted state
         shell: bash
