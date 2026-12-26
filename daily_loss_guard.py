@@ -72,7 +72,12 @@ class DailyPaperLossGuard:
                 continue
 
             closed_at = cls._timestamp(record.get("closed_at"))
-            if closed_at is None or closed_at.date() != now.date():
+            if closed_at is None:
+                # A closed PAPER trade with an unknown close date cannot be
+                # safely excluded from today's loss calculation.
+                unmeasured += 1
+                continue
+            if closed_at.date() != now.date():
                 continue
 
             net = PaperMetrics.trade_net_metrics(record)
