@@ -41,6 +41,29 @@ class HistoricalFundingDataTests(unittest.TestCase):
         self.assertEqual(get.call_args_list[1].args[0]["fromId"], 104)
         self.assertEqual(result["records"][0]["source"], "TOOBIT_HISTORY_FUNDING_RATE")
 
+    def test_empty_funding_history_does_not_claim_window_complete(self):
+        with patch("market_data._get_historical_page", return_value=FakeResponse([])):
+            result = fetch_historical_funding_rates(
+                "XAU/USD", self.start, self.end
+            )
+        self.assertEqual(result["records"], [])
+        self.assertFalse(result["pagination_complete"])
+
+    def test_mark_price_history_requires_open_for_settlement_proxy(self):
+        payload = {"data": [{
+            "symbol": "XAU-SWAP-USDT",
+            "time": self.start,
+            "close": "2024.5",
+        }]}
+        with patch(
+            "market_data._get_historical_page",
+            return_value=FakeResponse(payload),
+        ):
+            with self.assertRaises(ValueError):
+                fetch_historical_mark_prices(
+                    "XAU/USD", self.start, self.end, interval="1m"
+                )
+
     def test_funding_history_rejects_spot_market(self):
         with patch("market_data._get_historical_page") as get:
             with self.assertRaises(ValueError):
