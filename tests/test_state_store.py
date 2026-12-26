@@ -132,6 +132,42 @@ class EncryptedStateRegressionTests(unittest.TestCase):
             ["encrypted", "performance.json", "report_state.json"],
         )
 
+    def test_restore_preserves_backup_when_rollback_fails(self):
+        encrypted_directory = self.root / "encrypted"
+        self.encrypt_valid_state(encrypted_directory)
+
+        original_performance = b'[{"id": 20}]'
+        original_report_state = b'{"previous": "keep"}'
+        Path("performance.json").write_bytes(original_performance)
+        Path("report_state.json").write_bytes(original_report_state)
+
+        real_replace = os.replace
+        replace_calls = {"count": 0}
+
+        def fail_second_and_rollback(source, destination):
+            replace_calls["count"] += 1
+            if replace_calls["count"] in (2, 3):
+                message = (
+                    "simulated second replacement failure"
+                    if replace_calls["count"] == 2
+                    else "simulated rollback failure"
+                )
+                raise OSError(message)
+            return real_replace(source, destination)
+
+        with patch.dict(os.environ, {state_store.KEY_ENV: self.key.decode("ascii")}):
+            with patch("state_store.os.replace", side_effect=fail_second_and_rollback):
+                with self.assertRaisesRegex(RuntimeError, "recovery backups were preserved"):
+                    state_store.restore_state(encrypted_directory)
+
+        self.assertEqual(
+            Path("report_state.json").read_bytes(),
+            original_report_state,
+        )
+        backup_files = list(self.root.glob("performance.json.*.backup"))
+        self.assertEqual(len(backup_files), 1)
+        self.assertEqual(backup_files[0].read_bytes(), original_performance)
+
     def test_encrypt_rolls_back_first_output_if_second_replace_fails(self):
         encrypted_directory = self.root / "encrypted"
         encrypted_directory.mkdir()
