@@ -1257,7 +1257,7 @@ class UltimateAI:
             ),
 
             "main_timeframe_trend": (
-                timeframe_results.get("1h", {}).get("trend")
+                timeframe_results.get(self.MAIN_TIMEFRAME, {}).get("trend")
             ),
 
             "entry_timeframe_trend": (
