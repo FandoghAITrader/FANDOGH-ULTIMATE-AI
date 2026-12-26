@@ -261,6 +261,75 @@ class TelegramBot:
             signal.get("quality_score")
         )
 
+        # Show the evidence behind the decision, not just its final side.
+        trend_labels = {
+            "BULLISH": "صعودی",
+            "BEARISH": "نزولی",
+            "NEUTRAL": "خنثی",
+            "INSUFFICIENT_DATA": "داده ناکافی",
+            "ERROR": "خطای تحلیل",
+        }
+        timeframe_lines = []
+
+        for key, label in (
+            ("four_hour_trend", "۴ ساعته"),
+            ("one_hour_trend", "۱ ساعته"),
+            ("entry_timeframe_trend", "۱۵ دقیقه‌ای"),
+        ):
+            value = str(market_context.get(key, "")).strip().upper()
+            if value in trend_labels:
+                timeframe_lines.append(
+                    f"• {label}: {trend_labels[value]}"
+                )
+
+        position = str(
+            market_context.get("price_position", "")
+        ).strip().upper()
+        position_labels = {
+            "ABOVE_EMA20": "بالای EMA20",
+            "BELOW_EMA20": "پایین EMA20",
+            "AT_EMA20": "روی EMA20",
+        }
+        if position in position_labels:
+            timeframe_lines.append(
+                f"• موقعیت قیمت: {position_labels[position]}"
+            )
+
+        long_votes = market_context.get("long_votes")
+        short_votes = market_context.get("short_votes")
+        if (
+            isinstance(long_votes, int)
+            and not isinstance(long_votes, bool)
+            and isinstance(short_votes, int)
+            and not isinstance(short_votes, bool)
+            and long_votes >= 0
+            and short_votes >= 0
+        ):
+            timeframe_lines.append(
+                f"• آرای راهبردها: لانگ {long_votes} | شورت {short_votes}"
+            )
+
+        data_age = market_context.get("data_age_minutes")
+        if (
+            isinstance(data_age, (int, float))
+            and not isinstance(data_age, bool)
+            and math.isfinite(float(data_age))
+            and data_age >= 0
+        ):
+            timeframe_lines.append(
+                f"• سن داده اصلی: {self._format_number(data_age)} دقیقه"
+            )
+
+        context_block = ""
+        if timeframe_lines:
+            context_block = (
+                "━━━━━━━━━━━━━━━━━━\n"
+                "🧭 شواهد چندتایم‌فریمی\n"
+                "━━━━━━━━━━━━━━━━━━\n"
+                + "\n".join(timeframe_lines)
+                + "\n\n"
+            )
+
         message = (
             "💎 فندق آلتیمیت AI پرو\n"
             "━━━━━━━━━━━━━━━━━━\n\n"
@@ -268,6 +337,7 @@ class TelegramBot:
             f"📡 منبع قیمت: {source}\n"
             f"📌 جهت تحلیل: {direction_text}\n"
             f"⭐ امتیاز کیفیت تحلیل: {quality}\n\n"
+            f"{context_block}"
             "━━━━━━━━━━━━━━━━━━\n"
             "📍 سطوح معامله آزمایشی\n"
             "━━━━━━━━━━━━━━━━━━\n\n"
