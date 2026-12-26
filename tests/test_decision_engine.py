@@ -6,7 +6,6 @@ from decision_engine import DecisionEngine
 class DecisionEngineTests(unittest.TestCase):
 
     def setUp(self):
-        # Match the production configuration in ultimate_ai.py.
         self.engine = DecisionEngine(
             minimum_strategy_votes=2,
             minimum_timeframe_votes=2,
@@ -67,7 +66,6 @@ class DecisionEngineTests(unittest.TestCase):
 
     def test_aligned_bullish_setup_passes_with_production_thresholds(self):
         result = self.analyze()
-
         self.assertEqual(result["direction"], "LONG")
         self.assertEqual(result["status"], "PAPER_SIGNAL_CANDIDATE")
         self.assertEqual(
@@ -78,36 +76,30 @@ class DecisionEngineTests(unittest.TestCase):
     def test_very_weak_adx_is_blocked(self):
         indicators = dict(self.indicators, adx=8.64)
         result = self.analyze(indicators=indicators)
-
         self.assertEqual(result["direction"], "NONE")
         self.assertEqual(result["status"], "RANGE_FILTER")
 
     def test_missing_indicator_is_rejected(self):
         indicators = dict(self.indicators)
         indicators.pop("plus_di")
-
         result = self.analyze(indicators=indicators)
-
         self.assertEqual(result["status"], "INVALID_DATA")
 
     def test_one_strategy_vote_is_blocked_in_production(self):
         strategy = dict(self.strategy, long_votes=1)
         result = self.analyze(strategy=strategy)
-
         self.assertEqual(result["direction"], "NONE")
         self.assertEqual(result["status"], "INSUFFICIENT_STRATEGY_VOTES")
 
     def test_two_strategy_votes_can_pass_when_other_filters_align(self):
         strategy = dict(self.strategy, long_votes=2)
         result = self.analyze(strategy=strategy)
-
         self.assertEqual(result["direction"], "LONG")
         self.assertEqual(result["status"], "PAPER_SIGNAL_CANDIDATE")
 
     def test_zero_strategy_votes_are_blocked(self):
         strategy = dict(self.strategy, long_votes=0)
         result = self.analyze(strategy=strategy)
-
         self.assertEqual(result["direction"], "NONE")
         self.assertEqual(result["status"], "INSUFFICIENT_STRATEGY_VOTES")
 
@@ -117,8 +109,54 @@ class DecisionEngineTests(unittest.TestCase):
             "structure": "RANGING",
         }
         result = self.analyze(market_structure=structure)
-
         self.assertEqual(result["status"], "RANGE_STRUCTURE")
+
+    def test_long_is_blocked_when_structure_break_is_bearish(self):
+        structure = {
+            "trend": "BULLISH",
+            "structure": "BEARISH_BOS",
+        }
+        result = self.analyze(market_structure=structure)
+        self.assertEqual(result["direction"], "NONE")
+        self.assertEqual(result["status"], "STRUCTURE_CONFLICT")
+
+    def test_short_is_blocked_when_structure_break_is_bullish(self):
+        structure = {
+            "trend": "BEARISH",
+            "structure": "BULLISH_BOS",
+        }
+
+        result = self.analyze(
+            strategy={
+                **self.strategy,
+                "signal": "SHORT",
+                "long_score": 0,
+                "short_score": 6,
+                "long_votes": 0,
+                "short_votes": 3,
+            },
+            market_structure=structure,
+            indicators={
+                **self.indicators,
+                "price": 90.0,
+                "ema20": 91.0,
+                "ema50": 92.0,
+                "ema200": 95.0,
+                "rsi": 42.0,
+                "macd_histogram": -0.5,
+                "plus_di": 15.0,
+                "minus_di": 30.0,
+            },
+            multi_timeframe={
+                "timeframes": {
+                    "1h": {"trend": "BEARISH"},
+                    "4h": {"trend": "BEARISH"},
+                }
+            },
+        )
+
+        self.assertEqual(result["direction"], "NONE")
+        self.assertEqual(result["status"], "STRUCTURE_CONFLICT")
 
     def test_timeframe_conflict_is_blocked(self):
         timeframes = {
@@ -130,7 +168,6 @@ class DecisionEngineTests(unittest.TestCase):
             }
         }
         result = self.analyze(multi_timeframe=timeframes)
-
         self.assertEqual(result["status"], "TIMEFRAME_CONFLICT")
 
 
