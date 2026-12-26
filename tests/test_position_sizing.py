@@ -40,6 +40,32 @@ class PositionSizingTests(unittest.TestCase):
         self.assertEqual(rules["step_size"], "0.0001")
         self.assertEqual(rules["quantity_precision"], 8)
 
+    def test_parse_spot_rules_accepts_documented_decimal_precision_quantum(self):
+        info = {
+            **self.info,
+            "symbols": [
+                dict(self.info["symbols"][0], baseAssetPrecision="0.0001")
+            ],
+        }
+        rules = parse_market_rules(
+            info, "BTC/USD",
+            {"symbol": "BTCUSDT", "source": "TOOBIT_SPOT"},
+        )
+        self.assertEqual(rules["quantity_precision"], 4)
+
+    def test_parse_spot_rules_accepts_decimal_precision_with_trailing_zeroes(self):
+        info = {
+            **self.info,
+            "symbols": [
+                dict(self.info["symbols"][0], baseAssetPrecision="0.00100")
+            ],
+        }
+        rules = parse_market_rules(
+            info, "BTC/USD",
+            {"symbol": "BTCUSDT", "source": "TOOBIT_SPOT"},
+        )
+        self.assertEqual(rules["quantity_precision"], 3)
+
     def test_parse_perpetual_contract_rules(self):
         rules = parse_market_rules(
             self.info, "XAU/USD",
