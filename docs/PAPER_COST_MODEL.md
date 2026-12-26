@@ -5,18 +5,24 @@ that does not have an explicit, valid cost configuration.
 
 Net paper PnL is calculated only when both repository variables below are set:
 
-- `PAPER_FEE_RATE`: fee fraction per side (for example, enter the exact decimal
-  rate supplied by the exchange for the account and market).
-- `PAPER_SLIPPAGE_BPS`: assumed adverse execution slippage in basis points
-  (1 basis point = 0.01%).
+For each market, configure its own pair of repository variables:
+
+- BTC spot: `PAPER_BTC_FEE_RATE` and `PAPER_BTC_SLIPPAGE_BPS`.
+- XAU perpetual: `PAPER_XAU_FEE_RATE` and `PAPER_XAU_SLIPPAGE_BPS`.
+
+The fee variable is the fee fraction per side (use the exact decimal rate from
+the exchange schedule for that account and product). The slippage variable is
+adverse execution slippage in basis points (1 basis point = 0.01%).
 
 The workflow passes these GitHub Actions repository variables to the paper
 analysis process. Configure them under **Settings → Secrets and variables →
 Actions → Variables**.
 
-Both values are required. If either is missing, the engine deliberately leaves
-net PnL unavailable and continues to report gross PnL only. It never substitutes
-a guessed exchange fee or slippage rate.
+Both values for a market are required. If either is missing, the engine
+deliberately leaves net PnL unavailable for that market and continues to report
+gross PnL only. It never substitutes a guessed exchange fee or slippage rate.
+BTC and XAU costs are configured independently because spot and perpetual
+products may have different fee schedules and execution characteristics.
 
 Validation limits:
 - Fee rate must be at least 0 and less than 0.05 (5%).
