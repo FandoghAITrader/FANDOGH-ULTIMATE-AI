@@ -9,7 +9,7 @@ class PositionSizingTests(unittest.TestCase):
             "symbols": [{
                 "symbol": "BTCUSDT",
                 "status": "TRADING",
-                "baseAssetPrecision": "0.0001",
+                "baseAssetPrecision": "8",
                 "filters": [
                     {"filterType": "PRICE_FILTER", "tickSize": "0.01"},
                     {"filterType": "LOT_SIZE", "minQty": "0.0001", "maxQty": "10", "stepSize": "0.0001"},
@@ -38,6 +38,7 @@ class PositionSizingTests(unittest.TestCase):
         self.assertEqual(rules["instrument_type"], "SPOT")
         self.assertEqual(rules["quantity_unit"], "BASE_ASSET")
         self.assertEqual(rules["step_size"], "0.0001")
+        self.assertEqual(rules["quantity_precision"], 8)
 
     def test_parse_perpetual_contract_rules(self):
         rules = parse_market_rules(
