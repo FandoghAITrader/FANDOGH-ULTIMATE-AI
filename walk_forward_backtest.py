@@ -91,6 +91,9 @@ class WalkForwardBacktester:
             or not math.isfinite(slippage_bps) or not 0 <= slippage_bps <= 1000
             or not math.isfinite(quantity) or quantity <= 0
             or not exit_prices
+            or direction not in ("LONG", "SHORT")
+            or instrument_type not in ("SPOT", "USDT_PERPETUAL")
+            or not math.isfinite(float(entry)) or float(entry) <= 0
         ):
             return None
         slip = slippage_bps / 10000.0
