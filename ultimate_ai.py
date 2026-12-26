@@ -38,10 +38,10 @@ class UltimateAI:
 
     MARKETS = ("BTC/USD", "XAU/USD")
 
-    MAIN_TIMEFRAME = "1h"
+    MAIN_TIMEFRAME = "15m"
     ENTRY_TIMEFRAME = "15m"
 
-    MAX_DATA_AGE_MINUTES = 80.0
+    MAX_DATA_AGE_MINUTES = 20.0
 
     PAPER_INTERVAL_MS = 300_000
 
@@ -240,7 +240,7 @@ class UltimateAI:
 
         if len(df) < 250:
             raise ValueError(
-                "At least 250 valid 1h candles are required"
+                f"At least 250 valid {cls.MAIN_TIMEFRAME} candles are required"
             )
 
         numeric = df[
@@ -1192,11 +1192,11 @@ class UltimateAI:
         risk["position_size"] = position_size
 
         reasons = [
-            "تحلیل اصلی بر اساس کندل بسته‌شده ۱ساعته انجام شده است.",
+            "تحلیل اصلی بر اساس کندل بسته‌شده ۱۵دقیقه‌ای انجام شده است.",
             "تایم‌فریم‌های ۴ساعته و ۱ساعته به‌عنوان شواهد زمینه‌ای در امتیاز نهایی لحاظ شده‌اند.",
             "تایم‌فریم ۱۵دقیقه‌ای برای تأیید جهت و موقعیت ورود استفاده شده است.",
-            "قیمت ورود از آخرین قیمت معتبر تایم‌فریم ۱۵دقیقه‌ای گرفته شده است.",
-            "اختلاف قیمت ورود با مرجع ۱ساعته حداکثر یک ATR است.",
+            "قیمت مرجع تحلیل و ورود از کندل بسته‌شده ۱۵دقیقه‌ای گرفته شده است.",
+            "اختلاف قیمت ورود با مرجع ۱۵دقیقه‌ای حداکثر یک ATR است.",
             "ساختار بازار در امتیاز کیفیت تحلیل لحاظ شده است.",
             "شاخص‌های روند، مومنتوم و نوسان بررسی شده‌اند.",
             (
@@ -1234,7 +1234,7 @@ class UltimateAI:
             "structure_trend": structure.get("trend"),
 
             "timeframe": self.MAIN_TIMEFRAME,
-            "main_timeframe": "1h",
+            "main_timeframe": self.MAIN_TIMEFRAME,
             "entry_timeframe": "15m",
 
             "signal_candle_time": (
