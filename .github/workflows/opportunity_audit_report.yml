@@ -53,6 +53,8 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: fandogh-live-opportunity-report
-          path: |\n            opportunity_report.json\n            daily_loss_guard_diagnostic.json
+          path: |
+            opportunity_report.json
+            daily_loss_guard_diagnostic.json
           if-no-files-found: error
           retention-days: 7
