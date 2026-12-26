@@ -38,6 +38,33 @@ def _common_step(left, right):
     return Decimal(abs(a * b) // gcd(a, b)) / scale
 
 
+def _parse_base_asset_precision(value):
+    """Convert Toobit's precision quantum (e.g. 0.0001) to decimal places.
+
+    Older/alternate payloads may express precision as a digit count (e.g. 8).
+    Both documented decimal quanta and integral digit counts are supported.
+    """
+    if isinstance(value, bool) or value is None:
+        raise ValueError("Invalid baseAssetPrecision")
+    try:
+        precision = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValueError("Invalid baseAssetPrecision")
+    if not precision.is_finite() or precision <= 0:
+        raise ValueError("Invalid baseAssetPrecision")
+
+    if precision <= 1:
+        normalized = precision.normalize()
+        places = max(0, -normalized.as_tuple().exponent)
+        if Decimal(1).scaleb(-places) != precision:
+            raise ValueError("Invalid baseAssetPrecision")
+        return places
+
+    if precision != precision.to_integral_value() or precision > 18:
+        raise ValueError("Invalid baseAssetPrecision")
+    return int(precision)
+
+
 def parse_market_rules(exchange_info, market, config):
     """Parse current Toobit spot/USDT-M instrument rules; never guess."""
     if not isinstance(exchange_info, dict):
@@ -111,15 +138,9 @@ def parse_market_rules(exchange_info, market, config):
         rules["max_trade_amount"] = str(max_amount)
 
         raw_precision = instrument.get("baseAssetPrecision")
-        if (
-            isinstance(raw_precision, bool)
-            or not str(raw_precision).isdigit()
-        ):
-            raise ValueError("Invalid baseAssetPrecision")
-        base_precision = int(raw_precision)
-        if base_precision < 0 or base_precision > 18:
-            raise ValueError("Invalid baseAssetPrecision")
-        rules["quantity_precision"] = base_precision
+        rules["quantity_precision"] = _parse_base_asset_precision(
+            raw_precision
+        )
     else:
         multiplier = _decimal(instrument.get("contractMultiplier"), "contractMultiplier")
         precision = _decimal(instrument.get("minTradePrecision"), "minTradePrecision")
