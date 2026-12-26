@@ -91,6 +91,34 @@ class EntryConfirmationTests(unittest.TestCase):
         self.assertFalse(accepted)
         self.assertEqual(reason, "5M_PULLBACK_RECOVERY_NOT_CONFIRMED")
 
+    def test_four_hour_continuation_is_accepted_when_lower_timeframes_are_absent(self):
+        timeframes = {
+            "4h": {
+                "trend": "BULLISH",
+                "price_position": "ABOVE_EMA20",
+                "is_pullback": False,
+            }
+        }
+        accepted, reason = UltimateAI.validate_entry_confirmation(
+            "LONG", timeframes
+        )
+        self.assertTrue(accepted)
+        self.assertEqual(reason, "4H_CONTINUATION_CONFIRMED")
+
+    def test_four_hour_pullback_is_rejected_without_lower_timeframe_trigger(self):
+        timeframes = {
+            "4h": {
+                "trend": "BULLISH",
+                "price_position": "BELOW_EMA20",
+                "is_pullback": True,
+            }
+        }
+        accepted, reason = UltimateAI.validate_entry_confirmation(
+            "LONG", timeframes
+        )
+        self.assertFalse(accepted)
+        self.assertEqual(reason, "4H_PULLBACK_REQUIRES_15M_5M_TRIGGER")
+
     def test_pullback_without_five_minute_data_is_rejected(self):
         timeframes = {
             "15m": {
@@ -116,6 +144,12 @@ class EntryConfirmationTests(unittest.TestCase):
         }
         result = UltimateAI.resolve_signal_candle_time(main, timeframes)
         self.assertEqual(result, 1_767_226_500_000)
+
+    def test_signal_time_uses_four_hour_candle_when_fifteen_minute_data_is_absent(self):
+        main = pd.DataFrame([{"time": 1_767_225_600_000}])
+        timeframes = {"4h": [{"time": 1_767_240_000_000}]}
+        result = UltimateAI.resolve_signal_candle_time(main, timeframes)
+        self.assertEqual(result, 1_767_240_000_000)
 
     def test_signal_time_falls_back_to_main_candle_when_15m_time_missing(self):
         main = pd.DataFrame([{"time": 1_767_225_600_000}])
