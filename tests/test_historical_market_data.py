@@ -1,7 +1,11 @@
 import unittest
 from unittest.mock import patch
 
-from market_data import fetch_historical_toobit
+from market_data import (
+    MARKET_SYMBOLS,
+    fetch_historical_mark_prices,
+    fetch_historical_toobit,
+)
 
 
 class FakeResponse:
@@ -172,6 +176,48 @@ class HistoricalMarketDataTests(unittest.TestCase):
                 )
         get.assert_not_called()
 
+
+    def test_mark_price_history_uses_bounded_windows_and_continues_after_empty_page(self):
+        minute = 60_000
+        symbol = MARKET_SYMBOLS["BTC/USD"]["symbol"]
+
+        def mark_row(timestamp):
+            return {
+                "symbol": symbol,
+                "time": timestamp,
+                "open": "100.0",
+                "close": "101.0",
+            }
+
+        first = FakeResponse([mark_row(self.start), mark_row(self.start + minute)])
+        empty = FakeResponse([])
+        third = FakeResponse([mark_row(self.start + 4 * minute)])
+
+        with patch(
+            "market_data.SESSION.get",
+            side_effect=[first, empty, third],
+        ) as get:
+            result = fetch_historical_mark_prices(
+                "BTC/USD",
+                self.start,
+                self.start + 5 * minute - 1,
+                interval="1m",
+                limit=2,
+            )
+
+        self.assertEqual(result["pages_requested"], 3)
+        self.assertEqual(
+            [candle["time"] for candle in result["candles"]],
+            [self.start, self.start + minute, self.start + 4 * minute],
+        )
+        self.assertEqual(get.call_count, 3)
+        params = [call.kwargs["params"] for call in get.call_args_list]
+        self.assertEqual(params[0]["from"], self.start)
+        self.assertEqual(params[0]["to"], self.start + 2 * minute - 1)
+        self.assertEqual(params[1]["from"], self.start + 2 * minute)
+        self.assertEqual(params[1]["to"], self.start + 4 * minute - 1)
+        self.assertEqual(params[2]["from"], self.start + 4 * minute)
+        self.assertEqual(params[2]["to"], self.start + 5 * minute - 1)
 
 if __name__ == "__main__":
     unittest.main()
