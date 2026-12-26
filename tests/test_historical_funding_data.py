@@ -52,7 +52,7 @@ class HistoricalFundingDataTests(unittest.TestCase):
             {"symbol": "XAU-SWAP-USDT", "time": self.start + 3_600_000, "close": "2025.5"},
             {"symbol": "XAU-SWAP-USDT", "time": self.start, "close": "2024.5"},
         ]}
-        with patch("market_data._get_historical_page", return_value=FakeResponse(payload)):
+        with patch("market_data._get_historical_page", side_effect=[FakeResponse(payload), FakeResponse({"data": []})]):
             result = fetch_historical_mark_prices("XAU/USD", self.start, self.end)
         self.assertEqual([row["time"] for row in result["candles"]], [self.start, self.start + 3_600_000])
         self.assertEqual(result["candles"][0]["close"], 2024.5)
