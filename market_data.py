@@ -64,11 +64,12 @@ def fetch_exchange_info(force_refresh=False):
     ):
         return cached
 
-    response = SESSION.get(
-        TOOBIT_EXCHANGE_INFO_URL,
-        timeout=TIMEOUT,
+    # Exchange rules are required for safe paper sizing. Retry transient
+    # network and rate-limit failures instead of dropping the whole market scan.
+    response = _get_historical_page(
+        {},
+        url=TOOBIT_EXCHANGE_INFO_URL,
     )
-    response.raise_for_status()
     payload = response.json()
 
     if not isinstance(payload, dict):
