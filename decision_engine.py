@@ -361,16 +361,30 @@ class DecisionEngine:
                 "INSUFFICIENT_STRATEGY_VOTES"
             )
 
-        if votes <= opposite_votes:
+        if votes < opposite_votes:
             return blocked(
-                "Strategy votes are tied or favor the opposite direction",
+                "Opposing strategies have more directional votes",
+                "STRATEGY_VOTE_CONFLICT"
+            )
+
+        score_margin = candidate_score - opposite_score
+
+        # A vote tie is not an automatic veto when the weighted strategy
+        # evidence clearly favors one side. This preserves a quality gate
+        # while avoiding missed setups where one richer strategy outweighs
+        # a weaker opposing strategy (for example trend score 4 vs momentum 2).
+        if (
+            votes == opposite_votes
+            and score_margin < 2.0
+        ):
+            return blocked(
+                "Strategy votes are tied without sufficient score dominance",
                 "STRATEGY_VOTE_CONFLICT"
             )
 
         if (
             candidate_score <= opposite_score
-            or candidate_score - opposite_score
-            < self.minimum_score_difference
+            or score_margin < self.minimum_score_difference
         ):
             return blocked(
                 "Directional score advantage is insufficient",
