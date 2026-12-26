@@ -14,8 +14,10 @@ The project does not place real orders.
 
 The configured data sources do not represent two equivalent spot markets:
 
-- **BTC/USDT:** BTCUSDT spot-market data, quoted in USDT.
-- **Gold-related instrument:** XAU-SWAP-USDT perpetual contract data, settled in USDT. This is a derivative contract, not the same thing as spot XAU/USD.
+- **Bitcoin instrument:** BTC-SWAP-USDT USDT-margined perpetual contract data.
+- **Gold-related instrument:** XAU-SWAP-USDT USDT-margined perpetual contract data.
+
+Both are derivatives, not equivalent to independent spot BTC/USD or XAU/USD reference prices. The paper engine evaluates LONG and SHORT directions and accounts for historical funding only when its coverage checks pass.
 
 Reports should retain these distinctions. A perpetual-contract price can differ from a spot gold reference price.
 
