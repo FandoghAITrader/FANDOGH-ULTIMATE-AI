@@ -212,11 +212,12 @@ class HistoricalMarketDataTests(unittest.TestCase):
         )
         self.assertEqual(get.call_count, 3)
         params = [call.kwargs["params"] for call in get.call_args_list]
-        self.assertEqual(params[0]["from"], self.start)
-        self.assertEqual(params[0]["to"], self.start + 2 * minute - 1)
-        self.assertEqual(params[1]["from"], self.start + 2 * minute)
-        self.assertEqual(params[1]["to"], self.start + 4 * minute - 1)
-        self.assertEqual(params[2]["from"], self.start + 4 * minute)
+        aligned_start = self.start - (self.start % minute)
+        self.assertEqual(params[0]["from"], aligned_start)
+        self.assertEqual(params[0]["to"], aligned_start + 2 * minute - 1)
+        self.assertEqual(params[1]["from"], aligned_start + 2 * minute)
+        self.assertEqual(params[1]["to"], aligned_start + 4 * minute - 1)
+        self.assertEqual(params[2]["from"], aligned_start + 4 * minute)
         self.assertEqual(params[2]["to"], self.start + 5 * minute - 1)
 
 if __name__ == "__main__":
