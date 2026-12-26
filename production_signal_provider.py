@@ -130,11 +130,23 @@ class ProductionSignalProvider:
 
         context = payload.get("market_context")
         atr = context.get("atr") if isinstance(context, dict) else None
+        risk_payload = payload.get("risk")
+        reference_entry = (
+            risk_payload.get("entry")
+            if isinstance(risk_payload, dict)
+            else None
+        )
         try:
             atr = float(atr)
+            reference_entry = float(reference_entry)
         except (TypeError, ValueError, OverflowError):
             return {"signal": "WAIT"}
-        if not pd.notna(atr) or atr <= 0:
+        if (
+            not pd.notna(atr)
+            or atr <= 0
+            or not pd.notna(reference_entry)
+            or reference_entry <= 0
+        ):
             return {"signal": "WAIT"}
 
         return {
@@ -143,9 +155,6 @@ class ProductionSignalProvider:
             "quality_score": payload.get("quality_score"),
             "strategy": payload.get("strategy"),
             "signal_candle_time": payload.get("signal_candle_time"),
-            "reference_entry": (
-                payload.get("risk", {}).get("entry")
-                if isinstance(payload.get("risk"), dict)
-                else None
-            ),
+            "reference_entry": reference_entry,
+            "max_entry_deviation_atr": 1.0,
         }
