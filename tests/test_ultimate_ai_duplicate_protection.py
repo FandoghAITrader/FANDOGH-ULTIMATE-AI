@@ -93,6 +93,36 @@ class UltimateAIDuplicateProtectionTests(unittest.TestCase):
             self.bot.is_in_cooldown("BTC/USD", 1_800_000_000_000)
         )
 
+    def test_one_hour_signal_does_not_block_four_hour_signal_cooldown(self):
+        created = datetime.now(timezone.utc).isoformat()
+        self.bot.performance.records_snapshot.return_value = [{
+            "market": "BTC/USD",
+            "timeframe": "1h",
+            "status": "CLOSED",
+            "created_at": created,
+            "signal_candle_time": 1_700_000_000_000,
+        }]
+        self.assertFalse(
+            self.bot.is_in_cooldown(
+                "BTC/USD", 1_800_000_000_000, timeframe="4h"
+            )
+        )
+
+    def test_same_timeframe_signal_is_still_blocked(self):
+        created = datetime.now(timezone.utc).isoformat()
+        self.bot.performance.records_snapshot.return_value = [{
+            "market": "BTC/USD",
+            "timeframe": "4h",
+            "status": "CLOSED",
+            "created_at": created,
+            "signal_candle_time": 1_700_000_000_000,
+        }]
+        self.assertTrue(
+            self.bot.is_in_cooldown(
+                "BTC/USD", 1_800_000_000_000, timeframe="4h"
+            )
+        )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

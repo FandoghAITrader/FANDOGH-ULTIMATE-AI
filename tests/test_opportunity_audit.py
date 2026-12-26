@@ -89,6 +89,26 @@ class OpportunityAuditTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 OpportunityAudit(str(Path(directory) / "opportunities.json"), max_records=0)
 
+    def test_same_candle_time_is_separate_between_timeframes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "opportunities.json"
+            audit = OpportunityAudit(str(path))
+            audit.record(
+                "BTC/USD", "LONG", 1700000000000, "ANALYTICAL_SETUP",
+                "4h setup", {"adx": 24.0}, timeframe="4h",
+            )
+            audit.record(
+                "BTC/USD", "LONG", 1700000000000, "ANALYTICAL_SETUP",
+                "1h setup", {"adx": 20.0}, timeframe="1h",
+            )
+
+            records = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(len(records), 2)
+            self.assertEqual(
+                {record["timeframe"] for record in records},
+                {"1h", "4h"},
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

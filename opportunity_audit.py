@@ -44,7 +44,7 @@ class OpportunityAudit:
             if os.path.exists(temporary):
                 os.unlink(temporary)
 
-    def record(self, market, direction, candle_time, status, reason, context=None):
+    def record(self, market, direction, candle_time, status, reason, context=None, timeframe=None):
         if market not in ("BTC/USD", "XAU/USD"):
             raise ValueError("Unsupported audit market")
         if direction not in ("LONG", "SHORT"):
@@ -53,7 +53,10 @@ class OpportunityAudit:
             raise ValueError("Audit status is required")
 
         candle_key = str(candle_time) if candle_time is not None else "UNKNOWN"
-        key = f"{market}|{direction}|{candle_key}"
+        timeframe_key = str(timeframe or "legacy").strip().lower()
+        if not timeframe_key:
+            raise ValueError("Invalid audit timeframe")
+        key = f"{market}|{timeframe_key}|{direction}|{candle_key}"
         now = datetime.now(timezone.utc).isoformat()
         safe_context = self._safe(context or {})
         safe_reason = str(reason or "")[:500]
@@ -85,6 +88,7 @@ class OpportunityAudit:
                     "opportunity_id": key,
                     "market": market,
                     "direction": direction,
+                    "timeframe": timeframe_key,
                     "signal_candle_time": candle_key,
                     "created_at": now,
                     "events": [],

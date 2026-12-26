@@ -6,7 +6,11 @@ from decimal import Decimal, InvalidOperation
 
 import pandas as pd
 
-from market_data import fetch_market_data
+from market_data import (
+    fetch_market_data,
+    INTERVALS,
+    TIMEFRAME_MAX_AGE_MINUTES,
+)
 from indicators import TechnicalIndicators
 from strategy_engine import StrategyEngine
 from signal_engine import SignalEngine
@@ -39,8 +43,14 @@ class UltimateAI:
 
     MARKETS = ("BTC/USD", "XAU/USD")
 
+    # Independent signal horizons. 15m remains a trigger/legacy evaluation feed.
     MAIN_TIMEFRAME = "15m"
     ENTRY_TIMEFRAME = "15m"
+    SIGNAL_TIMEFRAMES = ("4h", "1h")
+    SUPPORTED_ANALYSIS_TIMEFRAMES = ("4h", "1h", "15m")
+    TIMEFRAME_ENTRY_MAP = {"4h": "1h", "1h": "15m", "15m": "15m"}
+    TIMEFRAME_TRIGGER_MAP = {"4h": "15m", "1h": "5m", "15m": "5m"}
+    FOUR_HOUR_MIN_SIGNAL_SCORE = 70.0
 
     MAX_DATA_AGE_MINUTES = 20.0
 
@@ -406,7 +416,9 @@ class UltimateAI:
             "available": round(available, 2),
         }
 
-    def is_in_cooldown(self, market, candle_time):
+    def is_in_cooldown(self, market, candle_time, timeframe=None):
+
+        timeframe = timeframe or self.MAIN_TIMEFRAME
 
         now = datetime.now(timezone.utc)
 
@@ -433,6 +445,7 @@ class UltimateAI:
             if (
                 not isinstance(record, dict)
                 or record.get("market") != market
+                or record.get("timeframe", "15m") != timeframe
             ):
                 continue
 
@@ -622,7 +635,8 @@ class UltimateAI:
 
     @staticmethod
     def validate_entry_confirmation(
-        proposed_direction, timeframe_results, market=None
+        proposed_direction, timeframe_results, market=None,
+        entry_timeframe="15m", trigger_timeframe="5m",
     ):
         """
         Validate the 15m setup and 5m trigger.
@@ -662,9 +676,9 @@ class UltimateAI:
             describe_timeframe("5m"),
         )
 
-        entry = timeframe_results.get("15m")
+        entry = timeframe_results.get(entry_timeframe)
         if not isinstance(entry, dict):
-            return False, "MISSING_15M_ENTRY_DATA"
+            return False, f"MISSING_{entry_timeframe.upper()}_ENTRY_DATA"
 
         expected_trend = (
             "BULLISH" if proposed_direction == "LONG" else "BEARISH"
@@ -675,7 +689,7 @@ class UltimateAI:
 
         entry_trend = str(entry.get("trend", "")).upper()
         if entry_trend != expected_trend:
-            return False, "15M_DIRECTION_NOT_CONFIRMED"
+            return False, f"{entry_timeframe.upper()}_DIRECTION_NOT_CONFIRMED"
 
         entry_position = str(
             entry.get("price_position", "")
@@ -684,12 +698,12 @@ class UltimateAI:
 
         if not is_pullback:
             if entry_position != expected_position:
-                return False, "15M_PRICE_POSITION_NOT_CONFIRMED"
-            return True, "15M_CONTINUATION_CONFIRMED"
+                return False, f"{entry_timeframe.upper()}_PRICE_POSITION_NOT_CONFIRMED"
+            return True, f"{entry_timeframe.upper()}_CONTINUATION_CONFIRMED"
 
-        trigger = timeframe_results.get("5m")
+        trigger = timeframe_results.get(trigger_timeframe)
         if not isinstance(trigger, dict):
-            return False, "MISSING_5M_PULLBACK_TRIGGER"
+            return False, f"MISSING_{trigger_timeframe.upper()}_PULLBACK_TRIGGER"
 
         trigger_trend = str(trigger.get("trend", "")).upper()
         trigger_position = str(
@@ -701,15 +715,15 @@ class UltimateAI:
             or trigger_position != expected_position
             or trigger.get("is_pullback") is True
         ):
-            return False, "5M_PULLBACK_RECOVERY_NOT_CONFIRMED"
+            return False, f"{trigger_timeframe.upper()}_PULLBACK_RECOVERY_NOT_CONFIRMED"
 
-        return True, "15M_PULLBACK_CONFIRMED_BY_5M"
+        return True, f"{entry_timeframe.upper()}_PULLBACK_CONFIRMED_BY_{trigger_timeframe.upper()}"
 
     @staticmethod
-    def resolve_signal_candle_time(main_candles, timeframe_data):
-        """Use the 15m entry candle as the duplicate key."""
+    def resolve_signal_candle_time(main_candles, timeframe_data, timeframe="15m"):
+        """Use the signal timeframe closed candle as the duplicate key."""
         if isinstance(timeframe_data, dict):
-            entry_candles = timeframe_data.get("15m")
+            entry_candles = timeframe_data.get(timeframe)
             if (
                 isinstance(entry_candles, (list, tuple))
                 and entry_candles
@@ -732,7 +746,8 @@ class UltimateAI:
         try:
             timeframe_results = timeframe_results if isinstance(timeframe_results, dict) else {}
             candle_time = self.resolve_signal_candle_time(
-                item.get("candles"), item.get("timeframes", {})
+                item.get("candles"), item.get("timeframes", {}),
+                item.get("signal_timeframe", self.MAIN_TIMEFRAME),
             )
             context = {
                 "price": (indicators or {}).get("price"),
@@ -760,12 +775,21 @@ class UltimateAI:
             if audit is None:
                 return
             audit.record(
-                market, direction, candle_time, status, reason, context
+                market, direction, candle_time, status, reason, context,
+                timeframe=item.get("signal_timeframe", self.MAIN_TIMEFRAME),
             )
         except Exception:
             logger.exception("%s: opportunity audit write failed", market)
 
-    def analyze_market(self, market, item):
+    def analyze_market(self, market, item, timeframe=None):
+
+        signal_timeframe = str(
+            timeframe or item.get("signal_timeframe", self.MAIN_TIMEFRAME)
+        ).lower()
+        if signal_timeframe not in self.SUPPORTED_ANALYSIS_TIMEFRAMES:
+            raise ValueError(f"Unsupported signal timeframe: {signal_timeframe}")
+        entry_timeframe = self.TIMEFRAME_ENTRY_MAP[signal_timeframe]
+        trigger_timeframe = self.TIMEFRAME_TRIGGER_MAP[signal_timeframe]
 
         candles = self.normalize_candles(
             item.get("candles")
@@ -780,7 +804,7 @@ class UltimateAI:
 
         if (
             age < 0
-            or age > self.MAX_DATA_AGE_MINUTES
+            or age > TIMEFRAME_MAX_AGE_MINUTES[signal_timeframe]
         ):
             raise ValueError("Market data is stale")
 
@@ -855,9 +879,10 @@ class UltimateAI:
         if proposed_direction not in ("LONG", "SHORT"):
 
             logger.info(
-                "%s: no directional 15m setup; strategy_signal=%s "
+                "%s: no directional %s setup; strategy_signal=%s "
                 "long_votes=%s short_votes=%s long_score=%s short_score=%s",
                 market,
+                signal_timeframe,
                 strategy.get("signal"),
                 strategy.get("long_votes"),
                 strategy.get("short_votes"),
@@ -979,13 +1004,14 @@ class UltimateAI:
         # is temporarily pointing the other way.
 
         entry_result = timeframe_results.get(
-            self.ENTRY_TIMEFRAME
+            entry_timeframe
         )
 
         if not isinstance(entry_result, dict):
             logger.info(
-                "%s: missing 15m entry data",
+                "%s: missing %s entry data",
                 market,
+                entry_timeframe,
             )
             return None
 
@@ -994,6 +1020,8 @@ class UltimateAI:
                 proposed_direction,
                 timeframe_results,
                 market=market,
+                entry_timeframe=entry_timeframe,
+                trigger_timeframe=trigger_timeframe,
             )
         )
 
@@ -1086,7 +1114,11 @@ class UltimateAI:
             or final_direction != proposed_direction
             or decision.get("status") != "PAPER_SIGNAL_CANDIDATE"
             or not self.valid_number(quality_score)
-            or float(quality_score) < self.MIN_SIGNAL_SCORE
+            or float(quality_score) < (
+                self.FOUR_HOUR_MIN_SIGNAL_SCORE
+                if signal_timeframe == "4h"
+                else self.MIN_SIGNAL_SCORE
+            )
         ):
 
             logger.info(
@@ -1097,7 +1129,11 @@ class UltimateAI:
                 decision.get("analytical_direction"),
                 decision.get("status"),
                 quality_score,
-                self.MIN_SIGNAL_SCORE,
+                (
+                    self.FOUR_HOUR_MIN_SIGNAL_SCORE
+                    if signal_timeframe == "4h"
+                    else self.MIN_SIGNAL_SCORE
+                ),
                 proposed_direction,
             )
             self.record_opportunity(
@@ -1111,6 +1147,7 @@ class UltimateAI:
         candle_time = self.resolve_signal_candle_time(
             candles,
             timeframe_data,
+            signal_timeframe,
         )
 
         # Existing positions no longer block a market by themselves.
@@ -1119,6 +1156,7 @@ class UltimateAI:
         if self.is_in_cooldown(
             market,
             candle_time,
+            timeframe=signal_timeframe,
         ):
 
             logger.info(
@@ -1150,7 +1188,7 @@ class UltimateAI:
             entry = resolve_entry_price(
                 main_timeframe_price=main_price,
                 entry_timeframe_result=timeframe_results.get(
-                    self.ENTRY_TIMEFRAME
+                    entry_timeframe
                 ),
                 atr=atr,
                 max_deviation_atr=1.0,
@@ -1267,11 +1305,11 @@ class UltimateAI:
         risk["position_size"] = position_size
 
         reasons = [
-            "تحلیل اصلی بر اساس کندل بسته‌شده ۱۵دقیقه‌ای انجام شده است.",
-            "تایم‌فریم‌های ۴ساعته و ۱ساعته به‌عنوان شواهد زمینه‌ای در امتیاز نهایی لحاظ شده‌اند.",
-            "تایم‌فریم ۱۵دقیقه‌ای برای تأیید جهت و موقعیت ورود استفاده شده است.",
-            "قیمت مرجع تحلیل و ورود از کندل بسته‌شده ۱۵دقیقه‌ای گرفته شده است.",
-            "اختلاف قیمت ورود با مرجع ۱۵دقیقه‌ای حداکثر یک ATR است.",
+            f"تحلیل اصلی بر اساس کندل بسته‌شده {signal_timeframe} انجام شده است.",
+            f"تایم‌فریم {entry_timeframe} برای تأیید جهت و موقعیت ورود استفاده شده است.",
+            "تایم‌فریم‌های ۴ساعته و ۱ساعته به‌عنوان شواهد هم‌جهتی بررسی شده‌اند.",
+            f"قیمت مرجع تحلیل از کندل بسته‌شده {signal_timeframe} گرفته شده است.",
+            f"اختلاف قیمت ورود با مرجع {signal_timeframe} حداکثر یک ATR است.",
             "ساختار بازار در امتیاز کیفیت تحلیل لحاظ شده است.",
             "شاخص‌های روند، مومنتوم و نوسان بررسی شده‌اند.",
             (
@@ -1308,9 +1346,9 @@ class UltimateAI:
             "market_trend": decision_structure.get("market_trend"),
             "structure_trend": structure.get("trend"),
 
-            "timeframe": self.MAIN_TIMEFRAME,
-            "main_timeframe": self.MAIN_TIMEFRAME,
-            "entry_timeframe": "15m",
+            "timeframe": signal_timeframe,
+            "main_timeframe": signal_timeframe,
+            "entry_timeframe": entry_timeframe,
 
             "signal_candle_time": (
                 str(candle_time)
@@ -1332,7 +1370,7 @@ class UltimateAI:
             ),
 
             "main_timeframe_trend": (
-                timeframe_results.get(self.MAIN_TIMEFRAME, {}).get("trend")
+                timeframe_results.get(signal_timeframe, {}).get("trend")
             ),
 
             "entry_timeframe_trend": (
@@ -1369,7 +1407,7 @@ class UltimateAI:
             "risk": risk,
             "quality_score": float(quality_score),
             "reasons": reasons,
-            "timeframe": self.MAIN_TIMEFRAME,
+            "timeframe": signal_timeframe,
             "signal_candle_time": candle_time,
             "market_context": market_context,
             "aggregate_risk_cap": portfolio_budget["aggregate_cap"],
@@ -1388,6 +1426,7 @@ class UltimateAI:
             "signal_candle_time": payload.get("signal_candle_time"),
             "market_context": payload.get("market_context", {}),
             "notification_status": "PENDING",
+            "enforce_market_uniqueness": True,
             "cost_model": PaperMetrics.configured_cost_model(payload.get("market")),
             "notification_reasons": list(
                 payload.get("reasons", [])
@@ -1619,13 +1658,20 @@ class UltimateAI:
         self,
         market,
         candles,
+        timeframe=None,
     ):
         try:
-            self.performance.evaluate_open_signals(
-                market=market,
-                candles=candles,
-                interval_ms=self.PAPER_INTERVAL_MS,
-            )
+            evaluation_args = {
+                "market": market,
+                "candles": candles,
+                "interval_ms": (
+                    INTERVALS.get(timeframe, self.PAPER_INTERVAL_MS)
+                    if timeframe else self.PAPER_INTERVAL_MS
+                ),
+            }
+            if timeframe is not None:
+                evaluation_args["timeframe"] = timeframe
+            self.performance.evaluate_open_signals(**evaluation_args)
 
             self.deliver_pending_notifications()
 
@@ -1638,89 +1684,111 @@ class UltimateAI:
     def run(self):
 
         try:
-
             self.deliver_pending_notifications()
 
             try:
                 market_results = fetch_market_data()
-
             except Exception:
-
-                logger.exception(
-                    "Market data collection failed"
-                )
-
+                logger.exception("Market data collection failed")
                 return
 
             if not isinstance(market_results, dict):
-                logger.error(
-                    "Invalid market data response"
-                )
+                logger.error("Invalid market data response")
                 return
 
+            now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+
             for market in self.MARKETS:
-
                 item = market_results.get(market)
-
-                if (
-                    not isinstance(item, dict)
-                    or item.get("status") != "OK"
-                ):
-
+                if not isinstance(item, dict) or item.get("status") != "OK":
                     logger.warning(
                         "%s data unavailable: %s",
                         market,
                         item.get("error", "No market data")
-                        if isinstance(item, dict)
-                        else "No market response",
+                        if isinstance(item, dict) else "No market response",
                     )
-
                     continue
 
                 try:
-
-                    candles = self.normalize_candles(
-                        item.get("candles")
-                    )
-
+                    # Continue managing legacy 15m PAPER positions, but do not
+                    # create new 15m signals. New signal horizons are 4h and 1h.
+                    main_candles = self.normalize_candles(item.get("candles"))
                     self.evaluate_market_performance(
-                        market,
-                        candles,
+                        market, main_candles, timeframe="15m"
                     )
 
-                    payload = self.analyze_market(
-                        market,
-                        {
-                            **item,
-                            "candles": candles,
-                        },
-                    )
+                    timeframe_data = item.get("timeframes")
+                    if not isinstance(timeframe_data, dict):
+                        logger.warning("%s: timeframe data unavailable", market)
+                        continue
 
-                    if payload is not None:
-                        self.register_and_send(payload)
+                    for signal_timeframe in self.SIGNAL_TIMEFRAMES:
+                        raw_candles = timeframe_data.get(signal_timeframe)
+                        if not isinstance(raw_candles, (list, tuple)) or not raw_candles:
+                            logger.warning(
+                                "%s %s signal skipped: candles unavailable",
+                                market, signal_timeframe,
+                            )
+                            continue
+
+                        try:
+                            candles = self.normalize_candles(raw_candles)
+                            if hasattr(candles, "columns") and "time" in candles.columns:
+                                last_open = candles["time"].iloc[-1]
+                            elif isinstance(candles, (list, tuple)) and candles:
+                                last_open = candles[-1].get("time")
+                            else:
+                                raise ValueError("Signal timeframe candles have no timestamps")
+                            last_open = float(last_open)
+                            if last_open < 100_000_000_000:
+                                last_open *= 1000
+                            last_close_time = int(last_open) + INTERVALS[signal_timeframe]
+                            age_minutes = max(
+                                0.0, (now_ms - last_close_time) / 60000.0
+                            )
+                            max_age = TIMEFRAME_MAX_AGE_MINUTES[signal_timeframe]
+                            if age_minutes > max_age:
+                                logger.warning(
+                                    "%s %s signal skipped: stale closed candle %.1f min (max %.1f)",
+                                    market, signal_timeframe, age_minutes, max_age,
+                                )
+                                continue
+
+                            self.evaluate_market_performance(
+                                market, candles, timeframe=signal_timeframe
+                            )
+                            signal_item = {
+                                **item,
+                                "candles": candles,
+                                "age_minutes": age_minutes,
+                                "signal_timeframe": signal_timeframe,
+                            }
+                            payload = self.analyze_market(
+                                market, signal_item, timeframe=signal_timeframe
+                            )
+                            if payload is not None:
+                                self.register_and_send(payload)
+
+                        except Exception:
+                            logger.exception(
+                                "%s %s analysis cycle failed",
+                                market, signal_timeframe,
+                            )
 
                 except Exception:
-
-                    logger.exception(
-                        "%s analysis cycle failed",
-                        market,
-                    )
+                    logger.exception("%s market cycle failed", market)
 
         finally:
-
             try:
                 self.performance.save()
             except Exception:
-                logger.exception(
-                    "Paper performance save failed"
-                )
+                logger.exception("Paper performance save failed")
 
             try:
                 self.telegram.close()
             except Exception:
-                logger.exception(
-                    "Telegram session close failed"
-                )
+                logger.exception("Telegram session close failed")
+
 
 
 if __name__ == "__main__":

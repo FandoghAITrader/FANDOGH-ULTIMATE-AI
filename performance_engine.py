@@ -113,7 +113,8 @@ class PerformanceEngine:
         "plus_di", "minus_di", "long_score", "short_score",
         "long_votes", "short_votes", "quality_score",
         "trend", "market_trend", "structure_trend",
-        "timeframe", "signal_candle_time",
+        "timeframe", "main_timeframe", "entry_timeframe",
+        "signal_candle_time", "four_hour_trend", "one_hour_trend",
         "valid_timeframes", "strategy_votes",
         "liquidity_status", "order_block_status",
         "multi_timeframe_status", "entry_timeframe_trend",
@@ -849,10 +850,12 @@ class PerformanceEngine:
         if not isinstance(enforce_uniqueness, bool):
             raise ValueError("Invalid enforce_market_uniqueness")
 
+        signal_timeframe = str(report.get("timeframe") or "15m").strip().lower()
         if enforce_uniqueness:
             for existing in self.records:
                 if (
                     str(existing.get("market", "")).strip() == market
+                    and str(existing.get("timeframe") or "15m").strip().lower() == signal_timeframe
                     and existing.get("status") in (
                         "OPEN",
                         "REVIEW_REQUIRED",
@@ -1015,7 +1018,9 @@ class PerformanceEngine:
 
     @_transactional
     @_synchronized
-    def evaluate_open_signals(self, market, candles, interval_ms=300000):
+    def evaluate_open_signals(
+        self, market, candles, interval_ms=300000, timeframe=None
+    ):
         if not isinstance(market, str) or not market.strip():
             raise ValueError("Invalid market")
 
@@ -1071,6 +1076,11 @@ class PerformanceEngine:
                 if (
                     record.get("market") != market
                     or record.get("status") != "OPEN"
+                    or (
+                        timeframe is not None
+                        and str(record.get("timeframe") or "15m").lower()
+                        != str(timeframe).lower()
+                    )
                 ):
                     continue
 
