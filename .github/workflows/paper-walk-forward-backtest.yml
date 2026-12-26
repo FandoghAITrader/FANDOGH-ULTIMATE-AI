@@ -9,6 +9,8 @@ on:
       - ".github/workflows/paper-walk-forward-backtest.yml"
       - "decision_engine.py"
       - "run_paper_backtest.py"
+      - "market_data.py"
+      - "tests/test_historical_market_data.py"
       - "walk_forward_backtest.py"
       - "production_signal_provider.py"
       - "telegram_bot.py"
