@@ -19,14 +19,16 @@ INTERVALS = {
     "15m": 900_000,
     "1h": 3_600_000,
     "4h": 14_400_000,
+    "1d": 86_400_000,
 }
-TIMEFRAME_MIN_CANDLES = {"5m": 60, "15m": 250, "1h": 60, "4h": 60}
+TIMEFRAME_MIN_CANDLES = {"5m": 60, "15m": 250, "1h": 60, "4h": 60, "1d": 60}
 
 TIMEFRAME_MAX_AGE_MINUTES = {
     "5m": 10.0,
     "15m": 20.0,
     "1h": 80.0,
     "4h": 260.0,
+    "1d": 1_560.0,
 }
 GAP_CHECK_CANDLES = 60
 MAX_GAP_INTERVALS = 2
@@ -485,7 +487,7 @@ def fetch_timeframes(market, main_candles):
         MAIN_INTERVAL: main_candles.to_dict("records")
     }
 
-    for interval in ("5m", "15m", "4h"):
+    for interval in ("5m", "15m", "4h", "1d"):
         try:
             candles = fetch_interval(market, interval, limit=500)
             result[interval] = candles.to_dict("records")
