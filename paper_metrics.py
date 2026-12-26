@@ -14,7 +14,7 @@ class PaperMetrics:
     - Close the final third at TP3.
     - Remaining position is closed at SL or manual exit.
 
-    Gross estimates only. Fees and slippage are excluded.
+    Gross R metrics remain available. Net estimates require explicit costs.
     """
 
     EXIT_MODEL = "THREE_EQUAL_PARTIALS"
