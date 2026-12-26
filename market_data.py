@@ -656,17 +656,15 @@ def fetch_toobit(market, interval=MAIN_INTERVAL, limit=500):
 
     config = MARKET_SYMBOLS[market]
 
-    response = SESSION.get(
-        TOOBIT_KLINES_URL,
-        params={
-            "symbol": config["symbol"],
-            "interval": interval,
-            "limit": limit,
-        },
-        timeout=TIMEOUT,
-    )
+    # Live scans run frequently; transient network/rate-limit failures must
+    # not discard an otherwise recoverable market cycle. Reuse the bounded
+    # retry policy while preserving strict candle validation after retrieval.
+    response = _get_historical_page({
+        "symbol": config["symbol"],
+        "interval": interval,
+        "limit": limit,
+    })
 
-    response.raise_for_status()
     rows = _extract_rows(response.json())
 
     result = validate_data(
