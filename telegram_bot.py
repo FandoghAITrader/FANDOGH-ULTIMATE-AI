@@ -333,6 +333,27 @@ class TelegramBot:
                 + "\n\n"
             )
 
+        position_size = risk.get("position_size", {})
+        if isinstance(position_size, dict):
+            quantity = position_size.get("quantity")
+            quantity_unit = position_size.get("quantity_unit")
+            unit_label = (
+                "واحد دارایی پایه" if quantity_unit == "BASE_ASSET"
+                else "قرارداد" if quantity_unit == "CONTRACTS"
+                else "واحد"
+            )
+            if (
+                isinstance(quantity, (int, float))
+                and not isinstance(quantity, bool)
+                and math.isfinite(float(quantity))
+                and quantity > 0
+            ):
+                size_text = f"{self._format_number(quantity)} {unit_label}"
+            else:
+                size_text = "محاسبه نشده"
+        else:
+            size_text = "در رکوردهای قدیمی ثبت نشده"
+
         message = (
             "💎 فندق آلتیمیت AI پرو\n"
             "━━━━━━━━━━━━━━━━━━\n\n"
@@ -348,7 +369,8 @@ class TelegramBot:
             f"🛑 حد ضرر: {self._format_number(stop_loss)}\n\n"
             f"🎯 حد سود اول: {self._format_number(targets[0])}\n"
             f"🎯 حد سود دوم: {self._format_number(targets[1])}\n"
-            f"🎯 حد سود سوم: {self._format_number(targets[2])}\n\n"
+            f"🎯 حد سود سوم: {self._format_number(targets[2])}\n"
+            f"📦 حجم شبیه‌سازی‌شده: {size_text}\n\n"
             "━━━━━━━━━━━━━━━━━━\n"
             "🧠 دلایل تحلیل\n"
             "━━━━━━━━━━━━━━━━━━\n\n"
