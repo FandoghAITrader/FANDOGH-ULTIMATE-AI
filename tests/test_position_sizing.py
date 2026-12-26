@@ -48,6 +48,7 @@ class PositionSizingTests(unittest.TestCase):
         self.assertEqual(rules["contract_multiplier"], "0.01")
         self.assertEqual(rules["min_trade_precision"], "0.1")
         self.assertEqual(rules["quantity_unit"], "CONTRACTS")
+        self.assertEqual(rules["lot_size_unit"], "BASE_ASSET")
 
     def test_spot_size_respects_risk_and_step(self):
         rules = parse_market_rules(
