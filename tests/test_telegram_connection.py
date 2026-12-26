@@ -65,6 +65,21 @@ class TelegramConnectionTests(unittest.TestCase):
         bot.close()
 
     @patch.dict(os.environ, ENV, clear=True)
+    def test_malformed_api_response_shapes_return_false(self):
+        for malformed_result in (None, [], "not-an-object", 42):
+            with self.subTest(result=malformed_result):
+                bot = TelegramBot()
+                response = Mock()
+                response.raise_for_status.return_value = None
+                response.json.return_value = malformed_result
+                bot.session.post = Mock(return_value=response)
+
+                self.assertFalse(
+                    bot.send_message("Connection test")
+                )
+                bot.close()
+
+    @patch.dict(os.environ, ENV, clear=True)
     def test_empty_message_is_rejected(self):
         bot = TelegramBot()
 
