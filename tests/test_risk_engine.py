@@ -95,6 +95,27 @@ class RiskEngineTests(unittest.TestCase):
         self.assertEqual(result["risk_amount"], 10)
         self.assertEqual(result["risk_percent"], 1.0)
 
+    def test_smaller_portfolio_risk_budget_is_supported(self):
+        result = self.engine.calculate(
+            "LONG", 100, 2, account_balance=1000, risk_amount=4.5
+        )
+        self.assertEqual(result["risk_amount"], 4.5)
+        self.assertEqual(result["risk_percent"], 0.45)
+
+    def test_portfolio_risk_override_cannot_exceed_per_trade_limit(self):
+        with self.assertRaisesRegex(ValueError, "exceeds per-trade limit"):
+            self.engine.calculate(
+                "LONG", 100, 2, account_balance=1000, risk_amount=10.01
+            )
+
+    def test_invalid_portfolio_risk_override_is_rejected(self):
+        for value in (0, -1, float("nan"), float("inf"), True):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    self.engine.calculate(
+                        "LONG", 100, 2, account_balance=1000, risk_amount=value
+                    )
+
     def test_result_is_paper_only(self):
         result = self.engine.calculate("LONG", 100, 2)
 
