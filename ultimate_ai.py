@@ -47,8 +47,9 @@ class UltimateAI:
     MAIN_TIMEFRAME = "15m"
     ENTRY_TIMEFRAME = "15m"
     SIGNAL_TIMEFRAMES = ("4h", "1h")
-    TIMEFRAME_ENTRY_MAP = {"4h": "1h", "1h": "15m"}
-    TIMEFRAME_TRIGGER_MAP = {"4h": "15m", "1h": "5m"}
+    SUPPORTED_ANALYSIS_TIMEFRAMES = ("4h", "1h", "15m")
+    TIMEFRAME_ENTRY_MAP = {"4h": "1h", "1h": "15m", "15m": "15m"}
+    TIMEFRAME_TRIGGER_MAP = {"4h": "15m", "1h": "5m", "15m": "5m"}
     FOUR_HOUR_MIN_SIGNAL_SCORE = 70.0
 
     MAX_DATA_AGE_MINUTES = 20.0
@@ -785,7 +786,7 @@ class UltimateAI:
         signal_timeframe = str(
             timeframe or item.get("signal_timeframe", self.MAIN_TIMEFRAME)
         ).lower()
-        if signal_timeframe not in self.SIGNAL_TIMEFRAMES:
+        if signal_timeframe not in self.SUPPORTED_ANALYSIS_TIMEFRAMES:
             raise ValueError(f"Unsupported signal timeframe: {signal_timeframe}")
         entry_timeframe = self.TIMEFRAME_ENTRY_MAP[signal_timeframe]
         trigger_timeframe = self.TIMEFRAME_TRIGGER_MAP[signal_timeframe]
