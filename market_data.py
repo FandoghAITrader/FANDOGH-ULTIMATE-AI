@@ -470,6 +470,133 @@ def fetch_toobit(market, interval=MAIN_INTERVAL, limit=500):
     return result
 
 
+
+def fetch_historical_toobit(
+    market,
+    interval,
+    start_time_ms,
+    end_time_ms,
+    limit=1000,
+    max_pages=1000,
+):
+    """Fetch complete historical OHLCV candles using startTime/endTime paging.
+
+    Unlike live fetch_toobit(), historical data is not rejected for being old.
+    Candle structure and completion boundaries are still validated strictly.
+    """
+    if market not in MARKET_SYMBOLS:
+        raise ValueError(f"Unsupported market: {market}")
+    if interval not in INTERVALS:
+        raise ValueError(f"Unsupported interval: {interval}")
+
+    for name, value in (
+        ("start_time_ms", start_time_ms),
+        ("end_time_ms", end_time_ms),
+        ("limit", limit),
+        ("max_pages", max_pages),
+    ):
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError(f"{name} must be an integer")
+
+    if start_time_ms <= 0 or end_time_ms <= start_time_ms:
+        raise ValueError("Invalid historical time range")
+    if not 1 <= limit <= 1000:
+        raise ValueError("Historical page limit must be between 1 and 1000")
+    if max_pages < 1:
+        raise ValueError("max_pages must be positive")
+
+    config = MARKET_SYMBOLS[market]
+    interval_ms = INTERVALS[interval]
+    cursor = start_time_ms
+    pages = 0
+    collected = []
+
+    while cursor < end_time_ms:
+        pages += 1
+        if pages > max_pages:
+            raise RuntimeError("Historical download exceeded max_pages")
+
+        response = SESSION.get(
+            TOOBIT_KLINES_URL,
+            params={
+                "symbol": config["symbol"],
+                "interval": interval,
+                "startTime": cursor,
+                "endTime": end_time_ms,
+                "limit": limit,
+            },
+            timeout=TIMEOUT,
+        )
+        response.raise_for_status()
+        rows = _extract_rows(response.json())
+        if not rows:
+            break
+
+        page = _normalize_candle_rows(rows, market)
+        page = page[
+            (page["time"] >= cursor)
+            & (page["time"] <= end_time_ms)
+        ].copy()
+        if page.empty:
+            break
+
+        page = page.sort_values("time").drop_duplicates(
+            "time", keep="last"
+        )
+        last_time = int(page["time"].max())
+        collected.append(page)
+
+        if len(rows) < limit:
+            break
+
+        next_cursor = last_time + interval_ms
+        if next_cursor <= cursor:
+            raise RuntimeError("Historical pagination did not advance")
+        cursor = next_cursor
+
+    if not collected:
+        raise ValueError(f"{market} {interval}: no historical candles returned")
+
+    result = (
+        pd.concat(collected, ignore_index=True)
+        .sort_values("time")
+        .drop_duplicates("time", keep="last")
+        .reset_index(drop=True)
+    )
+
+    required = ["time", "open", "high", "low", "close", "volume"]
+    for column in required:
+        result[column] = pd.to_numeric(result[column], errors="coerce")
+    if result[required].isna().any().any():
+        raise ValueError("Historical candles contain missing values")
+    if not np.isfinite(result[required].to_numpy(dtype="float64")).all():
+        raise ValueError("Historical candles contain non-finite values")
+    if (result["time"] <= 0).any() or (result["volume"] < 0).any():
+        raise ValueError("Historical candles contain invalid time or volume")
+    if (result[["open", "high", "low", "close"]] <= 0).any().any():
+        raise ValueError("Historical candle prices must be positive")
+    invalid = (
+        (result["high"] < result["low"])
+        | (result["high"] < result[["open", "close"]].max(axis=1))
+        | (result["low"] > result[["open", "close"]].min(axis=1))
+    )
+    if invalid.any():
+        raise ValueError("Historical OHLC structure is invalid")
+
+    # The requested end is a cutoff, not permission to use a still-forming bar.
+    result = result[
+        result["time"] + interval_ms <= end_time_ms
+    ].copy().reset_index(drop=True)
+    if result.empty:
+        raise ValueError("No completed historical candles in requested range")
+
+    result["time"] = result["time"].astype("int64")
+    logger.info(
+        "%s downloaded %s completed historical %s candles from Toobit in %s pages",
+        market, len(result), interval, pages,
+    )
+    return result
+
 def fetch_btc(interval=MAIN_INTERVAL, limit=500):
     return fetch_toobit("BTC/USD", interval=interval, limit=limit)
 
