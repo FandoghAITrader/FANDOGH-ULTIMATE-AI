@@ -1,6 +1,8 @@
 import math
 import logging
 
+from signal_policy import MIN_SIGNAL_SCORE
+
 logger = logging.getLogger("FANDOGH_DECISION_ENGINE")
 
 
@@ -15,7 +17,7 @@ class DecisionEngine:
     NOT a probability of success.
     """
 
-    SCORE_THRESHOLD = 62.0
+    SCORE_THRESHOLD = MIN_SIGNAL_SCORE
 
     WEIGHTS = {
         "strategy": 12.0,
