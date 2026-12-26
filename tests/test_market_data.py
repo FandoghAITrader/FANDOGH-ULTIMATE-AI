@@ -109,5 +109,47 @@ class MarketDataValidationTests(unittest.TestCase):
 
 
 
+    def test_exchange_info_fetch_retries_rate_limit_response(self):
+        from unittest.mock import patch
+
+        from market_data import fetch_exchange_info, _EXCHANGE_INFO_CACHE
+
+        class FakeResponse:
+            def __init__(self, payload, status_code=200, headers=None):
+                self.payload = payload
+                self.status_code = status_code
+                self.headers = headers or {}
+
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return self.payload
+
+        limited = FakeResponse(
+            [],
+            status_code=429,
+            headers={"Retry-After": "1"},
+        )
+        payload = {"symbols": [], "contracts": []}
+        success = FakeResponse(payload)
+
+        _EXCHANGE_INFO_CACHE["expires_at"] = 0.0
+        _EXCHANGE_INFO_CACHE["payload"] = None
+
+        try:
+            with patch("market_data.SESSION.get", side_effect=[limited, success]) as get:
+                with patch("market_data.time.sleep") as sleep:
+                    result = fetch_exchange_info(force_refresh=True)
+
+            self.assertEqual(result, payload)
+            self.assertEqual(get.call_count, 2)
+            sleep.assert_called_once_with(1.0)
+        finally:
+            _EXCHANGE_INFO_CACHE["expires_at"] = 0.0
+            _EXCHANGE_INFO_CACHE["payload"] = None
+
+
+
 if __name__ == "__main__":
     unittest.main()
