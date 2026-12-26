@@ -159,6 +159,23 @@ def run_market(market, args, start_ms, end_ms):
             fold["trades"] = WalkForwardBacktester._summarize(fold_trades)
         result["net_pnl"] = result["summary"]["net_pnl"]
         result["net_pnl_before_funding"] = result["summary"]["net_pnl_before_funding"]
+        mark_interval_ms = 60_000
+        expected_mark_candles = max(
+            0,
+            (end_ms // mark_interval_ms) - ((start_ms + mark_interval_ms - 1) // mark_interval_ms) + 1,
+        )
+        mark_times = [
+            candle.get("time")
+            for candle in mark_history["candles"]
+            if isinstance(candle, dict) and isinstance(candle.get("time"), int)
+        ]
+        funding_status_counts = {}
+        for trade in result["trades"]:
+            if trade.get("status") != "CLOSED":
+                continue
+            status = (trade.get("funding") or {}).get("funding_status", "UNKNOWN")
+            funding_status_counts[status] = funding_status_counts.get(status, 0) + 1
+
         result["funding_data"] = {
             "funding_source": funding_history["source"],
             "funding_records": len(funding_history["records"]),
@@ -171,6 +188,15 @@ def run_market(market, args, start_ms, end_ms):
             "mark_price_interval": "1m",
             "mark_price_method": "CANDLE_OPEN_MINUTE_LEVEL_PROXY_NOT_TICK_EXACT",
             "mark_price_candles": len(mark_history["candles"]),
+            "mark_price_pages_requested": mark_history.get("pages_requested", 0),
+            "mark_price_expected_candles": expected_mark_candles,
+            "mark_price_coverage_percent": (
+                round(len(mark_history["candles"]) / expected_mark_candles * 100.0, 4)
+                if expected_mark_candles else None
+            ),
+            "mark_price_first_time": min(mark_times) if mark_times else None,
+            "mark_price_last_time": max(mark_times) if mark_times else None,
+            "funding_trade_status_counts": funding_status_counts,
             "error": funding_error,
             "policy": "SETTLEMENT_MINUTE_MARK_OPEN_PROXY_FAIL_CLOSED_ON_AMBIGUITY",
         }
