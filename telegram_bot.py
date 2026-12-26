@@ -323,11 +323,11 @@ class TelegramBot:
         context_block = ""
         if timeframe_lines:
             context_block = (
-                "━━━━━━━━━━━━━━━━━━\\n"
-                "🧭 شواهد چندتایم‌فریمی\\n"
-                "━━━━━━━━━━━━━━━━━━\\n"
-                + "\\n".join(timeframe_lines)
-                + "\\n\\n"
+                "━━━━━━━━━━━━━━━━━━\n"
+                "🧭 شواهد چندتایم‌فریمی\n"
+                "━━━━━━━━━━━━━━━━━━\n"
+                + "\n".join(timeframe_lines)
+                + "\n\n"
             )
 
         message = (
