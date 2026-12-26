@@ -119,6 +119,11 @@ class WalkForwardBacktester:
                     "reason": "STOP_AND_TARGET_TOUCHED_SAME_CANDLE",
                 }
             if stop_hit:
+                stop_fill = (
+                    min(stop, float(candle["open"]))
+                    if direction == "LONG"
+                    else max(stop, float(candle["open"]))
+                )
                 return {
                     "status": "CLOSED",
                     "entry_index": entry_index,
@@ -126,10 +131,11 @@ class WalkForwardBacktester:
                     "direction": direction,
                     "entry": entry,
                     "stop_loss": stop,
+                    "exit_price": stop_fill,
                     "take_profits": targets,
                     "risk_budget": risk.get("risk_amount"),
                     "highest_target_hit": highest,
-                    "gross_r": self._trade_result(direction, entry, stop, targets, highest),
+                    "gross_r": self._trade_result(direction, entry, stop, targets, highest, exit_price=stop_fill),
                     "reason": "STOP_LOSS",
                 }
             highest = new_highest
@@ -142,6 +148,7 @@ class WalkForwardBacktester:
                     "entry": entry,
                     "stop_loss": stop,
                     "take_profits": targets,
+                    "risk_budget": risk.get("risk_amount"),
                     "highest_target_hit": highest,
                     "gross_r": self._trade_result(direction, entry, stop, targets, highest),
                     "reason": "TP3",
@@ -155,6 +162,7 @@ class WalkForwardBacktester:
             "entry": entry,
             "stop_loss": stop,
             "take_profits": targets,
+            "risk_budget": risk.get("risk_amount"),
             "highest_target_hit": highest,
             "gross_r": None,
             "reason": "END_OF_TEST_WINDOW_BEFORE_EXIT",
@@ -199,6 +207,7 @@ class WalkForwardBacktester:
         account_balance=1000.0,
         risk_percent=1.0,
         tick_size=None,
+        data_source="USER_SUPPLIED_CANDLES",
     ):
         """Evaluate sequential test folds; provider sees only the past prefix.
 
@@ -213,6 +222,8 @@ class WalkForwardBacktester:
             raise ValueError("market is required")
         if not isinstance(timeframe, str) or not timeframe.strip():
             raise ValueError("timeframe is required")
+        if not isinstance(data_source, str) or not data_source.strip():
+            raise ValueError("data_source is required")
         for name, value in (("warmup", warmup), ("test_window", test_window)):
             if isinstance(value, bool) or not isinstance(value, int) or value < 2:
                 raise ValueError(f"{name} must be an integer >= 2")
@@ -226,6 +237,9 @@ class WalkForwardBacktester:
             raise ValueError("risk_percent must be between 0 and 1")
         if tick_size is not None and (not self._finite(tick_size) or float(tick_size) <= 0):
             raise ValueError("tick_size must be positive and finite")
+
+        if len(frame) <= warmup + 1:
+            raise ValueError("Insufficient candles after warmup for out-of-sample testing")
 
         all_trades = []
         folds = []
@@ -293,6 +307,7 @@ class WalkForwardBacktester:
             "method": "EXPANDING_HISTORY_NEXT_OPEN_ENTRY",
             "market": market,
             "timeframe": timeframe,
+            "data_source": data_source,
             "candles": len(frame),
             "warmup_candles": warmup,
             "test_window_candles": test_window,
