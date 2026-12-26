@@ -2,9 +2,10 @@ import json
 import os
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from run_shadow_cycle import run_shadow_cycle
+from ultimate_ai import UltimateAI
 
 
 class ShadowCycleTests(unittest.TestCase):
@@ -71,6 +72,21 @@ class ShadowCycleTests(unittest.TestCase):
         self.assertEqual(result["markets"]["BTC/USD"]["analysis_status"], "SKIPPED")
         self.assertEqual(result["markets"]["XAU/USD"]["analysis_status"], "SKIPPED")
 
+
+    def test_real_bot_initializes_without_telegram_credentials(self):
+        # Real constructor must use the fail-closed Telegram stub.
+        with tempfile.TemporaryDirectory() as directory:
+            result = run_shadow_cycle(
+                fetcher=Mock(return_value={
+                    "BTC/USD": {"status": "ERROR", "error": "test skip"},
+                    "XAU/USD": {"status": "ERROR", "error": "test skip"},
+                }),
+                bot_factory=UltimateAI,
+                output_path=os.path.join(directory, "shadow.json"),
+            )
+        self.assertEqual(result["mode"], "SHADOW_READ_ONLY")
+        self.assertEqual(result["markets"]["BTC/USD"]["analysis_status"], "SKIPPED")
+        self.assertEqual(result["markets"]["XAU/USD"]["analysis_status"], "SKIPPED")
 
 if __name__ == "__main__":
     unittest.main()
