@@ -138,6 +138,35 @@ class PerformanceEngine:
         except (TypeError, ValueError, OverflowError):
             return False
 
+    @classmethod
+    def valid_paper_position_size(cls, position):
+        """Validate the minimum sizing metadata required for PAPER risk accounting."""
+        if not isinstance(position, dict):
+            return False
+
+        numeric_fields = (
+            "quantity",
+            "underlying_quantity",
+            "estimated_stop_loss",
+            "risk_budget",
+        )
+        values = {}
+        for field in numeric_fields:
+            value = position.get(field)
+            if not cls.valid_number(value) or float(value) <= 0:
+                return False
+            values[field] = float(value)
+
+        if values["estimated_stop_loss"] > values["risk_budget"] + 1e-8:
+            return False
+
+        if position.get("quantity_unit") not in ("BASE_ASSET", "CONTRACTS"):
+            return False
+        if position.get("instrument_type") not in ("SPOT", "USDT_PERPETUAL"):
+            return False
+
+        return True
+
     @staticmethod
     def now():
         return datetime.now(timezone.utc).isoformat()
@@ -778,21 +807,13 @@ class PerformanceEngine:
                 raise ValueError("Invalid aggregate risk cap")
 
             candidate_size = risk.get("position_size")
-            if not isinstance(candidate_size, dict):
-                logger.warning("Aggregate-risk signal rejected: missing position sizing")
+            if not self.valid_paper_position_size(candidate_size):
+                logger.warning(
+                    "Aggregate-risk signal rejected: missing or invalid PAPER position sizing"
+                )
                 return None
 
-            candidate_budget = candidate_size.get("risk_budget")
-            candidate_loss = candidate_size.get("estimated_stop_loss")
-            if (
-                not self.valid_number(candidate_budget)
-                or float(candidate_budget) <= 0
-                or not self.valid_number(candidate_loss)
-                or float(candidate_loss) <= 0
-                or float(candidate_loss) > float(candidate_budget) + 1e-8
-            ):
-                logger.warning("Aggregate-risk signal rejected: invalid candidate risk metadata")
-                return None
+            candidate_budget = candidate_size["risk_budget"]
 
             active_reserved = 0.0
             for existing in self.records:
@@ -849,6 +870,19 @@ class PerformanceEngine:
 
         if not isinstance(enforce_uniqueness, bool):
             raise ValueError("Invalid enforce_market_uniqueness")
+
+        # The production signal pipeline enables market uniqueness. Require
+        # complete exchange-rule sizing even when an aggregate cap is omitted,
+        # so every newly registered production PAPER trade is measurable.
+        if (
+            enforce_uniqueness
+            and aggregate_risk_cap is None
+            and not self.valid_paper_position_size(risk.get("position_size"))
+        ):
+            logger.warning(
+                "Production PAPER signal rejected: missing or invalid position sizing"
+            )
+            return None
 
         signal_timeframe = str(report.get("timeframe") or "15m").strip().lower()
         if enforce_uniqueness:
