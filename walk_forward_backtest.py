@@ -160,6 +160,7 @@ class WalkForwardBacktester:
                     "exit_price": stop_fill,
                     "take_profits": targets,
                     "risk_budget": risk.get("risk_amount"),
+                    "position_size": position_size,
                     "highest_target_hit": highest,
                     "gross_r": self._trade_result(direction, entry, stop, targets, highest, exit_price=stop_fill),
                     "reason": "STOP_LOSS",
