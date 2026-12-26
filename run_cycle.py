@@ -644,6 +644,48 @@ def report_due(state, now):
     return bucket, state.get("last_report_bucket") != bucket
 
 
+def register_approved_candidates(bot, candidates):
+    """
+    Register every independently approved market signal.
+
+    A valid BTC signal must not suppress a valid XAU signal (or vice versa).
+    Duplicate protection remains inside UltimateAI.register_and_send and
+    PerformanceEngine, where it is scoped to the individual market.
+    """
+    registered = []
+
+    for candidate in candidates:
+        if not isinstance(candidate, dict):
+            logger.warning("Skipping malformed paper signal candidate")
+            continue
+
+        market = candidate.get("market")
+        direction = candidate.get("signal")
+        score = candidate.get("quality_score")
+
+        if market not in bot.MARKETS or direction not in ("LONG", "SHORT"):
+            logger.warning(
+                "Skipping invalid candidate: market=%s direction=%s",
+                market,
+                direction,
+            )
+            continue
+
+        signal_id = bot.register_and_send(candidate)
+
+        if signal_id is not None:
+            registered.append(signal_id)
+            logger.info(
+                "Approved paper candidate registered: %s %s score=%s id=%s",
+                market,
+                direction,
+                score,
+                signal_id,
+            )
+
+    return registered
+
+
 def run_cycle():
     bot = UltimateAI()
 
@@ -742,24 +784,18 @@ def run_cycle():
                     f"({type(error).__name__})."
                 )
 
-        # Only the highest-scoring approved candidate is sent per cycle.
+        # Each market is independent: deliver every approved candidate.
         if candidates:
-            candidates.sort(
-                key=lambda item: float(
-                    item.get("quality_score", 0)
-                ),
-                reverse=True,
+            registered_ids = register_approved_candidates(
+                bot,
+                candidates,
             )
 
-            best = candidates[0]
-            bot.register_and_send(best)
-
-            logger.info(
-                "Best approved candidate selected: %s %s score=%s",
-                best.get("market"),
-                best.get("signal"),
-                best.get("quality_score"),
-            )
+            if not registered_ids:
+                logger.info(
+                    "No new paper signals registered; all candidates "
+                    "were rejected as duplicates or invalid."
+                )
 
         else:
             bot.telegram.send_status(
