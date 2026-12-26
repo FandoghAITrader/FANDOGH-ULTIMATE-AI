@@ -14,6 +14,9 @@ on:
       - "PAPER_BACKTEST_GUIDE.md"
       - "tests/test_historical_market_data.py"
       - "walk_forward_backtest.py"
+      - "paper_metrics.py"
+      - "tests/test_paper_metrics.py"
+      - "tests/test_paper_backtest_workflow.py"
       - "production_signal_provider.py"
       - "telegram_bot.py"
       - "ultimate_ai.py"
@@ -46,6 +49,11 @@ jobs:
     name: Historical PAPER evaluation
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        slippage_bps: [2, 5, 10]
 
     steps:
       - name: Checkout repository
@@ -65,10 +73,12 @@ jobs:
 
       - name: Run production-pipeline walk-forward backtest
         env:
-          PAPER_BTC_FEE_RATE: ${{ secrets.PAPER_BTC_FEE_RATE }}
-          PAPER_BTC_SLIPPAGE_BPS: ${{ secrets.PAPER_BTC_SLIPPAGE_BPS }}
-          PAPER_XAU_FEE_RATE: ${{ secrets.PAPER_XAU_FEE_RATE }}
-          PAPER_XAU_SLIPPAGE_BPS: ${{ secrets.PAPER_XAU_SLIPPAGE_BPS }}
+          # Toobit VIP0 USDT-perpetual taker fee, charged on entry and exit.
+          PAPER_BTC_FEE_RATE: "0.0008"
+          PAPER_XAU_FEE_RATE: "0.0008"
+          # Sensitivity scenarios, not measured historical execution slippage.
+          PAPER_BTC_SLIPPAGE_BPS: "${{ matrix.slippage_bps }}"
+          PAPER_XAU_SLIPPAGE_BPS: "${{ matrix.slippage_bps }}"
         run: |
           python run_paper_backtest.py \
             --market "${{ inputs.market || 'ALL' }}" \
@@ -83,7 +93,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: fandogh-paper-backtest-${{ github.run_id }}
+          name: fandogh-paper-backtest-${{ matrix.slippage_bps }}bps-${{ github.run_id }}
           path: backtest_results/*.json
           if-no-files-found: ignore
           retention-days: 30
