@@ -616,6 +616,19 @@ class UltimateAI:
             return False
 
     @staticmethod
+    def is_valid_entry_timeframe_result(result):
+        """Return True only for a genuinely analyzed directional timeframe."""
+        if not isinstance(result, dict):
+            return False
+        trend = str(result.get("trend", "")).upper()
+        position = str(result.get("price_position", "")).upper()
+        return (
+            trend in ("BULLISH", "BEARISH")
+            and position in ("ABOVE_EMA20", "BELOW_EMA20")
+            and isinstance(result.get("is_pullback", False), bool)
+        )
+
+    @staticmethod
     def validate_entry_confirmation(proposed_direction, timeframe_results):
         """
         Validate the 15m setup and 5m trigger.
@@ -632,13 +645,13 @@ class UltimateAI:
 
         entry = timeframe_results.get("15m")
         entry_timeframe = "15M"
-        if not isinstance(entry, dict):
-            # Historical 90-day feeds may lack 15m candles. Use a stricter
-            # completed 4h continuation check; never infer a 4h pullback
-            # trigger without lower-timeframe confirmation.
+        if not UltimateAI.is_valid_entry_timeframe_result(entry):
+            # MultiTimeframeAnalyzer returns a placeholder dictionary even
+            # when a timeframe has insufficient candles. Treat that placeholder
+            # as missing and use the strict completed-4h continuation fallback.
             entry = timeframe_results.get("4h")
             entry_timeframe = "4H"
-        if not isinstance(entry, dict):
+        if not UltimateAI.is_valid_entry_timeframe_result(entry):
             return False, "MISSING_ENTRY_TIMEFRAME_DATA"
 
         expected_trend = (
@@ -880,11 +893,11 @@ class UltimateAI:
 
         entry_result = timeframe_results.get(self.ENTRY_TIMEFRAME)
         entry_timeframe = self.ENTRY_TIMEFRAME
-        if not isinstance(entry_result, dict):
+        if not self.is_valid_entry_timeframe_result(entry_result):
             entry_result = timeframe_results.get("4h")
             entry_timeframe = "4h"
 
-        if not isinstance(entry_result, dict):
+        if not self.is_valid_entry_timeframe_result(entry_result):
             logger.info(
                 "%s: missing 15m and 4h entry confirmation data",
                 market,
@@ -1035,9 +1048,7 @@ class UltimateAI:
         try:
             entry = resolve_entry_price(
                 main_timeframe_price=main_price,
-                entry_timeframe_result=timeframe_results.get(
-                    self.ENTRY_TIMEFRAME
-                ),
+                entry_timeframe_result=entry_result,
                 atr=atr,
                 max_deviation_atr=1.0,
             )
@@ -1111,8 +1122,8 @@ class UltimateAI:
         reasons = [
             "تحلیل اصلی بر اساس کندل بسته‌شده ۱ساعته انجام شده است.",
             "تایم‌فریم‌های ۴ساعته و ۱ساعته به‌عنوان شواهد زمینه‌ای در امتیاز نهایی لحاظ شده‌اند.",
-            "تایم‌فریم ۱۵دقیقه‌ای برای تأیید جهت و موقعیت ورود استفاده شده است.",
-            "قیمت ورود از آخرین قیمت معتبر تایم‌فریم ۱۵دقیقه‌ای گرفته شده است.",
+            f"تایم‌فریم {entry_timeframe} برای تأیید جهت و موقعیت ورود استفاده شده است.",
+            f"قیمت ورود از آخرین قیمت معتبر تایم‌فریم {entry_timeframe} گرفته شده است.",
             "اختلاف قیمت ورود با مرجع ۱ساعته حداکثر یک ATR است.",
             "ساختار بازار در امتیاز کیفیت تحلیل لحاظ شده است.",
             "شاخص‌های روند، مومنتوم و نوسان بررسی شده‌اند.",
@@ -1152,7 +1163,7 @@ class UltimateAI:
 
             "timeframe": self.MAIN_TIMEFRAME,
             "main_timeframe": "1h",
-            "entry_timeframe": "15m",
+            "entry_timeframe": entry_timeframe,
 
             "signal_candle_time": (
                 str(candle_time)
