@@ -100,6 +100,7 @@ class RiskEngine:
         atr,
         account_balance=1000,
         tick_size=None,
+        risk_amount=None,
     ):
 
         if direction not in ("LONG", "SHORT"):
@@ -207,10 +208,19 @@ class RiskEngine:
             ):
                 raise ValueError("Invalid SHORT targets")
 
-        risk_amount = (
-            account_balance *
-            self.max_risk_percent / 100
+        maximum_risk_amount = (
+            account_balance * self.max_risk_percent / 100
         )
+        if risk_amount is None:
+            risk_amount = maximum_risk_amount
+        else:
+            if not self.valid_number(risk_amount):
+                raise ValueError("Invalid risk amount override")
+            risk_amount = float(risk_amount)
+            if risk_amount <= 0 or risk_amount > maximum_risk_amount + 1e-9:
+                raise ValueError("Risk amount override exceeds per-trade limit")
+
+        risk_percent = risk_amount / account_balance * 100
 
         return {
             "direction": direction,
@@ -223,7 +233,7 @@ class RiskEngine:
             "risk_reward_ratios": list(self.ratios),
             "account_balance": round(account_balance, 2),
             "risk_amount": round(risk_amount, 2),
-            "risk_percent": self.max_risk_percent,
+            "risk_percent": round(risk_percent, 6),
             "price_precision": self.price_precision,
             "tick_size": tick_size,
             "mode": "PAPER_ONLY",
