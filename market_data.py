@@ -4,6 +4,8 @@ import requests
 import pandas as pd
 import numpy as np
 
+from position_sizing import parse_market_rules
+
 logger = logging.getLogger("FANDOGH_MARKET_DATA")
 
 TIMEOUT = 25
@@ -79,6 +81,28 @@ def fetch_exchange_info(force_refresh=False):
     _EXCHANGE_INFO_CACHE["payload"] = payload
     _EXCHANGE_INFO_CACHE["expires_at"] = now + EXCHANGE_INFO_CACHE_SECONDS
     return payload
+
+
+def fetch_market_rules(market, force_refresh=False):
+    """Return validated current price and quantity rules for one market."""
+    if market not in MARKET_SYMBOLS:
+        raise ValueError(f"Unsupported market: {market}")
+    exchange_info = fetch_exchange_info(force_refresh=force_refresh)
+    rules = parse_market_rules(
+        exchange_info,
+        market,
+        MARKET_SYMBOLS[market],
+    )
+    logger.info(
+        "%s exchange rules loaded: symbol=%s type=%s tick=%s step=%s multiplier=%s",
+        market,
+        rules["symbol"],
+        rules["instrument_type"],
+        rules["tick_size"],
+        rules["step_size"],
+        rules["contract_multiplier"],
+    )
+    return rules
 
 
 def fetch_market_tick_size(market, force_refresh=False):
@@ -514,7 +538,8 @@ def fetch_market_data():
 
             # A signal is not allowed unless the current exchange tick size
             # for this exact spot/contract symbol is available and valid.
-            tick_size = fetch_market_tick_size(market)
+            trading_rules = fetch_market_rules(market)
+            tick_size = float(trading_rules["tick_size"])
 
             timeframe_data = fetch_timeframes(market, candles)
             config = MARKET_SYMBOLS[market]
@@ -530,6 +555,7 @@ def fetch_market_data():
                 "source_symbol": config["symbol"],
                 "tick_size": tick_size,
                 "tick_size_source": "TOOBIT_EXCHANGE_INFO_PRICE_FILTER",
+                "trading_rules": trading_rules,
             }
 
             # Live ticker is supplemental display data. Its failure must not
