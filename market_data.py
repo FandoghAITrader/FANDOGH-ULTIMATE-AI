@@ -739,11 +739,11 @@ def fetch_historical_toobit(
     limit=1000,
     max_pages=1000,
 ):
-    """Fetch historical OHLCV candles across the full requested time window.
+    """Fetch completed OHLCV candles using bounded, non-overlapping windows.
 
-    Toobit caps each response at 1000 candles. Depending on the requested
-    range, the endpoint can return the newest page first or an earlier page.
-    This fetcher supports both forward and backward time-window pagination.
+    Each request spans at most the configured number of intervals. This avoids
+    relying on exchange-specific behavior when a very wide time range is
+    combined with a 1000-candle response cap.
     """
     if market not in MARKET_SYMBOLS:
         raise ValueError(f"Unsupported market: {market}")
@@ -769,75 +769,42 @@ def fetch_historical_toobit(
     config = MARKET_SYMBOLS[market]
     interval_ms = INTERVALS[interval]
     cursor = start_time_ms
-    backward_end = end_time_ms
-    direction = "forward"
     pages = 0
     collected = []
 
-    while True:
+    while cursor < end_time_ms:
         pages += 1
         if pages > max_pages:
             raise RuntimeError("Historical download exceeded max_pages")
 
-        if direction == "forward":
-            request_start = cursor
-            request_end = end_time_ms
-        else:
-            request_start = start_time_ms
-            request_end = backward_end
-
+        request_end = min(
+            end_time_ms,
+            cursor + limit * interval_ms - 1,
+        )
         response = _get_historical_page({
             "symbol": config["symbol"],
             "interval": interval,
-            "startTime": request_start,
+            "startTime": cursor,
             "endTime": request_end,
             "limit": limit,
         })
         rows = _extract_rows(response.json())
-        if not rows:
-            break
+        if rows:
+            page = _normalize_candle_rows(rows, market)
+            page = page[
+                (page["time"] >= cursor)
+                & (page["time"] <= request_end)
+            ].copy()
+            if not page.empty:
+                page = page.sort_values("time").drop_duplicates(
+                    "time", keep="last"
+                )
+                collected.append(page)
 
-        page = _normalize_candle_rows(rows, market)
-        page = page[
-            (page["time"] >= request_start)
-            & (page["time"] <= request_end)
-        ].copy()
-        if page.empty:
-            break
-
-        page = page.sort_values("time").drop_duplicates(
-            "time", keep="last"
-        )
-        first_time = int(page["time"].min())
-        last_time = int(page["time"].max())
-        collected.append(page)
-
-        if direction == "forward":
-            next_cursor = last_time + interval_ms
-            if next_cursor <= cursor:
-                raise RuntimeError("Historical pagination did not advance")
-
-            if next_cursor < end_time_ms:
-                cursor = next_cursor
-                continue
-
-            # If a full page reaches the requested end but starts after the
-            # requested beginning, the API has returned the newest page.
-            # Walk backward to retrieve the omitted older candles.
-            if pages == 1 and len(page) >= limit and first_time > start_time_ms:
-                direction = "backward"
-                backward_end = first_time - 1
-                continue
-            break
-
-        # Backward pagination: move the inclusive upper bound to immediately
-        # before the oldest candle returned by this page.
-        if first_time <= start_time_ms:
-            break
-        next_end = first_time - 1
-        if next_end >= backward_end:
-            raise RuntimeError("Historical backward pagination did not advance")
-        backward_end = next_end
+        next_cursor = request_end + 1
+        if next_cursor <= cursor:
+            raise RuntimeError("Historical pagination did not advance")
+        cursor = next_cursor
 
     if not collected:
         raise ValueError(f"{market} {interval}: no historical candles returned")
@@ -868,19 +835,31 @@ def fetch_historical_toobit(
     if invalid.any():
         raise ValueError("Historical OHLC structure is invalid")
 
-    # The requested end is a cutoff, not permission to use a still-forming bar.
     result = result[
         result["time"] + interval_ms <= end_time_ms
     ].copy().reset_index(drop=True)
     if result.empty:
         raise ValueError("No completed historical candles in requested range")
 
+    first_time = int(result["time"].iloc[0])
+    last_time = int(result["time"].iloc[-1])
+    if first_time - start_time_ms > interval_ms:
+        raise ValueError(
+            f"Historical coverage starts late for {market} {interval}: "
+            f"requested={start_time_ms} actual={first_time}"
+        )
+    if end_time_ms - (last_time + interval_ms) > interval_ms:
+        raise ValueError(
+            f"Historical coverage ends early for {market} {interval}: "
+            f"requested_end={end_time_ms} actual_last={last_time}"
+        )
+
     result["time"] = result["time"].astype("int64")
     logger.info(
-        "%s downloaded %s completed historical %s candles from Toobit in %s pages "
-        "(requested_start=%s actual_start=%s actual_end=%s)",
+        "%s downloaded %s completed historical %s candles from Toobit in %s "
+        "bounded pages (requested_start=%s actual_start=%s actual_end=%s)",
         market, len(result), interval, pages,
-        start_time_ms, int(result["time"].iloc[0]), int(result["time"].iloc[-1]),
+        start_time_ms, first_time, last_time,
     )
     return result
 
