@@ -39,7 +39,6 @@ class TwoHourStatusReportTests(unittest.TestCase):
             "core report", [], [], {}, now=now
         )
         self.assertIn("سیگنال‌های ثبت‌شده: 0", report)
-        self.assertIn("هیچ" , report) if False else None
         self.assertIn("در این بازه دلیل رد جدیدی ثبت نشده است.", report)
 
 
