@@ -824,7 +824,7 @@ def fetch_historical_toobit(
             # If a full page reaches the requested end but starts after the
             # requested beginning, the API has returned the newest page.
             # Walk backward to retrieve the omitted older candles.
-            if len(page) >= limit and first_time > start_time_ms:
+            if pages == 1 and len(page) >= limit and first_time > start_time_ms:
                 direction = "backward"
                 backward_end = first_time - 1
                 continue
