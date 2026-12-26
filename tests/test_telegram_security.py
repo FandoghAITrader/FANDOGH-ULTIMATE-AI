@@ -61,6 +61,29 @@ class TelegramSecurityTests(unittest.TestCase):
         bot.close()
 
     @patch.dict(os.environ, ENV, clear=True)
+    def test_token_and_api_url_are_not_logged_from_request_exception(self):
+        bot = TelegramBot()
+        secret_url = f"{bot.api_url}/sendMessage"
+        bot.session.post = Mock(
+            side_effect=requests.exceptions.ConnectionError(
+                f"Request failed for {secret_url}"
+            )
+        )
+
+        with self.assertLogs(
+            "FANDOGH_TELEGRAM",
+            level=logging.ERROR,
+        ) as captured:
+            result = bot.send_message("Safe test message")
+
+        self.assertFalse(result)
+        logs = " ".join(captured.output)
+        self.assertNotIn(self.ENV["BOT_TOKEN"], logs)
+        self.assertNotIn(secret_url, logs)
+        self.assertIn("ConnectionError", logs)
+        bot.close()
+
+    @patch.dict(os.environ, ENV, clear=True)
     def test_token_is_not_in_message_text(self):
         bot = TelegramBot()
 
