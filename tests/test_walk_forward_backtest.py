@@ -314,6 +314,31 @@ class WalkForwardBacktesterTests(unittest.TestCase):
         self.assertIsNone(trade["position_size"])
         self.assertEqual(result["summary"]["rejected_entries"], 1)
 
+    def test_summary_withholds_net_pnl_when_any_closed_trade_has_no_costs(self):
+        summary = self.engine._summarize([
+            {"status": "CLOSED", "gross_r": 1.0, "costs": {
+                "net_pnl": 5.0, "net_pnl_before_funding": 5.0,
+                "funding_included": False,
+            }},
+            {"status": "CLOSED", "gross_r": -1.0, "costs": None},
+        ])
+        self.assertEqual(summary["cost_coverage_trades"], 1)
+        self.assertEqual(summary["cost_missing_trades"], 1)
+        self.assertEqual(summary["net_pnl_status"], "INCOMPLETE_COST_COVERAGE")
+        self.assertIsNone(summary["net_pnl"])
+        self.assertIsNone(summary["net_pnl_before_funding"])
+
+    def test_summary_withholds_perpetual_net_pnl_without_funding(self):
+        summary = self.engine._summarize([
+            {"status": "CLOSED", "gross_r": 1.0, "costs": {
+                "net_pnl": None, "net_pnl_before_funding": 4.0,
+                "funding_included": False,
+            }},
+        ])
+        self.assertEqual(summary["net_pnl_status"], "FUNDING_NOT_INCLUDED")
+        self.assertIsNone(summary["net_pnl"])
+        self.assertEqual(summary["net_pnl_before_funding"], 4.0)
+
     def test_insufficient_out_of_sample_data_is_rejected(self):
         frame = candles([(100, 101, 99, 100)] * 4)
         with self.assertRaises(ValueError):
