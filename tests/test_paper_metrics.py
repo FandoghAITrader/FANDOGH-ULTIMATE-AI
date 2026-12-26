@@ -2,6 +2,7 @@
 import unittest
 
 from paper_metrics import PaperMetrics
+from walk_forward_backtest import WalkForwardBacktester
 
 
 def make_record(
@@ -395,6 +396,45 @@ class PaperMetricsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             PaperMetrics.summarize_by_field([], "account_balance")
 
+
+    def test_vip0_fee_and_slippage_scenarios_are_explicit(self):
+        for slippage in (2, 5, 10):
+            model = PaperMetrics.configured_cost_model("BTC/USD", {
+                "PAPER_BTC_FEE_RATE": "0.0008",
+                "PAPER_BTC_SLIPPAGE_BPS": str(slippage),
+            })
+            self.assertEqual(model["fee_rate"], 0.0008)
+            self.assertEqual(model["slippage_bps"], float(slippage))
+
+    def test_perpetual_costs_report_before_funding_but_withhold_final_net(self):
+        costs = WalkForwardBacktester._trade_costs(
+            direction="LONG",
+            entry=100.0,
+            exit_prices=[105.0, 110.0, 115.0],
+            position_size={"underlying_quantity": 3.0},
+            cost_model={"fee_rate": 0.0008, "slippage_bps": 5, "source": "TEST"},
+            instrument_type="USDT_PERPETUAL",
+        )
+        self.assertIsNotNone(costs)
+        self.assertGreater(costs["fees"], 0)
+        self.assertGreater(costs["slippage_cost"], 0)
+        self.assertIsNotNone(costs["net_pnl_before_funding"])
+        self.assertIsNone(costs["net_pnl"])
+        self.assertEqual(costs["net_pnl_status"], "FUNDING_NOT_INCLUDED")
+
+    def test_spot_costs_can_report_net_after_fees_and_slippage(self):
+        costs = WalkForwardBacktester._trade_costs(
+            direction="SHORT",
+            entry=100.0,
+            exit_prices=[95.0, 90.0, 85.0],
+            position_size={"underlying_quantity": 3.0},
+            cost_model={"fee_rate": 0.0008, "slippage_bps": 2, "source": "TEST"},
+            instrument_type="SPOT",
+        )
+        self.assertIsNotNone(costs)
+        self.assertIsNotNone(costs["net_pnl"])
+        self.assertEqual(costs["net_pnl"], costs["net_pnl_before_funding"])
+        self.assertEqual(costs["net_pnl_status"], "SPOT_COSTS_APPLIED")
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
