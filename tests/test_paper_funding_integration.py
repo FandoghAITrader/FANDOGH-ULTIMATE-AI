@@ -1,0 +1,106 @@
+import unittest
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+from run_paper_backtest import run_market
+
+
+class PaperFundingIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        self.start = 1_800_000_000_000
+        self.hour = 3_600_000
+        self.event_time = self.start + self.hour
+        self.trade = {
+            "status": "CLOSED",
+            "direction": "LONG",
+            "entry_candle_time": self.start,
+            "exit_candle_time": self.start + 2 * self.hour,
+            "target_hit_candle_times": [None, None, None],
+            "position_size": {"underlying_quantity": 2.0},
+            "gross_r": 1.0,
+            "fold": 1,
+            "costs": {
+                "net_pnl_before_funding": 10.0,
+                "net_pnl": None,
+                "funding_included": False,
+            },
+        }
+        self.result = {
+            "trades": [self.trade],
+            "folds": [{"fold": 1, "trades": {}}],
+            "summary": {},
+        }
+        self.rules = {
+            "instrument_type": "USDT_PERPETUAL",
+            "symbol": "XAU-SWAP-USDT",
+            "tick_size": 0.1,
+        }
+        self.args = SimpleNamespace(
+            warmup=250,
+            test_window=250,
+            step=250,
+            balance=1000.0,
+            risk_percent=1.0,
+        )
+
+    def _patches(self, funding_complete=True):
+        return [
+            patch("run_paper_backtest.fetch_historical_toobit", return_value=[]),
+            patch("run_paper_backtest.fetch_market_rules", return_value=self.rules),
+            patch("run_paper_backtest.PaperMetrics.configured_cost_model", return_value={
+                "fee_rate": 0.001, "slippage_bps": 2, "source": "TEST"
+            }),
+            patch("run_paper_backtest.ProductionSignalProvider", return_value=MagicMock()),
+            patch("run_paper_backtest.WalkForwardBacktester.run", return_value=self.result),
+            patch("run_paper_backtest.fetch_historical_funding_rates", return_value={
+                "records": [{
+                    "id": 9,
+                    "settle_time": self.event_time,
+                    "settle_rate": 0.001,
+                    "funding_type": 0,
+                }],
+                "pagination_complete": funding_complete,
+                "reached_start": True,
+                "end_coverage_complete": funding_complete,
+                "newest_settlement_time": self.event_time,
+                "latest_period_ms": 8 * self.hour,
+                "source": "TEST_FUNDING",
+            }),
+            patch("run_paper_backtest.fetch_historical_mark_prices", return_value={
+                "candles": [{"time": self.event_time, "open": 2500.0}],
+                "source": "TEST_MARK",
+            }),
+        ]
+
+    def test_complete_historical_funding_updates_trade_and_fold_summary(self):
+        with self._patches():
+            result = run_market("XAU/USD", self.args, self.start, self.start + 3 * self.hour)
+        trade = result["trades"][0]
+        self.assertTrue(trade["costs"]["funding_included"])
+        self.assertAlmostEqual(trade["costs"]["funding_pnl"], -5.0)
+        self.assertAlmostEqual(trade["costs"]["net_pnl"], 5.0)
+        self.assertAlmostEqual(result["summary"]["net_pnl"], 5.0)
+        self.assertEqual(
+            result["summary"]["net_pnl_status"],
+            "COMPLETE_WITH_HISTORICAL_FUNDING",
+        )
+        self.assertEqual(
+            result["funding_data"]["mark_price_method"],
+            "CANDLE_OPEN_MINUTE_LEVEL_PROXY_NOT_TICK_EXACT",
+        )
+
+    def test_incomplete_funding_history_keeps_gross_results_but_withholds_net(self):
+        with self._patches(funding_complete=False):
+            result = run_market("XAU/USD", self.args, self.start, self.start + 3 * self.hour)
+        trade = result["trades"][0]
+        self.assertFalse(trade["costs"]["funding_included"])
+        self.assertIsNone(trade["costs"]["net_pnl"])
+        self.assertEqual(
+            trade["costs"]["funding_status"], "FUNDING_HISTORY_INCOMPLETE"
+        )
+        self.assertIsNone(result["summary"]["net_pnl"])
+        self.assertEqual(result["summary"]["funding_excluded_trades"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
