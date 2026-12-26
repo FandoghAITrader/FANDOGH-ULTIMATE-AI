@@ -34,7 +34,9 @@ jobs:
           mkdir -p .paper-state
           git show origin/paper-state:performance.json.enc > .paper-state/performance.json.enc
           git show origin/paper-state:report_state.json.enc > .paper-state/report_state.json.enc
-          git show origin/paper-state:opportunities.json.enc > .paper-state/opportunities.json.enc
+          if git cat-file -e origin/paper-state:opportunities.json.enc 2>/dev/null; then
+            git show origin/paper-state:opportunities.json.enc > .paper-state/opportunities.json.enc
+          fi
 
       - name: Restore encrypted state without modifying it
         env:
