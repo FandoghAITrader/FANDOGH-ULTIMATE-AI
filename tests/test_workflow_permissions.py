@@ -59,6 +59,12 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
         self.assertIn("exit 1", publisher_step)
         self.assertIn('[ -n "$STATE_REF" ]', publisher_step)
 
+    def test_system_integration_discovery_targets_the_actual_test_directory(self):
+        self.assertIn(
+            'python -m unittest discover -s tests/test_system_integration.py/tests -p "test*.py" -v',
+            self.workflow,
+        )
+
     def test_regression_tests_run_before_persistent_state_restore(self):
         tests = self.workflow.index("name: Run root regression tests")
         restore = self.workflow.index("name: Restore encrypted state")
