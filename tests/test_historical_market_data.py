@@ -92,6 +92,42 @@ class HistoricalMarketDataTests(unittest.TestCase):
             self.start + 2 * self.hour,
         )
 
+    def test_backfills_older_pages_when_exchange_returns_newest_page_first(self):
+        newest_page = FakeResponse([
+            self.row(self.start + self.hour),
+            self.row(self.start + 2 * self.hour),
+        ])
+        older_page = FakeResponse([
+            self.row(self.start),
+        ])
+
+        with patch(
+            "market_data.SESSION.get",
+            side_effect=[newest_page, older_page],
+        ) as get:
+            result = fetch_historical_toobit(
+                "BTC/USD", "1h", self.start,
+                self.start + 3 * self.hour, limit=2,
+            )
+
+        self.assertEqual(
+            result["time"].tolist(),
+            [
+                self.start,
+                self.start + self.hour,
+                self.start + 2 * self.hour,
+            ],
+        )
+        self.assertEqual(get.call_count, 2)
+        self.assertEqual(
+            get.call_args_list[1].kwargs["params"]["endTime"],
+            self.start + self.hour - 1,
+        )
+        self.assertEqual(
+            get.call_args_list[1].kwargs["params"]["startTime"],
+            self.start,
+        )
+
     def test_drops_candle_that_was_not_closed_by_end_cutoff(self):
         cutoff = self.start + 2 * self.hour + 30 * 60_000
         response = FakeResponse([
