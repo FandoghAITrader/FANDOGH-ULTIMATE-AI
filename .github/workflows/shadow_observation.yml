@@ -22,7 +22,7 @@ concurrency:
 jobs:
   shadow-analysis:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     permissions:
       contents: read
     steps:
@@ -43,13 +43,15 @@ jobs:
           pip install -r requirements.txt
 
       - name: Run isolated read-only shadow analysis
-        run: python run_shadow_cycle.py
+        run: python run_shadow_series.py
 
       - name: Upload shadow observation
         if: always() && hashFiles('shadow_observation.json') != ''
         uses: actions/upload-artifact@v7
         with:
           name: fandogh-shadow-observation-${{ github.run_id }}
-          path: shadow_observation.json
+          path: |
+            shadow_series.json
+            shadow_cycle_*.json
           if-no-files-found: error
           retention-days: 7
