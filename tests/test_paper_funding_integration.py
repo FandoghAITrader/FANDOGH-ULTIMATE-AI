@@ -1,4 +1,5 @@
 import unittest
+from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -73,7 +74,9 @@ class PaperFundingIntegrationTests(unittest.TestCase):
         ]
 
     def test_complete_historical_funding_updates_trade_and_fold_summary(self):
-        with self._patches():
+        with ExitStack() as stack:
+            for patcher in self._patches():
+                stack.enter_context(patcher)
             result = run_market("XAU/USD", self.args, self.start, self.start + 3 * self.hour)
         trade = result["trades"][0]
         self.assertTrue(trade["costs"]["funding_included"])
@@ -90,7 +93,9 @@ class PaperFundingIntegrationTests(unittest.TestCase):
         )
 
     def test_incomplete_funding_history_keeps_gross_results_but_withholds_net(self):
-        with self._patches(funding_complete=False):
+        with ExitStack() as stack:
+            for patcher in self._patches(funding_complete=False):
+                stack.enter_context(patcher)
             result = run_market("XAU/USD", self.args, self.start, self.start + 3 * self.hour)
         trade = result["trades"][0]
         self.assertFalse(trade["costs"]["funding_included"])
