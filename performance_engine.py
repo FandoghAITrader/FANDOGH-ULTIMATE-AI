@@ -766,6 +766,78 @@ class PerformanceEngine:
         if not market:
             raise ValueError("Invalid market")
 
+        # Portfolio-aware paper signals reserve risk atomically while the
+        # performance store is locked. Legacy/generic callers remain unchanged.
+        aggregate_risk_cap = report.get("aggregate_risk_cap")
+        if aggregate_risk_cap is not None:
+            if (
+                not self.valid_number(aggregate_risk_cap)
+                or float(aggregate_risk_cap) <= 0
+            ):
+                raise ValueError("Invalid aggregate risk cap")
+
+            candidate_size = risk.get("position_size")
+            if not isinstance(candidate_size, dict):
+                logger.warning("Aggregate-risk signal rejected: missing position sizing")
+                return None
+
+            candidate_budget = candidate_size.get("risk_budget")
+            candidate_loss = candidate_size.get("estimated_stop_loss")
+            if (
+                not self.valid_number(candidate_budget)
+                or float(candidate_budget) <= 0
+                or not self.valid_number(candidate_loss)
+                or float(candidate_loss) <= 0
+                or float(candidate_loss) > float(candidate_budget) + 1e-8
+            ):
+                logger.warning("Aggregate-risk signal rejected: invalid candidate risk metadata")
+                return None
+
+            active_reserved = 0.0
+            for existing in self.records:
+                if (
+                    not isinstance(existing, dict)
+                    or existing.get("status") not in ("OPEN", "REVIEW_REQUIRED")
+                ):
+                    continue
+
+                existing_size = existing.get("position_size")
+                if not isinstance(existing_size, dict):
+                    logger.error(
+                        "Aggregate-risk check failed closed: active record %s has no position sizing",
+                        existing.get("id"),
+                    )
+                    return None
+
+                existing_budget = existing_size.get("risk_budget")
+                existing_loss = existing_size.get("estimated_stop_loss")
+                if (
+                    not self.valid_number(existing_budget)
+                    or float(existing_budget) <= 0
+                    or not self.valid_number(existing_loss)
+                    or float(existing_loss) <= 0
+                    or float(existing_loss) > float(existing_budget) + 1e-8
+                ):
+                    logger.error(
+                        "Aggregate-risk check failed closed: active record %s has invalid risk metadata",
+                        existing.get("id"),
+                    )
+                    return None
+
+                active_reserved += float(existing_budget)
+
+            if (
+                active_reserved + float(candidate_budget)
+                > float(aggregate_risk_cap) + 1e-8
+            ):
+                logger.info(
+                    "Aggregate-risk limit rejected signal: active=%.8f candidate=%.8f cap=%.8f",
+                    active_reserved,
+                    float(candidate_budget),
+                    float(aggregate_risk_cap),
+                )
+                return None
+
         # Uniqueness is opt-in. The main paper-signal pipeline
         # explicitly enables it; generic engine users and tests
         # retain the ability to register multiple historical records.
@@ -824,6 +896,14 @@ class PerformanceEngine:
             "position_size": copy.deepcopy(
                 risk.get("position_size")
             ) if isinstance(risk.get("position_size"), dict) else None,
+            "aggregate_risk_cap": (
+                float(aggregate_risk_cap)
+                if aggregate_risk_cap is not None else None
+            ),
+            "reserved_risk_amount": (
+                float(risk["position_size"]["risk_budget"])
+                if aggregate_risk_cap is not None else None
+            ),
             "cost_model": copy.deepcopy(
                 report.get("cost_model")
             ) if isinstance(report.get("cost_model"), dict) else None,
