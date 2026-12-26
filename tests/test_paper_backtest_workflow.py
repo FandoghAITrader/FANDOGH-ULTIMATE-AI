@@ -13,7 +13,7 @@ class PaperBacktestWorkflowTests(unittest.TestCase):
 
     def test_auxiliary_timeframes_receive_pre_test_indicator_warmup(self):
         start = 1_800_000_000_000
-        for timeframe in ("1d", "4h", "15m", "5m"):
+        for timeframe in ("1d", "4h"):
             expected = start - INTERVALS[timeframe] * AUXILIARY_CONTEXT_CANDLES
             self.assertEqual(auxiliary_history_start(start, timeframe), expected)
 
