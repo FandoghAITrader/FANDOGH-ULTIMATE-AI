@@ -250,7 +250,9 @@ class WalkForwardBacktester:
             fold_number += 1
             test_end = min(test_start + test_window, len(frame))
             fold_trades = []
-            cursor = test_start
+            # The first out-of-sample signal is formed from exactly the
+            # warmup candles; its simulated entry is the next candle open.
+            cursor = test_start - 1
             while cursor < test_end - 1:
                 history = frame.iloc[:cursor + 1].copy()
                 candidate = signal_provider(history)
