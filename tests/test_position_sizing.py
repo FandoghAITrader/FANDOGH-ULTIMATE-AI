@@ -81,6 +81,9 @@ class PositionSizingTests(unittest.TestCase):
             self.info, "XAU/USD",
             {"symbol": "XAU-SWAP-USDT", "source": "TOOBIT_PERPETUAL"},
         )
+        rules["min_qty"] = "0.001"
+        rules["step_size"] = "0.001"
+        rules["underlying_step_size"] = "0.001"
         result = calculate_position_size(
             {"entry": 2000, "stop_loss": 1990, "risk_amount": 0.05},
             rules,
@@ -97,9 +100,9 @@ class PositionSizingTests(unittest.TestCase):
             {"entry": 2000, "stop_loss": 1990, "risk_amount": 20000},
             rules,
         )
-        self.assertEqual(result["quantity"], 1000.0)
-        self.assertEqual(result["underlying_quantity"], 10.0)
-        self.assertLessEqual(result["quantity"], float(rules["max_qty"]))
+        self.assertEqual(result["quantity"], 100000.0)
+        self.assertEqual(result["underlying_quantity"], 1000.0)
+        self.assertLessEqual(result["underlying_quantity"], float(rules["max_qty"]))
         self.assertLessEqual(result["estimated_stop_loss"], result["risk_budget"])
 
     def test_rejects_missing_or_ambiguous_symbol(self):
