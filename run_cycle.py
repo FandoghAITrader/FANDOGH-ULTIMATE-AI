@@ -192,6 +192,17 @@ def opportunity_summary(market, candles):
         )
 
 
+def market_instrument_label(market, source, symbol):
+    """Describe the exact provider instrument instead of implying a different market."""
+    source = str(source or "").upper()
+    symbol = str(symbol or "").upper()
+    if market == "BTC/USD" and source == "TOOBIT_SPOT" and symbol == "BTCUSDT":
+        return "بیت‌کوین (BTC/USDT؛ مظنه USDT، بازار نقدی)"
+    if market == "XAU/USD" and source == "TOOBIT_PERPETUAL" and symbol == "XAU-SWAP-USDT":
+        return "قرارداد دائمی طلا (XAU-SWAP-USDT؛ تسویه با USDT)"
+    return str(market)
+
+
 def market_summary(market, item, bot):
     if not isinstance(item, dict) or item.get("status") != "OK":
         error = (
@@ -228,6 +239,7 @@ def market_summary(market, item, bot):
 
         source = item.get("data_source", "نامشخص")
         symbol = item.get("source_symbol", "نامشخص")
+        display_label = market_instrument_label(market, source, symbol)
 
         live_text = ""
 
@@ -265,14 +277,19 @@ def market_summary(market, item, bot):
 
         source_note = ""
 
-        if market == "XAU/USD" and source == "TOOBIT_PERPETUAL":
+        if market == "BTC/USD" and source == "TOOBIT_SPOT" and symbol == "BTCUSDT":
             source_note = (
-                "\n⚠️ منبع: قرارداد دائمی XAU در Toobit؛ "
-                "نه قیمت نقدی مستقل طلا."
+                "\nℹ️ نماد واقعی منبع BTCUSDT است؛ "
+                "قیمت بر حسب USDT گزارش می‌شود، نه USD."
+            )
+        elif market == "XAU/USD" and source == "TOOBIT_PERPETUAL":
+            source_note = (
+                "\n⚠️ منبع: قرارداد دائمی XAU در Toobit با تسویه USDT؛ "
+                "این داده قیمت نقدی مستقل XAU/USD نیست."
             )
 
         technical_text = (
-            f"📊 {market}\n"
+            f"📊 {display_label}\n"
             f"💰 قیمت آخرین کندل بسته‌شده: {number(price, 4)}\n"
             f"📈 وضعیت EMA20/EMA50: {trend}\n"
             f"📉 RSI: {number(rsi)}\n"
