@@ -516,7 +516,9 @@ def fetch_historical_funding_rates(market, start_time_ms, end_time_ms, limit=100
         "end_time": end_time_ms,
         "records": records,
         "reached_start": reached_start,
-        "pagination_complete": reached_start or len(records) == 0,
+        # Empty pages do not prove the requested historical window was covered.
+        # Only crossing the requested start timestamp proves complete pagination.
+        "pagination_complete": reached_start,
         "source": "TOOBIT_PUBLIC_HISTORICAL_FUNDING_RATE",
     }
 
@@ -560,14 +562,20 @@ def fetch_historical_mark_prices(market, start_time_ms, end_time_ms, interval="1
                 raise ValueError("Invalid Toobit mark-price row")
             try:
                 timestamp = int(row["time"])
+                open_price = float(row["open"])
                 close = float(row["close"])
             except (KeyError, TypeError, ValueError, OverflowError) as error:
                 raise ValueError("Malformed Toobit mark-price candle") from error
-            if timestamp <= 0 or not np.isfinite(close) or close <= 0:
+            if (
+                timestamp <= 0
+                or not np.isfinite(open_price) or open_price <= 0
+                or not np.isfinite(close) or close <= 0
+            ):
                 raise ValueError("Invalid Toobit mark-price candle values")
             if start_time_ms <= timestamp <= end_time_ms:
                 rows_by_time[timestamp] = {
                     "time": timestamp,
+                    "open": open_price,
                     "close": close,
                     "symbol": symbol,
                 }
