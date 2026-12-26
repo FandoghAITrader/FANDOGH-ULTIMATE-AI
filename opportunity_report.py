@@ -108,7 +108,7 @@ def main():
 
     report = build_report(records)
     Path(args.output).write_text(
-        json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\\n",
+        json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
         encoding="utf-8",
     )
     summary = report["summary"]
