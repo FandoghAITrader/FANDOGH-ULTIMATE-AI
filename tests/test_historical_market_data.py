@@ -65,7 +65,7 @@ class HistoricalMarketDataTests(unittest.TestCase):
         )
         self.assertEqual(
             get.call_args_list[0].kwargs["params"]["endTime"],
-            self.end,
+            self.start + 2 * self.hour - 1,
         )
 
     def test_continues_after_short_page_when_requested_window_is_not_covered(self):
@@ -75,7 +75,6 @@ class HistoricalMarketDataTests(unittest.TestCase):
             self.row(self.start + self.hour),
         ])
         second = FakeResponse([
-            self.row(self.start + 2 * self.hour),
             self.row(self.start + 3 * self.hour),
             self.row(self.start + 4 * self.hour),
         ])
@@ -85,48 +84,56 @@ class HistoricalMarketDataTests(unittest.TestCase):
                 "BTC/USD", "1h", self.start, end, limit=3
             )
 
-        self.assertEqual(len(result), 5)
+        self.assertEqual(len(result), 4)
         self.assertEqual(get.call_count, 2)
         self.assertEqual(
             get.call_args_list[1].kwargs["params"]["startTime"],
-            self.start + 2 * self.hour,
+            self.start + 3 * self.hour,
         )
 
-    def test_backfills_older_pages_when_exchange_returns_newest_page_first(self):
-        newest_page = FakeResponse([
-            self.row(self.start + self.hour),
-            self.row(self.start + 2 * self.hour),
-        ])
-        older_page = FakeResponse([
+    def test_requests_non_overlapping_bounded_time_windows(self):
+        first_page = FakeResponse([
             self.row(self.start),
+            self.row(self.start + self.hour),
+        ])
+        second_page = FakeResponse([
+            self.row(self.start + 2 * self.hour),
         ])
 
         with patch(
             "market_data.SESSION.get",
-            side_effect=[newest_page, older_page],
+            side_effect=[first_page, second_page],
         ) as get:
             result = fetch_historical_toobit(
                 "BTC/USD", "1h", self.start,
                 self.start + 3 * self.hour, limit=2,
             )
 
-        self.assertEqual(
-            result["time"].tolist(),
-            [
-                self.start,
-                self.start + self.hour,
-                self.start + 2 * self.hour,
-            ],
-        )
+        self.assertEqual(len(result), 3)
         self.assertEqual(get.call_count, 2)
         self.assertEqual(
-            get.call_args_list[1].kwargs["params"]["endTime"],
-            self.start + self.hour - 1,
+            get.call_args_list[0].kwargs["params"]["startTime"],
+            self.start,
+        )
+        self.assertEqual(
+            get.call_args_list[0].kwargs["params"]["endTime"],
+            self.start + 2 * self.hour - 1,
         )
         self.assertEqual(
             get.call_args_list[1].kwargs["params"]["startTime"],
-            self.start,
+            self.start + 2 * self.hour,
         )
+
+    def test_rejects_late_start_when_historical_coverage_is_incomplete(self):
+        response = FakeResponse([
+            self.row(self.start + 2 * self.hour),
+        ])
+        with patch("market_data.SESSION.get", return_value=response):
+            with self.assertRaisesRegex(ValueError, "coverage starts late"):
+                fetch_historical_toobit(
+                    "BTC/USD", "1h", self.start,
+                    self.start + 3 * self.hour, limit=100,
+                )
 
     def test_drops_candle_that_was_not_closed_by_end_cutoff(self):
         cutoff = self.start + 2 * self.hour + 30 * 60_000
