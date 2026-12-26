@@ -210,6 +210,92 @@ class PaperMetrics:
         return None
 
     @classmethod
+    def trade_net_metrics(cls, record):
+        """Return net PAPER PnL only when explicit cost inputs and size exist."""
+        if not isinstance(record, dict):
+            return None
+
+        if record.get("mode") != "PAPER_ONLY" or record.get("status") != "CLOSED":
+            return None
+
+        cost_model = record.get("cost_model")
+        position = record.get("position_size")
+        if not isinstance(cost_model, dict) or not isinstance(position, dict):
+            return None
+
+        fee_rate = cls.number(cost_model.get("fee_rate"))
+        slippage_bps = cls.number(cost_model.get("slippage_bps"))
+        quantity = cls.number(position.get("underlying_quantity"))
+        risk_amount = cls.number(position.get("estimated_stop_loss"))
+
+        if (
+            fee_rate is None or fee_rate < 0 or fee_rate >= 0.05
+            or slippage_bps is None or slippage_bps < 0 or slippage_bps > 1000
+            or quantity is None or quantity <= 0
+            or risk_amount is None or risk_amount <= 0
+        ):
+            return None
+
+        direction = record.get("direction")
+        levels = cls.validated_levels(
+            direction,
+            record.get("entry"),
+            record.get("stop_loss"),
+            record.get("take_profits"),
+        )
+        if levels is None:
+            return None
+
+        entry, stop, targets = levels
+        highest = record.get("highest_target_hit", 0)
+        if isinstance(highest, bool) or not isinstance(highest, int) or not 0 <= highest <= 3:
+            return None
+
+        evaluation = str(record.get("evaluation_status", "")).upper()
+        if evaluation == "STOP_LOSS_TOUCHED":
+            exit_prices = targets[:highest] + [stop]
+        elif evaluation == "TP3_TOUCHED" and highest == 3:
+            exit_prices = targets
+        elif evaluation == "MANUALLY_CLOSED" and highest < 3:
+            manual_exit = cls.number(record.get("exit_price"))
+            if manual_exit is None or manual_exit <= 0:
+                return None
+            exit_prices = targets[:highest] + [manual_exit]
+        else:
+            return None
+
+        slip = slippage_bps / 10000.0
+        entry_fill = entry * (1.0 + slip if direction == "LONG" else 1.0 - slip)
+        entry_notional = quantity * entry_fill
+        gross_pnl = 0.0
+        exit_notional = 0.0
+        exit_quantity = quantity / 3.0
+
+        for index, raw_exit in enumerate(exit_prices):
+            units = exit_quantity if index < len(exit_prices) - 1 else quantity - exit_quantity * (len(exit_prices) - 1)
+            exit_fill = raw_exit * (1.0 - slip if direction == "LONG" else 1.0 + slip)
+            if direction == "LONG":
+                gross_pnl += units * (exit_fill - entry_fill)
+            else:
+                gross_pnl += units * (entry_fill - exit_fill)
+            exit_notional += units * exit_fill
+
+        fees = fee_rate * (entry_notional + exit_notional)
+        net_pnl = gross_pnl - fees
+        return {
+            "gross_pnl": round(gross_pnl, 8),
+            "fees": round(fees, 8),
+            "slippage_bps": slippage_bps,
+            "slippage_cost": round(
+                (entry_notional + exit_notional) * slip, 8
+            ),
+            "net_pnl": round(net_pnl, 8),
+            "net_r": round(net_pnl / risk_amount, 8),
+            "fee_rate": fee_rate,
+            "cost_model_source": str(cost_model.get("source", "USER_CONFIG")),
+        }
+
+    @classmethod
     def summarize(cls, records):
         if not isinstance(records, (list, tuple)):
             records = []
@@ -247,6 +333,12 @@ class PaperMetrics:
             if gross_loss > 0 else None
         )
 
+        net_measured = []
+        for record, gross_r in measured:
+            net = cls.trade_net_metrics(record)
+            if net is not None:
+                net_measured.append(net)
+
         return {
             "exit_model": cls.EXIT_MODEL,
             "closed_signals": len(closed),
@@ -266,7 +358,24 @@ class PaperMetrics:
                 round(profit_factor, 4)
                 if profit_factor is not None else None
             ),
-            "costs_included": False,
+            "costs_included": bool(net_measured),
+            "net_measured_signals": len(net_measured),
+            "net_excluded_signals": len(values) - len(net_measured),
+            "total_net_pnl": round(
+                sum(item["net_pnl"] for item in net_measured), 8
+            ) if net_measured else None,
+            "total_net_r": round(
+                sum(item["net_r"] for item in net_measured), 4
+            ) if net_measured else None,
+            "average_net_r": round(
+                sum(item["net_r"] for item in net_measured) / len(net_measured), 4
+            ) if net_measured else None,
+            "total_fees": round(
+                sum(item["fees"] for item in net_measured), 8
+            ) if net_measured else None,
+            "total_estimated_slippage_cost": round(
+                sum(item["slippage_cost"] for item in net_measured), 8
+            ) if net_measured else None,
         }
 
     @classmethod
