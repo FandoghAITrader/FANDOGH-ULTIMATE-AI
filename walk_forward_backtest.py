@@ -191,6 +191,7 @@ class WalkForwardBacktester:
             "total_gross_r": round(sum(measured), 6),
             "ambiguous_trades": sum(item["status"] == "AMBIGUOUS" for item in trades),
             "unresolved_trades": sum(item["status"] == "UNRESOLVED" for item in trades),
+            "rejected_entries": sum(item["status"] == "REJECTED" for item in trades),
             "costs_included": False,
             "net_pnl": None,
         }
@@ -271,15 +272,48 @@ class WalkForwardBacktester:
                 if not self._finite(atr) or float(atr) <= 0:
                     raise ValueError("signal_provider returned invalid ATR")
                 entry_index = cursor + 1
-                trade = self._simulate_trade(
-                    frame.iloc[:test_end],
-                    entry_index,
-                    direction,
-                    float(atr),
-                    float(account_balance),
-                    float(risk_percent),
-                    tick_size,
+                entry_price = float(frame.iloc[entry_index]["open"])
+                reference_entry = candidate.get("reference_entry")
+                max_entry_deviation_atr = candidate.get(
+                    "max_entry_deviation_atr", 1.0
                 )
+                if (
+                    reference_entry is not None
+                    and (
+                        not self._finite(reference_entry)
+                        or not self._finite(max_entry_deviation_atr)
+                        or float(reference_entry) <= 0
+                        or float(max_entry_deviation_atr) < 0
+                    )
+                ):
+                    raise ValueError("Invalid reference entry gap guard")
+                if (
+                    reference_entry is not None
+                    and abs(entry_price - float(reference_entry))
+                    > float(atr) * float(max_entry_deviation_atr)
+                ):
+                    trade = {
+                        "status": "REJECTED",
+                        "entry_index": entry_index,
+                        "exit_index": None,
+                        "direction": direction,
+                        "entry": entry_price,
+                        "stop_loss": None,
+                        "take_profits": [],
+                        "highest_target_hit": 0,
+                        "gross_r": None,
+                        "reason": "NEXT_OPEN_EXCEEDED_MAX_ATR_DEVIATION",
+                    }
+                else:
+                    trade = self._simulate_trade(
+                        frame.iloc[:test_end],
+                        entry_index,
+                        direction,
+                        float(atr),
+                        float(account_balance),
+                        float(risk_percent),
+                        tick_size,
+                    )
                 trade.update({
                     "market": market,
                     "timeframe": timeframe,
@@ -291,6 +325,9 @@ class WalkForwardBacktester:
                 })
                 fold_trades.append(trade)
                 all_trades.append(trade)
+                if trade["status"] == "REJECTED":
+                    cursor = entry_index
+                    continue
                 if trade["exit_index"] is None:
                     break
                 cursor = trade["exit_index"] + 1
