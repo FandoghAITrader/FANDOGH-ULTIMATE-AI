@@ -43,4 +43,4 @@ The report **withholds final net PnL for perpetual trades** if funding history p
 
 The report includes trade count, win rate, gross expectancy in R, profit factor, maximum drawdown in R, ambiguous trades, unresolved trades, rejected entries, fold-level results, and—when explicit cost inputs exist—fee and slippage estimates.
 
-**Important:** A green software test does not establish trading profitability. Evaluate BTC and XAU separately and require sufficient out-of-sample trades before drawing conclusions. Current exchange rules are used for historical position sizing; historical rule snapshots are not available in this report. Historical funding is included only when the funding-history and exact mark-price coverage checks pass.
+**Important:** A green software test does not establish trading profitability. Evaluate BTC and XAU separately and require sufficient out-of-sample trades before drawing conclusions. Current exchange rules are used for historical position sizing; historical rule snapshots are not available in this report. Historical funding is included only when funding-history pagination and settlement-minute mark-price proxy coverage checks pass.
