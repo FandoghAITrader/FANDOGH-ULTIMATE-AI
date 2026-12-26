@@ -11,6 +11,7 @@ import tempfile
 from datetime import datetime, timezone
 from unittest.mock import patch
 
+import market_data
 from market_data import fetch_market_data
 from ultimate_ai import UltimateAI
 
@@ -55,9 +56,34 @@ def run_shadow_cycle(
                     performance_filename=os.path.join(state_dir, "performance.json")
                 )
 
-            market_results = fetcher()
-            if not isinstance(market_results, dict):
-                raise RuntimeError("Market data response must be a dictionary")
+            # Bound network time in shadow mode only. Live production settings
+            # remain untouched; transient exchange failures become visible
+            # per-market observations instead of hanging the shadow job.
+            original_request = market_data._get_historical_page
+
+            def bounded_request(params, retries=4, url=None):
+                return original_request(
+                    params,
+                    retries=min(int(retries), 2),
+                    url=url,
+                )
+
+            try:
+                with patch("market_data.TIMEOUT", 12), patch(
+                    "market_data._get_historical_page", bounded_request
+                ):
+                    market_results = fetcher()
+                if not isinstance(market_results, dict):
+                    raise RuntimeError("Market data response must be a dictionary")
+            except Exception as error:
+                logger.exception("Shadow market-data fetch failed")
+                market_results = {
+                    market: {
+                        "status": "ERROR",
+                        "error": f"SHADOW_FETCH_ERROR:{type(error).__name__}",
+                    }
+                    for market in bot.MARKETS
+                }
 
             for market in bot.MARKETS:
                 item = market_results.get(market)
@@ -117,12 +143,16 @@ def run_shadow_cycle(
                     observation["opportunity_audit"] = audit
 
     finally:
-        if bot is not None:
-            telegram = getattr(bot, "telegram", None)
-            close = getattr(telegram, "close", None)
-            if callable(close):
-                close()
-        os.chdir(original_cwd)
+        try:
+            if bot is not None:
+                telegram = getattr(bot, "telegram", None)
+                close = getattr(telegram, "close", None)
+                if callable(close):
+                    close()
+        except Exception:
+            logger.exception("Shadow Telegram stub cleanup failed")
+        finally:
+            os.chdir(original_cwd)
 
     observation["completed_at"] = datetime.now(timezone.utc).isoformat()
     destination = os.path.abspath(output_path)
