@@ -37,6 +37,9 @@ jobs:
       - name: Run root test suite
         run: python -m unittest discover -s tests -v
 
+      - name: Run PAPER funding and strategy integration tests explicitly
+        run: python -m unittest discover -s tests -p "test_paper_funding_integration.py" -v
+
       - name: Run nested performance tests
         run: python -m unittest discover -s tests/tests -p "test*.py" -v
 
