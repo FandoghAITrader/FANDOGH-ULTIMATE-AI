@@ -677,7 +677,7 @@ class UltimateAI:
 
         entry = timeframe_results.get(entry_timeframe)
         if not isinstance(entry, dict):
-            return False, "MISSING_15M_ENTRY_DATA"
+            return False, f"MISSING_{entry_timeframe.upper()}_ENTRY_DATA"
 
         expected_trend = (
             "BULLISH" if proposed_direction == "LONG" else "BEARISH"
@@ -688,7 +688,7 @@ class UltimateAI:
 
         entry_trend = str(entry.get("trend", "")).upper()
         if entry_trend != expected_trend:
-            return False, "15M_DIRECTION_NOT_CONFIRMED"
+            return False, f"{entry_timeframe.upper()}_DIRECTION_NOT_CONFIRMED"
 
         entry_position = str(
             entry.get("price_position", "")
@@ -697,12 +697,12 @@ class UltimateAI:
 
         if not is_pullback:
             if entry_position != expected_position:
-                return False, "15M_PRICE_POSITION_NOT_CONFIRMED"
-            return True, "15M_CONTINUATION_CONFIRMED"
+                return False, f"{entry_timeframe.upper()}_PRICE_POSITION_NOT_CONFIRMED"
+            return True, f"{entry_timeframe.upper()}_CONTINUATION_CONFIRMED"
 
         trigger = timeframe_results.get(trigger_timeframe)
         if not isinstance(trigger, dict):
-            return False, "MISSING_5M_PULLBACK_TRIGGER"
+            return False, f"MISSING_{trigger_timeframe.upper()}_PULLBACK_TRIGGER"
 
         trigger_trend = str(trigger.get("trend", "")).upper()
         trigger_position = str(
@@ -714,9 +714,9 @@ class UltimateAI:
             or trigger_position != expected_position
             or trigger.get("is_pullback") is True
         ):
-            return False, "5M_PULLBACK_RECOVERY_NOT_CONFIRMED"
+            return False, f"{trigger_timeframe.upper()}_PULLBACK_RECOVERY_NOT_CONFIRMED"
 
-        return True, "15M_PULLBACK_CONFIRMED_BY_5M"
+        return True, f"{entry_timeframe.upper()}_PULLBACK_CONFIRMED_BY_{trigger_timeframe.upper()}"
 
     @staticmethod
     def resolve_signal_candle_time(main_candles, timeframe_data, timeframe="15m"):
@@ -802,7 +802,7 @@ class UltimateAI:
 
         if (
             age < 0
-            or age > self.MAX_DATA_AGE_MINUTES
+            or age > TIMEFRAME_MAX_AGE_MINUTES[signal_timeframe]
         ):
             raise ValueError("Market data is stale")
 
@@ -877,7 +877,7 @@ class UltimateAI:
         if proposed_direction not in ("LONG", "SHORT"):
 
             logger.info(
-                "%s: no directional %s setup; strategy_signal=%s 
+                "%s: no directional %s setup; strategy_signal=%s "
                 "long_votes=%s short_votes=%s long_score=%s short_score=%s",
                 market,
                 signal_timeframe,
@@ -1186,7 +1186,7 @@ class UltimateAI:
             entry = resolve_entry_price(
                 main_timeframe_price=main_price,
                 entry_timeframe_result=timeframe_results.get(
-                    self.ENTRY_TIMEFRAME
+                    entry_timeframe
                 ),
                 atr=atr,
                 max_deviation_atr=1.0,
@@ -1303,11 +1303,11 @@ class UltimateAI:
         risk["position_size"] = position_size
 
         reasons = [
-            "تحلیل اصلی بر اساس کندل بسته‌شده ۱۵دقیقه‌ای انجام شده است.",
-            "تایم‌فریم‌های ۴ساعته و ۱ساعته به‌عنوان شواهد زمینه‌ای در امتیاز نهایی لحاظ شده‌اند.",
-            "تایم‌فریم ۱۵دقیقه‌ای برای تأیید جهت و موقعیت ورود استفاده شده است.",
-            "قیمت مرجع تحلیل و ورود از کندل بسته‌شده ۱۵دقیقه‌ای گرفته شده است.",
-            "اختلاف قیمت ورود با مرجع ۱۵دقیقه‌ای حداکثر یک ATR است.",
+            f"تحلیل اصلی بر اساس کندل بسته‌شده {signal_timeframe} انجام شده است.",
+            f"تایم‌فریم {entry_timeframe} برای تأیید جهت و موقعیت ورود استفاده شده است.",
+            "تایم‌فریم‌های ۴ساعته و ۱ساعته به‌عنوان شواهد هم‌جهتی بررسی شده‌اند.",
+            f"قیمت مرجع تحلیل از کندل بسته‌شده {signal_timeframe} گرفته شده است.",
+            f"اختلاف قیمت ورود با مرجع {signal_timeframe} حداکثر یک ATR است.",
             "ساختار بازار در امتیاز کیفیت تحلیل لحاظ شده است.",
             "شاخص‌های روند، مومنتوم و نوسان بررسی شده‌اند.",
             (
@@ -1368,7 +1368,7 @@ class UltimateAI:
             ),
 
             "main_timeframe_trend": (
-                timeframe_results.get(self.MAIN_TIMEFRAME, {}).get("trend")
+                timeframe_results.get(signal_timeframe, {}).get("trend")
             ),
 
             "entry_timeframe_trend": (
