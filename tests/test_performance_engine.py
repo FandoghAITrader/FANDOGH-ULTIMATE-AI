@@ -482,6 +482,76 @@ class PerformanceEngineTests(unittest.TestCase):
             stats["paper_performance_by_market"],
         )
 
+
+    def test_production_signal_without_position_size_is_rejected(self):
+        report = {
+            "market": "BTC/USD",
+            "signal": "LONG",
+            "strategy": "PRODUCTION_SIZING_TEST",
+            "enforce_market_uniqueness": True,
+            "risk": {
+                "entry": 100.0,
+                "stop_loss": 95.0,
+                "take_profits": [105.0, 110.0, 115.0],
+            },
+        }
+
+        self.assertIsNone(self.engine.register_signal(report))
+        self.assertEqual(self.engine.records, [])
+
+    def test_production_signal_with_incomplete_position_size_is_rejected(self):
+        report = {
+            "market": "BTC/USD",
+            "signal": "LONG",
+            "strategy": "PRODUCTION_SIZING_TEST",
+            "enforce_market_uniqueness": True,
+            "risk": {
+                "entry": 100.0,
+                "stop_loss": 95.0,
+                "take_profits": [105.0, 110.0, 115.0],
+                "position_size": {
+                    "quantity": 0.01,
+                    "quantity_unit": "BASE_ASSET",
+                    "underlying_quantity": 0.01,
+                    "risk_budget": 0.05,
+                    "instrument_type": "SPOT",
+                },
+            },
+        }
+
+        self.assertIsNone(self.engine.register_signal(report))
+        self.assertEqual(self.engine.records, [])
+
+    def test_production_signal_without_aggregate_cap_still_requires_sizing(self):
+        report = {
+            "market": "BTC/USD",
+            "signal": "LONG",
+            "strategy": "PRODUCTION_SIZING_TEST",
+            "enforce_market_uniqueness": True,
+            "risk": {
+                "entry": 100.0,
+                "stop_loss": 95.0,
+                "take_profits": [105.0, 110.0, 115.0],
+                "position_size": {
+                    "quantity": 0.01,
+                    "quantity_unit": "BASE_ASSET",
+                    "underlying_quantity": 0.01,
+                    "estimated_stop_loss": 0.05,
+                    "risk_budget": 0.05,
+                    "instrument_type": "SPOT",
+                },
+            },
+        }
+
+        signal_id = self.engine.register_signal(report)
+
+        self.assertEqual(signal_id, 1)
+        self.assertTrue(
+            self.engine.valid_paper_position_size(
+                self.engine.records[0]["position_size"]
+            )
+        )
+
     def test_market_uniqueness_is_scoped_to_signal_timeframe(self):
         def report(timeframe):
             return {
@@ -494,6 +564,14 @@ class PerformanceEngineTests(unittest.TestCase):
                     "entry": 100.0,
                     "stop_loss": 95.0,
                     "take_profits": [105.0, 110.0, 115.0],
+                    "position_size": {
+                        "quantity": 0.01,
+                        "quantity_unit": "BASE_ASSET",
+                        "underlying_quantity": 0.01,
+                        "estimated_stop_loss": 0.05,
+                        "risk_budget": 0.05,
+                        "instrument_type": "SPOT",
+                    },
                 },
             }
 
