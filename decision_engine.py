@@ -623,7 +623,9 @@ class DecisionEngine:
             structure_aligned = "BEARISH" in structure_text
             structure_opposed = "BULLISH" in structure_text
 
-        if structure_aligned:
+        if structure_aligned and structure_opposed:
+            factors["structure"] = 0.55
+        elif structure_aligned:
             factors["structure"] = 1.0
         elif structure_opposed:
             factors["structure"] = 0.15
