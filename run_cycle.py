@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import tempfile
 from datetime import datetime, timezone
 
 from ultimate_ai import UltimateAI, fetch_market_data
