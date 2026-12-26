@@ -17,14 +17,13 @@ permissions:
   contents: read
 
 concurrency:
-  # v3 separates the bounded-timeout runner from any legacy v2 run still stuck.
-  group: fandogh-shadow-observation-v3
+  group: fandogh-shadow-observation-v4
   cancel-in-progress: true
 
 jobs:
   shadow-analysis:
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: 6
     permissions:
       contents: read
     steps:
@@ -44,16 +43,14 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Run isolated read-only shadow analysis
-        run: python -u run_shadow_series.py
+      - name: Run one bounded read-only shadow cycle
+        run: python -u -c "from run_shadow_cycle import run_shadow_cycle; run_shadow_cycle()"
 
       - name: Upload shadow observation
-        if: always() && hashFiles('shadow_series.json', 'shadow_cycle_*.json') != ''
+        if: always() && hashFiles('shadow_observation.json') != ''
         uses: actions/upload-artifact@v7
         with:
           name: fandogh-shadow-observation-${{ github.run_id }}
-          path: |
-            shadow_series.json
-            shadow_cycle_*.json
+          path: shadow_observation.json
           if-no-files-found: error
           retention-days: 7

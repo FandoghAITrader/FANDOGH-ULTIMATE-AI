@@ -7,7 +7,9 @@ JSON file and the opportunity audit inside a temporary working directory.
 import json
 import logging
 import os
+import signal
 import tempfile
+import threading
 from datetime import datetime, timezone
 from unittest.mock import patch
 
@@ -17,6 +19,8 @@ from ultimate_ai import UltimateAI
 
 
 logger = logging.getLogger("FANDOGH_SHADOW")
+SHADOW_FETCH_DEADLINE_SECONDS = 120
+SHADOW_REQUEST_TIMEOUT_SECONDS = 5
 
 
 class ShadowTelegram:
@@ -30,6 +34,28 @@ class ShadowTelegram:
 
     def close(self):
         return None
+
+
+def _fetch_with_deadline(fetcher):
+    """Apply a hard wall-clock deadline to the complete market-data fetch."""
+    if threading.current_thread() is not threading.main_thread():
+        raise RuntimeError("Shadow fetch deadline requires the main thread")
+
+    previous_handler = signal.getsignal(signal.SIGALRM)
+
+    def deadline_handler(_signum, _frame):
+        raise TimeoutError(
+            f"Shadow market-data fetch exceeded "
+            f"{SHADOW_FETCH_DEADLINE_SECONDS} seconds"
+        )
+
+    signal.signal(signal.SIGALRM, deadline_handler)
+    signal.setitimer(signal.ITIMER_REAL, SHADOW_FETCH_DEADLINE_SECONDS)
+    try:
+        return fetcher()
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous_handler)
 
 
 def run_shadow_cycle(
@@ -50,31 +76,22 @@ def run_shadow_cycle(
     try:
         with tempfile.TemporaryDirectory(prefix="fandogh-shadow-") as state_dir:
             os.chdir(state_dir)
-            # Fail-closed Telegram stub; no credentials or network calls.
             with patch("ultimate_ai.TelegramBot", ShadowTelegram):
                 bot = bot_factory(
                     performance_filename=os.path.join(state_dir, "performance.json")
                 )
 
-            # Bound network time in shadow mode only. Live production settings
-            # remain untouched; transient exchange failures become visible
-            # per-market observations instead of hanging the shadow job.
             original_request = market_data._get_historical_page
 
             def bounded_request(params, retries=4, url=None):
-                # One short attempt per endpoint in shadow mode. Live mode keeps
-                # its independent retry policy and timeout unchanged.
-                return original_request(
-                    params,
-                    retries=1,
-                    url=url,
-                )
+                # Shadow-only: one attempt and a short socket timeout.
+                return original_request(params, retries=1, url=url)
 
             try:
-                with patch("market_data.TIMEOUT", 8), patch(
-                    "market_data._get_historical_page", bounded_request
-                ):
-                    market_results = fetcher()
+                with patch(
+                    "market_data.TIMEOUT", SHADOW_REQUEST_TIMEOUT_SECONDS
+                ), patch("market_data._get_historical_page", bounded_request):
+                    market_results = _fetch_with_deadline(fetcher)
                 if not isinstance(market_results, dict):
                     raise RuntimeError("Market data response must be a dictionary")
             except Exception as error:
@@ -82,7 +99,7 @@ def run_shadow_cycle(
                 market_results = {
                     market: {
                         "status": "ERROR",
-                        "error": f"SHADOW_FETCH_ERROR:{type(error).__name__}",
+                        "error": f"SHADOW_FETCH_ERROR:{type(error).__name__}:{error}",
                     }
                     for market in bot.MARKETS
                 }
@@ -124,11 +141,11 @@ def run_shadow_cycle(
                     market_result["analysis_status"] = "OK"
                     market_result["candidate_signal"] = payload is not None
                     if isinstance(payload, dict):
-                        signal = payload.get("signal")
-                        if isinstance(signal, dict):
-                            market_result["direction"] = signal.get("signal")
-                        elif isinstance(signal, str):
-                            market_result["direction"] = signal
+                        signal_value = payload.get("signal")
+                        if isinstance(signal_value, dict):
+                            market_result["direction"] = signal_value.get("signal")
+                        elif isinstance(signal_value, str):
+                            market_result["direction"] = signal_value
                         market_result["quality_score"] = payload.get("quality_score")
                 except Exception as error:
                     logger.exception("%s shadow analysis failed", market)
