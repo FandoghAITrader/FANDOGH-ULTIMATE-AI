@@ -65,6 +65,34 @@ class PerformanceEngineTests(unittest.TestCase):
         self.assertEqual(reloaded.records[0]["status"], "OPEN")
         self.assertEqual(reloaded.records[0]["mode"], "PAPER_ONLY")
 
+    def test_position_size_and_cost_model_are_persisted(self):
+        signal_id = self.engine.register_signal({
+            "market": "BTC/USD",
+            "signal": "LONG",
+            "strategy": "UNIT_TEST",
+            "risk": {
+                "entry": 100.0,
+                "stop_loss": 95.0,
+                "take_profits": [105.0, 110.0, 115.0],
+                "position_size": {
+                    "quantity": 0.01,
+                    "quantity_unit": "BASE_ASSET",
+                    "underlying_quantity": 0.01,
+                    "estimated_stop_loss": 0.05,
+                    "risk_budget": 0.05,
+                },
+            },
+            "cost_model": {
+                "fee_rate": 0.001,
+                "slippage_bps": 5,
+                "source": "TEST",
+            },
+        })
+        reloaded = PerformanceEngine(filename=self.filename)
+        record = next(item for item in reloaded.records if item["id"] == signal_id)
+        self.assertEqual(record["position_size"]["underlying_quantity"], 0.01)
+        self.assertEqual(record["cost_model"]["fee_rate"], 0.001)
+
     def test_event_is_persisted_and_reloaded(self):
         signal_id = self.register_long()
 
