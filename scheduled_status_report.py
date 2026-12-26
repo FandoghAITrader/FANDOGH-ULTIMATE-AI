@@ -204,9 +204,7 @@ def main():
         report = build_two_hour_report(
             core,
             getattr(bot.performance, "records", []),
-            bot.opportunity_audit._read_records()
-            if hasattr(bot.opportunity_audit, "_read_records")
-            else _load_opportunities(),
+            _load_opportunities(),
             market_results,
         )
         report += "\\n" + closed_history_report(bot, limit=5)
