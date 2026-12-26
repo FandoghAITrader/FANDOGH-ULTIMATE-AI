@@ -27,7 +27,7 @@ def apply_historical_funding(
 
     funding_pnl is signed cash flow: positive means received, negative means
     paid. Mark-price candles must contain an exact settlement timestamp;
-    their open is used because the documented candle time is its start.
+    its open is used as a minute-level proxy, not a tick-level settlement quote.
     """
     base = {
         "funding_included": False,
@@ -148,6 +148,6 @@ def apply_historical_funding(
         "funding_pnl": round(total, 10),
         "funding_payments": payments,
         "funding_status": "FUNDING_APPLIED",
-        "funding_source": "TOOBIT_HISTORICAL_SETTLEMENTS_AND_EXACT_MARK_OPEN",
+        "funding_source": "TOOBIT_HISTORICAL_SETTLEMENTS_AND_1M_MARK_OPEN_PROXY",
         "net_pnl": round(final_net, 8),
     }
