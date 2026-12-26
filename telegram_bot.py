@@ -383,6 +383,13 @@ class TelegramBot:
             "این پیام توصیه قطعی معاملاتی نیست."
         )
 
+        if market == "BTC/USD" and direction == "SHORT":
+            message = message.replace(
+                "امتیاز کیفیت، احتمال موفقیت نیست.",
+                "⚠️ بیت‌کوین از بازار نقدی دریافت شده؛ SHORT فقط شبیه‌سازی است و اجرای مستقیم آن در بازار نقدی عادی ممکن نیست.\n"
+                "امتیاز کیفیت، احتمال موفقیت نیست.",
+            )
+
         return self.send_message(message)
 
     def send_status(self, message):
