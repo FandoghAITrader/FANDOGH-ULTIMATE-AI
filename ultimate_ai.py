@@ -62,9 +62,9 @@ class UltimateAI:
         "volume",
     )
 
-    def __init__(self, performance_filename="performance.json"):
+    def __init__(self, performance_filename="performance.json", telegram_enabled=True):
 
-        self.telegram = TelegramBot()
+        self.telegram = TelegramBot() if telegram_enabled else None
 
         self.strategy_engine = StrategyEngine()
         self.signal_engine = SignalEngine()
@@ -1310,6 +1310,9 @@ class UltimateAI:
 
     def deliver_pending_notifications(self):
 
+        if self.telegram is None:
+            return
+
         for record in list(self.performance.records):
 
             if (
@@ -1538,7 +1541,8 @@ class UltimateAI:
                 )
 
             try:
-                self.telegram.close()
+                if self.telegram is not None:
+                    self.telegram.close()
             except Exception:
                 logger.exception(
                     "Telegram session close failed"
