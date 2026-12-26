@@ -75,7 +75,55 @@ class WalkForwardBacktester:
         )
         return realized + remaining_r * (3 - highest) / 3.0
 
-    def _simulate_trade(self, frame, entry_index, direction, atr, balance, risk_percent, tick_size, trading_rules=None):
+
+    @staticmethod
+    def _trade_costs(direction, entry, exit_prices, position_size, cost_model, instrument_type):
+        if not isinstance(cost_model, dict) or not isinstance(position_size, dict):
+            return None
+        try:
+            fee_rate = float(cost_model["fee_rate"])
+            slippage_bps = float(cost_model["slippage_bps"])
+            quantity = float(position_size["underlying_quantity"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return None
+        if (
+            not math.isfinite(fee_rate) or not 0 <= fee_rate < 0.05
+            or not math.isfinite(slippage_bps) or not 0 <= slippage_bps <= 1000
+            or not math.isfinite(quantity) or quantity <= 0
+            or not exit_prices
+        ):
+            return None
+        slip = slippage_bps / 10000.0
+        entry_fill = entry * (1 + slip if direction == "LONG" else 1 - slip)
+        gross_pnl = pnl_after_slippage = exit_notional = 0.0
+        for index, raw_exit in enumerate(exit_prices):
+            units = quantity / 3.0 if index < len(exit_prices) - 1 else quantity - quantity / 3.0 * (len(exit_prices) - 1)
+            exit_fill = raw_exit * (1 - slip if direction == "LONG" else 1 + slip)
+            if direction == "LONG":
+                gross_pnl += units * (raw_exit - entry)
+                pnl_after_slippage += units * (exit_fill - entry_fill)
+            else:
+                gross_pnl += units * (entry - raw_exit)
+                pnl_after_slippage += units * (entry_fill - exit_fill)
+            exit_notional += units * exit_fill
+        fees = fee_rate * (quantity * entry_fill + exit_notional)
+        slippage_cost = gross_pnl - pnl_after_slippage
+        before_funding = pnl_after_slippage - fees
+        perpetual = instrument_type == "USDT_PERPETUAL"
+        return {
+            "gross_pnl": round(gross_pnl, 8),
+            "fees": round(fees, 8),
+            "slippage_bps": slippage_bps,
+            "slippage_cost": round(slippage_cost, 8),
+            "net_pnl_before_funding": round(before_funding, 8),
+            "net_pnl": None if perpetual else round(before_funding, 8),
+            "funding_included": False,
+            "net_pnl_status": "FUNDING_NOT_INCLUDED" if perpetual else "SPOT_COSTS_APPLIED",
+            "fee_rate": fee_rate,
+            "cost_model_source": str(cost_model.get("source", "EXPLICIT_CONFIGURATION")),
+        }
+
+    def _simulate_trade(self, frame, entry_index, direction, atr, balance, risk_percent, tick_size, trading_rules=None, cost_model=None):
         entry_bar = frame.iloc[entry_index]
         entry = float(entry_bar["open"])
         engine_risk_percent = float(
@@ -161,6 +209,11 @@ class WalkForwardBacktester:
                     "take_profits": targets,
                     "risk_budget": risk.get("risk_amount"),
                     "position_size": position_size,
+                    "costs": self._trade_costs(
+                        direction, entry, targets[:highest] + [stop_fill],
+                        position_size, cost_model,
+                        (trading_rules or {}).get("instrument_type"),
+                    ),
                     "highest_target_hit": highest,
                     "gross_r": self._trade_result(direction, entry, stop, targets, highest, exit_price=stop_fill),
                     "reason": "STOP_LOSS",
@@ -177,6 +230,10 @@ class WalkForwardBacktester:
                     "take_profits": targets,
                     "risk_budget": risk.get("risk_amount"),
                     "position_size": position_size,
+                    "costs": self._trade_costs(
+                        direction, entry, targets, position_size, cost_model,
+                        (trading_rules or {}).get("instrument_type"),
+                    ),
                     "highest_target_hit": highest,
                     "gross_r": self._trade_result(direction, entry, stop, targets, highest),
                     "reason": "TP3",
@@ -221,8 +278,19 @@ class WalkForwardBacktester:
             "ambiguous_trades": sum(item["status"] == "AMBIGUOUS" for item in trades),
             "unresolved_trades": sum(item["status"] == "UNRESOLVED" for item in trades),
             "rejected_entries": sum(item["status"] == "REJECTED" for item in trades),
-            "costs_included": False,
-            "net_pnl": None,
+            "costs_included": any(isinstance(item.get("costs"), dict) for item in trades),
+            "net_pnl": (
+                round(sum(item["costs"]["net_pnl"] for item in trades if isinstance(item.get("costs"), dict) and item["costs"].get("net_pnl") is not None), 8)
+                if any(isinstance(item.get("costs"), dict) and item["costs"].get("net_pnl") is not None for item in trades) else None
+            ),
+            "net_pnl_before_funding": (
+                round(sum(item["costs"]["net_pnl_before_funding"] for item in trades if isinstance(item.get("costs"), dict)), 8)
+                if any(isinstance(item.get("costs"), dict) for item in trades) else None
+            ),
+            "funding_excluded_trades": sum(
+                isinstance(item.get("costs"), dict) and item["costs"].get("net_pnl") is None
+                for item in trades
+            ),
         }
 
     def run(
@@ -239,6 +307,7 @@ class WalkForwardBacktester:
         tick_size=None,
         data_source="USER_SUPPLIED_CANDLES",
         trading_rules=None,
+        cost_model=None,
     ):
         """Evaluate sequential test folds; provider sees only the past prefix.
 
@@ -344,6 +413,7 @@ class WalkForwardBacktester:
                         float(risk_percent),
                         tick_size,
                         trading_rules=trading_rules,
+                        cost_model=cost_model,
                     )
                 trade.update({
                     "market": market,
@@ -391,8 +461,11 @@ class WalkForwardBacktester:
             "exit_model": "THREE_EQUAL_PARTIALS_STOP_OR_TP3",
             "same_candle_stop_target_policy": "AMBIGUOUS_EXCLUDED",
             "lookahead_policy": "SIGNAL_PROVIDER_RECEIVES_ONLY_CLOSED_PREFIX",
-            "costs_included": False,
-            "net_pnl": None,
+            "costs_included": bool(cost_model),
+            "cost_model_source": cost_model.get("source") if isinstance(cost_model, dict) else None,
+            "funding_policy": "PERPETUAL_NET_PNL_WITHHELD_WHEN_FUNDING_DATA_UNAVAILABLE",
+            "net_pnl": summary.get("net_pnl"),
+            "net_pnl_before_funding": summary.get("net_pnl_before_funding"),
             "position_sizing": (
                 "TOOBIT_CURRENT_EXCHANGE_RULES"
                 if trading_rules is not None else "NOT_APPLIED"
