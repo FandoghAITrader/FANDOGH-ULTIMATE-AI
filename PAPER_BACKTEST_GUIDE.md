@@ -22,7 +22,7 @@ Default settings are 90 days of history, 250 warm-up candles, 250-candle test fo
 - Stop gaps are filled at the worse candle open when that is worse than the stop level.
 - Positions still open at the end of a test fold are unresolved, not counted as wins.
 - Test folds do not overlap; the strategy is not optimized on the test data.
-- The auxiliary 1d/4h/15m/5m feeds include 200 completed candles of pre-test context so higher-timeframe EMA calculations are not starved by a short requested test window.
+- The auxiliary 1d/4h feeds include 200 completed candles of pre-test context. The 15m/5m feeds are excluded from this 90-day comparison because the configured historical provider does not currently supply complete coverage for that window; MTF results therefore use 1d, 4h, and the 1h primary series.
 - Strategy attribution is at the production signal-model label. The current production pipeline combines five component strategies into one multi-factor decision; this report does **not** claim isolated counterfactual performance for each component strategy.
 - BTC and XAU are evaluated using Toobit USDT-M perpetual contract data, so both LONG and SHORT candidates can be evaluated. Funding and contract sizing limitations are still recorded explicitly.
 - The current exchange tick/quantity rules are recorded as a current snapshot; they are not represented as historical rule snapshots.
