@@ -11,7 +11,7 @@ logger = logging.getLogger("FANDOGH_MARKET_DATA")
 TIMEOUT = 25
 MAX_DATA_AGE_MINUTES = 80
 MAX_LIVE_PRICE_AGE_SECONDS = 120.0
-MAIN_INTERVAL = "1h"
+MAIN_INTERVAL = "15m"
 EXCHANGE_INFO_CACHE_SECONDS = 300.0
 
 INTERVALS = {
@@ -869,7 +869,7 @@ def fetch_timeframes(market, main_candles):
         MAIN_INTERVAL: main_candles.to_dict("records")
     }
 
-    for interval in ("5m", "15m", "4h", "1d"):
+    for interval in ("5m", "1h", "4h", "1d"):
         try:
             candles = fetch_interval(market, interval, limit=500)
             result[interval] = candles.to_dict("records")
