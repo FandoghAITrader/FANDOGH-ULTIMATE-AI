@@ -36,14 +36,11 @@ Default settings are 90 days of history, 250 warm-up candles, 250-candle test fo
 
 ## Explicit fee and slippage assumptions
 
-The workflow accepts optional GitHub Actions repository secrets. Configure them under **Settings → Secrets and variables → Actions → New repository secret**:
+The comparison uses Toobit's published VIP0 USDT-perpetual **taker fee of 0.08% per side** (decimal `0.0008`) for both BTC and XAU. The fee is applied to entry and exit notional. This is a conservative immediate-execution assumption; actual fees depend on the account's VIP tier and whether each fill is maker or taker. Confirm the account's current rate before using the results.
 
-- `PAPER_BTC_FEE_RATE`: decimal fee rate applied to both entry and exit notionals (for example, enter the rate supplied by your venue; do not copy an illustrative value).
-- `PAPER_BTC_SLIPPAGE_BPS`: explicit assumed slippage in basis points per fill.
-- `PAPER_XAU_FEE_RATE`: decimal fee rate applied to both entry and exit notionals.
-- `PAPER_XAU_SLIPPAGE_BPS`: explicit assumed slippage in basis points per fill.
+Each workflow run executes three sequential sensitivity scenarios for adverse slippage: **2, 5, and 10 basis points per fill**. These are hypothetical stress-test assumptions, not measured historical slippage. Each scenario produces a separately named artifact so the results can be compared without mixing assumptions.
 
-A market's fee model is used only when both of its values are present and valid. If either is missing, costs for that market remain unavailable; the runner does not substitute a guessed rate. The report records the cost-model source.
+For every scenario, the report records the configured fee and slippage assumptions. Perpetual final net PnL remains withheld if historical funding or settlement-minute mark-price coverage is incomplete or ambiguous; in that case, the report may show net PnL before funding separately.
 
 For both BTC and XAU perpetuals, historical funding payments are modeled from settled historical funding records retrieved from Toobit and 1-minute historical mark-price candles. Each settlement is applied only when its timestamp matches a 1-minute mark candle; that candle's open is used as a minute-level proxy, not a tick-level settlement quote. Position exposure at the settlement must also be unambiguous. Positive funding rates are a payment by longs and a receipt by shorts; negative rates reverse the cash flow. Partial TP exits reduce the remaining funding exposure after the target candle has fully elapsed.
 
