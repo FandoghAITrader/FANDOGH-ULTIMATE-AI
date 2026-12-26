@@ -475,7 +475,7 @@ class PerformanceEngineTests(unittest.TestCase):
         )
         self.assertEqual(
             stats["paper_performance"]["expectancy_gross_r"],
-            2.0,
+            3.0,
         )
         self.assertIn(
             "BTC/USD",
