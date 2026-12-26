@@ -175,6 +175,81 @@ class WalkForwardBacktesterTests(unittest.TestCase):
         self.assertEqual(trade["exit_price"], 97.0)
         self.assertEqual(trade["gross_r"], -3.0)
 
+    def test_exchange_rules_attach_realistic_position_size(self):
+        frame = candles([
+            (100, 101, 99, 100),
+            (100, 101, 99, 100),
+            (100, 101, 99, 100),
+            (100, 101.2, 99.5, 101),
+            (101, 102.2, 100.5, 102),
+            (102, 103.2, 101.5, 103),
+            (103, 103.5, 102.5, 103),
+            (103, 103.5, 102.5, 103),
+        ])
+        rules = {
+            "market": "BTC/USD",
+            "symbol": "BTCUSDT",
+            "instrument_type": "SPOT",
+            "quantity_unit": "BASE_ASSET",
+            "contract_multiplier": "1",
+            "min_qty": "0.1",
+            "max_qty": "100",
+            "underlying_step_size": "0.1",
+            "min_notional": "1",
+            "min_trade_amount": "0",
+            "max_trade_amount": "0",
+        }
+
+        def provider(history):
+            return {"signal": "LONG", "atr": 1.0} if len(history) == 3 else {"signal": "WAIT"}
+
+        result = self.engine.run(
+            frame, provider, "BTC/USD", "1m",
+            warmup=3, test_window=5, trading_rules=rules,
+        )
+        trade = result["trades"][0]
+        self.assertEqual(trade["status"], "CLOSED")
+        self.assertEqual(trade["position_size"]["quantity"], 10.0)
+        self.assertEqual(trade["position_size"]["underlying_quantity"], 10.0)
+        self.assertEqual(trade["position_size"]["sizing_mode"], "PAPER_ONLY_EXCHANGE_RULES")
+        self.assertEqual(result["position_sizing"], "TOOBIT_CURRENT_EXCHANGE_RULES")
+
+    def test_exchange_minimum_rejects_unfillable_paper_position(self):
+        frame = candles([
+            (100, 101, 99, 100),
+            (100, 101, 99, 100),
+            (100, 101, 99, 100),
+            (100, 101.2, 99.5, 101),
+            (101, 102.2, 100.5, 102),
+            (102, 103.2, 101.5, 103),
+        ])
+        rules = {
+            "market": "BTC/USD",
+            "symbol": "BTCUSDT",
+            "instrument_type": "SPOT",
+            "quantity_unit": "BASE_ASSET",
+            "contract_multiplier": "1",
+            "min_qty": "20",
+            "max_qty": "100",
+            "underlying_step_size": "0.1",
+            "min_notional": "1",
+            "min_trade_amount": "0",
+            "max_trade_amount": "0",
+        }
+
+        def provider(history):
+            return {"signal": "LONG", "atr": 1.0} if len(history) == 3 else {"signal": "WAIT"}
+
+        result = self.engine.run(
+            frame, provider, "BTC/USD", "1m",
+            warmup=3, test_window=3, trading_rules=rules,
+        )
+        trade = result["trades"][0]
+        self.assertEqual(trade["status"], "REJECTED")
+        self.assertEqual(trade["reason"], "EXCHANGE_POSITION_SIZE_REJECTED")
+        self.assertIsNone(trade["position_size"])
+        self.assertEqual(result["summary"]["rejected_entries"], 1)
+
     def test_insufficient_out_of_sample_data_is_rejected(self):
         frame = candles([(100, 101, 99, 100)] * 4)
         with self.assertRaises(ValueError):
