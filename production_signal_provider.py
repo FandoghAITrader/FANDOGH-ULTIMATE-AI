@@ -143,4 +143,9 @@ class ProductionSignalProvider:
             "quality_score": payload.get("quality_score"),
             "strategy": payload.get("strategy"),
             "signal_candle_time": payload.get("signal_candle_time"),
+            "reference_entry": (
+                payload.get("risk", {}).get("entry")
+                if isinstance(payload.get("risk"), dict)
+                else None
+            ),
         }
