@@ -6,7 +6,7 @@ on:
     - cron: "*/5 * * * *"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: fandogh-paper-state
@@ -16,12 +16,15 @@ jobs:
   paper-analysis:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout project
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -46,9 +49,14 @@ jobs:
 
       - name: Check encrypted state branch
         id: state_branch
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          if git ls-remote --exit-code --heads origin paper-state >/dev/null 2>&1; then
+          set -e
+          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          if git -c http.https://github.com/.extraheader="$AUTH_HEADER" \
+            ls-remote --exit-code --heads origin paper-state >/dev/null 2>&1; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
@@ -56,9 +64,13 @@ jobs:
 
       - name: Fetch encrypted state
         if: steps.state_branch.outputs.exists == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          git fetch origin paper-state
+          set -e
+          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git -c http.https://github.com/.extraheader="$AUTH_HEADER" fetch origin paper-state
           mkdir -p .paper-state
 
           git show origin/paper-state:performance.json.enc \
@@ -109,8 +121,40 @@ jobs:
         run: |
           python state_store.py encrypt --output-dir .paper-state
 
-      - name: Publish encrypted state
+      - name: Upload encrypted state artifact
         if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: encrypted-paper-state
+          path: |
+            .paper-state/performance.json.enc
+            .paper-state/report_state.json.enc
+          if-no-files-found: error
+          retention-days: 1
+
+  publish-paper-state:
+    needs: paper-analysis
+    if: needs.paper-analysis.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+
+    steps:
+      - name: Download encrypted state artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: encrypted-paper-state
+          path: .paper-state
+
+      - name: Checkout project for state publishing
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+
+      - name: Publish encrypted state
         shell: bash
         run: |
           set -e
@@ -118,7 +162,8 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          if [ "${{ steps.state_branch.outputs.exists }}" = "true" ]; then
+          if git ls-remote --exit-code --heads origin paper-state >/dev/null 2>&1; then
+            git fetch origin paper-state
             git worktree add --detach ../paper-state origin/paper-state
             git -C ../paper-state switch -C paper-state --track origin/paper-state
           else
