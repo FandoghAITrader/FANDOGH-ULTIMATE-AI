@@ -59,6 +59,15 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
         self.assertIn("exit 1", publisher_step)
         self.assertIn('[ -n "$STATE_REF" ]', publisher_step)
 
+    def test_regression_tests_run_before_persistent_state_restore(self):
+        tests = self.workflow.index("name: Run root regression tests")
+        restore = self.workflow.index("name: Restore encrypted state")
+        initialize = self.workflow.index("name: Initialize first-run state")
+        cycle = self.workflow.index("name: Run FANDOGH paper analysis cycle")
+        self.assertLess(tests, restore)
+        self.assertLess(restore, initialize)
+        self.assertLess(initialize, cycle)
+
     def test_checkout_precedes_artifact_download_in_publisher(self):
         checkout = self.publisher.index(
             "name: Checkout project for state publishing"
