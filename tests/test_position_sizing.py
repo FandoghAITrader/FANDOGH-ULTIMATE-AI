@@ -76,6 +76,32 @@ class PositionSizingTests(unittest.TestCase):
         self.assertLessEqual(result["estimated_stop_loss"], 10)
         self.assertEqual(result["quantity_unit"], "CONTRACTS")
 
+    def test_perpetual_minimum_quantity_is_checked_in_contract_units(self):
+        rules = parse_market_rules(
+            self.info, "XAU/USD",
+            {"symbol": "XAU-SWAP-USDT", "source": "TOOBIT_PERPETUAL"},
+        )
+        result = calculate_position_size(
+            {"entry": 2000, "stop_loss": 1990, "risk_amount": 0.05},
+            rules,
+        )
+        self.assertEqual(result["quantity"], 0.5)
+        self.assertEqual(result["underlying_quantity"], 0.005)
+
+    def test_perpetual_max_quantity_is_capped_in_contract_units(self):
+        rules = parse_market_rules(
+            self.info, "XAU/USD",
+            {"symbol": "XAU-SWAP-USDT", "source": "TOOBIT_PERPETUAL"},
+        )
+        result = calculate_position_size(
+            {"entry": 2000, "stop_loss": 1990, "risk_amount": 20000},
+            rules,
+        )
+        self.assertEqual(result["quantity"], 1000.0)
+        self.assertEqual(result["underlying_quantity"], 10.0)
+        self.assertLessEqual(result["quantity"], float(rules["max_qty"]))
+        self.assertLessEqual(result["estimated_stop_loss"], result["risk_budget"])
+
     def test_rejects_missing_or_ambiguous_symbol(self):
         with self.assertRaisesRegex(ValueError, "missing or ambiguous"):
             parse_market_rules(
