@@ -9,12 +9,26 @@ import logging
 import os
 import tempfile
 from datetime import datetime, timezone
+from unittest.mock import patch
 
 from market_data import fetch_market_data
 from ultimate_ai import UltimateAI
 
 
 logger = logging.getLogger("FANDOGH_SHADOW")
+
+
+class ShadowTelegram:
+    """Fail-closed Telegram stub: shadow runs must never send messages."""
+
+    def send_signal(self, *_args, **_kwargs):
+        raise RuntimeError("Telegram is disabled in shadow mode")
+
+    def send_status(self, *_args, **_kwargs):
+        raise RuntimeError("Telegram is disabled in shadow mode")
+
+    def close(self):
+        return None
 
 
 def run_shadow_cycle(
@@ -35,9 +49,11 @@ def run_shadow_cycle(
     try:
         with tempfile.TemporaryDirectory(prefix="fandogh-shadow-") as state_dir:
             os.chdir(state_dir)
-            bot = bot_factory(
-                performance_filename=os.path.join(state_dir, "performance.json")
-            )
+            # Fail-closed Telegram stub; no credentials or network calls.
+            with patch("ultimate_ai.TelegramBot", ShadowTelegram):
+                bot = bot_factory(
+                    performance_filename=os.path.join(state_dir, "performance.json")
+                )
 
             market_results = fetcher()
             if not isinstance(market_results, dict):
@@ -83,6 +99,8 @@ def run_shadow_cycle(
                         signal = payload.get("signal")
                         if isinstance(signal, dict):
                             market_result["direction"] = signal.get("signal")
+                        elif isinstance(signal, str):
+                            market_result["direction"] = signal
                         market_result["quality_score"] = payload.get("quality_score")
                 except Exception as error:
                     logger.exception("%s shadow analysis failed", market)
