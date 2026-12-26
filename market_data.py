@@ -969,9 +969,10 @@ def fetch_market_data():
                     )
 
             logger.info(
-                "%s 1h main data received: %s candles; "
+                "%s %s main data received: %s candles; "
                 "source=%s; symbol=%s; tick_size=%s; age=%.2f minutes",
                 market,
+                MAIN_INTERVAL,
                 len(candles),
                 config["source"],
                 config["symbol"],
