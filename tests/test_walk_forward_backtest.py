@@ -72,6 +72,11 @@ class WalkForwardBacktesterTests(unittest.TestCase):
         self.assertEqual(trade["entry_candle_time"], int(frame.iloc[3]["time"]))
         self.assertEqual(trade["status"], "CLOSED")
         self.assertEqual(trade["reason"], "TP3")
+        self.assertIsInstance(trade["exit_candle_time"], int)
+        self.assertEqual(len(trade["target_hit_candle_times"]), 3)
+        self.assertTrue(all(
+            isinstance(value, int) for value in trade["target_hit_candle_times"]
+        ))
         self.assertAlmostEqual(trade["gross_r"], 2.0)
         self.assertEqual(result["summary"]["closed_trades"], 1)
         self.assertFalse(result["costs_included"])
@@ -347,6 +352,19 @@ class WalkForwardBacktesterTests(unittest.TestCase):
         self.assertEqual(summary["net_pnl_status"], "FUNDING_NOT_INCLUDED")
         self.assertIsNone(summary["net_pnl"])
         self.assertEqual(summary["net_pnl_before_funding"], 4.0)
+
+    def test_summary_labels_fully_funded_perpetual_results_separately(self):
+        summary = self.engine._summarize([
+            {"status": "CLOSED", "gross_r": 1.0, "costs": {
+                "net_pnl": 4.0, "net_pnl_before_funding": 5.0,
+                "funding_included": True,
+            }},
+        ])
+        self.assertEqual(
+            summary["net_pnl_status"], "COMPLETE_WITH_HISTORICAL_FUNDING"
+        )
+        self.assertEqual(summary["net_pnl"], 4.0)
+        self.assertEqual(summary["funding_excluded_trades"], 0)
 
     def test_insufficient_out_of_sample_data_is_rejected(self):
         frame = candles([(100, 101, 99, 100)] * 4)
