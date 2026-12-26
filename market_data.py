@@ -570,8 +570,11 @@ def fetch_historical_mark_prices(market, start_time_ms, end_time_ms, interval="1
         raise ValueError(f"Unsupported market: {market}")
     if MARKET_SYMBOLS[market]["source"] != "TOOBIT_PERPETUAL":
         raise ValueError("Mark-price history is only configured for perpetual markets")
-    if interval not in INTERVALS:
-        raise ValueError(f"Unsupported interval: {interval}")
+    # Mark-price history supports 1m settlement valuation even though 1m
+    # is intentionally excluded from the live signal-analysis intervals.
+    mark_price_intervals = {**INTERVALS, "1m": 60_000}
+    if interval not in mark_price_intervals:
+        raise ValueError(f"Unsupported mark-price interval: {interval}")
     if end_time_ms <= start_time_ms:
         raise ValueError("Mark-price end must be after start")
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 2000:
@@ -581,7 +584,7 @@ def fetch_historical_mark_prices(market, start_time_ms, end_time_ms, interval="1
 
     url = "https://api.toobit.com/quote/v1/markPrice/klines"
     symbol = MARKET_SYMBOLS[market]["symbol"]
-    interval_ms = INTERVALS[interval]
+    interval_ms = mark_price_intervals[interval]
     cursor = start_time_ms
     rows_by_time = {}
 
