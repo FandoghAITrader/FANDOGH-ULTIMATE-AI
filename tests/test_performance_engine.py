@@ -482,6 +482,74 @@ class PerformanceEngineTests(unittest.TestCase):
             stats["paper_performance_by_market"],
         )
 
+    def test_market_uniqueness_is_scoped_to_signal_timeframe(self):
+        def report(timeframe):
+            return {
+                "market": "BTC/USD",
+                "signal": "LONG",
+                "strategy": "TIMEFRAME_TEST",
+                "timeframe": timeframe,
+                "enforce_market_uniqueness": True,
+                "risk": {
+                    "entry": 100.0,
+                    "stop_loss": 95.0,
+                    "take_profits": [105.0, 110.0, 115.0],
+                },
+            }
+
+        one_hour_id = self.engine.register_signal(report("1h"))
+        four_hour_id = self.engine.register_signal(report("4h"))
+        duplicate_one_hour = self.engine.register_signal(report("1h"))
+
+        self.assertIsNotNone(one_hour_id)
+        self.assertIsNotNone(four_hour_id)
+        self.assertNotEqual(one_hour_id, four_hour_id)
+        self.assertIsNone(duplicate_one_hour)
+
+    def test_timeframe_evaluation_does_not_touch_other_timeframe_positions(self):
+        def report(timeframe):
+            return {
+                "market": "BTC/USD",
+                "signal": "LONG",
+                "strategy": "TIMEFRAME_TEST",
+                "timeframe": timeframe,
+                "risk": {
+                    "entry": 100.0,
+                    "stop_loss": 95.0,
+                    "take_profits": [105.0, 110.0, 115.0],
+                },
+            }
+
+        one_hour_id = self.engine.register_signal(report("1h"))
+        four_hour_id = self.engine.register_signal(report("4h"))
+        created_ms = self.engine.timestamp_ms(self.engine.now())
+        candles = [{
+            "time": created_ms + 3_600_000,
+            "high": 106.0,
+            "low": 99.0,
+        }]
+
+        events = self.engine.evaluate_open_signals(
+            "BTC/USD",
+            candles,
+            interval_ms=3_600_000,
+            timeframe="1h",
+        )
+
+        one_hour = next(
+            record for record in self.engine.records
+            if record["id"] == one_hour_id
+        )
+        four_hour = next(
+            record for record in self.engine.records
+            if record["id"] == four_hour_id
+        )
+
+        self.assertTrue(any(event.get("id") == one_hour_id for event in events))
+        self.assertEqual(one_hour["highest_target_hit"], 1)
+        self.assertEqual(four_hour["highest_target_hit"], 0)
+        self.assertEqual(four_hour["status"], "OPEN")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
