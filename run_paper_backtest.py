@@ -124,6 +124,58 @@ def run_market(market, args, start_ms, end_ms):
                 "candles": [],
                 "source": "TOOBIT_HISTORICAL_MARK_PRICE_UNAVAILABLE",
             }
+        # Diagnostic-only coarse-resolution probe. It does NOT replace the
+        # 1m settlement proxy or enter final PnL; it checks whether Toobit
+        # provides broader historical mark coverage at 1h resolution.
+        mark_probe_1h = {
+            "candles": [],
+            "pages_requested": 0,
+            "source": "TOOBIT_HISTORICAL_MARK_PRICE_UNAVAILABLE",
+        }
+        mark_probe_error = None
+        try:
+            mark_probe_1h = fetch_historical_mark_prices(
+                market, start_ms, end_ms, interval="1h", limit=2000
+            )
+        except Exception as probe_error:
+            mark_probe_error = f"{type(probe_error).__name__}: {probe_error}"
+
+        probe_times = {
+            candle.get("time")
+            for candle in mark_probe_1h.get("candles", [])
+            if isinstance(candle, dict) and isinstance(candle.get("time"), int)
+        }
+        probe_expected = max(
+            0, ((end_ms - start_ms) // INTERVALS["1h"]) + 1
+        )
+        settlement_times = [
+            record.get("settle_time")
+            for record in funding_history.get("records", [])
+            if isinstance(record, dict)
+            and isinstance(record.get("settle_time"), int)
+        ]
+        probe_settlement_matches = sum(
+            1 for settlement in settlement_times
+            if settlement in probe_times
+        )
+        result["funding_data"]["mark_price_1h_probe"] = {
+            "source": mark_probe_1h.get("source"),
+            "interval": "1h",
+            "candles": len(probe_times),
+            "pages_requested": mark_probe_1h.get("pages_requested", 0),
+            "expected_candles": probe_expected,
+            "coverage_percent": (
+                round(len(probe_times) / probe_expected * 100.0, 4)
+                if probe_expected else None
+            ),
+            "first_time": min(probe_times) if probe_times else None,
+            "last_time": max(probe_times) if probe_times else None,
+            "funding_settlement_records": len(settlement_times),
+            "exact_settlement_timestamp_matches": probe_settlement_matches,
+            "error": mark_probe_error,
+            "policy": "DIAGNOSTIC_ONLY_NOT_USED_FOR_FUNDING_PNL",
+        }
+
         for trade in result["trades"]:
             if trade.get("status") != "CLOSED":
                 continue
