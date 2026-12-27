@@ -6,7 +6,7 @@ class PaperPerformanceReporter:
         "BTC/USD": "بیت‌کوین",
         "BTC/USDT": "بیت‌کوین",
         "XAU/USD": "قرارداد دائمی طلا (XAU-SWAP-USDT)",
-        "XAUUSD": "قرارداد دائمی طلا (XAU-SWAP-USDT)",
+        "XAUUSD": "XAUUSD (نماد قدیمی)",
     }
 
     @staticmethod
@@ -44,6 +44,8 @@ class PaperPerformanceReporter:
         total = summary.get("total_gross_r", 0)
         average = summary.get("average_gross_r")
         factor = summary.get("profit_factor")
+        drawdown = summary.get("max_drawdown_r")
+        win_rate = summary.get("win_rate_percent")
 
         if summary.get("costs_included"):
             net_section = (
@@ -83,6 +85,10 @@ class PaperPerformanceReporter:
             f"{cls.format_number(average, 'R')}\n"
             f"💹 ضریب سود به زیان ناخالص: "
             f"{cls.format_number(factor)}\n"
+            f"📉 حداکثر افت سرمایه: "
+            f"{cls.format_number(drawdown, 'R')}\n"
+            f"🎯 نرخ برد: "
+            f"{cls.format_number(win_rate, '%')}\n"
             f"{net_section}"
         )
 
