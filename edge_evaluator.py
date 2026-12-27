@@ -316,6 +316,27 @@ def _round_trip_spread_coverage(records):
     }
 
 
+
+def _joint_dimension_summaries(records):
+    """Measure combined market/timeframe/strategy/direction cohorts.
+
+    A row is descriptive only. The same 30-trade minimum used elsewhere applies;
+    no cohort automatically changes signal thresholds or strategy weights.
+    """
+    dimensions = ("market", "timeframe", "strategy", "direction")
+    groups = defaultdict(list)
+    for record in records:
+        key = tuple(_group_key(record, dimension) for dimension in dimensions)
+        groups[key].append(record)
+
+    rows = []
+    for key, group in sorted(groups.items()):
+        row = dict(zip(dimensions, key))
+        row["metrics"] = _summarize_group(group)
+        rows.append(row)
+    return rows
+
+
 def evaluate_edge(records):
     """Return descriptive performance slices; never infer probability or causality."""
     if not isinstance(records, (list, tuple)):
@@ -346,6 +367,7 @@ def evaluate_edge(records):
             "timeframe": _exit_quote_coverage_by(closed_records, "timeframe"),
         },
         "dimensions": {},
+        "joint_dimensions": _joint_dimension_summaries(closed_records),
         "interpretation": (
             "Descriptive historical PAPER results only. "
             "Confirmation score is not a win probability; small samples are not actionable."
