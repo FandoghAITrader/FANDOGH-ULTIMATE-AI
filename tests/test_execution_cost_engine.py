@@ -98,7 +98,7 @@ class ExecutionCostEngineTests(unittest.TestCase):
         self.assertEqual(result["quote_side"], "BID")
         self.assertEqual(result["quote_price"], 64999.0)
         self.assertAlmostEqual(result["spread_cost_usdt_estimate"], 0.0033)
-        self.assertAlmostEqual(result["adverse_vs_candle_price_usdt_estimate"], 0.0363)
+        self.assertAlmostEqual(result["adverse_vs_theoretical_exit_usdt_estimate"], 0.0363)
         self.assertAlmostEqual(result["fee_estimate_usdt"], 0.0033 * 64999.0 * 0.0008)
         self.assertEqual(result["observation_type"], "POST_CANDLE_TOP_OF_BOOK_OBSERVATION_NOT_EXECUTION")
         self.assertAlmostEqual(result["quote_delay_after_candle_close_seconds"], 2.0)
