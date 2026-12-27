@@ -693,6 +693,7 @@ class UltimateAI:
     def validate_entry_confirmation(
         proposed_direction, timeframe_results, market=None,
         entry_timeframe="15m", trigger_timeframe="5m",
+        reversal_context=None,
     ):
         """
         Validate the 15m setup and 5m trigger.
@@ -745,7 +746,55 @@ class UltimateAI:
 
         entry_trend = str(entry.get("trend", "")).upper()
         if entry_trend != expected_trend:
-            return False, f"{entry_timeframe.upper()}_DIRECTION_NOT_CONFIRMED"
+            context = reversal_context if isinstance(reversal_context, dict) else {}
+            structure = context.get("structure")
+            liquidity = context.get("liquidity")
+            if not isinstance(structure, dict) or not isinstance(liquidity, dict):
+                return False, f"{entry_timeframe.upper()}_DIRECTION_NOT_CONFIRMED"
+
+            expected_event = (
+                "CHOCH_BULLISH" if proposed_direction == "LONG"
+                else "CHOCH_BEARISH"
+            )
+            expected_sweep = (
+                "LOW_SWEEP" if proposed_direction == "LONG"
+                else "HIGH_SWEEP"
+            )
+            structure_event = str(
+                structure.get("structure_event", "")
+            ).upper()
+            structure_sweep = str(
+                structure.get("liquidity_sweep", "")
+            ).upper()
+            liquidity_sweep = str(
+                liquidity.get("liquidity_sweep", "")
+            ).upper()
+            trigger = timeframe_results.get(trigger_timeframe)
+            if not isinstance(trigger, dict):
+                return False, f"MISSING_{trigger_timeframe.upper()}_REVERSAL_TRIGGER"
+
+            trigger_trend = str(trigger.get("trend", "")).upper()
+            trigger_position = str(
+                trigger.get("price_position", "")
+            ).upper()
+            trigger_confirmed = (
+                trigger_trend == expected_trend
+                and trigger_position == expected_position
+                and trigger.get("is_pullback") is not True
+            )
+            if (
+                structure_event == expected_event
+                and structure_sweep == expected_sweep
+                and liquidity_sweep == expected_sweep
+                and trigger_confirmed
+            ):
+                return (
+                    True,
+                    f"{entry_timeframe.upper()}_REVERSAL_CONFIRMED_BY_"
+                    f"{expected_event}_AND_{expected_sweep}_AND_"
+                    f"{trigger_timeframe.upper()}",
+                )
+            return False, f"{entry_timeframe.upper()}_REVERSAL_EVIDENCE_INCOMPLETE"
 
         entry_position = str(
             entry.get("price_position", "")
@@ -1106,6 +1155,10 @@ class UltimateAI:
                 market=market,
                 entry_timeframe=entry_timeframe,
                 trigger_timeframe=trigger_timeframe,
+                reversal_context={
+                    "structure": structure,
+                    "liquidity": liquidity,
+                },
             )
         )
 

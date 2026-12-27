@@ -143,6 +143,109 @@ class EntryConfirmationTests(unittest.TestCase):
         self.assertIn("5m[trend=BULLISH", log_text)
 
 
+
+    @staticmethod
+    def reversal_context(direction):
+        if direction == "LONG":
+            return {
+                "structure": {
+                    "structure_event": "CHOCH_BULLISH",
+                    "liquidity_sweep": "LOW_SWEEP",
+                },
+                "liquidity": {"liquidity_sweep": "LOW_SWEEP"},
+            }
+        return {
+            "structure": {
+                "structure_event": "CHOCH_BEARISH",
+                "liquidity_sweep": "HIGH_SWEEP",
+            },
+            "liquidity": {"liquidity_sweep": "HIGH_SWEEP"},
+        }
+
+    def test_long_reversal_is_accepted_only_after_choch_sweep_and_5m_trigger(self):
+        timeframes = {
+            "15m": {
+                "trend": "BEARISH",
+                "price_position": "BELOW_EMA20",
+                "is_pullback": False,
+            },
+            "5m": {
+                "trend": "BULLISH",
+                "price_position": "ABOVE_EMA20",
+                "is_pullback": False,
+            },
+        }
+        accepted, reason = UltimateAI.validate_entry_confirmation(
+            "LONG", timeframes, reversal_context=self.reversal_context("LONG")
+        )
+        self.assertTrue(accepted)
+        self.assertEqual(
+            reason,
+            "15M_REVERSAL_CONFIRMED_BY_CHOCH_BULLISH_AND_LOW_SWEEP_AND_5M",
+        )
+
+    def test_short_reversal_is_accepted_only_after_choch_sweep_and_5m_trigger(self):
+        timeframes = {
+            "15m": {
+                "trend": "BULLISH",
+                "price_position": "ABOVE_EMA20",
+                "is_pullback": False,
+            },
+            "5m": {
+                "trend": "BEARISH",
+                "price_position": "BELOW_EMA20",
+                "is_pullback": False,
+            },
+        }
+        accepted, reason = UltimateAI.validate_entry_confirmation(
+            "SHORT", timeframes, reversal_context=self.reversal_context("SHORT")
+        )
+        self.assertTrue(accepted)
+        self.assertEqual(
+            reason,
+            "15M_REVERSAL_CONFIRMED_BY_CHOCH_BEARISH_AND_HIGH_SWEEP_AND_5M",
+        )
+
+    def test_reversal_is_rejected_when_structure_and_liquidity_sweeps_disagree(self):
+        context = self.reversal_context("LONG")
+        context["liquidity"]["liquidity_sweep"] = "HIGH_SWEEP"
+        timeframes = {
+            "15m": {
+                "trend": "BEARISH",
+                "price_position": "BELOW_EMA20",
+                "is_pullback": False,
+            },
+            "5m": {
+                "trend": "BULLISH",
+                "price_position": "ABOVE_EMA20",
+                "is_pullback": False,
+            },
+        }
+        accepted, reason = UltimateAI.validate_entry_confirmation(
+            "LONG", timeframes, reversal_context=context
+        )
+        self.assertFalse(accepted)
+        self.assertEqual(reason, "15M_REVERSAL_EVIDENCE_INCOMPLETE")
+
+    def test_reversal_is_rejected_without_lower_timeframe_trigger(self):
+        timeframes = {
+            "15m": {
+                "trend": "BEARISH",
+                "price_position": "BELOW_EMA20",
+                "is_pullback": False,
+            },
+            "5m": {
+                "trend": "BEARISH",
+                "price_position": "BELOW_EMA20",
+                "is_pullback": False,
+            },
+        }
+        accepted, reason = UltimateAI.validate_entry_confirmation(
+            "LONG", timeframes, reversal_context=self.reversal_context("LONG")
+        )
+        self.assertFalse(accepted)
+        self.assertEqual(reason, "15M_REVERSAL_EVIDENCE_INCOMPLETE")
+
     def test_pullback_signal_uses_latest_15m_entry_candle_time(self):
         main = pd.DataFrame([{"time": 1_767_225_600_000}])
         timeframes = {
