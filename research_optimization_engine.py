@@ -77,6 +77,7 @@ def evaluate_opportunity_outcomes(opportunities: Iterable[dict], candles_by_key:
             "opportunity_id": item.get("opportunity_id"), "market": key[0],
             "timeframe": key[1], "direction": direction,
             "source_status": item.get("status", item.get("latest_status")),
+            "reason": item.get("reason", item.get("latest_reason")),
             "strategy": item.get("strategy", "UNKNOWN"),
             "risk_basis": item.get("risk_basis", "UNSPECIFIED"),
             "regime": item.get("regime", "UNKNOWN"),
