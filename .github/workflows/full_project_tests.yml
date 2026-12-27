@@ -48,4 +48,7 @@ jobs:
         run: python -m unittest discover -s tests/tests -p "test*.py" -v
 
       - name: Run nested system integration tests
+        run: python -m unittest discover -s tests/test_system_integration.py/tests -p "test*.py" -v
+
+      - name: Run legacy system integration tests
         run: python -m unittest discover -s tests -p "system_integration_test.py" -v

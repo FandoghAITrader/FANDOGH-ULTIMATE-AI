@@ -361,6 +361,60 @@ class PaperMetricsTests(unittest.TestCase):
             "CLOSED_TRADE_EQUITY_IN_R",
         )
 
+    def test_drawdown_sorts_mixed_iso_seconds_and_milliseconds_chronologically(self):
+        from datetime import datetime, timezone
+
+        earliest_win = make_record()
+        earliest_win["closed_at"] = datetime(
+            2026, 12, 27, 10, 0, tzinfo=timezone.utc
+        ).isoformat()
+
+        middle_loss = make_record(
+            result="LOSS",
+            evaluation="STOP_LOSS_TOUCHED",
+            highest=0,
+        )
+        middle_loss["closed_at"] = datetime(
+            2026, 12, 27, 11, 0, tzinfo=timezone.utc
+        ).timestamp()
+
+        latest_loss = make_record(
+            result="LOSS",
+            evaluation="STOP_LOSS_TOUCHED",
+            highest=0,
+        )
+        latest_loss["closed_at"] = int(
+            datetime(
+                2026, 12, 27, 12, 0, tzinfo=timezone.utc
+            ).timestamp() * 1000
+        )
+
+        # Deliberately scramble insertion order and mix timestamp formats.
+        summary = PaperMetrics.summarize([
+            latest_loss,
+            earliest_win,
+            middle_loss,
+        ])
+
+        self.assertEqual(summary["total_gross_r"], 0.0)
+        self.assertEqual(summary["max_drawdown_r"], 2.0)
+
+    def test_invalid_timestamps_remain_stable_after_valid_timestamps(self):
+        valid_win = make_record()
+        valid_win["closed_at"] = "2026-12-27T10:00:00Z"
+
+        invalid_loss = make_record(
+            result="LOSS",
+            evaluation="STOP_LOSS_TOUCHED",
+            highest=0,
+        )
+        invalid_loss["closed_at"] = "not-a-timestamp"
+
+        summary = PaperMetrics.summarize([invalid_loss, valid_win])
+
+        # Invalid legacy timestamps are retained and placed after known chronology.
+        self.assertEqual(summary["max_drawdown_r"], 1.0)
+
     def test_summary_groups_by_strategy_and_timeframe(self):
         trend = make_record()
         trend["strategy"] = "TREND_FOLLOWING"
