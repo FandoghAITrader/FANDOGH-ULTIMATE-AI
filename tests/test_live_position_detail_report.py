@@ -1,0 +1,81 @@
+import unittest
+
+from run_cycle import monitoring_report
+
+
+class LivePositionDetailReportTests(unittest.TestCase):
+    class Performance:
+        records = [
+            {
+                "id": 41,
+                "market": "BTC/USD",
+                "direction": "LONG",
+                "timeframe": "4h",
+                "status": "OPEN",
+                "entry": 90000,
+                "stop_loss": 88000,
+                "take_profits": [92000, 94000, 96000],
+                "highest_target_hit": 1,
+                "evaluation_status": "TP1_TOUCHED",
+                "confidence": 86.5,
+                "position_size": {"risk_budget": 10.0},
+                "last_evaluated_candle_time": 1798390800000,
+            },
+            {
+                "id": 42,
+                "market": "XAU/USD",
+                "direction": "SHORT",
+                "timeframe": "1h",
+                "status": "REVIEW_REQUIRED",
+                "entry": 4300,
+                "stop_loss": 4350,
+                "take_profits": [4250, 4200, 4150],
+                "ambiguous_candle_time": 1798390800000,
+                "last_evaluated_candle_time": 1798390800000,
+            },
+            {
+                "id": 43,
+                "market": "BTC/USD",
+                "status": "CLOSED",
+                "result": "WIN",
+            },
+        ]
+
+    class Bot:
+        performance = Performance()
+
+        @staticmethod
+        def normalize_candles(raw):
+            import pandas as pd
+            return pd.DataFrame(raw)
+
+    def test_open_position_includes_timeframe_all_levels_score_and_reserved_risk(self):
+        report = monitoring_report(
+            self.Bot(),
+            {"BTC/USD": {"status": "ERROR"}, "XAU/USD": {"status": "ERROR"}},
+        )
+        self.assertIn("تایم‌فریم: 4H", report)
+        self.assertIn("TP1: 92,000.0000", report)
+        self.assertIn("TP2: 94,000.0000", report)
+        self.assertIn("TP3: 96,000.0000", report)
+        self.assertIn("86.5 از ۱۰۰", report)
+        self.assertIn("10.00 دلار PAPER", report)
+        self.assertIn("کندل بسته‌شده ۱۵دقیقه‌ای (مرجع بازار)", report)
+        self.assertNotIn("معامله #43", report)
+        self.assertNotIn("نتیجه: WIN", report)
+
+    def test_review_required_position_includes_its_levels_and_timeframe(self):
+        report = monitoring_report(
+            self.Bot(),
+            {"BTC/USD": {"status": "ERROR"}, "XAU/USD": {"status": "ERROR"}},
+        )
+        self.assertIn("تایم‌فریم: 1H", report)
+        self.assertIn("ورود: 4,300.0000", report)
+        self.assertIn("حد ضرر: 4,350.0000", report)
+        self.assertIn("TP1: 4,250.0000", report)
+        self.assertIn("TP2: 4,200.0000", report)
+        self.assertIn("TP3: 4,150.0000", report)
+
+
+if __name__ == "__main__":
+    unittest.main()
