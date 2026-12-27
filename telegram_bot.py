@@ -295,7 +295,7 @@ class TelegramBot:
             f"TP3: {self._format_number(target_values[2])}\n"
             f"قیمت مارک: {mark_text}\n"
             f"فاصله آخرین قیمت تا مارک: {basis_text}\n"
-            f"بهترین خرید / فروش: {book_text}\n"
+            f"بهترین Bid / Ask: {book_text}\n"
             f"اسپرد دفتر سفارش: {spread_text}\n"
             f"فاندینگ فعلی (تخمینی): {funding_text}\n"
             f"تسویه بعدی: {next_text}"
