@@ -187,6 +187,28 @@ class PaperFundingReconcilerTests(unittest.TestCase):
 
     @patch("paper_funding_reconciler.fetch_historical_mark_prices")
     @patch("paper_funding_reconciler.fetch_historical_funding_rates")
+    def test_legacy_btc_spot_or_unknown_instrument_is_never_funded_as_perpetual(
+        self, fetch_funding, fetch_marks
+    ):
+        trade = copy.deepcopy(self.trade)
+        trade["position_size"].pop("instrument_type")
+        performance = FakePerformance([trade])
+
+        result = reconcile_closed_futures(
+            performance,
+            now_ms=self.trade["exit_candle_time"] + 10_000_000,
+        )
+
+        self.assertEqual(result["failed"], 1)
+        self.assertEqual(
+            performance.updates[0][1]["funding_status"],
+            "FUTURES_INSTRUMENT_TYPE_UNVERIFIED",
+        )
+        fetch_funding.assert_not_called()
+        fetch_marks.assert_not_called()
+
+    @patch("paper_funding_reconciler.fetch_historical_mark_prices")
+    @patch("paper_funding_reconciler.fetch_historical_funding_rates")
     def test_legacy_trade_without_timing_metadata_is_not_guessed(
         self, fetch_funding, fetch_marks
     ):
