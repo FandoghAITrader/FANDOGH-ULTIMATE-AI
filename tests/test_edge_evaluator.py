@@ -75,8 +75,8 @@ class EdgeEvaluatorTests(unittest.TestCase):
         report = evaluate_edge(records)
         directions = report["dimensions"]["direction"]
         self.assertEqual(set(directions), {"LONG", "SHORT"})
-        self.assertEqual(directions["LONG"]["wins"], 2)
-        self.assertEqual(directions["SHORT"]["losses"], 2)
+        self.assertEqual(directions["LONG"]["positive_r"], 2)
+        self.assertEqual(directions["SHORT"]["negative_r"], 2)
         self.assertEqual(directions["LONG"]["measured_signals"], 2)
         self.assertEqual(directions["SHORT"]["measured_signals"], 2)
 
