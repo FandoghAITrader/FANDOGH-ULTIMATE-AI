@@ -12,10 +12,20 @@ FEEDS = {
     "XAU_USDT_PERPETUAL": {"symbol": "XAU-SWAP-USDT", "intervals": {"5m": 300_000, "15m": 900_000}},
 }
 FIELDS = ("time", "open", "high", "low", "close", "volume")
+REQUIRED_BACKTEST_DAYS = 90
+MILLISECONDS_PER_DAY = 86_400_000
 
 
 def _utc(timestamp_ms):
     return datetime.fromtimestamp(timestamp_ms / 1000, timezone.utc).isoformat()
+
+
+def _coverage_days(unique_timestamps, interval_ms):
+    """Return inclusive observed candle coverage in days."""
+    if not unique_timestamps:
+        return 0.0
+    duration_ms = unique_timestamps[-1] - unique_timestamps[0] + interval_ms
+    return round(duration_ms / MILLISECONDS_PER_DAY, 6)
 
 
 def audit_feed(root, market_key, interval, interval_ms, now_ms=None):
@@ -91,6 +101,10 @@ def audit_feed(root, market_key, interval, interval_ms, now_ms=None):
         else "EMPTY" if not timestamps
         else "INTEGRITY_OK"
     )
+    coverage_days = _coverage_days(unique, interval_ms)
+    backtest_ready = (
+        status == "INTEGRITY_OK" and coverage_days >= REQUIRED_BACKTEST_DAYS
+    )
     return {
         "market": market_key,
         "symbol": FEEDS[market_key]["symbol"],
@@ -99,6 +113,12 @@ def audit_feed(root, market_key, interval, interval_ms, now_ms=None):
         "file_count": len(files),
         "row_count": len(timestamps),
         "unique_candle_count": len(unique),
+        "coverage_days": coverage_days,
+        "required_backtest_days": REQUIRED_BACKTEST_DAYS,
+        "days_remaining_for_backtest": round(
+            max(0.0, REQUIRED_BACKTEST_DAYS - coverage_days), 6
+        ),
+        "backtest_ready": backtest_ready,
         "duplicate_count": duplicate_count,
         "gap_count": len(gaps),
         "missing_candle_count_between_rows": missing_count,
@@ -118,10 +138,14 @@ def audit_archive(root="data/market_history", now_ms=None):
         for interval, interval_ms in config["intervals"].items()
     ]
     clean = all(report["status"] == "INTEGRITY_OK" for report in reports)
+    backtest_ready = all(report["backtest_ready"] for report in reports)
     return {
         "audit": "TOOBIT_ARCHIVE_INTEGRITY",
         "read_only": True,
         "overall_status": "INTEGRITY_OK" if clean else "ISSUES_FOUND",
+        "backtest_readiness": "READY" if backtest_ready else "COLLECTING_HISTORY",
+        "backtest_ready": backtest_ready,
+        "required_backtest_days": REQUIRED_BACKTEST_DAYS,
         "feeds": reports,
     }
 
@@ -139,12 +163,17 @@ def main():
     print(json.dumps({
         "output": args.output,
         "overall_status": report["overall_status"],
+        "backtest_readiness": report["backtest_readiness"],
+        "backtest_ready": report["backtest_ready"],
         "feeds": [
             {
                 "market": feed["market"],
                 "interval": feed["interval"],
                 "status": feed["status"],
                 "rows": feed["row_count"],
+                "coverage_days": feed["coverage_days"],
+                "days_remaining_for_backtest": feed["days_remaining_for_backtest"],
+                "backtest_ready": feed["backtest_ready"],
                 "gaps": feed["gap_count"],
                 "duplicates": feed["duplicate_count"],
                 "errors": len(feed["errors"]),
