@@ -706,7 +706,29 @@ def register_approved_candidates(bot, candidates):
     """Register at most the highest-quality candidate per 1h/4h timeframe each UTC day."""
     registered = []
     now = datetime.now(timezone.utc)
-    records = bot.performance.records_snapshot()
+    timeframe_candidates = [
+        candidate for candidate in candidates
+        if isinstance(candidate, dict)
+        and str(candidate.get("timeframe") or "").lower() in ("1h", "4h")
+    ]
+
+    # Compatibility for older callers/tests that submit timeframe-less
+    # candidates: retain the previous per-market registration behavior.
+    if not timeframe_candidates:
+        for candidate in candidates:
+            if not isinstance(candidate, dict):
+                continue
+            if candidate.get("market") not in bot.MARKETS or candidate.get("signal") not in ("LONG", "SHORT"):
+                continue
+            signal_id = bot.register_and_send(candidate)
+            if signal_id is not None:
+                registered.append(signal_id)
+        return registered
+
+    snapshot = getattr(bot.performance, "records_snapshot", None)
+    records = snapshot() if callable(snapshot) else []
+    if not isinstance(records, (list, tuple)):
+        records = []
 
     for timeframe in ("4h", "1h"):
         if any(
