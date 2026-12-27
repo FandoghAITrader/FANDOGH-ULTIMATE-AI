@@ -32,6 +32,7 @@ from signal_policy import (
 )
 from telegram_bot import TelegramBot
 from opportunity_audit import OpportunityAudit
+from paper_funding_reconciler import reconcile_closed_futures
 
 
 logging.basicConfig(
@@ -1459,6 +1460,7 @@ class UltimateAI:
             "mark_price_time": item.get("mark_price_time"),
             "mark_price_age_seconds": item.get("mark_price_age_seconds"),
             "mark_price_source": item.get("mark_price_source"),
+            "mark_basis_bps": item.get("mark_basis_bps"),
             "funding_rate": item.get("funding_rate"),
             "funding_period": item.get("funding_period"),
             "funding_period_ms": item.get("funding_period_ms"),
@@ -1792,6 +1794,13 @@ class UltimateAI:
 
         try:
             self.deliver_pending_notifications()
+
+            # Reconcile already-closed futures PAPER positions independently
+            # of the live candle feed. Public historical data only; no orders.
+            try:
+                reconcile_closed_futures(self.performance)
+            except Exception:
+                logger.exception("Closed PAPER futures funding reconciliation failed")
 
             try:
                 market_results = fetch_market_data()
