@@ -137,6 +137,39 @@ class RunCycleDispatchTests(unittest.TestCase):
         self.assertEqual(run_cycle.register_approved_candidates(self.bot, [candidate]), [])
         self.bot.register_and_send.assert_not_called()
 
+    def test_daily_slot_blocker_log_identifies_the_exact_record(self):
+        from datetime import datetime, timezone
+
+        blocker = {
+            "id": 17,
+            "market": "XAU/USD",
+            "direction": "SHORT",
+            "status": "CLOSED",
+            "timeframe": "4h",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "closed_at": "2026-12-27T14:00:00+00:00",
+            "evaluation_status": "STOP_LOSS",
+        }
+        self.bot.performance.records_snapshot.return_value = [blocker]
+        candidate = {
+            "market": "BTC/USD", "signal": "LONG",
+            "quality_score": 90, "timeframe": "4h",
+        }
+
+        with self.assertLogs("FANDOGH_CYCLE", level="WARNING") as captured:
+            registered = run_cycle.register_approved_candidates(
+                self.bot, [candidate]
+            )
+
+        self.assertEqual(registered, [])
+        self.bot.register_and_send.assert_not_called()
+        diagnostic = "\\n".join(captured.output)
+        self.assertIn("DAILY_SLOT_BLOCKER", diagnostic)
+        self.assertIn("record_id=17", diagnostic)
+        self.assertIn("market=XAU/USD", diagnostic)
+        self.assertIn("status=CLOSED", diagnostic)
+        self.assertIn("evaluation_status=STOP_LOSS", diagnostic)
+
     def test_no_candidate_does_not_send_repetitive_status(self):
         self.bot.analyze_market.return_value = None
 
