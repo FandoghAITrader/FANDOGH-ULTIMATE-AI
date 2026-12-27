@@ -60,6 +60,33 @@ class EdgeEvaluatorTests(unittest.TestCase):
         self.assertIn("BEARISH", report["dimensions"]["regime"])
         self.assertIn("70_79", report["dimensions"]["confidence_band"])
 
+
+    def test_splits_long_and_short_performance_independently(self):
+        records = [
+            closed_trade(1, won=True),
+            closed_trade(2, won=True),
+            closed_trade(3, won=False),
+            closed_trade(4, won=False),
+        ]
+        records[0]["direction"] = "LONG"
+        records[1]["direction"] = "LONG"
+        records[2]["direction"] = "SHORT"
+        records[3]["direction"] = "SHORT"
+        report = evaluate_edge(records)
+        directions = report["dimensions"]["direction"]
+        self.assertEqual(set(directions), {"LONG", "SHORT"})
+        self.assertEqual(directions["LONG"]["wins"], 2)
+        self.assertEqual(directions["SHORT"]["losses"], 2)
+        self.assertEqual(directions["LONG"]["measured_signals"], 2)
+        self.assertEqual(directions["SHORT"]["measured_signals"], 2)
+
+    def test_unknown_direction_is_not_merged_into_long_or_short(self):
+        record = closed_trade(1)
+        record["direction"] = "BUY"
+        report = evaluate_edge([record])
+        self.assertIn("UNKNOWN", report["dimensions"]["direction"])
+        self.assertNotIn("BUY", report["dimensions"]["direction"])
+
     def test_small_samples_are_never_labelled_actionable(self):
         report = evaluate_edge([closed_trade(1)])
         self.assertEqual(report["evidence_level"], "INSUFFICIENT_SAMPLE")
