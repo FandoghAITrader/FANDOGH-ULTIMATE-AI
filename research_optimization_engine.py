@@ -78,6 +78,7 @@ def evaluate_opportunity_outcomes(opportunities: Iterable[dict], candles_by_key:
             "timeframe": key[1], "direction": direction,
             "source_status": item.get("status", item.get("latest_status")),
             "strategy": item.get("strategy", "UNKNOWN"),
+            "risk_source": item.get("risk_source", "UNSPECIFIED"),
         }
         if (signal_time is None or not _finite(entry) or float(entry) <= 0
                 or not _finite(risk) or float(risk) <= 0
