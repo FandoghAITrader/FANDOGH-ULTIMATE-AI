@@ -390,6 +390,170 @@ class PaperMetrics:
         }
 
     @classmethod
+    def observed_execution_costs(cls, record):
+        """Audit entry/exit quote observations without treating them as fills."""
+        base = {
+            "status": "UNAVAILABLE",
+            "quote_observations_complete": False,
+            "fee_estimates_complete": False,
+            "entry_spread_cost_usdt": None,
+            "exit_spread_cost_usdt": None,
+            "round_trip_spread_cost_estimate_usdt": None,
+            "entry_fee_estimate_usdt": None,
+            "exit_fee_estimate_usdt": None,
+            "round_trip_fee_estimate_usdt": None,
+            "round_trip_cost_estimate_usdt": None,
+            "exit_adverse_vs_theoretical_levels_usdt": None,
+            "expected_exit_legs": 0,
+            "observed_exit_legs": 0,
+            "exit_quantity_underlying": None,
+        }
+        if not isinstance(record, dict) or record.get("status") != "CLOSED":
+            base["status"] = "NOT_CLOSED"
+            return base
+
+        evaluation = str(record.get("evaluation_status") or "").upper()
+        highest = record.get("highest_target_hit", 0)
+        if isinstance(highest, bool) or not isinstance(highest, int) or not 0 <= highest <= 3:
+            base["status"] = "INVALID_TARGET_PROGRESS"
+            return base
+        if evaluation == "TP3_TOUCHED" and highest == 3:
+            expected_levels = ["TP1", "TP2", "TP3"]
+        elif evaluation == "STOP_LOSS_TOUCHED":
+            expected_levels = [f"TP{number}" for number in range(1, highest + 1)]
+            expected_levels.append("STOP_LOSS")
+        else:
+            base["status"] = "EXIT_PATTERN_NOT_SUPPORTED"
+            return base
+        base["expected_exit_legs"] = len(expected_levels)
+
+        position = record.get("position_size")
+        total_quantity = (
+            cls.number(position.get("underlying_quantity"))
+            if isinstance(position, dict) else None
+        )
+        if total_quantity is None or total_quantity <= 0:
+            base["status"] = "INVALID_POSITION_QUANTITY"
+            return base
+
+        context = record.get("market_context")
+        if not isinstance(context, dict) or context.get("entry_quote_status") != "OK":
+            base["status"] = "ENTRY_QUOTE_UNAVAILABLE"
+            return base
+        entry_spread = cls.number(context.get("entry_spread_cost_usdt"))
+        if entry_spread is None or entry_spread < 0:
+            base["status"] = "INVALID_ENTRY_SPREAD_OBSERVATION"
+            return base
+
+        observations = record.get("exit_quote_observations")
+        if not isinstance(observations, list):
+            base["status"] = "EXIT_QUOTE_OBSERVATIONS_MISSING"
+            return base
+        by_level = {}
+        for observation in observations:
+            if not isinstance(observation, dict):
+                continue
+            level = observation.get("level")
+            if level in expected_levels:
+                if level in by_level:
+                    base["status"] = "DUPLICATE_EXIT_LEVEL_OBSERVATION"
+                    return base
+                by_level[level] = observation
+        base["observed_exit_legs"] = len(by_level)
+        if any(level not in by_level for level in expected_levels):
+            base["status"] = "INCOMPLETE_EXIT_QUOTE_OBSERVATIONS"
+            return base
+
+        exit_spread = 0.0
+        exit_fee = 0.0
+        exit_adverse = 0.0
+        exit_quantity = 0.0
+        all_fees_valid = True
+        cost_model = record.get("cost_model")
+        configured_fee = (
+            cls.number(cost_model.get("fee_rate"))
+            if isinstance(cost_model, dict) else None
+        )
+        if configured_fee is None or configured_fee < 0 or configured_fee >= 0.05:
+            all_fees_valid = False
+
+        for level in expected_levels:
+            observation = by_level[level]
+            if (
+                observation.get("status") != "QUOTE_OBSERVED"
+                or observation.get("observation_type")
+                != "POST_CANDLE_TOP_OF_BOOK_OBSERVATION_NOT_EXECUTION"
+            ):
+                base["status"] = "EXIT_QUOTE_UNAVAILABLE_OR_NOT_CONTEMPORANEOUS"
+                return base
+            spread = cls.number(observation.get("spread_cost_usdt_estimate"))
+            quantity = cls.number(observation.get("quantity_underlying"))
+            adverse = cls.number(
+                observation.get("adverse_vs_theoretical_exit_usdt_estimate")
+            )
+            if spread is None or spread < 0 or quantity is None or quantity <= 0:
+                base["status"] = "INVALID_EXIT_QUOTE_COST_OR_QUANTITY"
+                return base
+            exit_spread += spread
+            exit_quantity += quantity
+            if adverse is not None and adverse >= 0:
+                exit_adverse += adverse
+
+            fee = cls.number(observation.get("fee_estimate_usdt"))
+            fee_rate = cls.number(observation.get("fee_rate"))
+            if (
+                fee is None or fee < 0
+                or observation.get("fee_status") != "ESTIMATED_FROM_SNAPSHOTTED_RATE"
+                or configured_fee is None
+                or fee_rate is None
+                or not math.isclose(fee_rate, configured_fee, rel_tol=1e-10, abs_tol=1e-12)
+            ):
+                all_fees_valid = False
+            else:
+                exit_fee += fee
+
+        if not math.isclose(exit_quantity, total_quantity, rel_tol=1e-7, abs_tol=1e-10):
+            base["status"] = "EXIT_QUANTITY_DOES_NOT_MATCH_POSITION"
+            base["exit_quantity_underlying"] = exit_quantity
+            return base
+
+        base.update({
+            "quote_observations_complete": True,
+            "entry_spread_cost_usdt": round(entry_spread, 8),
+            "exit_spread_cost_usdt": round(exit_spread, 8),
+            "round_trip_spread_cost_estimate_usdt": round(entry_spread + exit_spread, 8),
+            "exit_adverse_vs_theoretical_levels_usdt": round(exit_adverse, 8),
+            "exit_quantity_underlying": round(exit_quantity, 12),
+        })
+
+        entry_fee = cls.number(context.get("entry_fee_estimate_usdt"))
+        if (
+            all_fees_valid
+            and entry_fee is not None and entry_fee >= 0
+            and context.get("entry_fee_status") == "ESTIMATED_FROM_EXPLICIT_RATE"
+            and cls.number(context.get("entry_fee_rate")) is not None
+            and math.isclose(
+                cls.number(context.get("entry_fee_rate")),
+                configured_fee,
+                rel_tol=1e-10,
+                abs_tol=1e-12,
+            )
+        ):
+            base.update({
+                "fee_estimates_complete": True,
+                "entry_fee_estimate_usdt": round(entry_fee, 8),
+                "exit_fee_estimate_usdt": round(exit_fee, 8),
+                "round_trip_fee_estimate_usdt": round(entry_fee + exit_fee, 8),
+                "round_trip_cost_estimate_usdt": round(
+                    entry_spread + exit_spread + entry_fee + exit_fee, 8
+                ),
+                "status": "COMPLETE_ENTRY_AND_EXIT_QUOTES_WITH_FEES",
+            })
+        else:
+            base["status"] = "COMPLETE_QUOTES_FEES_NOT_FULLY_CONFIGURED"
+        return base
+
+    @classmethod
     def summarize(cls, records):
         if not isinstance(records, (list, tuple)):
             records = []
@@ -432,6 +596,18 @@ class PaperMetrics:
             net = cls.trade_net_metrics(record)
             if net is not None:
                 net_measured.append(net)
+
+        observed_cost_audits = [
+            cls.observed_execution_costs(record) for record in closed
+        ]
+        quote_complete = [
+            item for item in observed_cost_audits
+            if item.get("quote_observations_complete") is True
+        ]
+        fee_complete = [
+            item for item in quote_complete
+            if item.get("fee_estimates_complete") is True
+        ]
 
         winning_values = [value for value in values if value > 0]
         losing_values = [value for value in values if value < 0]
@@ -533,6 +709,24 @@ class PaperMetrics:
             "funding_measured_signals": sum(
                 item["funding_included"] for item in net_measured
             ),
+            # Separate quote-based execution-cost audit. These are market
+            # observations, not exchange fills and not realized net PnL.
+            "exit_quote_complete_signals": len(quote_complete),
+            "exit_quote_incomplete_signals": len(closed) - len(quote_complete),
+            "round_trip_quote_spread_measured_signals": len(quote_complete),
+            "total_round_trip_quote_spread_cost_estimate_usdt": round(
+                sum(item["round_trip_spread_cost_estimate_usdt"] for item in quote_complete), 8
+            ) if quote_complete else None,
+            "round_trip_quote_fee_measured_signals": len(fee_complete),
+            "total_round_trip_quote_fee_estimate_usdt": round(
+                sum(item["round_trip_fee_estimate_usdt"] for item in fee_complete), 8
+            ) if fee_complete else None,
+            "total_round_trip_quote_cost_estimate_usdt": round(
+                sum(item["round_trip_cost_estimate_usdt"] for item in fee_complete), 8
+            ) if fee_complete else None,
+            "total_exit_adverse_vs_theoretical_levels_usdt": round(
+                sum(item["exit_adverse_vs_theoretical_levels_usdt"] for item in quote_complete), 8
+            ) if quote_complete else None,
         }
 
     @classmethod
