@@ -1,7 +1,7 @@
 """Exploratory EMA/ATR research on the verified, currently available Toobit archive.
 
-This is NOT the production signal engine and does not estimate net profitability.
-It uses only archived, completed same-venue candles; no synthetic filling.
+Not the production signal engine and not a profitability claim. Uses only completed,
+contiguous, same-venue archived candles. No synthetic filling or cross-venue data.
 """
 import argparse
 import csv
@@ -23,6 +23,7 @@ SLOW_EMA = 50
 ATR_PERIOD = 14
 STOP_ATR = 1.5
 TARGET_R = 2.0
+COST_SENSITIVITY_R = (0.02, 0.05, 0.10)
 
 
 def load_feed(root, market, interval, interval_ms):
@@ -39,8 +40,8 @@ def load_feed(root, market, interval, interval_ms):
                 if not all(math.isfinite(value) for value in values):
                     raise ValueError(f"{market} {interval}: non-finite OHLCV")
                 o, h, low, c, volume = values
-                if (timestamp <= 0 or timestamp % interval_ms or min(o,h,low,c) <= 0
-                    or volume < 0 or h < max(o,c,low) or low > min(o,c)):
+                if (timestamp <= 0 or timestamp % interval_ms or min(o, h, low, c) <= 0
+                    or volume < 0 or h < max(o, c, low) or low > min(o, c)):
                     raise ValueError(f"{market} {interval}: invalid OHLCV at {timestamp}")
                 rows.append({"time": timestamp, "open": o, "high": h,
                              "low": low, "close": c, "volume": volume})
@@ -64,19 +65,99 @@ def ema(values, period):
 
 
 def atr(rows, period=ATR_PERIOD):
-    tr = []
+    true_ranges = []
     previous_close = None
     for row in rows:
         value = row["high"] - row["low"]
         if previous_close is not None:
             value = max(value, abs(row["high"]-previous_close),
                         abs(row["low"]-previous_close))
-        tr.append(value)
+        true_ranges.append(value)
         previous_close = row["close"]
     result = [None] * len(rows)
     for index in range(period-1, len(rows)):
-        result[index] = sum(tr[index-period+1:index+1]) / period
+        result[index] = sum(true_ranges[index-period+1:index+1]) / period
     return result
+
+
+def resolve_bar_exit(direction, bar, entry, stop, target, risk):
+    """Resolve open gaps before intrabar touches; ambiguous touches are stop-first."""
+    opening = bar["open"]
+    if direction == "LONG":
+        if opening <= stop:
+            return opening, "GAP_STOP", (opening-entry)/risk
+        if opening >= target:
+            return opening, "GAP_TARGET", (opening-entry)/risk
+        hit_stop, hit_target = bar["low"] <= stop, bar["high"] >= target
+    else:
+        if opening >= stop:
+            return opening, "GAP_STOP", (entry-opening)/risk
+        if opening <= target:
+            return opening, "GAP_TARGET", (entry-opening)/risk
+        hit_stop, hit_target = bar["high"] >= stop, bar["low"] <= target
+    if hit_stop and hit_target:
+        return stop, "AMBIGUOUS_STOP_FIRST", -1.0
+    if hit_stop:
+        return stop, "STOP", -1.0
+    if hit_target:
+        return target, "TARGET", TARGET_R
+    return None
+
+
+def _drawdown_r(values):
+    equity = peak = max_drawdown = 0.0
+    for value in values:
+        equity += value
+        peak = max(peak, equity)
+        max_drawdown = max(max_drawdown, peak-equity)
+    return round(max_drawdown, 6)
+
+
+def _closed_metrics(trades):
+    values = [trade["gross_r"] for trade in trades]
+    winners = [value for value in values if value > 0]
+    losers = [value for value in values if value < 0]
+    gross_profit = sum(winners)
+    gross_loss = abs(sum(losers))
+    count = len(values)
+    return {
+        "trades": count,
+        "wins": len(winners),
+        "losses": len(losers),
+        "breakeven": count-len(winners)-len(losers),
+        "win_rate_percent": round(100*len(winners)/count, 2) if count else None,
+        "gross_r_total": round(sum(values), 6),
+        "expectancy_gross_r": round(sum(values)/count, 6) if count else None,
+        "average_win_r": round(sum(winners)/len(winners), 6) if winners else None,
+        "average_loss_r": round(sum(losers)/len(losers), 6) if losers else None,
+        "profit_factor_gross": round(gross_profit/gross_loss, 6) if gross_loss else None,
+        "max_drawdown_r": _drawdown_r(values),
+    }
+
+
+def summarize_trades(trades):
+    closed = [trade for trade in trades if trade["exit_reason"] != "END_OF_ARCHIVE"]
+    by_direction = {
+        direction: _closed_metrics([trade for trade in closed if trade["direction"] == direction])
+        for direction in ("LONG", "SHORT")
+    }
+    gross = _closed_metrics(closed)
+    cost_sensitivity = []
+    for cost_r in COST_SENSITIVITY_R:
+        net_total = sum(trade["gross_r"]-cost_r for trade in closed)
+        cost_sensitivity.append({
+            "assumed_round_trip_cost_r_per_trade": cost_r,
+            "net_r_sensitivity": round(net_total, 6),
+            "net_expectancy_r_per_trade": round(net_total/len(closed), 6) if closed else None,
+            "is_actual_fee_estimate": False,
+        })
+    return {
+        "closed_trade_metrics": gross,
+        "direction_breakdown": by_direction,
+        "cost_sensitivity_only_not_actual_costs": cost_sensitivity,
+        "open_at_archive_end": sum(1 for trade in trades if trade["exit_reason"]=="END_OF_ARCHIVE"),
+        "all_trade_gross_r_including_open_mark": round(sum(t["gross_r"] for t in trades), 6),
+    }
 
 
 def evaluate(rows):
@@ -105,18 +186,9 @@ def evaluate(rows):
         exit_record = None
         for cursor in range(entry_index, len(rows)):
             bar = rows[cursor]
-            hit_stop = bar["low"] <= stop if direction == "LONG" else bar["high"] >= stop
-            hit_target = bar["high"] >= target if direction == "LONG" else bar["low"] <= target
-            if hit_stop and hit_target:
-                exit_record = (cursor, stop, "AMBIGUOUS_STOP_FIRST", -1.0)
+            exit_record = resolve_bar_exit(direction, bar, entry, stop, target, risk)
+            if exit_record is not None:
                 break
-            if hit_stop:
-                exit_record = (cursor, stop, "STOP", -1.0)
-                break
-            if hit_target:
-                exit_record = (cursor, target, "TARGET", TARGET_R)
-                break
-            # A crossover in the opposite direction closes at this candle close.
             reversed_signal = (
                 fast[cursor-1] >= slow[cursor-1] and fast[cursor] < slow[cursor]
                 if direction == "LONG" else
@@ -125,46 +197,39 @@ def evaluate(rows):
             if reversed_signal:
                 pnl_r = ((bar["close"]-entry)/risk if direction=="LONG"
                          else (entry-bar["close"])/risk)
-                exit_record = (cursor, bar["close"], "OPPOSITE_CROSS", pnl_r)
+                exit_record = (bar["close"], "OPPOSITE_CROSS", pnl_r)
                 break
         if exit_record is None:
             cursor = len(rows)-1
             close = rows[cursor]["close"]
             pnl_r = ((close-entry)/risk if direction=="LONG" else (entry-close)/risk)
-            exit_record = (cursor, close, "END_OF_ARCHIVE", pnl_r)
-        exit_index, exit_price, reason, pnl_r = exit_record
+            exit_record = (close, "END_OF_ARCHIVE", pnl_r)
+        exit_price, reason, pnl_r = exit_record
         trades.append({
             "direction": direction,
             "signal_time_utc": datetime.fromtimestamp(rows[index]["time"]/1000, timezone.utc).isoformat(),
             "entry_time_utc": datetime.fromtimestamp(rows[entry_index]["time"]/1000, timezone.utc).isoformat(),
-            "exit_time_utc": datetime.fromtimestamp(rows[exit_index]["time"]/1000, timezone.utc).isoformat(),
+            "exit_time_utc": datetime.fromtimestamp(rows[cursor]["time"]/1000, timezone.utc).isoformat(),
             "entry": round(entry, 10), "stop": round(stop, 10),
             "target": round(target, 10), "exit": round(exit_price, 10),
             "exit_reason": reason, "gross_r": round(pnl_r, 6),
         })
-        index = exit_index+1
-    closed = [trade for trade in trades if trade["exit_reason"] != "END_OF_ARCHIVE"]
-    wins = sum(1 for trade in closed if trade["gross_r"] > 0)
-    losses = sum(1 for trade in closed if trade["gross_r"] < 0)
-    gross_r = sum(trade["gross_r"] for trade in trades)
+        index = cursor+1
+    summary = summarize_trades(trades)
     return {
         "status": "RESEARCH_ONLY",
         "candles": len(rows),
         "first_candle_utc": datetime.fromtimestamp(rows[0]["time"]/1000, timezone.utc).isoformat(),
         "last_candle_utc": datetime.fromtimestamp(rows[-1]["time"]/1000, timezone.utc).isoformat(),
         "strategy": "EMA20/EMA50 crossover; ATR14 stop 1.5x; target 2R; opposite-cross exit",
-        "closed_trades": len(closed),
-        "wins": wins, "losses": losses,
-        "win_rate_percent": round(100*wins/len(closed), 2) if closed else None,
-        "gross_r_total_including_open_mark": round(gross_r, 6),
-        "average_gross_r_per_trade": round(gross_r/len(trades), 6) if trades else None,
-        "open_at_archive_end": sum(1 for trade in trades if trade["exit_reason"]=="END_OF_ARCHIVE"),
+        **summary,
         "trades": trades,
         "limitations": [
             "Exploratory baseline only; NOT the production FANDOGH signal engine.",
-            "Gross R only: fees, slippage, spread and funding are not deducted.",
-            "Conservative stop-first handling when stop and target touch in one candle.",
-            "Small samples are descriptive only and do not establish an edge.",
+            "Gross R only; actual fees, spread, slippage and funding are unknown and not deducted.",
+            "Cost sensitivity subtracts illustrative R amounts; it is not an exchange fee estimate.",
+            "Open gaps are filled at the candle open; intrabar stop/target ambiguity is stop-first.",
+            "Small samples are descriptive only and do not establish a durable trading edge.",
         ],
     }
 
@@ -194,7 +259,8 @@ def main():
     print(json.dumps({
         "output": str(output), "overall_status": payload["overall_status"],
         "feeds": {key: {k: value.get(k) for k in
-            ("status","candles","closed_trades","wins","losses","win_rate_percent","gross_r_total_including_open_mark")}
+            ("status","candles","closed_trade_metrics","direction_breakdown",
+             "cost_sensitivity_only_not_actual_costs")}
             for key, value in reports.items()},
     }, ensure_ascii=False, indent=2))
     if payload["overall_status"] == "NO_USABLE_DATA":
