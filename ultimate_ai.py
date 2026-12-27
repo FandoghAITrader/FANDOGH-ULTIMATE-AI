@@ -416,6 +416,15 @@ class UltimateAI:
                 "estimated_stop_loss": round(float(estimated_loss), 4),
                 "created_at": record.get("created_at"),
                 "evaluation_status": record.get("evaluation_status"),
+                "entry": record.get("entry"),
+                "stop_loss": record.get("stop_loss"),
+                "take_profits": list(record.get("take_profits", []))
+                if isinstance(record.get("take_profits"), list) else None,
+                "highest_target_hit": record.get("highest_target_hit", 0),
+                "last_evaluated_candle_time": record.get(
+                    "last_evaluated_candle_time"
+                ),
+                "ambiguous_candle_time": record.get("ambiguous_candle_time"),
             })
 
         logger.info(
@@ -428,7 +437,8 @@ class UltimateAI:
             logger.info(
                 "PORTFOLIO RISK POSITION | id=%s market=%s timeframe=%s "
                 "direction=%s status=%s reserved=%.4f stop_risk=%.4f "
-                "created_at=%s evaluation=%s",
+                "created_at=%s evaluation=%s entry=%s stop=%s targets=%s "
+                "highest_tp=%s last_eval_candle=%s ambiguous_candle=%s",
                 position["id"],
                 position["market"],
                 position["timeframe"],
@@ -438,6 +448,12 @@ class UltimateAI:
                 position["estimated_stop_loss"],
                 position["created_at"],
                 position["evaluation_status"],
+                position["entry"],
+                position["stop_loss"],
+                position["take_profits"],
+                position["highest_target_hit"],
+                position["last_evaluated_candle_time"],
+                position["ambiguous_candle_time"],
             )
 
         remaining = aggregate_cap - active_reserved
