@@ -9,7 +9,7 @@ import csv
 import json
 import math
 import pandas as pd
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 from paper_metrics import PaperMetrics
@@ -417,7 +417,7 @@ def build_research_report(opportunities, trades, archive_root: Path, folds=None)
         "opportunity_outcomes": outcomes,
         "paper_trade_path_outcomes": trade_path_outcomes,
         "paper_trade_path_counts": dict(sorted(
-            __import__("collections").Counter(
+            Counter(
                 item.get("evaluation_status", "UNKNOWN")
                 for item in trade_path_outcomes
             ).items()
