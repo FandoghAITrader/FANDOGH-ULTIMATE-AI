@@ -42,7 +42,7 @@ TOOBIT_CONTRACT_TICKER_24HR_URL = (
 TOOBIT_EXCHANGE_INFO_URL = "https://api.toobit.com/api/v1/exchangeInfo"
 
 MARKET_SYMBOLS = {
-    "BTC/USD": {"symbol": "BTCUSDT", "source": "TOOBIT_SPOT"},
+    "BTC/USD": {"symbol": "BTC-SWAP-USDT", "source": "TOOBIT_PERPETUAL"},
     "XAU/USD": {"symbol": "XAU-SWAP-USDT", "source": "TOOBIT_PERPETUAL"},
 }
 
