@@ -1,0 +1,42 @@
+name: FANDOGH AVAILABLE-HISTORY PAPER RESEARCH
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fandogh-available-history-research
+  cancel-in-progress: false
+
+jobs:
+  research:
+    name: Exploratory archived-candle evaluation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout verified archive
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Run regression tests
+        run: python -m unittest tests.test_available_history_research -v
+
+      - name: Run available-history research
+        run: python scripts/run_available_history_research.py
+
+      - name: Upload research report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fandogh-available-history-research-${{ github.run_id }}
+          path: backtest_results/available_history_research.json
+          if-no-files-found: error
+          retention-days: 30
