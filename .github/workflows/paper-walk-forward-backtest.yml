@@ -11,7 +11,7 @@ on:
           - ALL
           - BTC/USD
           - XAU/USD
-        default: ALL
+        default: BTC/USD
       timeframe:
         description: Production signal horizon to evaluate
         required: true
@@ -20,12 +20,12 @@ on:
           - ALL
           - 1h
           - 4h
-        default: ALL
+        default: 1h
       days:
         description: Lookback days (minimum 16 for 1h, 60 for 4h, 90 for ALL)
         required: true
         type: number
-        default: 90
+        default: 16
 
 permissions:
   contents: read
