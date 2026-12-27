@@ -125,6 +125,33 @@ class EdgeEvaluatorTests(unittest.TestCase):
         self.assertEqual(report["cost_coverage"]["measured_closed_signals"], 0)
         self.assertIsNone(report["cost_coverage"]["coverage_percent"])
 
+    def test_exit_quote_coverage_is_diagnostic_not_realized_cost(self):
+        measured = closed_trade(1)
+        measured["final_exit_quote_observation"] = {
+            "status": "QUOTE_OBSERVED",
+            "quote_delay_after_candle_close_seconds": 2.0,
+            "spread_bps": 1.5,
+            "fee_estimate_usdt": 0.12,
+            "observation_type": "POST_CANDLE_TOP_OF_BOOK_OBSERVATION_NOT_EXECUTION",
+        }
+        unavailable = closed_trade(2, won=False)
+        unavailable["final_exit_quote_observation"] = {
+            "status": "STALE_OR_FUTURE_BOOK",
+            "quote_delay_after_candle_close_seconds": None,
+        }
+        without_observation = closed_trade(3)
+        report = evaluate_edge([measured, unavailable, without_observation])
+        coverage = report["exit_quote_coverage"]
+        self.assertEqual(coverage["closed_paper_signals"], 3)
+        self.assertEqual(coverage["signals_with_final_exit_quote_observation"], 2)
+        self.assertEqual(coverage["final_quote_available_signals"], 1)
+        self.assertAlmostEqual(coverage["coverage_percent"], 33.33)
+        self.assertEqual(coverage["status_counts"]["QUOTE_OBSERVED"], 1)
+        self.assertEqual(coverage["status_counts"]["STALE_OR_FUTURE_BOOK"], 1)
+        self.assertAlmostEqual(coverage["sum_of_configured_exit_fee_estimates_usdt"], 0.12)
+        self.assertIn("not executed fills", coverage["interpretation"])
+        self.assertIsNone(report.get("total_net_pnl"))
+
     def test_invalid_input_is_rejected(self):
         with self.assertRaises(ValueError):
             evaluate_edge({"not": "a list"})
