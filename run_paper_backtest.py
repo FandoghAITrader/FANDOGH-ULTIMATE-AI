@@ -82,11 +82,37 @@ def _load_funding_history(market, rules, start_ms, end_ms):
         return funding, marks, f"{type(error).__name__}: {error}"
 
 
+def _cost_configuration(market, cost_model, environ=None):
+    source = os.environ if environ is None else environ
+    suffix = {"BTC/USD": "BTC", "XAU/USD": "XAU"}.get(market)
+    if suffix is None:
+        raise ValueError(f"Unsupported market for cost configuration: {market}")
+    required = [
+        f"PAPER_{suffix}_FEE_RATE",
+        f"PAPER_{suffix}_SLIPPAGE_BPS",
+    ]
+    missing = [key for key in required if source.get(key) in (None, "")]
+    return {
+        "status": "CONFIGURED" if cost_model is not None and not missing else "MISSING_EXPLICIT_ASSUMPTIONS",
+        "configured": cost_model is not None and not missing,
+        "required_variables": required,
+        "missing_variables": missing,
+        "source": cost_model.get("source") if isinstance(cost_model, dict) else None,
+        "net_pnl_policy": "DO_NOT_REPORT_NET_PNL_WHEN_FEES_OR_SLIPPAGE_ARE_MISSING",
+    }
+
+
 def run_market(market, args, start_ms, end_ms):
     logger.info("Starting PAPER backtests for %s", market)
     rules = fetch_market_rules(market)
     tick_size = float(rules["tick_size"])
     cost_model = PaperMetrics.configured_cost_model(market)
+    cost_configuration = _cost_configuration(market, cost_model)
+    if not cost_configuration["configured"]:
+        logger.warning(
+            "%s net PnL will be withheld; missing explicit assumptions: %s",
+            market, ", ".join(cost_configuration["missing_variables"]),
+        )
     funding_history, mark_history, funding_error = _load_funding_history(
         market, rules, start_ms, end_ms
     )
@@ -241,6 +267,7 @@ def run_market(market, args, start_ms, end_ms):
                 "is complete and funding exposure is unambiguous."
             )
             result["cost_model"] = cost_model
+            result["cost_configuration"] = cost_configuration
             reports[signal_timeframe] = result
             summary = result["summary"]
             logger.info(
