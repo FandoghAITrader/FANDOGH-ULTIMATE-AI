@@ -199,6 +199,7 @@ def build_research_report(opportunities, trades, archive_root: Path, folds=None)
             (row for row in history if signal_time is not None and row["time"] == signal_time),
             None,
         )
+        record["signal_candle_available"] = signal_candle is not None
         if record["reference_price"] is None and signal_candle is not None:
             record["reference_price"] = float(signal_candle["close"])
             record["reference_price_basis"] = "SIGNAL_CANDLE_CLOSE_PROXY"
