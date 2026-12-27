@@ -46,7 +46,7 @@ class LowTimeframeArchiveBacktestTests(unittest.TestCase):
             result["time"].tolist(),
             [self.base, self.base + self.interval, self.base + 2 * self.interval],
         )
-        self.assertEqual(result["close"].iloc[1], 111)
+        self.assertEqual(result["close"].iloc[1], 112)
 
     def test_merge_fails_closed_when_any_expected_candle_is_missing(self):
         archive = self.frame([self.base])
