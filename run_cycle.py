@@ -228,6 +228,72 @@ def opportunity_summary(market, candles):
         )
 
 
+def signal_timeframe_summary(market, item, bot):
+    """Report 4h/1h context without creating or implying a trading signal."""
+    timeframe_data = item.get("timeframes") if isinstance(item, dict) else None
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    labels = {"4h": "۴ ساعته", "1h": "۱ ساعته"}
+    lines = [
+        "\\n🕯 پایش تایم‌فریم‌های اصلی سیگنال",
+        "این بخش فقط وضعیت داده و شاخص‌ها را نشان می‌دهد؛ سیگنال معاملاتی نیست.",
+    ]
+
+    for timeframe in ("4h", "1h"):
+        label = labels[timeframe]
+        raw = timeframe_data.get(timeframe) if isinstance(timeframe_data, dict) else None
+        if not isinstance(raw, (list, tuple)) or not raw:
+            lines.append(f"• {label}: داده در دسترس نیست.")
+            continue
+
+        try:
+            candles = bot.normalize_candles(raw)
+            if candles is None or candles.empty or "time" not in candles.columns:
+                raise ValueError("Invalid candle data")
+
+            last_open = float(candles["time"].iloc[-1])
+            if abs(last_open) < 100_000_000_000:
+                last_open *= 1000
+            close_time = last_open + INTERVALS[timeframe]
+            age_minutes = max(0.0, (now_ms - close_time) / 60000.0)
+            if age_minutes > TIMEFRAME_MAX_AGE_MINUTES[timeframe]:
+                lines.append(
+                    f"• {label}: داده قدیمی است "
+                    f"(سن کندل بسته‌شده {number(age_minutes, 1)} دقیقه)."
+                )
+                continue
+
+            indicators = TechnicalIndicators.calculate(candles)
+            price = float(indicators["price"])
+            ema20 = float(indicators["ema20"])
+            ema50 = float(indicators["ema50"])
+            rsi = float(indicators["rsi"])
+            adx = float(indicators["adx"])
+            if not all(math.isfinite(value) for value in (price, ema20, ema50, rsi, adx)):
+                raise ValueError("Non-finite timeframe indicators")
+
+            trend = "صعودی" if ema20 > ema50 else "نزولی" if ema20 < ema50 else "خنثی"
+            position = "بالای EMA20" if price > ema20 else "پایین EMA20" if price < ema20 else "روی EMA20"
+            lines.append(
+                f"• {label}: روند {trend} | قیمت {position} | "
+                f"RSI {number(rsi)} | ADX {number(adx)} | "
+                f"سن داده {number(age_minutes, 1)} دقیقه"
+            )
+            lines.append(
+                f"  آخرین کندل بسته‌شده: {timestamp_text(close_time / 1000.0)}"
+            )
+
+        except Exception as error:
+            logger.warning(
+                "%s %s timeframe report failed (%s)",
+                market, timeframe, type(error).__name__,
+            )
+            lines.append(
+                f"• {label}: محاسبه وضعیت ممکن نشد ({type(error).__name__})."
+            )
+
+    return "\\n".join(lines)
+
+
 def market_instrument_label(market, source, symbol):
     """Describe the exact provider instrument instead of implying a different market."""
     source = str(source or "").upper()
@@ -342,7 +408,8 @@ def market_summary(market, item, bot):
 
         opportunity_text = opportunity_summary(market, candles)
 
-        return technical_text + opportunity_text
+        signal_timeframes_text = signal_timeframe_summary(market, item, bot)
+        return technical_text + opportunity_text + signal_timeframes_text
 
     except Exception as error:
         logger.exception("%s summary failed", market)
