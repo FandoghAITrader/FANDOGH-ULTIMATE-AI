@@ -152,6 +152,93 @@ def _match_trade(opportunity, trades):
     return None
 
 
+def rejection_reason_category(reason: str) -> str:
+    text = str(reason or "").upper()
+    if "ADX" in text and "BELOW" in text:
+        return "ADX_BELOW_MINIMUM"
+    if "STRATEGY VOTES ARE TIED" in text:
+        return "STRATEGY_VOTE_TIE"
+    if "MARKET STRUCTURE IS RANGING" in text:
+        return "RANGING_STRUCTURE"
+    if "15M_DIRECTION_NOT_CONFIRMED" in text:
+        return "15M_DIRECTION_NOT_CONFIRMED"
+    if "1H_DIRECTION_NOT_CONFIRMED" in text:
+        return "1H_DIRECTION_NOT_CONFIRMED"
+    if "5M_PULLBACK_RECOVERY_NOT_CONFIRMED" in text:
+        return "5M_PULLBACK_RECOVERY_NOT_CONFIRMED"
+    if "15M_PULLBACK_RECOVERY_NOT_CONFIRMED" in text:
+        return "15M_PULLBACK_RECOVERY_NOT_CONFIRMED"
+    if "DAILY TREND OPPOSES" in text:
+        return "DAILY_TREND_OPPOSITION"
+    if "ORDER BLOCK" in text:
+        return "ORDER_BLOCK_CONFIRMATION"
+    return "OTHER"
+
+
+def aggregate_rejection_diagnostics(outcomes: list[dict]) -> list[dict]:
+    """Summarize rejected-candidate excursions without treating partial windows as final."""
+    groups = defaultdict(list)
+    rejected_statuses = {
+        "REJECTED_DECISION",
+        "REJECTED_ENTRY_CONFIRMATION",
+        "REJECTED_STRATEGY_VALIDATION",
+        "REJECTED_COMPONENT",
+        "REJECTED_TIMEFRAME_SUPPORT",
+        "REJECTED_RISK_BUDGET",
+        "REJECTED_DAILY_LOSS_LIMIT",
+    }
+    for item in outcomes:
+        if not isinstance(item, dict) or item.get("source_status") not in rejected_statuses:
+            continue
+        key = (
+            item.get("market"),
+            item.get("timeframe"),
+            item.get("source_status"),
+            rejection_reason_category(item.get("reason", "")),
+            item.get("horizon_candles"),
+        )
+        groups[key].append(item)
+    output = []
+    for (market, timeframe, status, reason, horizon), rows in sorted(
+        groups.items(), key=lambda pair: tuple(str(value) for value in pair[0])
+    ):
+        complete = [row for row in rows if row.get("evaluation_status") == "COMPLETE"]
+        partial = [row for row in rows if row.get("evaluation_status") == "PARTIAL"]
+        pending = [row for row in rows if row.get("evaluation_status") == "PENDING"]
+        not_evaluable = [row for row in rows if row.get("evaluation_status") == "NOT_EVALUABLE"]
+
+        def average(items, field):
+            values = [_number(row.get(field)) for row in items]
+            values = [value for value in values if value is not None]
+            return round(sum(values) / len(values), 6) if values else None
+
+        output.append({
+            "market": market,
+            "timeframe": timeframe,
+            "source_status": status,
+            "reason_category": reason,
+            "horizon_candles": horizon,
+            "complete_samples": len(complete),
+            "partial_samples": len(partial),
+            "pending_samples": len(pending),
+            "not_evaluable_samples": len(not_evaluable),
+            "mean_mfe_r_complete": average(complete, "mfe_r"),
+            "mean_mae_r_complete": average(complete, "mae_r"),
+            "mean_mfe_r_partial": average(partial, "mfe_r"),
+            "mean_mae_r_partial": average(partial, "mae_r"),
+            "interpretation": (
+                "COMPLETE_WINDOW_EVIDENCE"
+                if complete and not partial
+                else "MIXED_COMPLETE_AND_PARTIAL"
+                if complete and partial
+                else "PRELIMINARY_PARTIAL_ONLY"
+                if partial
+                else "NO_MEASURABLE_FORWARD_WINDOW"
+            ),
+        })
+    return output
+
+
 def build_research_report(opportunities, trades, archive_root: Path, folds=None):
     if not isinstance(opportunities, list) or not isinstance(trades, list):
         raise ValueError("PAPER_STATE_INVALID")
@@ -326,6 +413,7 @@ def build_research_report(opportunities, trades, archive_root: Path, folds=None)
             "outcome_statuses": dict(sorted(outcome_counts.items())),
         },
         "opportunity_outcomes": outcomes,
+        "rejection_diagnostics": aggregate_rejection_diagnostics(outcomes),
         "execution_diagnostics": execution,
         "strategy_comparison": strategy,
         "strategy_vote_outcomes": {
