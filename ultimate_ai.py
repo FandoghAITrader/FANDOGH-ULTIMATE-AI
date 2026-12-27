@@ -418,80 +418,71 @@ class UltimateAI:
             "available": round(available, 2),
         }
 
-    def is_in_cooldown(self, market, candle_time, timeframe=None):
+    def cooldown_block_reason(self, market, candle_time, timeframe=None):
 
         timeframe = timeframe or self.MAIN_TIMEFRAME
-
         now = datetime.now(timezone.utc)
-
-        cooldown_seconds = (
-            self.SIGNAL_COOLDOWN_MINUTES * 60
-        )
-
+        cooldown_seconds = self.SIGNAL_COOLDOWN_MINUTES * 60
         candle_timestamp = (
             PerformanceEngine.timestamp_ms(candle_time)
-            if candle_time is not None
-            else None
+            if candle_time is not None else None
         )
-
-        candle_key = (
-            str(candle_time)
-            if candle_time is not None
-            else None
-        )
+        candle_key = str(candle_time) if candle_time is not None else None
 
         records = self.performance.records_snapshot()
-
         for record in records:
-
             if (
                 not isinstance(record, dict)
                 or record.get("market") != market
-                or record.get("timeframe", "15m") != timeframe
+                or str(record.get("timeframe", "15m")).strip().lower() != str(timeframe).strip().lower()
             ):
                 continue
 
-            stored_candle = record.get(
-                "signal_candle_time"
-            )
-
+            stored_candle = record.get("signal_candle_time")
             if stored_candle is not None:
-
-                stored_timestamp = (
-                    PerformanceEngine.timestamp_ms(
-                        stored_candle
-                    )
-                )
-
+                stored_timestamp = PerformanceEngine.timestamp_ms(stored_candle)
                 if (
                     candle_timestamp is not None
                     and stored_timestamp is not None
                     and stored_timestamp == candle_timestamp
                 ):
-                    return True
-
+                    return (
+                        "SAME_CANDLE"
+                        f" | record_id={record.get('id', 'unknown')}"
+                        f" | status={record.get('status', 'unknown')}"
+                        f" | candle={stored_candle}"
+                    )
                 if (
                     candle_timestamp is None
                     and candle_key is not None
                     and str(stored_candle) == candle_key
                 ):
-                    return True
+                    return (
+                        "SAME_CANDLE"
+                        f" | record_id={record.get('id', 'unknown')}"
+                        f" | status={record.get('status', 'unknown')}"
+                        f" | candle={stored_candle}"
+                    )
 
-            created = self.parse_datetime(
-                record.get("created_at")
-            )
-
+            created = self.parse_datetime(record.get("created_at"))
             if created is None:
                 continue
-
-            age = (
-                now - created
-            ).total_seconds()
-
+            age = (now - created).total_seconds()
             if -60 <= age < cooldown_seconds:
-                return True
+                return (
+                    "RECENT_SIGNAL_COOLDOWN"
+                    f" | record_id={record.get('id', 'unknown')}"
+                    f" | status={record.get('status', 'unknown')}"
+                    f" | age_seconds={age:.1f}"
+                    f" | cooldown_seconds={cooldown_seconds}"
+                    f" | created_at={record.get('created_at')}"
+                )
+        return None
 
-        return False
+    def is_in_cooldown(self, market, candle_time, timeframe=None):
+        return self.cooldown_block_reason(
+            market, candle_time, timeframe=timeframe
+        ) is not None
 
     @staticmethod
     def safe_component(engine, candles, name):
@@ -1155,19 +1146,22 @@ class UltimateAI:
         # Existing positions no longer block a market by themselves.
         # The portfolio risk budget below controls whether another position fits.
 
-        if self.is_in_cooldown(
+        cooldown_reason = self.cooldown_block_reason(
             market,
             candle_time,
             timeframe=signal_timeframe,
-        ):
+        )
+        if cooldown_reason is not None:
 
             logger.info(
-                "%s: duplicate/cooldown protection",
+                "%s %s: signal suppressed by cooldown: %s",
                 market,
+                signal_timeframe,
+                cooldown_reason,
             )
             self.record_opportunity(
                 market, proposed_direction, item, "SUPPRESSED_COOLDOWN",
-                "Duplicate candle or signal cooldown",
+                cooldown_reason,
                 indicators=indicators, strategy=strategy,
                 timeframe_results=timeframe_results, decision=decision,
             )

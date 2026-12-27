@@ -108,6 +108,37 @@ class UltimateAIDuplicateProtectionTests(unittest.TestCase):
             )
         )
 
+    def test_cooldown_reason_identifies_same_candle(self):
+        self.bot.performance.records_snapshot.return_value = [{
+            "id": 17,
+            "market": "BTC/USD",
+            "timeframe": "1h",
+            "status": "CLOSED",
+            "signal_candle_time": "2026-01-01T00:00:00+00:00",
+        }]
+        reason = self.bot.cooldown_block_reason(
+            "BTC/USD", 1_767_225_600_000, timeframe="1h"
+        )
+        self.assertIn("SAME_CANDLE", reason)
+        self.assertIn("record_id=17", reason)
+
+    def test_cooldown_reason_identifies_recent_signal_age(self):
+        created = datetime.now(timezone.utc).isoformat()
+        self.bot.performance.records_snapshot.return_value = [{
+            "id": 23,
+            "market": "BTC/USD",
+            "timeframe": "1h",
+            "status": "CLOSED",
+            "created_at": created,
+            "signal_candle_time": 1_700_000_000_000,
+        }]
+        reason = self.bot.cooldown_block_reason(
+            "BTC/USD", 1_800_000_000_000, timeframe="1h"
+        )
+        self.assertIn("RECENT_SIGNAL_COOLDOWN", reason)
+        self.assertIn("record_id=23", reason)
+        self.assertIn("age_seconds=", reason)
+
     def test_same_timeframe_signal_is_still_blocked(self):
         created = datetime.now(timezone.utc).isoformat()
         self.bot.performance.records_snapshot.return_value = [{
