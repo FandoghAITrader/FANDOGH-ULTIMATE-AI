@@ -1,0 +1,73 @@
+name: FANDOGH read-only research report
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "40 2 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fandogh-read-only-research
+  cancel-in-progress: false
+
+jobs:
+  research-report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout project and verified market archive
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Fetch encrypted PAPER state
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          if ! STATE_REF=$(git -c http.https://github.com/.extraheader="$AUTH_HEADER" ls-remote --heads origin refs/heads/paper-state); then
+            echo "Unable to inspect encrypted PAPER state branch." >&2
+            exit 1
+          fi
+          if [ -z "$STATE_REF" ]; then
+            echo "Encrypted PAPER state branch is missing; refusing empty-state research." >&2
+            exit 1
+          fi
+          git -c http.https://github.com/.extraheader="$AUTH_HEADER" fetch origin paper-state
+          mkdir -p .paper-state
+          for file in performance.json.enc opportunities.json.enc; do
+            git show "origin/paper-state:$file" > ".paper-state/$file"
+          done
+
+      - name: Restore encrypted PAPER state
+        env:
+          PAPER_STATE_ENCRYPTION_KEY: ${{ secrets.PAPER_STATE_ENCRYPTION_KEY }}
+        run: python state_store.py restore --encrypted-dir .paper-state
+
+      - name: Run read-only opportunity and trade research
+        run: python research_runner.py
+
+      - name: Upload research report
+        uses: actions/upload-artifact@v7
+        with:
+          name: fandogh-research-report
+          path: research/reports/latest.json
+          if-no-files-found: error
+          retention-days: 30
