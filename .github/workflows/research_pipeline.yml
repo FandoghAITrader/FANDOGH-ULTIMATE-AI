@@ -1,6 +1,12 @@
 name: FANDOGH Research Pipeline
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'research_pipeline.py'
+      - 'research_optimization_engine.py'
+      - '.github/workflows/research_pipeline.yml'
   workflow_dispatch:
   schedule:
     - cron: "25 1 * * *"
