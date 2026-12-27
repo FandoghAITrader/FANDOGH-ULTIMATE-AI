@@ -132,6 +132,41 @@ class PortfolioRiskBudgetTests(unittest.TestCase):
         ]
         self.assertIsNone(self.bot.portfolio_risk_budget())
 
+    def test_active_position_breakdown_identifies_each_risk_reservation(self):
+        record = self.active_record("REVIEW_REQUIRED", 10.0)
+        record.update({
+            "id": "paper-123",
+            "market": "BTC/USD",
+            "timeframe": "1h",
+            "direction": "LONG",
+            "created_at": "2026-12-27T10:00:00+00:00",
+            "evaluation_status": "AMBIGUOUS_SAME_CANDLE",
+        })
+        self.bot.performance.records_snapshot.return_value = [record]
+
+        result = self.bot.portfolio_risk_budget()
+
+        self.assertEqual(result["active_reserved"], 10.0)
+        self.assertEqual(result["active_positions"], [{
+            "id": "paper-123",
+            "market": "BTC/USD",
+            "timeframe": "1h",
+            "direction": "LONG",
+            "status": "REVIEW_REQUIRED",
+            "risk_reserved": 10.0,
+            "estimated_stop_loss": 9.0,
+            "created_at": "2026-12-27T10:00:00+00:00",
+            "evaluation_status": "AMBIGUOUS_SAME_CANDLE",
+        }])
+
+    def test_full_portfolio_budget_logs_and_rejects_without_releasing_risk(self):
+        self.bot.performance.records_snapshot.return_value = [
+            self.active_record("OPEN", 10.0),
+            self.active_record("REVIEW_REQUIRED", 10.0),
+        ]
+        result = self.bot.portfolio_risk_budget()
+        self.assertIsNone(result)
+
     def test_closed_position_does_not_consume_risk_budget(self):
         self.bot.performance.records_snapshot.return_value = [
             self.active_record("CLOSED", 20.0)
