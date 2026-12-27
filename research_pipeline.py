@@ -206,8 +206,13 @@ def build_research_report(opportunities, trades, archive_root: Path, folds=None)
         row = dict(trade)
         gross_r = PaperMetrics.trade_r_multiple(trade)
         net = PaperMetrics.trade_net_metrics(trade)
+        position = trade.get("position_size")
+        instrument_type = position.get("instrument_type") if isinstance(position, dict) else None
+        # The current cost calculator does not include perpetual funding.
+        # Keep fee/slippage observations, but withhold net R for derivatives.
+        net_is_complete = bool(net) and instrument_type == "SPOT"
         row["gross_r"] = gross_r
-        row["net_r"] = net.get("net_r") if net else None
+        row["net_r"] = net.get("net_r") if net_is_complete else None
         row["fees"] = net.get("fees") if net else None
         row["slippage_cost"] = net.get("slippage_cost") if net else None
         market = row.get("market")
