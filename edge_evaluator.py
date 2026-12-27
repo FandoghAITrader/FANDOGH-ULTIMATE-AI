@@ -213,6 +213,17 @@ def _exit_quote_coverage(records):
     }
 
 
+
+def _exit_quote_coverage_by(records, dimension):
+    """Return isolated exit-quote coverage for each market or timeframe."""
+    groups = defaultdict(list)
+    for record in records:
+        groups[_group_key(record, dimension)].append(record)
+    return {
+        name: _exit_quote_coverage(group)
+        for name, group in sorted(groups.items())
+    }
+
 def evaluate_edge(records):
     """Return descriptive performance slices; never infer probability or causality."""
     if not isinstance(records, (list, tuple)):
@@ -237,6 +248,10 @@ def evaluate_edge(records):
         ),
         "cost_coverage": _cost_coverage(closed_records),
         "exit_quote_coverage": _exit_quote_coverage(closed_records),
+        "exit_quote_dimensions": {
+            "market": _exit_quote_coverage_by(closed_records, "market"),
+            "timeframe": _exit_quote_coverage_by(closed_records, "timeframe"),
+        },
         "dimensions": {},
         "interpretation": (
             "Descriptive historical PAPER results only. "
