@@ -27,6 +27,7 @@ class TelegramSignalValidationTests(unittest.TestCase):
         return {
             "market": "BTC/USD",
             "signal": direction,
+            "timeframe": "1h",
             "risk": risk,
             "quality_score": 80.0,
             "reasons": ["آزمون شبیه‌سازی"],
@@ -43,39 +44,40 @@ class TelegramSignalValidationTests(unittest.TestCase):
         self.assertTrue(result)
         self.telegram.send_message.assert_called_once()
 
-    def test_message_includes_timeframe_and_strategy_evidence(self):
+    def test_signal_message_contains_only_symbol_timeframe_and_trade_levels(self):
         signal = self.make_signal("LONG")
-        signal["market_context"].update({
-            "timeframe": "1h",
-            "entry_timeframe": "15m",
-            "four_hour_trend": "BULLISH",
-            "one_hour_trend": "BEARISH",
-            "entry_timeframe_trend": "BULLISH",
-            "price_position": "ABOVE_EMA20",
-            "long_votes": 2,
-            "short_votes": 1,
-            "data_age_minutes": 3.5,
-        })
-
+        signal["market_context"].update({"data_source": "TOOBIT_SPOT", "timeframe": "1h"})
         self.assertTrue(self.telegram.send_signal(signal))
-        message = self.telegram.send_message.call_args.args[0]
+        self.assertEqual(
+            self.telegram.send_message.call_args.args[0],
+            "BTC/USDT | 1H | LONG\\n"
+            "ورود: 100.0000\\n"
+            "حد ضرر: 98.0000\\n"
+            "TP1: 102.0000\\n"
+            "TP2: 104.0000\\n"
+            "TP3: 106.0000",
+        )
 
-        self.assertIn("شواهد چندتایم‌فریمی", message)
-        self.assertIn("تایم‌فریم سیگنال: ۱ ساعته", message)
-        self.assertIn("۴ ساعته: صعودی", message)
-        self.assertIn("۱ ساعته: نزولی", message)
-        self.assertIn("۱۵ دقیقه‌ای: صعودی", message)
-        self.assertIn("لانگ 2 | شورت 1", message)
-        self.assertIn("سن داده اصلی", message)
+    def test_short_signal_message_uses_compact_format(self):
+        signal = self.make_signal("SHORT")
+        signal["timeframe"] = "4h"
+        signal["market_context"] = {"data_source": "TOOBIT_PERPETUAL"}
+        self.assertTrue(self.telegram.send_signal(signal))
+        self.assertEqual(
+            self.telegram.send_message.call_args.args[0],
+            "BTC-SWAP-USDT | 4H | SHORT\\n"
+            "ورود: 100.0000\\n"
+            "حد ضرر: 102.0000\\n"
+            "TP1: 98.0000\\n"
+            "TP2: 96.0000\\n"
+            "TP3: 94.0000",
+        )
 
     def test_missing_optional_context_does_not_block_signal(self):
         signal = self.make_signal("SHORT")
-        signal["market_context"] = {"data_source": "TEST_FEED"}
-
+        signal["market_context"] = {}
         self.assertTrue(self.telegram.send_signal(signal))
-        message = self.telegram.send_message.call_args.args[0]
-        self.assertIn("فروش (شورت)", message)
-        self.assertNotIn("شواهد چندتایم‌فریمی", message)
+        self.assertIn("BTC/USDT | 1H | SHORT", self.telegram.send_message.call_args.args[0])
 
     def test_live_mode_is_rejected(self):
         signal = self.make_signal()
