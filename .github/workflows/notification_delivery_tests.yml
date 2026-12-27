@@ -10,7 +10,7 @@ on:
       - "ultimate_ai.py"
       - "telegram_bot.py"
       - "performance_engine.py"
-      - "tests/test_notification_delivery.py"
+      - "tests/test_notification_delivery_ambiguity_guard.py"
       - ".github/workflows/notification_delivery_tests.yml"
 
 permissions:
@@ -35,4 +35,4 @@ jobs:
           if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
 
       - name: Run notification delivery tests
-        run: python -m unittest tests.test_notification_delivery -v
+        run: python -m unittest discover -s tests -p "test_notification_delivery_ambiguity_guard.py" -v
