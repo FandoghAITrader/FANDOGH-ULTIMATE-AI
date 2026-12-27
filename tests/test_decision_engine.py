@@ -265,5 +265,58 @@ class DecisionEngineTests(unittest.TestCase):
         self.assertEqual(result["status"], "PAPER_SIGNAL_CANDIDATE")
 
 
+    def test_aligned_sweep_quality_increases_with_relative_volume(self):
+        ordinary = self.analyze(
+            liquidity={
+                "liquidity_sweep": "LOW_SWEEP",
+                "relative_volume": 1.0,
+            }
+        )
+        strong = self.analyze(
+            liquidity={
+                "liquidity_sweep": "LOW_SWEEP",
+                "relative_volume": 2.0,
+            }
+        )
+        self.assertEqual(
+            ordinary["score_breakdown"]["liquidity"]["factor"],
+            0.5,
+        )
+        self.assertEqual(
+            strong["score_breakdown"]["liquidity"]["factor"],
+            1.0,
+        )
+        self.assertGreater(strong["confidence"], ordinary["confidence"])
+        self.assertAlmostEqual(
+            strong["confidence"] - ordinary["confidence"],
+            3.5,
+            places=1,
+        )
+
+    def test_aligned_sweep_without_volume_data_is_not_fully_confirmed(self):
+        result = self.analyze(
+            liquidity={"liquidity_sweep": "LOW_SWEEP"}
+        )
+        self.assertEqual(
+            result["score_breakdown"]["liquidity"]["factor"],
+            0.5,
+        )
+        self.assertTrue(
+            any("no valid relative-volume" in reason for reason in result["reasons"])
+        )
+
+    def test_opposing_sweep_remains_a_penalty(self):
+        result = self.analyze(
+            liquidity={
+                "liquidity_sweep": "HIGH_SWEEP",
+                "relative_volume": 3.0,
+            }
+        )
+        self.assertEqual(
+            result["score_breakdown"]["liquidity"]["factor"],
+            0.2,
+        )
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
