@@ -78,6 +78,8 @@ class DecisionEngineTests(unittest.TestCase):
         result = self.analyze(indicators=indicators)
         self.assertEqual(result["direction"], "NONE")
         self.assertEqual(result["status"], "RANGE_FILTER")
+        self.assertIn("ADX 8.64", result["reasons"][0])
+        self.assertIn("minimum 16.00", result["reasons"][0])
 
     def test_missing_indicator_is_rejected(self):
         indicators = dict(self.indicators)
