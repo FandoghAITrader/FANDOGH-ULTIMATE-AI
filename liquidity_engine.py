@@ -191,27 +191,37 @@ class LiquidityEngine:
         else:
             sweep = "NONE"
 
-        # 4. Volume expansion
+        # 4. Relative volume confirmation.
+        # Keep the raw ratio so the decision layer can grade a sweep
+        # continuously instead of treating every volume spike as equal.
 
+        relative_volume = None
         volume_expansion = False
 
         if "volume" in df.columns:
-
             volume = pd.to_numeric(
                 df["volume"], errors="coerce"
             )
-
-            average_volume = volume.iloc[-21:-1].mean()
+            previous_volume = volume.iloc[-21:-1]
             current_volume = volume.iloc[-1]
 
-            if (
-                pd.notna(average_volume)
+            valid_volume = (
+                len(previous_volume) == 20
+                and previous_volume.notna().all()
                 and pd.notna(current_volume)
-                and average_volume > 0
-            ):
-                volume_expansion = (
-                    current_volume > average_volume * 1.5
-                )
+                and (previous_volume >= 0).all()
+                and current_volume >= 0
+            )
+
+            if valid_volume:
+                average_volume = float(previous_volume.mean())
+                if math.isfinite(average_volume) and average_volume > 0:
+                    relative_volume = float(current_volume) / average_volume
+                    if math.isfinite(relative_volume):
+                        relative_volume = round(relative_volume, 4)
+                        volume_expansion = relative_volume > 1.5
+                    else:
+                        relative_volume = None
 
         # 5. Reasons
 
@@ -260,6 +270,7 @@ class LiquidityEngine:
             "sell_sweep_levels": sell_sweep_levels,
 
             "volume_expansion": bool(volume_expansion),
+            "relative_volume": relative_volume,
 
             "reasons": reasons
         }
@@ -284,6 +295,7 @@ class LiquidityEngine:
             "sell_sweep_levels": [],
 
             "volume_expansion": False,
+            "relative_volume": None,
 
             "reasons": [message]
         }
