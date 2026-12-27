@@ -367,5 +367,101 @@ class PerformanceLifecycleTests(unittest.TestCase):
         )
 
 
+
+    def _configure_perpetual_position(self):
+        self.record["position_size"] = {
+            "quantity": 100.0,
+            "quantity_unit": "CONTRACTS",
+            "underlying_quantity": 0.1,
+            "contract_multiplier": 0.001,
+            "symbol": "BTC-SWAP-USDT",
+            "instrument_type": "USDT_PERPETUAL",
+            "estimated_stop_loss": 10.0,
+            "risk_budget": 10.0,
+        }
+        self.record["market_context"] = {
+            "data_source": "TOOBIT_PERPETUAL",
+            "contract_symbol": "BTC-SWAP-USDT",
+        }
+        self.engine.save()
+
+    def test_tp3_close_persists_three_exit_quote_observations_once(self):
+        from unittest.mock import patch
+
+        self._configure_perpetual_position()
+        candle_time = (
+            PerformanceEngine.timestamp_ms(self.record["created_at"]) + 300_000
+        )
+        interval_ms = 60_000
+        quote_time = candle_time + interval_ms + 2_000
+        context = {
+            "data_source": "TOOBIT_PERPETUAL",
+            "contract_symbol": "BTC-SWAP-USDT",
+            "instrument_type": "USDT_PERPETUAL",
+            "contract_multiplier": 0.001,
+            "best_bid": 114.0,
+            "best_ask": 116.0,
+            "book_mid_price": 115.0,
+            "book_time": quote_time,
+            "book_age_seconds": 0.0,
+            "book_source": "TOOBIT_USDT_PERPETUAL_ORDER_BOOK",
+        }
+
+        with patch("execution_cost_engine.time.time", return_value=quote_time / 1000):
+            self.engine.evaluate_open_signals(
+                market="BTC/USD",
+                candles=[{"time": candle_time, "high": 116, "low": 99}],
+                interval_ms=interval_ms,
+                instrument_context=context,
+            )
+            saved = self.engine.records[0]
+            self.assertEqual(saved["status"], "CLOSED")
+            self.assertEqual(len(saved["exit_quote_observations"]), 3)
+            self.assertEqual(
+                [item["quote_side"] for item in saved["exit_quote_observations"]],
+                ["BID", "BID", "BID"],
+            )
+            self.assertEqual(
+                saved["final_exit_quote_observation"]["level"], "TP3"
+            )
+            self.assertTrue(all(
+                item["status"] == "QUOTE_OBSERVED"
+                for item in saved["exit_quote_observations"]
+            ))
+            self.engine.evaluate_open_signals(
+                market="BTC/USD",
+                candles=[{"time": candle_time, "high": 116, "low": 99}],
+                interval_ms=interval_ms,
+                instrument_context=context,
+            )
+        self.assertEqual(len(self.engine.records[0]["exit_quote_observations"]), 3)
+
+    def test_review_required_ambiguous_candle_never_captures_exit_quote(self):
+        self._configure_perpetual_position()
+        candle_time = (
+            PerformanceEngine.timestamp_ms(self.record["created_at"]) + 300_000
+        )
+        context = {
+            "data_source": "TOOBIT_PERPETUAL",
+            "contract_symbol": "BTC-SWAP-USDT",
+            "instrument_type": "USDT_PERPETUAL",
+            "contract_multiplier": 0.001,
+            "best_bid": 114.0,
+            "best_ask": 116.0,
+            "book_mid_price": 115.0,
+            "book_time": candle_time + 302_000,
+        }
+        self.engine.evaluate_open_signals(
+            market="BTC/USD",
+            candles=[{"time": candle_time, "high": 116, "low": 94}],
+            interval_ms=300_000,
+            instrument_context=context,
+        )
+        saved = self.engine.records[0]
+        self.assertEqual(saved["status"], "REVIEW_REQUIRED")
+        self.assertNotIn("exit_quote_observations", saved)
+        self.assertNotIn("final_exit_quote_observation", saved)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
