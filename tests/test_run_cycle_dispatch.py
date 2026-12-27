@@ -102,10 +102,10 @@ class RunCycleDispatchTests(unittest.TestCase):
         self.assertEqual(
             self.bot.register_and_send.call_args_list,
             [
-                unittest.mock.call(candidates[1]),
                 unittest.mock.call(candidates[0]),
-                unittest.mock.call(candidates[3]),
+                unittest.mock.call(candidates[1]),
                 unittest.mock.call(candidates[2]),
+                unittest.mock.call(candidates[3]),
             ],
         )
 
@@ -207,10 +207,10 @@ class RunCycleDispatchTests(unittest.TestCase):
         self.assertEqual(
             self.bot.register_and_send.call_args_list,
             [
-                unittest.mock.call(candidates[1]),
                 unittest.mock.call(candidates[0]),
-                unittest.mock.call(candidates[3]),
+                unittest.mock.call(candidates[1]),
                 unittest.mock.call(candidates[2]),
+                unittest.mock.call(candidates[3]),
             ],
         )
         statuses = [call.args[3] for call in audit_record.call_args_list]
@@ -224,7 +224,7 @@ class RunCycleDispatchTests(unittest.TestCase):
             "quality_score": 91, "timeframe": "1h",
         }
         fallback = {
-            "market": "XAU/USD", "signal": "SHORT",
+            "market": "BTC/USD", "signal": "SHORT",
             "quality_score": 84, "timeframe": "1h",
         }
         self.bot.register_and_send.side_effect = [RuntimeError("simulated failure"), 52]
