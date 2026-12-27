@@ -1395,7 +1395,7 @@ class PerformanceEngine:
             observation.update({
                 "level": level,
                 "candle_time": int(candle_time),
-                "theoretical_candle_exit_price": float(theoretical_price),
+                "theoretical_exit_level_price": float(theoretical_price),
             })
             observations = record.setdefault("exit_quote_observations", [])
             if not isinstance(observations, list):
