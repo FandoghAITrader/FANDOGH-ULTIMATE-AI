@@ -750,6 +750,7 @@ class UltimateAI:
                 "adx": (indicators or {}).get("adx"),
                 "rsi": (indicators or {}).get("rsi"),
                 "atr": (indicators or {}).get("atr"),
+                "strategy_votes": (strategy or {}).get("strategies", []),
                 "data_age_minutes": item.get("age_minutes"),
                 "data_source": item.get("data_source"),
                 "long_score": (strategy or {}).get("long_score"),
