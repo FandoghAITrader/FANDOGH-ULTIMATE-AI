@@ -18,7 +18,7 @@ import requests
 API_URL = "https://api.toobit.com/quote/v1/klines"
 ARCHIVE_ROOT = Path(os.environ.get("FANDOGH_HISTORY_DIR", "data/market_history"))
 SYMBOLS = {
-    "BTC_USDT_SPOT": "BTCUSDT",
+    "BTC_USDT_PERPETUAL": "BTC-SWAP-USDT",
     "XAU_USDT_PERPETUAL": "XAU-SWAP-USDT",
 }
 INTERVALS_MS = {"5m": 300_000, "15m": 900_000}
