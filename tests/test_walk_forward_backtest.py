@@ -423,5 +423,54 @@ class WalkForwardBacktesterTests(unittest.TestCase):
             )
 
 
+    def test_execution_class_summary_separates_spot_from_synthetic_and_perpetual(self):
+        trades = [
+            {
+                "status": "CLOSED", "gross_r": 1.0,
+                "execution_class": "SPOT_EXECUTABLE",
+                "costs": {
+                    "net_pnl": 4.0, "net_pnl_before_funding": 4.0,
+                    "funding_included": False,
+                    "net_pnl_status": "SPOT_COSTS_APPLIED",
+                },
+            },
+            {
+                "status": "CLOSED", "gross_r": -1.0,
+                "execution_class": "SYNTHETIC_RESEARCH",
+                "costs": {
+                    "net_pnl": None, "net_pnl_before_funding": -5.0,
+                    "funding_included": False,
+                    "net_pnl_status": "SYNTHETIC_SHORT_BORROW_COST_EXCLUDED",
+                },
+            },
+            {
+                "status": "CLOSED", "gross_r": 0.5,
+                "execution_class": "PERPETUAL_PAPER",
+                "costs": {
+                    "net_pnl": None, "net_pnl_before_funding": 2.0,
+                    "funding_included": False,
+                    "net_pnl_status": "FUNDING_NOT_INCLUDED",
+                },
+            },
+        ]
+
+        summary = self.engine._summarize_by_execution_class(trades)
+
+        self.assertEqual(set(summary), {
+            "SPOT_EXECUTABLE", "SYNTHETIC_RESEARCH", "PERPETUAL_PAPER"
+        })
+        self.assertEqual(summary["SPOT_EXECUTABLE"]["net_pnl"], 4.0)
+        self.assertEqual(
+            summary["SYNTHETIC_RESEARCH"]["net_pnl_status"],
+            "SYNTHETIC_SHORT_BORROW_COST_EXCLUDED",
+        )
+        self.assertIsNone(summary["SYNTHETIC_RESEARCH"]["net_pnl"])
+        self.assertEqual(
+            summary["PERPETUAL_PAPER"]["net_pnl_status"],
+            "FUNDING_NOT_INCLUDED",
+        )
+        self.assertIsNone(summary["PERPETUAL_PAPER"]["net_pnl"])
+
+
 if __name__ == "__main__":
     unittest.main()

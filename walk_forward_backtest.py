@@ -391,6 +391,25 @@ class WalkForwardBacktester:
         }
 
     @classmethod
+    def _summarize_by_execution_class(cls, trades):
+        """Separate executable spot longs from synthetic shorts and perpetual PAPER."""
+        grouped = {}
+        for trade in trades:
+            if not isinstance(trade, dict):
+                continue
+            execution_class = trade.get("execution_class")
+            if execution_class not in (
+                "SPOT_EXECUTABLE", "SYNTHETIC_RESEARCH",
+                "PERPETUAL_PAPER", "UNCLASSIFIED",
+            ):
+                execution_class = "UNCLASSIFIED"
+            grouped.setdefault(execution_class, []).append(trade)
+        return {
+            execution_class: cls._summarize(items)
+            for execution_class, items in sorted(grouped.items())
+        }
+
+    @classmethod
     def _summarize_by_strategy(cls, trades):
         """Keep strategy performance separate; never hide weak strategies in a total."""
         grouped = {}
@@ -532,6 +551,20 @@ class WalkForwardBacktester:
                     and direction == "SHORT"
                 ):
                     trade["paper_execution_mode"] = "SYNTHETIC_SHORT_PAPER_ONLY"
+                instrument_type = (
+                    trading_rules.get("instrument_type")
+                    if isinstance(trading_rules, dict) else None
+                )
+                if (
+                    instrument_type == "SPOT" and direction == "SHORT"
+                ):
+                    trade["execution_class"] = "SYNTHETIC_RESEARCH"
+                elif instrument_type == "SPOT":
+                    trade["execution_class"] = "SPOT_EXECUTABLE"
+                elif instrument_type == "USDT_PERPETUAL":
+                    trade["execution_class"] = "PERPETUAL_PAPER"
+                else:
+                    trade["execution_class"] = "UNCLASSIFIED"
                 trade.update({
                     "market": market,
                     "timeframe": timeframe,
@@ -593,6 +626,7 @@ class WalkForwardBacktester:
             "exchange_rules_snapshot": trading_rules,
             "summary": summary,
             "summary_by_strategy": self._summarize_by_strategy(all_trades),
+            "summary_by_execution_class": self._summarize_by_execution_class(all_trades),
             "folds": folds,
             "trades": all_trades,
         }
