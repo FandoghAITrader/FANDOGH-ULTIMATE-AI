@@ -21,6 +21,22 @@ TIMEFRAME_MS = {
 }
 
 
+class _OfflineTelegram:
+    """No-op Telegram transport for historical PAPER analysis only."""
+
+    def send_signal(self, *args, **kwargs):
+        return False
+
+    def send_status(self, *args, **kwargs):
+        return False
+
+    def send_message(self, *args, **kwargs):
+        return False
+
+    def close(self):
+        return None
+
+
 class ProductionSignalProvider:
     def __init__(
         self,
@@ -86,7 +102,10 @@ class ProductionSignalProvider:
                 self._temporary_directory.name,
                 "isolated-performance.json",
             )
-            ai = UltimateAI(performance_filename=state_path)
+            ai = UltimateAI(
+                performance_filename=state_path,
+                telegram=_OfflineTelegram(),
+            )
         self.ai = ai
 
         # The backtest engine owns historical position chronology and

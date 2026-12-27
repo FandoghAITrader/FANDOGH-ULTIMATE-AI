@@ -1,4 +1,6 @@
+import os
 import unittest
+from unittest.mock import patch
 
 import pandas as pd
 
@@ -143,6 +145,24 @@ class ProductionSignalProviderTests(unittest.TestCase):
                 data_source="TEST",
                 ai=FakeUltimateAI(),
             )
+
+
+    def test_default_provider_runs_without_telegram_credentials(self):
+        with patch.dict(os.environ, {}, clear=True):
+            provider = ProductionSignalProvider(
+                market="BTC/USD",
+                timeframe_candles={},
+                tick_size=0.1,
+                trading_rules={"symbol": "BTCUSDT"},
+                data_source="TEST_FIXTURE",
+                signal_timeframe="1h",
+            )
+            try:
+                self.assertIsNotNone(provider.ai)
+                self.assertFalse(provider.ai.telegram.send_signal("offline"))
+                self.assertFalse(provider.ai.telegram.send_status("offline"))
+            finally:
+                provider.close()
 
     def test_invalid_signal_is_returned_as_wait(self):
         ai = FakeUltimateAI(response=None)
