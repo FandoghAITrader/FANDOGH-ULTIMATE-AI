@@ -86,7 +86,10 @@ class ProductionSignalProvider:
                 self._temporary_directory.name,
                 "isolated-performance.json",
             )
-            ai = UltimateAI(performance_filename=state_path)
+            ai = UltimateAI(
+                performance_filename=state_path,
+                telegram=_OfflineTelegram(),
+            )
         self.ai = ai
 
         # The backtest engine owns historical position chronology and
