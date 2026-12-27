@@ -170,3 +170,134 @@ class ExecutionCostEngine:
             + (result["entry_fee_estimate_usdt"] or 0.0)
         )
         return result
+
+    @classmethod
+    def estimate_exit_observation(
+        cls,
+        market,
+        direction,
+        theoretical_exit_price,
+        exit_quantity,
+        position_size,
+        market_context,
+        candle_time,
+        interval_ms,
+        fee_rate=None,
+        now_ms=None,
+    ):
+        """Capture a fresh quote near a just-closed candle; never call it a fill."""
+        result = {
+            "status": "UNAVAILABLE",
+            "observation_type": "POST_CANDLE_TOP_OF_BOOK_OBSERVATION_NOT_EXECUTION",
+            "quote_side": None,
+            "quote_price": None,
+            "quote_mid": None,
+            "spread_bps": None,
+            "spread_cost_usdt_estimate": None,
+            "fee_rate": None,
+            "fee_estimate_usdt": None,
+            "fee_status": "NOT_CONFIGURED",
+            "adverse_vs_theoretical_exit_usdt_estimate": None,
+            "book_time": None,
+            "book_age_seconds": None,
+            "quote_delay_after_candle_close_seconds": None,
+            "quantity_underlying": None,
+            "quantity_unit": "UNDERLYING_UNITS_VALIDATED_FROM_POSITION_SIZE",
+        }
+        if not isinstance(market_context, dict) or not isinstance(position_size, dict):
+            result["status"] = "INVALID_CONTEXT"
+            return result
+        expected_symbol = cls.MARKET_SYMBOLS.get(market)
+        if expected_symbol is None:
+            result["status"] = "UNSUPPORTED_MARKET"
+            return result
+        if (
+            direction not in ("LONG", "SHORT")
+            or market_context.get("data_source") != "TOOBIT_PERPETUAL"
+            or market_context.get("instrument_type") != "USDT_PERPETUAL"
+            or market_context.get("contract_symbol") != expected_symbol
+            or position_size.get("instrument_type") != "USDT_PERPETUAL"
+            or position_size.get("quantity_unit") != "CONTRACTS"
+            or position_size.get("symbol") != expected_symbol
+        ):
+            result["status"] = "INSTRUMENT_MISMATCH"
+            return result
+        multiplier = cls._number(market_context.get("contract_multiplier"))
+        sizing_multiplier = cls._number(position_size.get("contract_multiplier"))
+        underlying = cls._number(exit_quantity)
+        total_underlying = cls._number(position_size.get("underlying_quantity"))
+        contracts = cls._number(position_size.get("quantity"))
+        if (
+            multiplier is None or multiplier <= 0
+            or sizing_multiplier is None or sizing_multiplier <= 0
+            or not math.isclose(multiplier, sizing_multiplier, rel_tol=1e-10, abs_tol=1e-12)
+            or total_underlying is None or total_underlying <= 0
+            or contracts is None or contracts <= 0
+            or not math.isclose(contracts * multiplier, total_underlying, rel_tol=1e-8, abs_tol=1e-12)
+            or underlying is None or underlying <= 0
+            or underlying > total_underlying + 1e-10
+        ):
+            result["status"] = "INVALID_CONTRACT_SIZING"
+            return result
+        bid = cls._number(market_context.get("best_bid"))
+        ask = cls._number(market_context.get("best_ask"))
+        mid = cls._number(market_context.get("book_mid_price"))
+        book_time = cls._timestamp_ms(market_context.get("book_time"))
+        candle_start = cls._timestamp_ms(candle_time)
+        if (
+            bid is None or ask is None or mid is None
+            or bid <= 0 or ask <= bid or mid <= 0
+            or not math.isclose(mid, (bid + ask) / 2.0, rel_tol=1e-8, abs_tol=1e-10)
+            or book_time is None or book_time <= 0
+            or candle_start is None or candle_start <= 0
+            or isinstance(interval_ms, bool) or not isinstance(interval_ms, int) or interval_ms <= 0
+        ):
+            result["status"] = "INVALID_OR_MISSING_BOOK_OR_CANDLE"
+            return result
+        current_ms = int(time.time() * 1000) if now_ms is None else int(now_ms)
+        age_seconds = (current_ms - book_time) / 1000.0
+        candle_close_ms = candle_start + interval_ms
+        delay_seconds = (book_time - candle_close_ms) / 1000.0
+        if age_seconds < -5.0 or age_seconds > cls.MAX_BOOK_AGE_SECONDS:
+            result["status"] = "STALE_OR_FUTURE_BOOK"
+            return result
+        if delay_seconds < -5.0 or delay_seconds > cls.MAX_BOOK_AGE_SECONDS:
+            result["status"] = "QUOTE_NOT_CONTEMPORANEOUS_WITH_CANDLE_CLOSE"
+            return result
+        side_price = bid if direction == "LONG" else ask
+        theoretical = cls._number(theoretical_exit_price)
+        if theoretical is None or theoretical <= 0:
+            result["status"] = "INVALID_THEORETICAL_EXIT_PRICE"
+            return result
+        spread_bps = (ask - bid) / mid * 10_000.0
+        spread_cost = underlying * abs(side_price - mid)
+        adverse_delta = (
+            max(0.0, theoretical - side_price)
+            if direction == "LONG"
+            else max(0.0, side_price - theoretical)
+        )
+        result.update({
+            "status": "QUOTE_OBSERVED",
+            "quote_side": "BID" if direction == "LONG" else "ASK",
+            "quote_price": side_price,
+            "quote_mid": mid,
+            "spread_bps": spread_bps,
+            "spread_cost_usdt_estimate": spread_cost,
+            "adverse_vs_theoretical_exit_usdt_estimate": underlying * adverse_delta,
+            "book_time": book_time,
+            "book_age_seconds": age_seconds,
+            "quote_delay_after_candle_close_seconds": delay_seconds,
+            "quantity_underlying": underlying,
+        })
+        if fee_rate is not None:
+            configured_fee = cls._number(fee_rate)
+            if configured_fee is None or configured_fee < 0 or configured_fee >= 0.05:
+                result["fee_status"] = "INVALID_CONFIGURATION"
+            else:
+                result.update({
+                    "fee_rate": configured_fee,
+                    "fee_estimate_usdt": underlying * side_price * configured_fee,
+                    "fee_status": "ESTIMATED_FROM_SNAPSHOTTED_RATE",
+                })
+        return result
+
