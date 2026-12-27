@@ -35,8 +35,12 @@ def make_trade():
         "evaluation_status": "STOP_LOSS_TOUCHED",
         "exit_price": 95.0,
         "position_size": {
-            "instrument_type": "USDT_PERPETUAL",
+            "quantity": 2000.0,
+            "quantity_unit": "CONTRACTS",
             "underlying_quantity": 2.0,
+            "contract_multiplier": 0.001,
+            "symbol": "BTC-SWAP-USDT",
+            "instrument_type": "USDT_PERPETUAL",
             "estimated_stop_loss": 10.0,
         },
         "cost_model": {

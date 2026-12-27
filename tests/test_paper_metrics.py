@@ -250,10 +250,45 @@ class PaperMetricsTests(unittest.TestCase):
             }
             self.assertIsNone(PaperMetrics.trade_net_metrics(record))
 
+    def test_btc_futures_net_metrics_require_contract_consistent_sizing(self):
+        record = make_record()
+        record["market"] = "BTC/USD"
+        record["position_size"] = {
+            "quantity": 3000.0,
+            "quantity_unit": "CONTRACTS",
+            "underlying_quantity": 3.0,
+            "contract_multiplier": 0.001,
+            "symbol": "BTC-SWAP-USDT",
+            "estimated_stop_loss": 15.0,
+            "instrument_type": "USDT_PERPETUAL",
+        }
+        record["cost_model"] = {
+            "fee_rate": 0.001,
+            "slippage_bps": 10,
+            "source": "TEST_EXPLICIT_CONFIG",
+        }
+        record["funding_included"] = True
+        record["funding_pnl"] = 0.0
+        self.assertIsNotNone(PaperMetrics.trade_net_metrics(record))
+
+        for changes in (
+            {"quantity_unit": "BASE_ASSET"},
+            {"symbol": "BTCUSDT"},
+            {"contract_multiplier": 0.01},
+            {"quantity": 2999.0},
+        ):
+            invalid = dict(record)
+            invalid["position_size"] = dict(record["position_size"], **changes)
+            self.assertIsNone(PaperMetrics.trade_net_metrics(invalid))
+
     def test_perpetual_net_metrics_are_withheld_until_funding_is_measured(self):
         record = make_record()
         record["position_size"] = {
+            "quantity": 3000.0,
+            "quantity_unit": "CONTRACTS",
             "underlying_quantity": 3.0,
+            "contract_multiplier": 0.001,
+            "symbol": "BTC-SWAP-USDT",
             "estimated_stop_loss": 15.0,
             "instrument_type": "USDT_PERPETUAL",
         }
@@ -281,7 +316,11 @@ class PaperMetricsTests(unittest.TestCase):
     def test_perpetual_summary_reports_funding_separately(self):
         record = make_record()
         record["position_size"] = {
+            "quantity": 3000.0,
+            "quantity_unit": "CONTRACTS",
             "underlying_quantity": 3.0,
+            "contract_multiplier": 0.001,
+            "symbol": "BTC-SWAP-USDT",
             "estimated_stop_loss": 15.0,
             "instrument_type": "USDT_PERPETUAL",
         }
