@@ -21,6 +21,7 @@ FINAL_FUNDING_STATUSES = {
     "AMBIGUOUS_EXIT_CANDLE_SETTLEMENT",
     "SETTLEMENT_MARK_PRICE_MISSING",
     "SPECIAL_DIVIDEND_SETTLEMENT_UNSUPPORTED",
+    "FUTURES_INSTRUMENT_TYPE_UNVERIFIED",
 }
 
 
@@ -83,10 +84,12 @@ def reconcile_closed_futures(performance, now_ms=None):
         position = record.get("position_size")
         if not isinstance(position, dict):
             continue
-        if (
-            position.get("instrument_type") != "USDT_PERPETUAL"
-            and record.get("market") not in ("BTC/USD", "XAU/USD")
-        ):
+        if position.get("instrument_type") != "USDT_PERPETUAL":
+            if record.get("market") in ("BTC/USD", "XAU/USD"):
+                _store_status(
+                    performance, record, "FUTURES_INSTRUMENT_TYPE_UNVERIFIED"
+                )
+                failed += 1
             continue
         if record.get("funding_included") is True:
             continue
