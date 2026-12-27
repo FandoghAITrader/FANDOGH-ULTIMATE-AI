@@ -226,5 +226,31 @@ class EdgeEvaluatorTests(unittest.TestCase):
         )
         self.assertIn("partial diagnostic estimates", coverage["interpretation"])
 
+
+    def test_exit_quote_coverage_isolated_by_market_and_timeframe(self):
+        btc = closed_trade(21, market="BTC/USD", timeframe="15m")
+        btc["exit_quote_observations"] = [{
+            "level": "TP1", "status": "QUOTE_OBSERVED",
+            "spread_bps": 2.0, "spread_cost_usdt_estimate": 0.1,
+            "fee_estimate_usdt": 0.02,
+        }]
+        btc["final_exit_quote_observation"] = dict(btc["exit_quote_observations"][0])
+        xau = closed_trade(22, market="XAU/USD", timeframe="1h", won=False)
+        xau["exit_quote_observations"] = [{
+            "level": "STOP_LOSS", "status": "STALE_OR_FUTURE_BOOK",
+        }]
+
+        report = evaluate_edge([btc, xau])
+        by_market = report["exit_quote_dimensions"]["market"]
+        by_timeframe = report["exit_quote_dimensions"]["timeframe"]
+
+        self.assertEqual(by_market["BTC/USD"]["closed_paper_signals"], 1)
+        self.assertEqual(by_market["BTC/USD"]["valid_observed_exit_legs"], 1)
+        self.assertEqual(by_market["XAU/USD"]["closed_paper_signals"], 1)
+        self.assertEqual(by_market["XAU/USD"]["valid_observed_exit_legs"], 0)
+        self.assertEqual(by_timeframe["15m"]["valid_observed_exit_legs"], 1)
+        self.assertEqual(by_timeframe["1h"]["valid_observed_exit_legs"], 0)
+        self.assertEqual(report["exit_quote_coverage"]["observed_exit_legs"], 2)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
