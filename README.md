@@ -6,7 +6,7 @@ Educational market-data analysis and paper-monitoring project for BTC and gold-r
 
 ## What the project does
 
-The scheduled workflow runs a controlled analysis cycle, validates incoming market data, computes technical features, evaluates the configured analysis components, records paper-monitoring events, sends approved paper signals and lifecycle notifications, and sends one comprehensive status/performance report per two-hour UTC window to the configured Telegram chat.
+The scheduled workflow runs a controlled analysis cycle, validates incoming market data, computes technical features, evaluates the configured analysis components, records paper-monitoring events, sends approved paper signals and lifecycle notifications, and sends live monitoring updates for currently open or review-required paper positions in the configured Telegram chat. Historical performance details are not repeated in routine live reports; a compact monthly summary is generated separately for the previous UTC month.
 
 The project does not place real orders.
 
@@ -26,6 +26,20 @@ The canonical GitHub Actions entry point is:
 - `run_cycle.py` — scheduled paper-analysis cycle.
 
 The older `main.py` and `run_bot.py` launchers are deprecated. They intentionally exit with a message directing maintainers to the GitHub Actions workflow and `run_cycle.py`; they must not be used as independent runners.
+
+## Telegram reporting policy
+
+- Routine two-hour status messages are live-only: they include currently open or review-required paper positions, not a dump of closed-trade history.
+- The recurring live-report path uses the live monitoring report builder. Legacy historical report builders are not used for scheduled live status delivery.
+- A separate monthly workflow summarizes only trades closed during the previous UTC calendar month. It reports compact aggregate results (profit/loss and win/loss counts); it does not list every closed trade.
+- Monthly net performance is shown only when the required fee/slippage model and position-size inputs are complete for every included trade. Otherwise net performance is explicitly marked unavailable; gross PAPER results remain distinguishable.
+- Telegram delivery is acknowledged only when Telegram returns a successful API response. A green GitHub run by itself is not proof that a live status message was sent.
+
+## Toobit low-timeframe candle archive
+
+The hourly archive workflow stores completed 5m and 15m candles from Toobit's public market-data API for BTCUSDT spot and XAU-SWAP-USDT perpetual. Data is partitioned into UTC-day CSV files under `data/market_history/`. The collector validates candle continuity and the requested window before persisting a batch; incomplete responses fail closed rather than writing partial history.
+
+The initial bootstrap is intentionally conservative: approximately six days of 5m data and 28 days of 15m data, based on observed API availability, not a guaranteed retention promise. The archive grows only while collection succeeds. It cannot reconstruct candles no longer served by Toobit. If an interruption exceeds the provider's available history window, the missing range may be unrecoverable.
 
 ## High-level components
 
@@ -87,6 +101,12 @@ The workflow reads these non-secret repository **Variables** (not Secrets):
 
 Set the values under **Settings → Secrets and variables → Actions → Variables** using the current Toobit fee schedule and the account's actual tier. No default rates are assumed. Both values for a market must be present; otherwise the bot keeps gross PAPER statistics and marks net metrics unavailable. Net figures remain estimates, not actual fills.
 
+## Historical backtest data limits
+
+The paper walk-forward backtest requires complete lower-timeframe 5m/15m coverage for the requested interval. It merges the committed Toobit archive with current API history, with API candles taking precedence for duplicate timestamps. Every expected completed candle must be present; otherwise the run stops with `ARCHIVE_COVERAGE_INCOMPLETE`. No synthetic candles and no cross-exchange substitutions are allowed.
+
+A 90-day backtest must not be described as available until the full required 90-day lower-timeframe history is genuinely present and passes coverage checks. Until then, choose a shorter window only if its full required coverage is available. The archive's initial 6-day/28-day bootstrap does not itself satisfy a 90-day test.
+
 ## Local setup and tests
 
 The workflow uses Python 3.11.
@@ -112,6 +132,7 @@ The same four test commands are included in the scheduled preflight and regressi
 ## Maintenance notes
 
 - Keep `run_cycle.py` as the single canonical workflow entry point.
+- Keep routine Telegram status reports live-only; reserve closed-trade performance summaries for the monthly workflow.
 - Preserve the distinction between BTC/USDT spot data and the XAU-SWAP-USDT perpetual contract.
 - Do not weaken the read-only permission boundary of the analysis job.
 - Do not pass plaintext state between jobs or commit plaintext state to the repository.
