@@ -483,6 +483,45 @@ class PerformanceEngineTests(unittest.TestCase):
         )
 
 
+    def test_daily_limit_is_global_per_timeframe_and_includes_closed_records(self):
+        def report(market, timeframe):
+            return {
+                "market": market,
+                "signal": "LONG",
+                "strategy": "DAILY_LIMIT_TEST",
+                "timeframe": timeframe,
+                "enforce_daily_timeframe_uniqueness": True,
+                "risk": {
+                    "entry": 100.0,
+                    "stop_loss": 95.0,
+                    "take_profits": [105.0, 110.0, 115.0],
+                    "position_size": {
+                        "quantity": 0.01,
+                        "quantity_unit": "BASE_ASSET",
+                        "underlying_quantity": 0.01,
+                        "estimated_stop_loss": 0.05,
+                        "risk_budget": 0.05,
+                        "instrument_type": "SPOT",
+                    },
+                },
+            }
+
+        first = self.engine.register_signal(report("BTC/USD", "4h"))
+        self.assertEqual(first, 1)
+        self.engine.records[0]["status"] = "CLOSED"
+        self.engine.save()
+        self.assertIsNone(self.engine.register_signal(report("XAU/USD", "4h")))
+        self.assertEqual(self.engine.register_signal(report("XAU/USD", "1h")), 2)
+
+    def test_daily_limit_rejects_unsupported_timeframe(self):
+        report = {
+            "market": "BTC/USD", "signal": "LONG", "timeframe": "15m",
+            "enforce_daily_timeframe_uniqueness": True,
+            "risk": {"entry": 100.0, "stop_loss": 95.0, "take_profits": [105.0, 110.0, 115.0]},
+        }
+        with self.assertRaises(ValueError):
+            self.engine.register_signal(report)
+
     def test_production_signal_without_position_size_is_rejected(self):
         report = {
             "market": "BTC/USD",
