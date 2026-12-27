@@ -1,5 +1,6 @@
 import copy
 import unittest
+from datetime import datetime, timezone
 from unittest.mock import patch
 
 from paper_funding_reconciler import reconcile_closed_futures
@@ -169,12 +170,15 @@ class PaperFundingReconcilerTests(unittest.TestCase):
         self, fetch_funding, fetch_marks
     ):
         trade = copy.deepcopy(self.trade)
-        trade["funding_checked_at"] = "2027-01-15T04:00:00+00:00"
+        now_ms = self.trade["exit_candle_time"] + 60_000
+        trade["funding_checked_at"] = datetime.fromtimestamp(
+            now_ms / 1000, timezone.utc
+        ).isoformat()
         performance = FakePerformance([trade])
 
         result = reconcile_closed_futures(
             performance,
-            now_ms=self.trade["exit_candle_time"] + 60_000,
+            now_ms=now_ms,
         )
 
         self.assertEqual(result["eligible"], 0)
