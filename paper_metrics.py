@@ -298,11 +298,35 @@ class PaperMetrics:
         # Both supported production markets are perpetual-only. Treat legacy
         # records with missing instrument metadata as perpetual too; never
         # publish fee/slippage-only net PnL for BTC or XAU.
-        supported_perpetual_market = record.get("market") in ("BTC/USD", "XAU/USD")
+        supported_symbols = {
+            "BTC/USD": "BTC-SWAP-USDT",
+            "XAU/USD": "XAU-SWAP-USDT",
+        }
+        market = record.get("market")
+        supported_perpetual_market = market in supported_symbols
         is_perpetual = position.get("instrument_type") == "USDT_PERPETUAL"
-        if supported_perpetual_market and not is_perpetual:
-            # Older BTC records may have been Spot before the Futures-only
-            # migration. Missing/Spot metadata is not evidence of a perpetual.
+        if supported_perpetual_market:
+            # A market label alone is not proof of a Futures contract. Net
+            # accounting requires the exact Toobit contract, contract units,
+            # and a self-consistent contract-to-underlying conversion.
+            contracts = cls.number(position.get("quantity"))
+            multiplier = cls.number(position.get("contract_multiplier"))
+            expected_symbol = supported_symbols[market]
+            if (
+                not is_perpetual
+                or position.get("quantity_unit") != "CONTRACTS"
+                or position.get("symbol") != expected_symbol
+                or contracts is None or contracts <= 0
+                or multiplier is None or multiplier <= 0
+                or not math.isclose(
+                    contracts * multiplier, quantity,
+                    rel_tol=1e-8, abs_tol=1e-10,
+                )
+            ):
+                return None
+        elif is_perpetual:
+            # Keep generic perpetual records out of this Toobit-only cost
+            # model until their instrument contract metadata is supported.
             return None
         funding_included = record.get("funding_included") is True
         funding_pnl = 0.0
