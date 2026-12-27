@@ -346,15 +346,40 @@ def evaluate_paper_trade_paths(trades: Iterable[dict], candles_by_key: dict) -> 
                 if highest == 3:
                     terminal, terminal_time = "TP3_FIRST", stamp
                     break
+        expected_exit = {
+            "STOP_LOSS_TOUCHED": {"STOP_LOSS_FIRST", "STOP_LOSS_AFTER_TARGET"},
+            "TP3_TOUCHED": {"TP3_FIRST"},
+            "AMBIGUOUS_SAME_CANDLE": {"AMBIGUOUS_SAME_CANDLE"},
+        }.get(evaluation)
         if terminal:
-            results.append({**base, "evaluation_status": terminal,
-                            "highest_target_hit_replayed": highest,
-                            "terminal_candle_time": terminal_time,
-                            "observed_candles": len(future)})
+            if status in {"CLOSED", "REVIEW_REQUIRED"} and expected_exit is not None and terminal not in expected_exit:
+                results.append({**base,
+                                "evaluation_status": "RECORDED_EXIT_PATH_MISMATCH",
+                                "replayed_path_status": terminal,
+                                "recorded_exit_status": evaluation,
+                                "highest_target_hit_replayed": highest,
+                                "terminal_candle_time": terminal_time,
+                                "reason": "ARCHIVED_OHLC_DOES_NOT_REPRODUCE_RECORDED_EXIT"})
+            else:
+                results.append({**base, "evaluation_status": terminal,
+                                "highest_target_hit_replayed": highest,
+                                "terminal_candle_time": terminal_time,
+                                "observed_candles": len(future)})
         else:
-            results.append({**base,
-                            "evaluation_status": "TARGETS_PARTIALLY_TOUCHED" if highest else "NO_LEVEL_TOUCHED",
-                            "highest_target_hit_replayed": highest,
-                            "last_observed_candle_time": _timestamp(future[-1]["time"]),
-                            "observed_candles": len(future)})
+            replay_status = "TARGETS_PARTIALLY_TOUCHED" if highest else "NO_LEVEL_TOUCHED"
+            if status in {"CLOSED", "REVIEW_REQUIRED"}:
+                results.append({**base,
+                                "evaluation_status": "RECORDED_EXIT_PATH_MISMATCH",
+                                "replayed_path_status": replay_status,
+                                "recorded_exit_status": evaluation,
+                                "highest_target_hit_replayed": highest,
+                                "last_observed_candle_time": _timestamp(future[-1]["time"]),
+                                "observed_candles": len(future),
+                                "reason": "CLOSED_OR_REVIEW_REQUIRED_TRADE_HAS_NO_REPRODUCIBLE_EXIT_TOUCH"})
+            else:
+                results.append({**base,
+                                "evaluation_status": replay_status,
+                                "highest_target_hit_replayed": highest,
+                                "last_observed_candle_time": _timestamp(future[-1]["time"]),
+                                "observed_candles": len(future)})
     return results

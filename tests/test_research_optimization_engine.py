@@ -160,5 +160,24 @@ class ResearchOptimizationEngineTests(unittest.TestCase):
         self.assertEqual(result[0]["reason"], "MISSING_RECORDED_EXIT_CANDLE_BOUNDARY")
 
 
+
+    def test_paper_trade_path_flags_recorded_stop_not_reproduced_by_archive(self):
+        from research_optimization_engine import evaluate_paper_trade_paths
+        signal = 1_000_000_000_000
+        exit_time = signal + 3_600_000
+        trade = {
+            "id": 9, "status": "CLOSED", "evaluation_status": "STOP_LOSS_TOUCHED",
+            "market": "BTC/USD", "timeframe": "1h", "direction": "LONG",
+            "signal_candle_time": signal, "last_evaluated_candle_time": exit_time,
+            "entry": 100, "stop_loss": 98, "take_profits": [102, 104, 106],
+            "highest_target_hit": 0,
+        }
+        rows = [candle(signal, 100, 101, 99, 100),
+                candle(exit_time, 100, 101, 99, 100)]
+        result = evaluate_paper_trade_paths([trade], {("BTC/USD", "1h"): rows})
+        self.assertEqual(result[0]["evaluation_status"], "RECORDED_EXIT_PATH_MISMATCH")
+        self.assertEqual(result[0]["recorded_exit_status"], "STOP_LOSS_TOUCHED")
+        self.assertEqual(result[0]["replayed_path_status"], "NO_LEVEL_TOUCHED")
+
 if __name__ == "__main__":
     unittest.main()
