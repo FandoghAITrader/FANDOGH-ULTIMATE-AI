@@ -1,0 +1,71 @@
+import unittest
+from research_optimization_engine import (
+    classify_market_regime, compare_strategies, evaluate_opportunity_outcomes,
+    execution_diagnostics, promotion_gate,
+)
+
+
+def candle(t, o, h, low, c):
+    return {"time": t, "open": o, "high": h, "low": low, "close": c, "volume": 1}
+
+
+class ResearchOptimizationEngineTests(unittest.TestCase):
+    def test_outcome_uses_only_post_signal_candles_for_long_and_short(self):
+        rows = [candle(1000, 100, 101, 99, 100),
+                candle(2000, 100, 104, 98, 102),
+                candle(3000, 102, 103, 99, 101)]
+        items = [
+            {"market": "BTC/USD", "timeframe": "1h", "signal_candle_time": 1000,
+             "direction": "LONG", "reference_price": 100, "risk_distance": 2, "status": "REJECTED"},
+            {"market": "BTC/USD", "timeframe": "1h", "signal_candle_time": 1000,
+             "direction": "SHORT", "reference_price": 100, "risk_distance": 2, "status": "ACCEPTED"},
+        ]
+        result = evaluate_opportunity_outcomes(items, {("BTC/USD", "1h"): rows}, (1,))
+        self.assertEqual(result[0]["mfe_r"], 2.0)
+        self.assertEqual(result[0]["mae_r"], 1.0)
+        self.assertEqual(result[1]["mfe_r"], 1.0)
+        self.assertEqual(result[1]["mae_r"], 2.0)
+
+    def test_missing_risk_is_not_evaluated(self):
+        result = evaluate_opportunity_outcomes(
+            [{"market": "BTC/USD", "timeframe": "1h", "direction": "LONG",
+              "signal_candle_time": 1, "reference_price": 100}], {}, (1,))
+        self.assertEqual(result[0]["evaluation_status"], "NOT_EVALUABLE")
+
+    def test_regime_classifier_requires_sufficient_data_and_finds_trend(self):
+        self.assertFalse(classify_market_regime(
+            [candle(i, 100, 101, 99, 100) for i in range(10)], 20)["valid"])
+        trend = [candle(i, 100+i, 101+i, 99+i, 100+i) for i in range(30)]
+        self.assertEqual(classify_market_regime(trend, 20)["regime"], "TRENDING")
+
+    def test_execution_diagnostics_withholds_net_claim_without_costs(self):
+        result = execution_diagnostics([
+            {"expected_entry": 100, "actual_entry": 100.1, "fees": None,
+             "slippage_cost": 0.2, "net_r": None}])
+        self.assertAlmostEqual(result["mean_entry_slippage_bps"], 10.0)
+        self.assertFalse(result["net_performance_eligible"])
+
+    def test_strategy_comparison_flags_small_samples_and_missing_net_data(self):
+        result = compare_strategies([
+            {"status": "CLOSED", "strategy": "BREAKOUT", "regime": "TRENDING", "net_r": 1.0},
+            {"status": "CLOSED", "strategy": "BREAKOUT", "regime": "TRENDING", "net_r": None},
+        ], minimum_sample=30)
+        self.assertEqual(result["groups"][0]["evidence_status"], "SAMPLE_TOO_SMALL")
+        self.assertIsNone(result["groups"][0]["expectancy_net_r"])
+
+    def test_promotion_gate_requires_oos_evidence_and_never_auto_promotes(self):
+        result = promotion_gate([
+            {"closed_trades": 40, "net_r": 2.0, "costs_complete": True},
+            {"closed_trades": 40, "net_r": 1.0, "costs_complete": True},
+            {"closed_trades": 40, "net_r": -0.2, "costs_complete": True},
+        ])
+        self.assertTrue(result["eligible_for_human_review"])
+        self.assertFalse(result["automatic_promotion"])
+        self.assertFalse(result["production_policy_changed"])
+        blocked = promotion_gate([
+            {"closed_trades": 100, "net_r": 2.0, "costs_complete": False}])
+        self.assertFalse(blocked["eligible_for_human_review"])
+
+
+if __name__ == "__main__":
+    unittest.main()
