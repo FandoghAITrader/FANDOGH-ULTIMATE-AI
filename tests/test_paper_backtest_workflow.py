@@ -37,14 +37,14 @@ class PaperBacktestWorkflowTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             auxiliary_history_start(1_800_000_000_000, "2h")
 
-    def test_cost_inputs_are_optional_repository_secrets(self):
+    def test_cost_inputs_use_shared_repository_variables(self):
         for name in (
             "PAPER_BTC_FEE_RATE",
             "PAPER_BTC_SLIPPAGE_BPS",
             "PAPER_XAU_FEE_RATE",
             "PAPER_XAU_SLIPPAGE_BPS",
         ):
-            self.assertIn(f"{name}: ${{{{ secrets.{name} }}}}", self.workflow)
+            self.assertIn(f"{name}: ${{{{ vars.{name} }}}}", self.workflow)
             self.assertIn(f"`{name}`", self.guide)
 
     def test_backtest_workflow_has_no_order_submission_credentials(self):

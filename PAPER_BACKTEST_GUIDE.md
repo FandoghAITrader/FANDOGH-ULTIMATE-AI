@@ -31,7 +31,7 @@ Default settings are 90 days of history, 250 warm-up candles, 250-candle test fo
 
 ## Explicit fee and slippage assumptions
 
-The workflow accepts optional GitHub Actions repository secrets. Configure them under **Settings → Secrets and variables → Actions → New repository secret**:
+The workflow uses the same optional GitHub Actions repository variables as the live PAPER runner. Configure them once under **Settings → Secrets and variables → Actions → Variables → New repository variable**:
 
 - `PAPER_BTC_FEE_RATE`: decimal fee rate applied to both entry and exit notionals (for example, enter the rate supplied by your venue; do not copy an illustrative value).
 - `PAPER_BTC_SLIPPAGE_BPS`: explicit assumed slippage in basis points per fill.
