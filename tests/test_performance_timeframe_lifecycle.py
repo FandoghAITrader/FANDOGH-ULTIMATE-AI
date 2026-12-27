@@ -92,6 +92,9 @@ class PerformanceTimeframeLifecycleTests(unittest.TestCase):
         )
 
     def test_futures_exit_quote_observation_is_persisted_once(self):
+        self.engine.now = lambda: (
+            datetime.now(timezone.utc) - timedelta(minutes=2)
+        ).isoformat()
         signal_id = self.engine.register_signal({
             "market": "BTC/USD",
             "direction": "LONG",
@@ -121,9 +124,6 @@ class PerformanceTimeframeLifecycleTests(unittest.TestCase):
         })
         position = next(
             item for item in self.engine.records if item["id"] == signal_id
-        )
-        position["created_at"] = (
-            int(datetime.now(timezone.utc).timestamp() * 1000) - 120_000
         )
         candle = self.future_candle(position, offset_ms=60_000, high=106, low=99)
         candle_close = candle["time"] + 60_000
