@@ -150,22 +150,46 @@ def timestamp_sort_key(value):
         return float("-inf")
 
 
-def latest_market_price(item, bot):
+def latest_market_price(item, bot, now_ms=None):
+    """Return a price only when its source candle is demonstrably fresh and closed."""
     if not isinstance(item, dict) or item.get("status") != "OK":
         return None, None
 
     try:
-        candles = bot.normalize_candles(item.get("candles"))
+        interval = str(item.get("main_interval") or "15m").strip().lower()
+        if interval not in INTERVALS or interval not in TIMEFRAME_MAX_AGE_MINUTES:
+            return None, None
 
-        if candles.empty:
+        candles = bot.normalize_candles(item.get("candles"))
+        if candles.empty or "time" not in candles.columns:
             return None, None
 
         price = float(candles["close"].iloc[-1])
-        candle_time = candles["time"].iloc[-1]
+        raw_candle_time = float(candles["time"].iloc[-1])
+        if not math.isfinite(price) or price <= 0:
+            return None, None
+        if not math.isfinite(raw_candle_time) or raw_candle_time <= 0:
+            return None, None
 
-        return price, candle_time
+        candle_open_ms = int(raw_candle_time)
+        if candle_open_ms < 100_000_000_000:
+            candle_open_ms *= 1000
 
-    except Exception:
+        current_ms = (
+            int(datetime.now(timezone.utc).timestamp() * 1000)
+            if now_ms is None else int(now_ms)
+        )
+        candle_close_ms = candle_open_ms + INTERVALS[interval]
+        age_minutes = (current_ms - candle_close_ms) / 60000.0
+
+        if age_minutes < -0.01:
+            return None, None
+        if age_minutes > TIMEFRAME_MAX_AGE_MINUTES[interval]:
+            return None, None
+
+        return price, candle_open_ms
+
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
         return None, None
 
 
