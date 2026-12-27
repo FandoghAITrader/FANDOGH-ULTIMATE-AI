@@ -403,6 +403,24 @@ class UltimateAI:
                 )
                 return None
 
+            logger.info(
+                "Portfolio risk reservation | record_id=%s market=%s "
+                "timeframe=%s direction=%s status=%s created_at=%s "
+                "evaluation_status=%s last_evaluated_candle_time=%s "
+                "ambiguous_candle_time=%s risk_budget=%.4f "
+                "estimated_stop_loss=%.4f",
+                record.get("id", "UNKNOWN"),
+                record.get("market", "UNKNOWN"),
+                record.get("timeframe", "15m"),
+                record.get("direction", "UNKNOWN"),
+                record.get("status", "UNKNOWN"),
+                record.get("created_at", "UNKNOWN"),
+                record.get("evaluation_status", "UNKNOWN"),
+                record.get("last_evaluated_candle_time", "UNKNOWN"),
+                record.get("ambiguous_candle_time", "NONE"),
+                float(reserved),
+                float(estimated_loss),
+            )
             active_reserved += float(reserved)
 
         remaining = aggregate_cap - active_reserved
