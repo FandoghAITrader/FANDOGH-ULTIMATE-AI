@@ -93,5 +93,28 @@ class MonthlyPerformanceReportTests(unittest.TestCase):
         self.assertIn("محاسبه نشده", report)
 
 
+    def test_monthly_report_includes_strategy_and_market_edge_slices(self):
+        now = datetime(2027, 1, 1, 0, 20, tzinfo=timezone.utc)
+        records = []
+        for index in range(12):
+            records.append({
+                "id": index + 1, "mode": "PAPER_ONLY", "status": "CLOSED",
+                "market": "BTC/USD", "timeframe": "1h",
+                "strategy": "TREND_FOLLOWING", "direction": "LONG",
+                "entry": 100, "stop_loss": 95,
+                "take_profits": [105, 110, 115],
+                "highest_target_hit": 3, "result": "WIN",
+                "evaluation_status": "TP3_TOUCHED", "confidence": 82,
+                "closed_at": f"2026-12-{index + 1:02d}T12:00:00Z",
+                "market_context": {"market_trend": "BULLISH"},
+            })
+        report = build_monthly_report(records, now=now)
+        self.assertIn("تحلیل کیفیت سیگنال‌ها", report)
+        self.assertIn("TREND_FOLLOWING", report)
+        self.assertIn("BTC/USD", report)
+        self.assertIn("صرفاً اکتشافی", report)
+        self.assertIn("نمونه کمتر از ۳۰ معامله مبنای تغییر خودکار نیست", report)
+
+
 if __name__ == "__main__":
     unittest.main()
