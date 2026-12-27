@@ -24,7 +24,7 @@ Default settings are 90 days of history, 250 warm-up candles, 250-candle test fo
 - Stop gaps are filled at the worse candle open when that is worse than the stop level.
 - Positions still open at the end of a test fold are unresolved, not counted as wins.
 - Test folds do not overlap; the strategy is not optimized on the test data.
-- All non-signal 1d/4h/1h/15m/5m feeds include 200 completed candles of pre-test context so higher-timeframe EMA calculations are not starved by a short requested test window.
+- Auxiliary 1d/4h/1h feeds include 200 completed candles of pre-test context. The lower-timeframe 15m/5m feeds begin at the requested test boundary because Toobit may return no candles for older lower-timeframe start dates; the required 250-candle 1h/4h model warm-up supplies ample 15m/5m history before the first scored decision. The report records the requested pre-test context count per feed.
 - Strategy attribution is at the production signal-model label. The current production pipeline combines five component strategies into one multi-factor decision; this report does **not** claim isolated counterfactual performance for each component strategy.
 - Spot instruments cannot be shorted in reality. BTC SHORT candidates from the configured spot feed are evaluated only as explicitly synthetic PAPER positions. This is not a claim that spot supports borrowing/short execution and it is never sent as an order. Synthetic-short sizing uses the risk budget, not spot order rules.
 - Final net PnL for synthetic BTC shorts is withheld because borrow/financing costs are not modeled; the report marks `SYNTHETIC_SHORT_BORROW_COST_EXCLUDED`.
