@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import unittest
@@ -36,8 +37,9 @@ class DeliveryAmbiguityGuardTests(unittest.TestCase):
         bot = self.make_bot(self.engine)
 
         def inspect_before_send(_message):
-            disk = PerformanceEngine(self.path)
-            self.assertEqual(disk.records[0]["notification_status"], "IN_FLIGHT")
+            with open(self.path, "r", encoding="utf-8") as handle:
+                persisted = json.load(handle)
+            self.assertEqual(persisted["records"][0]["notification_status"], "IN_FLIGHT")
             return False
 
         bot.telegram.send_signal.side_effect = inspect_before_send
@@ -69,8 +71,9 @@ class DeliveryAmbiguityGuardTests(unittest.TestCase):
         bot = self.make_bot(self.engine)
 
         def inspect_before_send(_message):
-            disk = PerformanceEngine(self.path)
-            saved = disk.records[0]["pending_events"][0]
+            with open(self.path, "r", encoding="utf-8") as handle:
+                persisted = json.load(handle)
+            saved = persisted["records"][0]["pending_events"][0]
             self.assertEqual(saved["notification_status"], "IN_FLIGHT")
             return False
 
