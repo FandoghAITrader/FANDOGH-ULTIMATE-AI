@@ -77,7 +77,7 @@ class PaperPerformanceReporterTests(unittest.TestCase):
         report = PaperPerformanceReporter.build_report([])
 
         self.assertIn("سه بخش مساوی", report)
-        self.assertIn("مدل کارمزد", report)
+        self.assertIn("مدل صریح کارمزد", report)
         self.assertIn("تضمین عملکرد آینده نیست", report)
 
     def test_invalid_input_returns_safe_empty_report(self):
