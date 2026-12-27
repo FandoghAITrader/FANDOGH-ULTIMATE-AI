@@ -896,7 +896,14 @@ class PerformanceEngine:
                 raise ValueError("Daily signal limit only supports 1h and 4h")
             today_utc = datetime.now(timezone.utc).date()
             for existing in self.records:
-                if str(existing.get("timeframe") or "").strip().lower() != signal_timeframe:
+                existing_market = str(existing.get("market") or "").strip()
+                existing_timeframe = str(
+                    existing.get("timeframe") or ""
+                ).strip().lower()
+                if (
+                    existing_market != market
+                    or existing_timeframe != signal_timeframe
+                ):
                     continue
                 try:
                     created = datetime.fromisoformat(
@@ -907,13 +914,18 @@ class PerformanceEngine:
                     created_date = created.astimezone(timezone.utc).date()
                 except (TypeError, ValueError, OverflowError):
                     logger.warning(
-                        "Daily PAPER signal limit fails closed: invalid created_at for existing timeframe=%s record_id=%s",
+                        "Daily PAPER signal limit fails closed: invalid created_at for market=%s timeframe=%s record_id=%s",
+                        market,
                         signal_timeframe,
                         existing.get("id"),
                     )
                     return None
                 if created_date == today_utc:
-                    logger.info("Daily PAPER signal limit reached for timeframe=%s", signal_timeframe)
+                    logger.info(
+                        "Daily PAPER signal limit reached for market=%s timeframe=%s",
+                        market,
+                        signal_timeframe,
+                    )
                     return None
 
         if enforce_uniqueness:
