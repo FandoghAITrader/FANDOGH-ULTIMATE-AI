@@ -224,6 +224,95 @@ def _exit_quote_coverage_by(records, dimension):
         for name, group in sorted(groups.items())
     }
 
+
+def _round_trip_spread_coverage(records):
+    """Combine observed entry and all exit-leg spread estimates only when complete."""
+    closed = [
+        record for record in records
+        if record.get("mode") == "PAPER_ONLY" and record.get("status") == "CLOSED"
+    ]
+    complete_spread = []
+    complete_fees = []
+    missing_entry = 0
+    missing_exit = 0
+    incomplete_exit = 0
+    for record in closed:
+        context = record.get("market_context")
+        context = context if isinstance(context, dict) else {}
+        entry_valid = (
+            context.get("entry_quote_status") == "QUOTE_OBSERVED"
+            and PaperMetrics.number(context.get("entry_spread_cost_usdt")) is not None
+        )
+        if not entry_valid:
+            missing_entry += 1
+        observations = record.get("exit_quote_observations")
+        if not isinstance(observations, list) or not observations:
+            final = record.get("final_exit_quote_observation")
+            observations = [final] if isinstance(final, dict) else []
+        exit_valid = bool(observations) and all(
+            isinstance(item, dict)
+            and item.get("status") == "QUOTE_OBSERVED"
+            and PaperMetrics.number(item.get("spread_cost_usdt_estimate")) is not None
+            for item in observations
+        )
+        if not exit_valid:
+            missing_exit += 1
+            if observations:
+                incomplete_exit += 1
+        if entry_valid and exit_valid:
+            entry_spread = float(context["entry_spread_cost_usdt"])
+            exit_spread = sum(
+                float(item["spread_cost_usdt_estimate"]) for item in observations
+            )
+            complete_spread.append({
+                "entry": entry_spread,
+                "exit": exit_spread,
+                "total": entry_spread + exit_spread,
+            })
+            entry_fee = PaperMetrics.number(context.get("entry_fee_estimate_usdt"))
+            exit_fees = [
+                PaperMetrics.number(item.get("fee_estimate_usdt"))
+                for item in observations
+            ]
+            if entry_fee is not None and all(value is not None for value in exit_fees):
+                complete_fees.append(entry_fee + sum(exit_fees))
+
+    count = len(complete_spread)
+    return {
+        "closed_paper_signals": len(closed),
+        "complete_round_trip_spread_signals": count,
+        "round_trip_spread_coverage_percent": (
+            round(count / len(closed) * 100, 2) if closed else None
+        ),
+        "missing_or_unavailable_entry_quote": missing_entry,
+        "missing_or_unavailable_exit_legs": missing_exit,
+        "signals_with_partial_or_unavailable_exit_legs": incomplete_exit,
+        "complete_entry_spread_cost_estimate_usdt": (
+            round(sum(item["entry"] for item in complete_spread), 8)
+            if complete_spread else None
+        ),
+        "complete_exit_spread_cost_estimate_usdt": (
+            round(sum(item["exit"] for item in complete_spread), 8)
+            if complete_spread else None
+        ),
+        "complete_round_trip_spread_cost_estimate_usdt": (
+            round(sum(item["total"] for item in complete_spread), 8)
+            if complete_spread else None
+        ),
+        "complete_round_trip_fee_estimate_signals": len(complete_fees),
+        "complete_round_trip_configured_fee_estimate_usdt": (
+            round(sum(complete_fees), 8) if complete_fees else None
+        ),
+        "interpretation": (
+            "These are complete sums of observed entry and post-candle exit spread estimates "
+            "only for signals with every required quote leg available. They are not actual fills, "
+            "not realized costs, and are not deducted from PAPER PnL. Fee totals are reported "
+            "only when explicit entry and exit fee estimates exist for every leg. Funding, "
+            "market impact, and missing observations are not inferred."
+        ),
+    }
+
+
 def evaluate_edge(records):
     """Return descriptive performance slices; never infer probability or causality."""
     if not isinstance(records, (list, tuple)):
@@ -248,6 +337,7 @@ def evaluate_edge(records):
         ),
         "cost_coverage": _cost_coverage(closed_records),
         "exit_quote_coverage": _exit_quote_coverage(closed_records),
+        "round_trip_spread_coverage": _round_trip_spread_coverage(closed_records),
         "exit_quote_dimensions": {
             "market": _exit_quote_coverage_by(closed_records, "market"),
             "timeframe": _exit_quote_coverage_by(closed_records, "timeframe"),
