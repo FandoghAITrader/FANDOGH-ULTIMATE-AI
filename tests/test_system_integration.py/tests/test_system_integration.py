@@ -234,7 +234,7 @@ class SystemIntegrationTests(unittest.TestCase):
         self.assertTrue(lines[6].startswith("TP3: "))
         self.assertTrue(lines[7].startswith("قیمت مارک: "))
         self.assertTrue(lines[8].startswith("فاصله آخرین قیمت تا مارک: "))
-        self.assertTrue(lines[9].startswith("بهترین خرید / فروش: "))
+        self.assertTrue(lines[9].startswith("بهترین Bid / Ask: "))
         self.assertTrue(lines[10].startswith("اسپرد دفتر سفارش: "))
         self.assertTrue(lines[11].startswith("فاندینگ فعلی (تخمینی): "))
         self.assertTrue(lines[12].startswith("تسویه بعدی: "))
