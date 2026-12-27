@@ -2,6 +2,7 @@
 import math
 import os
 from collections import defaultdict
+from datetime import datetime, timezone
 
 
 class PaperMetrics:
@@ -30,6 +31,31 @@ class PaperMetrics:
             return None
 
         return result if math.isfinite(result) else None
+
+    @staticmethod
+    def timestamp_seconds(value):
+        """Normalize numeric seconds/milliseconds and ISO timestamps to UTC seconds."""
+        if value is None or isinstance(value, bool):
+            return None
+
+        try:
+            numeric = float(value)
+            if math.isfinite(numeric):
+                if abs(numeric) >= 100_000_000_000:
+                    numeric /= 1000.0
+                return numeric
+        except (TypeError, ValueError, OverflowError):
+            pass
+
+        try:
+            parsed = datetime.fromisoformat(
+                str(value).replace("Z", "+00:00")
+            )
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            return parsed.astimezone(timezone.utc).timestamp()
+        except (TypeError, ValueError, OverflowError, OSError):
+            return None
 
     @classmethod
     def validated_levels(cls, direction, entry, stop, targets):
@@ -385,14 +411,24 @@ class PaperMetrics:
         losing_values = [value for value in values if value < 0]
         decided = len(winning_values) + len(losing_values)
 
-        # Records are appended when signals are registered. Sort by close
-        # timestamp when available; retain stable input order for legacy data.
-        def close_sort_key(item):
+        # Normalize ISO, Unix-second, and Unix-millisecond timestamps before
+        # sorting. Invalid/missing timestamps remain last in stable input order.
+        def close_sort_key(indexed_item):
+            index, item = indexed_item
             record, _ = item
             timestamp = record.get("closed_at") or record.get("created_at")
-            return str(timestamp or "")
+            normalized = cls.timestamp_seconds(timestamp)
+            if normalized is None:
+                return (1, index)
+            return (0, normalized, index)
 
-        chronological = sorted(measured, key=close_sort_key)
+        chronological = [
+            item
+            for _, item in sorted(
+                enumerate(measured),
+                key=close_sort_key,
+            )
+        ]
         equity_r = 0.0
         peak_r = 0.0
         max_drawdown_r = 0.0
