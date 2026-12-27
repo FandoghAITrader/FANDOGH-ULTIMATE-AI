@@ -119,6 +119,31 @@ class PortfolioRiskBudgetTests(unittest.TestCase):
         self.assertEqual(result["active_reserved"], 15.0)
         self.assertEqual(result["available"], 5.0)
 
+    def test_active_reservation_logs_lifecycle_diagnostics(self):
+        record = self.active_record("OPEN", 10.0)
+        record.update({
+            "id": 42,
+            "market": "BTC/USD",
+            "timeframe": "1h",
+            "direction": "LONG",
+            "created_at": "2026-12-27T10:00:00+00:00",
+            "evaluation_status": "NO_LEVEL_TOUCHED",
+            "last_evaluated_candle_time": 1798365600000,
+        })
+        self.bot.performance.records_snapshot.return_value = [record]
+
+        with self.assertLogs("FANDOGH_ULTIMATE_AI", level="INFO") as captured:
+            result = self.bot.portfolio_risk_budget()
+
+        self.assertEqual(result["active_reserved"], 10.0)
+        output = "\\n".join(captured.output)
+        self.assertIn("record_id=42", output)
+        self.assertIn("market=BTC/USD", output)
+        self.assertIn("timeframe=1h", output)
+        self.assertIn("status=OPEN", output)
+        self.assertIn("evaluation_status=NO_LEVEL_TOUCHED", output)
+        self.assertIn("risk_budget=10.0000", output)
+
     def test_review_required_position_counts_toward_portfolio_cap(self):
         self.bot.performance.records_snapshot.return_value = [
             self.active_record("REVIEW_REQUIRED", 10.0)
