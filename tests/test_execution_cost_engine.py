@@ -94,5 +94,62 @@ class ExecutionCostEngineTests(unittest.TestCase):
         self.assertEqual(result["entry_quote_status"], "INSTRUMENT_MISMATCH")
 
 
+    def test_long_exit_observation_uses_bid_and_snapshotted_fee(self):
+        candle_time = self.now - 62_000
+        context = dict(self.context, book_time=candle_time + 60_000 + 2_000)
+        result = ExecutionCostEngine.estimate_exit_observation(
+            "BTC/USD", "LONG", 65010.0, 0.0033,
+            self.position, context, candle_time, 60_000,
+            fee_rate=0.0008, now_ms=self.now,
+        )
+        self.assertEqual(result["status"], "QUOTE_OBSERVED")
+        self.assertEqual(result["quote_side"], "BID")
+        self.assertEqual(result["quote_price"], 64999.0)
+        self.assertAlmostEqual(result["spread_cost_usdt_estimate"], 0.0033)
+        self.assertAlmostEqual(result["adverse_vs_theoretical_exit_usdt_estimate"], 0.0363)
+        self.assertAlmostEqual(result["fee_estimate_usdt"], 0.0033 * 64999.0 * 0.0008)
+        self.assertEqual(result["observation_type"], "POST_CANDLE_TOP_OF_BOOK_OBSERVATION_NOT_EXECUTION")
+        self.assertAlmostEqual(result["quote_delay_after_candle_close_seconds"], 2.0)
+
+
+    def test_short_exit_observation_uses_ask(self):
+        candle_time = self.now - 62_000
+        result = ExecutionCostEngine.estimate_exit_observation(
+            "BTC/USD", "SHORT", 64990.0, 0.0033,
+            self.position, dict(self.context, book_time=candle_time + 62_000),
+            candle_time, 60_000, now_ms=self.now,
+        )
+        self.assertEqual(result["status"], "QUOTE_OBSERVED")
+        self.assertEqual(result["quote_side"], "ASK")
+        self.assertEqual(result["quote_price"], 65001.0)
+
+
+    def test_exit_quote_far_from_candle_close_is_not_used(self):
+        candle_time = self.now - 300_000
+        result = ExecutionCostEngine.estimate_exit_observation(
+            "BTC/USD", "LONG", 65000.0, 0.0033,
+            self.position, self.context, candle_time, 60_000,
+            now_ms=self.now,
+        )
+        self.assertEqual(result["status"], "QUOTE_NOT_CONTEMPORANEOUS_WITH_CANDLE_CLOSE")
+        self.assertIsNone(result["quote_price"])
+
+
+    def test_exit_quote_stale_or_invalid_sizing_is_rejected(self):
+        candle_time = self.now - 62_000
+        stale = dict(self.context, book_time=self.now - 121_000)
+        result = ExecutionCostEngine.estimate_exit_observation(
+            "BTC/USD", "LONG", 65000.0, 0.0033,
+            self.position, stale, candle_time, 60_000, now_ms=self.now,
+        )
+        self.assertEqual(result["status"], "STALE_OR_FUTURE_BOOK")
+        bad_position = dict(self.position, contract_multiplier=0.01)
+        result = ExecutionCostEngine.estimate_exit_observation(
+            "BTC/USD", "LONG", 65000.0, 0.0033,
+            bad_position, self.context, candle_time, 60_000, now_ms=self.now,
+        )
+        self.assertEqual(result["status"], "INVALID_CONTRACT_SIZING")
+
+
 if __name__ == "__main__":
     unittest.main()
