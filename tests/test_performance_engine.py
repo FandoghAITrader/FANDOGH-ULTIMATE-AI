@@ -513,6 +513,38 @@ class PerformanceEngineTests(unittest.TestCase):
         self.assertIsNone(self.engine.register_signal(report("XAU/USD", "4h")))
         self.assertEqual(self.engine.register_signal(report("XAU/USD", "1h")), 2)
 
+    def test_daily_limit_fails_closed_on_invalid_existing_creation_timestamp(self):
+        report = {
+            "market": "BTC/USD",
+            "signal": "LONG",
+            "strategy": "DAILY_LIMIT_TEST",
+            "timeframe": "4h",
+            "enforce_daily_timeframe_uniqueness": True,
+            "risk": {
+                "entry": 100.0,
+                "stop_loss": 95.0,
+                "take_profits": [105.0, 110.0, 115.0],
+                "position_size": {
+                    "quantity": 0.01,
+                    "quantity_unit": "BASE_ASSET",
+                    "underlying_quantity": 0.01,
+                    "estimated_stop_loss": 0.05,
+                    "risk_budget": 0.05,
+                    "instrument_type": "SPOT",
+                },
+            },
+        }
+        first = self.engine.register_signal(report)
+        self.assertEqual(first, 1)
+        self.engine.records[0]["created_at"] = "not-a-valid-timestamp"
+        self.engine.save()
+
+        self.assertIsNone(self.engine.register_signal({
+            **report,
+            "market": "XAU/USD",
+        }))
+        self.assertEqual(len(self.engine.records), 1)
+
     def test_daily_limit_rejects_unsupported_timeframe(self):
         report = {
             "market": "BTC/USD", "signal": "LONG", "timeframe": "15m",

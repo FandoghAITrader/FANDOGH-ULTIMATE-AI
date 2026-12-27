@@ -102,6 +102,31 @@ class RunCycleDispatchTests(unittest.TestCase):
         self.bot.register_and_send.assert_any_call(candidates[1])
         self.bot.register_and_send.assert_any_call(candidates[3])
 
+    def test_selector_rejects_scores_below_timeframe_threshold(self):
+        candidates = [
+            {"market": "BTC/USD", "signal": "LONG", "quality_score": 69.9, "timeframe": "4h"},
+            {"market": "XAU/USD", "signal": "SHORT", "quality_score": 64.9, "timeframe": "1h"},
+        ]
+        self.assertEqual(run_cycle.register_approved_candidates(self.bot, candidates), [])
+        self.bot.register_and_send.assert_not_called()
+
+    def test_selector_rejects_boolean_and_out_of_range_scores(self):
+        candidates = [
+            {"market": "BTC/USD", "signal": "LONG", "quality_score": True, "timeframe": "1h"},
+            {"market": "XAU/USD", "signal": "SHORT", "quality_score": 101.0, "timeframe": "1h"},
+        ]
+        self.assertEqual(run_cycle.register_approved_candidates(self.bot, candidates), [])
+        self.bot.register_and_send.assert_not_called()
+
+    def test_selector_tries_next_ranked_candidate_after_registration_rejection(self):
+        first = {"market": "BTC/USD", "signal": "LONG", "quality_score": 90, "timeframe": "1h"}
+        second = {"market": "XAU/USD", "signal": "SHORT", "quality_score": 85, "timeframe": "1h"}
+        self.bot.register_and_send.side_effect = [None, 22]
+        self.assertEqual(run_cycle.register_approved_candidates(self.bot, [first, second]), [22])
+        self.assertEqual(self.bot.register_and_send.call_count, 2)
+        self.bot.register_and_send.assert_any_call(first)
+        self.bot.register_and_send.assert_any_call(second)
+
     def test_daily_timeframe_slot_prevents_another_candidate(self):
         from datetime import datetime, timezone
         self.bot.performance.records_snapshot.return_value = [{

@@ -26,7 +26,10 @@ from performance_engine import PerformanceEngine
 from paper_metrics import PaperMetrics
 from daily_loss_guard import DailyPaperLossGuard
 from decision_engine import DecisionEngine
-from signal_policy import MIN_SIGNAL_SCORE as SHARED_MIN_SIGNAL_SCORE
+from signal_policy import (
+    MIN_SIGNAL_SCORE as SHARED_MIN_SIGNAL_SCORE,
+    FOUR_HOUR_MIN_SIGNAL_SCORE,
+)
 from telegram_bot import TelegramBot
 from opportunity_audit import OpportunityAudit
 
@@ -50,7 +53,7 @@ class UltimateAI:
     SUPPORTED_ANALYSIS_TIMEFRAMES = ("4h", "1h", "15m")
     TIMEFRAME_ENTRY_MAP = {"4h": "1h", "1h": "15m", "15m": "15m"}
     TIMEFRAME_TRIGGER_MAP = {"4h": "15m", "1h": "5m", "15m": "5m"}
-    FOUR_HOUR_MIN_SIGNAL_SCORE = 70.0
+    FOUR_HOUR_MIN_SIGNAL_SCORE = FOUR_HOUR_MIN_SIGNAL_SCORE
 
     MAX_DATA_AGE_MINUTES = 20.0
 
