@@ -178,7 +178,7 @@ class RunCyclePaperRReportTests(unittest.TestCase):
 
         self.assertTrue(sent)
         bot.telegram.send_status.assert_called_once_with("live report")
-        build.assert_called_once_with(bot, {}, now=now)
+        build.assert_called_once_with(bot, {})
         save_state.assert_called_once_with({
             "last_report_bucket": "2026-12-27T02:00:00+00:00",
             "last_report_sent_at": "2026-12-27T02:05:00+00:00",
