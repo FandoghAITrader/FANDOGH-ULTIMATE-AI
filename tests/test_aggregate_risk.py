@@ -141,6 +141,12 @@ class PortfolioRiskBudgetTests(unittest.TestCase):
             "direction": "LONG",
             "created_at": "2026-12-27T10:00:00+00:00",
             "evaluation_status": "AMBIGUOUS_SAME_CANDLE",
+            "entry": 100.0,
+            "stop_loss": 95.0,
+            "take_profits": [105.0, 110.0, 115.0],
+            "highest_target_hit": 1,
+            "last_evaluated_candle_time": 1798365600000,
+            "ambiguous_candle_time": 1798365600000,
         })
         self.bot.performance.records_snapshot.return_value = [record]
 
@@ -157,6 +163,12 @@ class PortfolioRiskBudgetTests(unittest.TestCase):
             "estimated_stop_loss": 9.0,
             "created_at": "2026-12-27T10:00:00+00:00",
             "evaluation_status": "AMBIGUOUS_SAME_CANDLE",
+            "entry": 100.0,
+            "stop_loss": 95.0,
+            "take_profits": [105.0, 110.0, 115.0],
+            "highest_target_hit": 1,
+            "last_evaluated_candle_time": 1798365600000,
+            "ambiguous_candle_time": 1798365600000,
         }])
 
     def test_full_portfolio_budget_logs_and_rejects_without_releasing_risk(self):
