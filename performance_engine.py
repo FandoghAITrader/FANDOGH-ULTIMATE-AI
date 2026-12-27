@@ -131,6 +131,12 @@ class PerformanceEngine:
         "depth_levels_received", "depth_time", "depth_age_seconds", "depth_source",
         "funding_rate", "funding_period", "funding_period_ms",
         "next_funding_time", "funding_rate_cap", "funding_rate_floor",
+        "execution_cost_status", "entry_quote_status", "entry_quote_side",
+        "entry_quote_price", "entry_quote_mid", "entry_quote_spread_bps",
+        "entry_spread_cost_usdt", "entry_quote_adverse_cost_usdt",
+        "entry_fee_rate", "entry_fee_rate_source", "entry_fee_estimate_usdt",
+        "entry_fee_status", "entry_one_way_cost_usdt",
+        "depth_impact_status", "depth_quantity_unit", "depth_impact_estimate_usdt",
         "funding_retrieved_at", "mark_price_source", "funding_source",
     }
 

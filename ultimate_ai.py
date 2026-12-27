@@ -33,6 +33,7 @@ from signal_policy import (
 from telegram_bot import TelegramBot
 from opportunity_audit import OpportunityAudit
 from paper_funding_reconciler import reconcile_closed_futures
+from execution_cost_engine import ExecutionCostEngine
 
 
 logging.basicConfig(
@@ -1489,6 +1490,40 @@ class UltimateAI:
             "funding_retrieved_at": item.get("funding_retrieved_at"),
             "funding_source": item.get("funding_source"),
         }
+
+        # Entry execution telemetry is descriptive only. It never gates or
+        # changes the PAPER signal, risk budget, or trade lifecycle.
+        configured_cost_model = None
+        try:
+            configured_cost_model = PaperMetrics.configured_cost_model(market)
+        except (TypeError, ValueError) as cost_error:
+            logger.warning("%s: invalid PAPER fee configuration for entry telemetry: %s", market, cost_error)
+        entry_cost = ExecutionCostEngine.estimate_entry(
+            market=market,
+            direction=final_direction,
+            planned_entry=risk.get("entry"),
+            position_size=position_size,
+            market_context=market_context,
+            fee_rate=(
+                configured_cost_model.get("fee_rate")
+                if isinstance(configured_cost_model, dict) else None
+            ),
+            fee_source=(
+                configured_cost_model.get("source")
+                if isinstance(configured_cost_model, dict) else None
+            ),
+        )
+        market_context.update(entry_cost)
+        logger.info(
+            "%s PAPER ENTRY COST | status=%s quote_status=%s "
+            "spread_cost_usdt=%s fee_estimate_usdt=%s depth_impact_status=%s",
+            market,
+            entry_cost["execution_cost_status"],
+            entry_cost["entry_quote_status"],
+            entry_cost["entry_spread_cost_usdt"],
+            entry_cost["entry_fee_estimate_usdt"],
+            entry_cost["depth_impact_status"],
+        )
 
         self.record_opportunity(
             market, final_direction, item, "APPROVED_PAPER_SIGNAL",

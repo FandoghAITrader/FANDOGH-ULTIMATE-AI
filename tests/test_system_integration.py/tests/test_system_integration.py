@@ -224,7 +224,7 @@ class SystemIntegrationTests(unittest.TestCase):
         lines = message.splitlines()
 
         # Signal includes verified futures identity, trade levels, and live contract context.
-        self.assertEqual(len(lines), 14)
+        self.assertEqual(len(lines), 17)
         self.assertEqual(lines[0], "BTC-SWAP-USDT | 4H | LONG")
         self.assertTrue(lines[1].startswith("امتیاز کیفیت: "))
         self.assertTrue(lines[2].startswith("ورود: "))
@@ -237,8 +237,11 @@ class SystemIntegrationTests(unittest.TestCase):
         self.assertTrue(lines[9].startswith("بهترین Bid / Ask: "))
         self.assertTrue(lines[10].startswith("اسپرد دفتر سفارش: "))
         self.assertTrue(lines[11].startswith("عدم‌تعادل عمق (۵ / ۲۰ سطح): "))
-        self.assertTrue(lines[12].startswith("فاندینگ فعلی (تخمینی): "))
-        self.assertTrue(lines[13].startswith("تسویه بعدی: "))
+        self.assertTrue(lines[12].startswith("هزینه اسپرد ورود (تخمینی): "))
+        self.assertTrue(lines[13].startswith("کارمزد ورود با نرخ تنظیم‌شده: "))
+        self.assertTrue(lines[14].startswith("اثر عمق بازار: "))
+        self.assertTrue(lines[15].startswith("فاندینگ فعلی (تخمینی): "))
+        self.assertTrue(lines[16].startswith("تسویه بعدی: "))
         self.assertNotIn("بیت‌کوین", message)
         self.assertIn("امتیاز کیفیت", message)
         self.assertNotIn("تحلیل", message)

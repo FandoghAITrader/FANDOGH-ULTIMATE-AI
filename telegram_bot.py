@@ -286,6 +286,24 @@ class TelegramBot:
             return "ناموجود"
         depth5_text = format_imbalance(depth5)
         depth20_text = format_imbalance(depth20)
+        entry_spread_cost = context.get("entry_spread_cost_usdt")
+        entry_fee_cost = context.get("entry_fee_estimate_usdt")
+        def format_cost(value):
+            try:
+                numeric = float(value)
+                if math.isfinite(numeric) and numeric >= 0:
+                    return f"{numeric:.4f} USDT"
+            except (TypeError, ValueError, OverflowError):
+                pass
+            return "ناموجود"
+        entry_spread_cost_text = format_cost(entry_spread_cost)
+        entry_fee_cost_text = format_cost(entry_fee_cost)
+        depth_impact_status = context.get("depth_impact_status")
+        depth_impact_text = (
+            "فعلاً محاسبه نمی‌شود؛ واحد حجم عمق تأیید نشده"
+            if depth_impact_status == "WITHHELD_UNVERIFIED_DEPTH_QUANTITY_UNIT"
+            else "ناموجود"
+        )
 
         next_funding = context.get("next_funding_time")
         try:
@@ -311,6 +329,9 @@ class TelegramBot:
             f"بهترین Bid / Ask: {book_text}\n"
             f"اسپرد دفتر سفارش: {spread_text}\n"
             f"عدم‌تعادل عمق (۵ / ۲۰ سطح): {depth5_text} / {depth20_text}\n"
+            f"هزینه اسپرد ورود (تخمینی): {entry_spread_cost_text}\n"
+            f"کارمزد ورود با نرخ تنظیم‌شده: {entry_fee_cost_text}\n"
+            f"اثر عمق بازار: {depth_impact_text}\n"
             f"فاندینگ فعلی (تخمینی): {funding_text}\n"
             f"تسویه بعدی: {next_text}"
         )
