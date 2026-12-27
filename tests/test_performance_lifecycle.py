@@ -203,6 +203,140 @@ class PerformanceLifecycleTests(unittest.TestCase):
         self.assertEqual(saved["funding_pnl"], -1.25)
         self.assertEqual(saved["net_pnl_after_funding"], 3.75)
 
+    def test_legacy_spot_position_is_quarantined_without_releasing_risk(self):
+        self.record["position_size"] = {
+            "quantity": 1.0,
+            "quantity_unit": "BASE_ASSET",
+            "underlying_quantity": 1.0,
+            "contract_multiplier": 1.0,
+            "notional_value": 100.0,
+            "estimated_stop_loss": 10.0,
+            "risk_budget": 10.0,
+            "instrument_type": "SPOT",
+        }
+        self.record["market_context"] = {
+            "data_source": "TOOBIT_SPOT",
+            "contract_symbol": "BTCUSDT",
+        }
+        self.engine.save()
+        candle_time = (
+            PerformanceEngine.timestamp_ms(self.record["created_at"]) + 300_000
+        )
+
+        events = self.engine.evaluate_open_signals(
+            market="BTC/USD",
+            candles=[{"time": candle_time, "high": 116, "low": 99}],
+            interval_ms=300_000,
+            instrument_context={
+                "data_source": "TOOBIT_PERPETUAL",
+                "contract_symbol": "BTC-SWAP-USDT",
+                "instrument_type": "USDT_PERPETUAL",
+                "contract_multiplier": 0.001,
+            },
+        )
+
+        saved = next(item for item in self.engine.records if item["id"] == self.signal_id)
+        self.assertEqual(saved["status"], "REVIEW_REQUIRED")
+        self.assertEqual(saved["evaluation_status"], "INSTRUMENT_SOURCE_MISMATCH")
+        self.assertEqual(saved["position_size"]["risk_budget"], 10.0)
+        self.assertIsNone(saved["exit_price"])
+        self.assertEqual(events[0]["event"], "REVIEW_REQUIRED")
+
+    def test_legacy_position_without_instrument_metadata_is_quarantined(self):
+        self.record["market_context"] = {}
+        self.engine.save()
+        candle_time = (
+            PerformanceEngine.timestamp_ms(self.record["created_at"]) + 300_000
+        )
+
+        self.engine.evaluate_open_signals(
+            market="BTC/USD",
+            candles=[{"time": candle_time, "high": 116, "low": 99}],
+            interval_ms=300_000,
+            instrument_context={
+                "data_source": "TOOBIT_PERPETUAL",
+                "contract_symbol": "BTC-SWAP-USDT",
+                "instrument_type": "USDT_PERPETUAL",
+                "contract_multiplier": 0.001,
+            },
+        )
+
+        saved = next(item for item in self.engine.records if item["id"] == self.signal_id)
+        self.assertEqual(saved["status"], "REVIEW_REQUIRED")
+        self.assertEqual(saved["evaluation_status"], "INSTRUMENT_SOURCE_MISMATCH")
+
+    def test_matching_perpetual_position_continues_normal_lifecycle(self):
+        self.record["position_size"] = {
+            "quantity": 100.0,
+            "quantity_unit": "CONTRACTS",
+            "underlying_quantity": 0.1,
+            "contract_multiplier": 0.001,
+            "notional_value": 10.0,
+            "estimated_stop_loss": 10.0,
+            "risk_budget": 10.0,
+            "instrument_type": "USDT_PERPETUAL",
+        }
+        self.record["market_context"] = {
+            "data_source": "TOOBIT_PERPETUAL",
+            "contract_symbol": "BTC-SWAP-USDT",
+        }
+        self.engine.save()
+        candle_time = (
+            PerformanceEngine.timestamp_ms(self.record["created_at"]) + 300_000
+        )
+
+        self.engine.evaluate_open_signals(
+            market="BTC/USD",
+            candles=[{"time": candle_time, "high": 116, "low": 99}],
+            interval_ms=300_000,
+            instrument_context={
+                "data_source": "TOOBIT_PERPETUAL",
+                "contract_symbol": "BTC-SWAP-USDT",
+                "instrument_type": "USDT_PERPETUAL",
+                "contract_multiplier": 0.001,
+            },
+        )
+
+        saved = next(item for item in self.engine.records if item["id"] == self.signal_id)
+        self.assertEqual(saved["status"], "CLOSED")
+        self.assertEqual(saved["evaluation_status"], "TP3_TOUCHED")
+
+    def test_contract_multiplier_change_quarantines_existing_position(self):
+        self.record["position_size"] = {
+            "quantity": 10.0,
+            "quantity_unit": "CONTRACTS",
+            "underlying_quantity": 0.1,
+            "contract_multiplier": 0.01,
+            "notional_value": 10.0,
+            "estimated_stop_loss": 10.0,
+            "risk_budget": 10.0,
+            "instrument_type": "USDT_PERPETUAL",
+        }
+        self.record["market_context"] = {
+            "data_source": "TOOBIT_PERPETUAL",
+            "contract_symbol": "BTC-SWAP-USDT",
+        }
+        self.engine.save()
+        candle_time = (
+            PerformanceEngine.timestamp_ms(self.record["created_at"]) + 300_000
+        )
+
+        self.engine.evaluate_open_signals(
+            market="BTC/USD",
+            candles=[{"time": candle_time, "high": 116, "low": 99}],
+            interval_ms=300_000,
+            instrument_context={
+                "data_source": "TOOBIT_PERPETUAL",
+                "contract_symbol": "BTC-SWAP-USDT",
+                "instrument_type": "USDT_PERPETUAL",
+                "contract_multiplier": 0.001,
+            },
+        )
+
+        saved = next(item for item in self.engine.records if item["id"] == self.signal_id)
+        self.assertEqual(saved["status"], "REVIEW_REQUIRED")
+        self.assertEqual(saved["evaluation_status"], "INSTRUMENT_SOURCE_MISMATCH")
+
     def test_same_candle_stop_and_target_requires_review(self):
         candle_time = (
             PerformanceEngine.timestamp_ms(

@@ -1300,7 +1300,8 @@ class PerformanceEngine:
     @_transactional
     @_synchronized
     def evaluate_open_signals(
-        self, market, candles, interval_ms=300000, timeframe=None
+        self, market, candles, interval_ms=300000, timeframe=None,
+        instrument_context=None,
     ):
         if not isinstance(market, str) or not market.strip():
             raise ValueError("Invalid market")
@@ -1310,6 +1311,13 @@ class PerformanceEngine:
             or int(interval_ms) <= 0
         ):
             raise ValueError("Invalid candle interval")
+        if instrument_context is not None and not isinstance(instrument_context, dict):
+            raise ValueError("Instrument context must be a dictionary")
+
+        expected_symbols = {
+            "BTC/USD": "BTC-SWAP-USDT",
+            "XAU/USD": "XAU-SWAP-USDT",
+        }
 
         if hasattr(candles, "to_dict"):
             candles = candles.to_dict("records")
@@ -1364,6 +1372,90 @@ class PerformanceEngine:
                     )
                 ):
                     continue
+
+                if instrument_context is not None and market in expected_symbols:
+                    expected_symbol = expected_symbols[market]
+                    current_source = str(
+                        instrument_context.get("data_source") or ""
+                    ).upper()
+                    current_symbol = str(
+                        instrument_context.get("contract_symbol") or ""
+                    ).upper()
+                    current_type = str(
+                        instrument_context.get("instrument_type") or ""
+                    ).upper()
+                    current_multiplier = instrument_context.get("contract_multiplier")
+                    current_is_valid = (
+                        current_source == "TOOBIT_PERPETUAL"
+                        and current_symbol == expected_symbol
+                        and current_type == "USDT_PERPETUAL"
+                        and self.valid_number(current_multiplier)
+                        and float(current_multiplier) > 0
+                    )
+
+                    position = record.get("position_size")
+                    previous_context = record.get("market_context")
+                    previous_source = (
+                        str(previous_context.get("data_source") or "").upper()
+                        if isinstance(previous_context, dict) else ""
+                    )
+                    previous_symbol = (
+                        str(previous_context.get("contract_symbol") or "").upper()
+                        if isinstance(previous_context, dict) else ""
+                    )
+                    previous_multiplier = (
+                        position.get("contract_multiplier")
+                        if isinstance(position, dict) else None
+                    )
+                    previous_type = (
+                        str(position.get("instrument_type") or "").upper()
+                        if isinstance(position, dict) else ""
+                    )
+                    previous_symbol_matches = (
+                        previous_symbol == expected_symbol
+                        or (
+                            not previous_symbol
+                            and previous_source == "TOOBIT_PERPETUAL"
+                        )
+                    )
+                    multiplier_matches = (
+                        self.valid_number(previous_multiplier)
+                        and math.isclose(
+                            float(previous_multiplier),
+                            float(current_multiplier)
+                            if self.valid_number(current_multiplier) else -1.0,
+                            rel_tol=1e-9,
+                            abs_tol=1e-12,
+                        )
+                    )
+                    previous_is_valid = (
+                        previous_type == "USDT_PERPETUAL"
+                        and previous_source == "TOOBIT_PERPETUAL"
+                        and previous_symbol_matches
+                        and multiplier_matches
+                    )
+
+                    if not current_is_valid or not previous_is_valid:
+                        reason = (
+                            "Open PAPER position instrument metadata does not "
+                            "match the current verified Toobit USDT perpetual "
+                            "contract. Position moved to review; full risk "
+                            "reservation is retained."
+                        )
+                        record.update({
+                            "status": "REVIEW_REQUIRED",
+                            "evaluation_status": "INSTRUMENT_SOURCE_MISMATCH",
+                            "review_reason": reason,
+                            "review_required_at": self.now(),
+                        })
+                        events.append({
+                            "id": record["id"],
+                            "market": market,
+                            "event": "REVIEW_REQUIRED",
+                            "reason": reason,
+                        })
+                        changed = True
+                        continue
 
                 created_ms = self.timestamp_ms(record.get("created_at"))
                 if created_ms is None:

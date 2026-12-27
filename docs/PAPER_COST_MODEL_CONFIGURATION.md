@@ -54,3 +54,7 @@ For newly registered Toobit perpetual PAPER trades, the performance engine recor
 - Futures net PnL is reported only when explicit fee/slippage assumptions and complete funding reconciliation are both present. Gross PnL and measured funding cash flow remain separate.
 
 This process uses public read-only market-data endpoints. It does not access account positions, submit orders, change leverage, or modify risk limits.
+
+## Futures-only lifecycle migration guard
+
+When current BTC/XAU market data is verified as a Toobit USDT perpetual, an existing open PAPER position is evaluated only if its saved instrument type, data source, contract symbol (or legacy verified perpetual source), and contract multiplier match the current contract. A Spot position, missing instrument metadata, or changed contract multiplier is moved to `REVIEW_REQUIRED` before any candle evaluation. The original risk reservation is retained; no position is auto-closed or released during this migration.

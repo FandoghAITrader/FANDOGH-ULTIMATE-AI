@@ -1768,6 +1768,7 @@ class UltimateAI:
         market,
         candles,
         timeframe=None,
+        instrument_context=None,
     ):
         try:
             evaluation_args = {
@@ -1780,6 +1781,8 @@ class UltimateAI:
             }
             if timeframe is not None:
                 evaluation_args["timeframe"] = timeframe
+            if instrument_context is not None:
+                evaluation_args["instrument_context"] = instrument_context
             self.performance.evaluate_open_signals(**evaluation_args)
 
             self.deliver_pending_notifications()
@@ -1826,11 +1829,22 @@ class UltimateAI:
                     continue
 
                 try:
-                    # Continue managing legacy 15m PAPER positions, but do not
-                    # create new 15m signals. New signal horizons are 4h and 1h.
+                    rules = item.get("trading_rules")
+                    rules = rules if isinstance(rules, dict) else {}
+                    instrument_context = {
+                        "data_source": item.get("data_source"),
+                        "contract_symbol": item.get("source_symbol"),
+                        "instrument_type": rules.get("instrument_type"),
+                        "contract_multiplier": rules.get("contract_multiplier"),
+                    }
+
+                    # Continue managing compatible 15m PAPER positions, but
+                    # quarantine any legacy instrument that does not match the
+                    # current verified Toobit perpetual contract.
                     main_candles = self.normalize_candles(item.get("candles"))
                     self.evaluate_market_performance(
-                        market, main_candles, timeframe="15m"
+                        market, main_candles, timeframe="15m",
+                        instrument_context=instrument_context,
                     )
 
                     timeframe_data = item.get("timeframes")
@@ -1871,7 +1885,8 @@ class UltimateAI:
                                 continue
 
                             self.evaluate_market_performance(
-                                market, candles, timeframe=signal_timeframe
+                                market, candles, timeframe=signal_timeframe,
+                                instrument_context=instrument_context,
                             )
                             signal_item = {
                                 **item,
