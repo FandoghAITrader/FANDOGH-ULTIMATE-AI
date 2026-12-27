@@ -75,3 +75,18 @@ New PAPER signal records also capture an entry-only execution snapshot when a fr
 The public Toobit USDT-M depth response documents each level's price and quantity but does not state the quantity unit. The exchange specification separately defines order quantity in contracts and the contract multiplier used to convert contracts to underlying quantity. Until Toobit explicitly documents the depth-level quantity unit or it is otherwise verified from an authoritative contract-specific source, the bot does not walk the book, convert depth quantities, or estimate market impact. Telegram and PAPER records state this limitation explicitly.
 
 This telemetry is read-only and descriptive. It does not modify signal direction, entry, stop loss, targets, position size, risk reservation, or trade lifecycle. It does not replace the explicit two-sided fee/slippage assumptions and full funding reconciliation required for net PAPER PnL.
+
+
+## PAPER exit quote observations
+
+When the lifecycle evaluator confirms a TP or stop touch on a newly closed candle, it records a separate Toobit top-of-book observation if the quote is fresh and close enough to that candle's close:
+
+- LONG exits are observed against the best bid; SHORT exits against the best ask.
+- The snapshot includes quote timestamp, quote age, delay from candle close, observed spread, the theoretical candle exit level, and the directional adverse difference.
+- Partial TP observations use one-third of the validated underlying position quantity; a stop observation uses only the remaining quantity after previously recorded target hits.
+- An exit fee estimate is calculated only from the fee rate snapshotted with that PAPER trade.
+- Duplicate candle replays cannot append duplicate observations because the existing lifecycle candle guard remains in force.
+
+**These are post-candle market observations, not executed fills.** The quote may be observed seconds after the candle close and cannot prove that the theoretical stop/target was filled at that price. The values are kept out of realized PnL and the net-cost evaluator. The weekly edge review reports quote-observation coverage, timing, spread, and configured fee estimates separately. Missing, stale, future, or non-contemporaneous quotes are explicitly marked unavailable.
+
+No change is made to the signal, candle-based TP/SL logic, risk reservation, close decision, or real order execution (which remains disabled).
