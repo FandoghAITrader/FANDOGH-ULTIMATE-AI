@@ -607,7 +607,7 @@ def build_report(bot, market_results):
     stats = bot.performance.statistics()
 
     report = (
-        "📋 گزارش دوره‌ای ۳۰ دقیقه‌ای فندق آلتیمیت AI\n"
+        "📋 گزارش جامع دوره‌ای دو ساعته فندق آلتیمیت AI\n"
         "🕯 سیگنال‌دهی مستقل: ۴ ساعته و ۱ ساعته | تأیید ورود: ۱ ساعته برای سیگنال ۴ساعته و ۱۵دقیقه‌ای برای سیگنال ۱ساعته\n"
         f"🕒 زمان تولید: "
         f"{datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}\n"
@@ -636,15 +636,57 @@ def build_report(bot, market_results):
 
 
 def report_due(state, now):
-    bucket_minute = 0 if now.minute < 30 else 30
+    if not isinstance(state, dict):
+        raise ValueError("Report state must be a dictionary")
+    if not isinstance(now, datetime):
+        raise TypeError("Report time must be a datetime")
 
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    else:
+        now = now.astimezone(timezone.utc)
+
+    bucket_hour = now.hour - (now.hour % 2)
     bucket = now.replace(
-        minute=bucket_minute,
+        hour=bucket_hour,
+        minute=0,
         second=0,
         microsecond=0,
     ).isoformat()
 
     return bucket, state.get("last_report_bucket") != bucket
+
+
+def send_periodic_report(bot, market_results, now=None, state=None):
+    """Send at most one acknowledged two-hour report per UTC bucket."""
+    if state is None:
+        state = load_report_state()
+    current_time = now or datetime.now(timezone.utc)
+    bucket, due = report_due(state, current_time)
+
+    if not due:
+        return False
+
+    message = build_report(bot, market_results)
+    delivered = bot.telegram.send_status(message)
+
+    if not delivered:
+        logger.warning(
+            "Two-hour Telegram report delivery failed; it will be retried."
+        )
+        return False
+
+    if current_time.tzinfo is None:
+        current_time = current_time.replace(tzinfo=timezone.utc)
+    else:
+        current_time = current_time.astimezone(timezone.utc)
+
+    state["last_report_bucket"] = bucket
+    state["last_report_sent_at"] = current_time.isoformat()
+    save_report_state(state)
+
+    logger.info("Two-hour Telegram report delivered for bucket %s", bucket)
+    return True
 
 
 def register_approved_candidates(bot, candidates):
@@ -691,6 +733,7 @@ def register_approved_candidates(bot, candidates):
 
 def run_cycle():
     bot = UltimateAI()
+    performance_saved_before_report = False
 
     try:
         bot.deliver_pending_notifications()
@@ -838,26 +881,41 @@ def run_cycle():
 
         else:
             # Do not send a low-value "no signal" Telegram message every
-            # five-minute cycle. Detailed market status remains in logs and
-            # the scheduled 30-minute report.
+            # five-minute cycle. Detailed market status is included in the
+            # scheduled two-hour report.
             logger.info(
                 "No approved paper signal this cycle: %s",
                 " | ".join(market_status),
             )
 
-        # No periodic status/report messages are sent to Telegram.
-        # Telegram is reserved for actionable new paper signals and
-        # material trade lifecycle notifications.
-        logger.info(
-            "Cycle complete. Telegram is reserved for actionable signals "
-            "and trade events; periodic reports are disabled."
-        )
+        # A two-hour status report is sent independently of signal
+        # availability. Failed delivery does not advance the persisted bucket,
+        # so the next five-minute cycle can retry it.
+        try:
+            report_state = load_report_state()
+            report_time = datetime.now(timezone.utc)
+            _, report_is_due = report_due(report_state, report_time)
+
+            if report_is_due:
+                # Persist the trade snapshot before reporting its statistics.
+                # If this fails, skip the report rather than announce unsaved data.
+                bot.performance.save()
+                performance_saved_before_report = True
+                send_periodic_report(
+                    bot,
+                    market_results,
+                    now=report_time,
+                    state=report_state,
+                )
+        except Exception:
+            logger.exception("Two-hour Telegram report failed")
 
     finally:
-        try:
-            bot.performance.save()
-        except Exception:
-            logger.exception("Performance save failed")
+        if not performance_saved_before_report:
+            try:
+                bot.performance.save()
+            except Exception:
+                logger.exception("Performance save failed")
 
         try:
             bot.telegram.close()

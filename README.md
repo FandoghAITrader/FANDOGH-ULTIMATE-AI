@@ -6,7 +6,7 @@ Educational market-data analysis and paper-monitoring project for BTC and gold-r
 
 ## What the project does
 
-The scheduled workflow runs a controlled analysis cycle, validates incoming market data, computes technical features, evaluates the configured analysis components, records paper-monitoring events, and can send informational status reports to the configured Telegram chat.
+The scheduled workflow runs a controlled analysis cycle, validates incoming market data, computes technical features, evaluates the configured analysis components, records paper-monitoring events, sends approved paper signals and lifecycle notifications, and sends one comprehensive status/performance report per two-hour UTC window to the configured Telegram chat.
 
 The project does not place real orders.
 
@@ -45,7 +45,7 @@ The older `main.py` and `run_bot.py` launchers are deprecated. They intentionall
 
 The workflow is `.github/workflows/run.yml`.
 
-It can be started manually with **Actions → FANDOGH ULTIMATE AI → Run workflow**. It is also scheduled with a five-minute cron expression. GitHub-hosted scheduled workflows are best-effort; execution can be delayed and is not guaranteed to start exactly on the minute.
+It can be started manually with **Actions → FANDOGH ULTIMATE AI → Run workflow**. It is also scheduled with a five-minute cron expression. GitHub-hosted scheduled workflows are best-effort; execution can be delayed and is not guaranteed to start exactly on the minute. Periodic Telegram reports are aligned to two-hour UTC buckets and sent on the first successful cycle in each bucket. The acknowledged bucket is stored in encrypted `report_state.json.enc`; failed Telegram delivery does not advance it, so a later cycle retries.
 
 The workflow is split into two permission boundaries:
 
