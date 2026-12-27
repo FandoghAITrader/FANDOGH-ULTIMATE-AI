@@ -1224,6 +1224,7 @@ class UltimateAI:
         decision_structure["market_trend"] = (
             structure.get("trend", "UNKNOWN")
         )
+        decision_structure["entry_confirmation_reason"] = entry_reason
 
         decision = self.decision_engine.analyze(
             indicators=decision_indicators,
