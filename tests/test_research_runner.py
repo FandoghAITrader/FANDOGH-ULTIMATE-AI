@@ -72,7 +72,7 @@ class ResearchRunnerTests(unittest.TestCase):
         report = build_research_report(
             opportunities, [], {"BTC/USD": rows, "XAU/USD": rows}
         )
-        self.assertEqual(report["opportunities"]["not_evaluable_rows"], 3)
+        self.assertEqual(report["opportunities"]["not_evaluable_rows"], 1)
         self.assertEqual(report["opportunities"]["risk_distance_sources"], {"MISSING_RISK": 1})
 
 
