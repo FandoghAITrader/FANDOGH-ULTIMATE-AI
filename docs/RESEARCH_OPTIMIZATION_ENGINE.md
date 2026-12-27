@@ -28,3 +28,6 @@ Strategy attribution is grouped independently by market, timeframe, strategy, an
 
 
 For legacy rejected opportunities whose stored audit context predates ATR capture, the pipeline reconstructs ATR14 from verified archived candles strictly up to and including the signal candle, using the same Wilder-style EWM formula as the project's indicator module. If the stored signal price is absent, it uses that signal candle's close and labels it as a proxy. Opportunities without an exact archived signal candle or sufficient ATR history remain not evaluable. This reconstruction is research normalization only; it does not revise the live signal or its historical stop.
+
+
+The report now groups rejected-candidate forward excursions by market, timeframe, rejection category, and horizon. Complete-window MFE/MAE is kept separate from partial-window observations; partial-only groups are explicitly labelled preliminary and are not promoted into completed performance statistics.

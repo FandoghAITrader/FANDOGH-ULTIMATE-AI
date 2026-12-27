@@ -76,6 +76,33 @@ class ResearchPipelineTests(unittest.TestCase):
             report = build_research_report([], [trade], root, [])
         self.assertEqual(report["strategy_comparison"]["groups"][0]["regime"], "TRENDING")
 
+    def test_rejection_diagnostics_separates_complete_and_partial_windows(self):
+        from research_pipeline import aggregate_rejection_diagnostics
+        rows = [
+            {"market": "BTC/USD", "timeframe": "1h",
+             "source_status": "REJECTED_DECISION",
+             "reason": "ADX 14 is below configured minimum",
+             "horizon_candles": 24, "evaluation_status": "COMPLETE",
+             "mfe_r": 1.0, "mae_r": 0.5},
+            {"market": "BTC/USD", "timeframe": "1h",
+             "source_status": "REJECTED_DECISION",
+             "reason": "ADX 15 is below configured minimum",
+             "horizon_candles": 24, "evaluation_status": "PARTIAL",
+             "mfe_r": 2.0, "mae_r": 0.25},
+            {"market": "BTC/USD", "timeframe": "1h",
+             "source_status": "APPROVED_PAPER_SIGNAL",
+             "reason": "accepted", "horizon_candles": 24,
+             "evaluation_status": "COMPLETE", "mfe_r": 3.0, "mae_r": 0.1},
+        ]
+        result = aggregate_rejection_diagnostics(rows)
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["reason_category"], "ADX_BELOW_MINIMUM")
+        self.assertEqual(result[0]["complete_samples"], 1)
+        self.assertEqual(result[0]["partial_samples"], 1)
+        self.assertEqual(result[0]["mean_mfe_r_complete"], 1.0)
+        self.assertEqual(result[0]["mean_mfe_r_partial"], 2.0)
+        self.assertEqual(result[0]["interpretation"], "MIXED_COMPLETE_AND_PARTIAL")
+
     def test_report_blocks_promotion_without_oos_folds(self):
         with tempfile.TemporaryDirectory() as temp:
             report = build_research_report([], [], Path(temp), [])
