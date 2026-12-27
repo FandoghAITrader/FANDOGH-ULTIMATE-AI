@@ -2,6 +2,14 @@ name: FANDOGH AVAILABLE-HISTORY PAPER RESEARCH
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "scripts/run_available_history_research.py"
+      - "tests/test_available_history_research.py"
+      - ".github/workflows/available-history-research.yml"
+      - "data/market_history/**"
 
 permissions:
   contents: read
