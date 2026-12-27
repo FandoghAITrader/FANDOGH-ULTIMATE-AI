@@ -15,6 +15,7 @@ class RunCycleDispatchTests(unittest.TestCase):
             telegram=Mock(),
         )
 
+        self.bot.performance.records_snapshot.return_value = []
         self.bot.telegram.send_status.return_value = True
         self.bot.normalize_candles = Mock(side_effect=lambda candles: candles)
         self.bot.evaluate_market_performance = Mock()
@@ -86,6 +87,30 @@ class RunCycleDispatchTests(unittest.TestCase):
         self.bot.deliver_pending_notifications.assert_called_once()
         self.bot.performance.save.assert_called_once()
         self.bot.telegram.close.assert_called_once()
+
+    def test_only_highest_quality_candidate_is_registered_per_timeframe(self):
+        candidates = [
+            {"market": "BTC/USD", "signal": "LONG", "quality_score": 72, "timeframe": "4h"},
+            {"market": "XAU/USD", "signal": "SHORT", "quality_score": 91, "timeframe": "4h"},
+            {"market": "BTC/USD", "signal": "SHORT", "quality_score": 80, "timeframe": "1h"},
+            {"market": "XAU/USD", "signal": "LONG", "quality_score": 86, "timeframe": "1h"},
+        ]
+        self.bot.register_and_send.side_effect = [11, 12]
+        registered = run_cycle.register_approved_candidates(self.bot, candidates)
+        self.assertEqual(registered, [11, 12])
+        self.assertEqual(self.bot.register_and_send.call_count, 2)
+        self.bot.register_and_send.assert_any_call(candidates[1])
+        self.bot.register_and_send.assert_any_call(candidates[3])
+
+    def test_daily_timeframe_slot_prevents_another_candidate(self):
+        from datetime import datetime, timezone
+        self.bot.performance.records_snapshot.return_value = [{
+            "timeframe": "4h",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }]
+        candidate = {"market": "BTC/USD", "signal": "LONG", "quality_score": 90, "timeframe": "4h"}
+        self.assertEqual(run_cycle.register_approved_candidates(self.bot, [candidate]), [])
+        self.bot.register_and_send.assert_not_called()
 
     def test_no_candidate_does_not_send_repetitive_status(self):
         self.bot.analyze_market.return_value = None
