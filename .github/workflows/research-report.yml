@@ -52,7 +52,7 @@ jobs:
           fi
           git -c http.https://github.com/.extraheader="$AUTH_HEADER" fetch origin paper-state
           mkdir -p .paper-state
-          for file in performance.json.enc opportunities.json.enc; do
+          for file in performance.json.enc report_state.json.enc opportunities.json.enc; do
             git show "origin/paper-state:$file" > ".paper-state/$file"
           done
 
