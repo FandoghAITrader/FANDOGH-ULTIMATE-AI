@@ -334,7 +334,7 @@ def build_research_report(opportunities, trades, archive_root: Path, folds=None)
         },
         "promotion_gate": gate,
         "limitations": [
-            "ATR_PROXY_1_5X is a normalization proxy, not a recorded historical stop.",
+            "Recorded or archive-reconstructed ATR14 1.5x units are proxies, not historical stored stops.",
             "Legacy opportunities without a stored price and ATR remain NOT_EVALUABLE.",
             "Entry slippage cannot be measured until expected and actual fill prices are both recorded.",
             "Opportunity outcomes are withheld when the first archived candle is not exactly the next candle after the signal timeframe closes.",
