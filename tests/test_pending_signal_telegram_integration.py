@@ -134,6 +134,7 @@ class PendingSignalTelegramIntegrationTests(unittest.TestCase):
         )
 
         restored.records[0].pop("mode")
+        restored.save()
 
         bot = self.make_bot(restored)
         bot.deliver_pending_notifications()
@@ -153,6 +154,7 @@ class PendingSignalTelegramIntegrationTests(unittest.TestCase):
         )
 
         restored.records[0]["mode"] = "LIVE"
+        restored.save()
 
         bot = self.make_bot(restored)
         bot.deliver_pending_notifications()
