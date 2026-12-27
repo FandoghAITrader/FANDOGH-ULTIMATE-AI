@@ -2,7 +2,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.run_available_history_research import evaluate, load_feed
+from scripts.run_available_history_research import (
+    evaluate, load_feed, resolve_bar_exit, summarize_trades,
+)
 
 
 class AvailableHistoryResearchTests(unittest.TestCase):
@@ -27,7 +29,35 @@ class AvailableHistoryResearchTests(unittest.TestCase):
         result = evaluate(self.make_rows())
         self.assertEqual(result["status"], "RESEARCH_ONLY")
         self.assertIn("NOT the production", result["limitations"][0])
+        self.assertIn("cost_sensitivity_only_not_actual_costs", result)
         self.assertNotIn("net_pnl", result)
+
+    def test_long_stop_gap_fills_at_open_not_stop(self):
+        bar = {"open": 98.0, "high": 100.0, "low": 97.0, "close": 99.0}
+        price, reason, pnl_r = resolve_bar_exit("LONG", bar, 100.0, 99.0, 102.0, 1.0)
+        self.assertEqual((price, reason), (98.0, "GAP_STOP"))
+        self.assertEqual(pnl_r, -2.0)
+
+    def test_short_target_gap_fills_at_open(self):
+        bar = {"open": 97.0, "high": 99.0, "low": 96.0, "close": 98.0}
+        price, reason, pnl_r = resolve_bar_exit("SHORT", bar, 100.0, 101.0, 98.0, 1.0)
+        self.assertEqual((price, reason), (97.0, "GAP_TARGET"))
+        self.assertEqual(pnl_r, 3.0)
+
+    def test_intrabar_double_touch_is_stop_first(self):
+        bar = {"open": 100.0, "high": 103.0, "low": 98.0, "close": 101.0}
+        price, reason, pnl_r = resolve_bar_exit("LONG", bar, 100.0, 99.0, 102.0, 1.0)
+        self.assertEqual((price, reason, pnl_r), (99.0, "AMBIGUOUS_STOP_FIRST", -1.0))
+
+    def test_cost_sensitivity_is_separate_from_actual_fees(self):
+        trades = [
+            {"direction": "LONG", "exit_reason": "TARGET", "gross_r": 2.0},
+            {"direction": "SHORT", "exit_reason": "STOP", "gross_r": -1.0},
+        ]
+        report = summarize_trades(trades)
+        self.assertEqual(report["closed_trade_metrics"]["gross_r_total"], 1.0)
+        self.assertEqual(report["cost_sensitivity_only_not_actual_costs"][0]["net_r_sensitivity"], 0.96)
+        self.assertFalse(report["cost_sensitivity_only_not_actual_costs"][0]["is_actual_fee_estimate"])
 
     def test_archive_gap_fails_closed(self):
         with tempfile.TemporaryDirectory() as temp:
