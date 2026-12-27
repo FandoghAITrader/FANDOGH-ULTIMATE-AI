@@ -135,24 +135,24 @@ class SystemIntegrationTests(unittest.TestCase):
             "status": "OK",
             "candles": self.candles(),
             "age_minutes": 1.0,
-            "data_source": "TEST_SOURCE",
+            "data_source": "TOOBIT_PERPETUAL",
+            "source_symbol": "BTC-SWAP-USDT",
             "tick_size": 0.01,
             "trading_rules": {
                 "market": "BTC/USD",
-                "symbol": "BTCUSDT",
-                "instrument_type": "SPOT",
+                "symbol": "BTC-SWAP-USDT",
+                "instrument_type": "USDT_PERPETUAL",
                 "tick_size": "0.01",
                 "min_qty": "0.0001",
                 "max_qty": "10",
                 "step_size": "0.0001",
-                "quantity_unit": "BASE_ASSET",
+                "quantity_unit": "CONTRACTS",
                 "lot_size_unit": "BASE_ASSET",
                 "underlying_step_size": "0.0001",
-                "contract_multiplier": "1",
-                "min_notional": "5",
-                "min_trade_amount": "10",
-                "max_trade_amount": "1000000",
-                "quantity_precision": 8,
+                "contract_multiplier": "0.001",
+                "min_trade_precision": "0.1",
+                "min_notional": "0",
+                "quantity_precision": 1,
             },
             "timeframes": {
                 "15m": self.candles(),
@@ -223,16 +223,21 @@ class SystemIntegrationTests(unittest.TestCase):
         message = send_message.call_args.args[0]
         lines = message.splitlines()
 
-        # Signal messages intentionally contain only trade coordinates.
-        self.assertEqual(len(lines), 6)
-        self.assertEqual(lines[0], "BTC/USDT | 4H | LONG")
-        self.assertTrue(lines[1].startswith("ورود: "))
-        self.assertTrue(lines[2].startswith("حد ضرر: "))
-        self.assertTrue(lines[3].startswith("TP1: "))
-        self.assertTrue(lines[4].startswith("TP2: "))
-        self.assertTrue(lines[5].startswith("TP3: "))
+        # Signal includes verified futures identity, trade levels, and live contract context.
+        self.assertEqual(len(lines), 11)
+        self.assertEqual(lines[0], "BTC-SWAP-USDT | 4H | LONG")
+        self.assertTrue(lines[1].startswith("امتیاز کیفیت: "))
+        self.assertTrue(lines[2].startswith("ورود: "))
+        self.assertTrue(lines[3].startswith("حد ضرر: "))
+        self.assertTrue(lines[4].startswith("TP1: "))
+        self.assertTrue(lines[5].startswith("TP2: "))
+        self.assertTrue(lines[6].startswith("TP3: "))
+        self.assertTrue(lines[7].startswith("قیمت مارک: "))
+        self.assertTrue(lines[8].startswith("فاصله آخرین قیمت تا مارک: "))
+        self.assertTrue(lines[9].startswith("فاندینگ فعلی (تخمینی): "))
+        self.assertTrue(lines[10].startswith("تسویه بعدی: "))
         self.assertNotIn("بیت‌کوین", message)
-        self.assertNotIn("اطمینان", message)
+        self.assertIn("اطمینان", message)
         self.assertNotIn("تحلیل", message)
         self.assertNotIn("سفارش واقعی", message)
 
