@@ -1,9 +1,8 @@
 """Adapter that reuses the production FANDOGH analysis stack in PAPER backtests.
 
-Only completed higher/lower-timeframe candles at or before the 1h signal close
-are passed into UltimateAI.analyze_market. Cooldown and existing-open-signal
-checks are disabled on this isolated adapter instance because the backtester
-itself serializes simulated positions and owns the test chronology.
+The selected signal timeframe is explicit (1h or 4h). The provider supplies
+only completed candles from the signal and auxiliary timeframes at the
+historical signal close. No live orders or exchange credentials are used.
 """
 import os
 import tempfile
@@ -30,12 +29,15 @@ class ProductionSignalProvider:
         tick_size,
         trading_rules,
         data_source,
+        signal_timeframe="1h",
         ai=None,
     ):
         if market not in ("BTC/USD", "XAU/USD"):
             raise ValueError("Unsupported FANDOGH market")
         if not isinstance(timeframe_candles, dict):
             raise ValueError("timeframe_candles must be a mapping")
+        if signal_timeframe not in ("1h", "4h"):
+            raise ValueError("signal_timeframe must be 1h or 4h")
         if not isinstance(data_source, str) or not data_source.strip():
             raise ValueError("data_source is required")
         if isinstance(tick_size, bool):
@@ -50,23 +52,30 @@ class ProductionSignalProvider:
             raise ValueError("Current exchange trading_rules are required")
 
         self.market = market
+        self.signal_timeframe = signal_timeframe
         self.tick_size = tick_size
         self.trading_rules = dict(trading_rules)
         self.data_source = data_source
         self.frames = {}
         for timeframe, frame in timeframe_candles.items():
-            if timeframe not in TIMEFRAME_MS or timeframe == "1h":
+            if timeframe not in TIMEFRAME_MS or timeframe == signal_timeframe:
                 raise ValueError(f"Unsupported auxiliary timeframe: {timeframe}")
             if not isinstance(frame, pd.DataFrame):
                 raise ValueError(f"{timeframe} candles must be a DataFrame")
             required = {"time", "open", "high", "low", "close", "volume"}
             if not required.issubset(frame.columns):
-                raise ValueError(f"{timeframe} candles are missing OHLCV/time columns")
+                raise ValueError(
+                    f"{timeframe} candles are missing OHLCV/time columns"
+                )
             normalized = frame.copy()
-            normalized["time"] = pd.to_numeric(normalized["time"], errors="coerce")
+            normalized["time"] = pd.to_numeric(
+                normalized["time"], errors="coerce"
+            )
             if normalized["time"].isna().any():
                 raise ValueError(f"{timeframe} contains invalid timestamps")
-            self.frames[timeframe] = normalized.sort_values("time").reset_index(drop=True)
+            self.frames[timeframe] = (
+                normalized.sort_values("time").reset_index(drop=True)
+            )
 
         self._temporary_directory = None
         if ai is None:
@@ -80,11 +89,12 @@ class ProductionSignalProvider:
             ai = UltimateAI(performance_filename=state_path)
         self.ai = ai
 
-        # The backtest engine already prevents overlapping trades. These
-        # production runtime guards depend on wall-clock state and must not
-        # suppress historical signals.
+        # The backtest engine owns historical position chronology and
+        # duplicate/cooldown handling. Accept the production timeframe kwarg.
         self.ai.existing_active_signal = lambda market: False
-        self.ai.is_in_cooldown = lambda market, candle_time: False
+        self.ai.is_in_cooldown = (
+            lambda market, candle_time, timeframe=None: False
+        )
 
     def close(self):
         if self._temporary_directory is not None:
@@ -95,17 +105,16 @@ class ProductionSignalProvider:
         if not isinstance(history, pd.DataFrame) or history.empty:
             return {"signal": "WAIT"}
         if "time" not in history.columns:
-            raise ValueError("1h history must include candle timestamps")
+            raise ValueError("Signal history must include candle timestamps")
 
         last_open_time = int(history["time"].iloc[-1])
-        cutoff_ms = last_open_time + TIMEFRAME_MS["1h"]
-        timeframes = {"1h": history.to_dict("records")}
+        cutoff_ms = last_open_time + TIMEFRAME_MS[self.signal_timeframe]
 
-        for timeframe in ("1d", "4h", "15m", "5m"):
-            source = self.frames.get(timeframe)
-            if source is None:
-                timeframes[timeframe] = []
-                continue
+        # The main history itself is the selected signal timeframe. All other
+        # feeds are truncated at the same completed-candle boundary.
+        timeframes = {name: [] for name in TIMEFRAME_MS}
+        timeframes[self.signal_timeframe] = history.to_dict("records")
+        for timeframe, source in self.frames.items():
             interval_ms = TIMEFRAME_MS[timeframe]
             completed = source[
                 source["time"] + interval_ms <= cutoff_ms
@@ -115,12 +124,15 @@ class ProductionSignalProvider:
         item = {
             "candles": history.to_dict("records"),
             "age_minutes": 0.0,
+            "signal_timeframe": self.signal_timeframe,
             "timeframes": timeframes,
             "tick_size": self.tick_size,
             "trading_rules": self.trading_rules,
             "data_source": self.data_source,
         }
-        payload = self.ai.analyze_market(self.market, item)
+        payload = self.ai.analyze_market(
+            self.market, item, timeframe=self.signal_timeframe
+        )
         if not isinstance(payload, dict):
             return {"signal": "WAIT"}
 
