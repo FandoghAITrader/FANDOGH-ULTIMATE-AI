@@ -166,5 +166,65 @@ class EdgeEvaluatorTests(unittest.TestCase):
         self.assertEqual(_confidence_band({"confidence": True}), "UNKNOWN")
 
 
+    def test_exit_quote_coverage_aggregates_all_partial_exit_legs(self):
+        trade = closed_trade(10)
+        trade["exit_quote_observations"] = [
+            {
+                "level": "TP1", "status": "QUOTE_OBSERVED",
+                "spread_bps": 2.0, "spread_cost_usdt_estimate": 0.10,
+                "fee_estimate_usdt": 0.03,
+                "quote_delay_after_candle_close_seconds": 1.0,
+            },
+            {
+                "level": "TP2", "status": "QUOTE_OBSERVED",
+                "spread_bps": 3.0, "spread_cost_usdt_estimate": 0.20,
+                "fee_estimate_usdt": 0.04,
+                "quote_delay_after_candle_close_seconds": 2.0,
+            },
+            {
+                "level": "TP3", "status": "QUOTE_OBSERVED",
+                "spread_bps": 4.0, "spread_cost_usdt_estimate": 0.30,
+                "fee_estimate_usdt": 0.05,
+                "quote_delay_after_candle_close_seconds": 3.0,
+            },
+        ]
+        trade["final_exit_quote_observation"] = dict(
+            trade["exit_quote_observations"][-1]
+        )
+        report = evaluate_edge([trade])
+        coverage = report["exit_quote_coverage"]
+        self.assertEqual(coverage["observed_exit_legs"], 3)
+        self.assertEqual(coverage["valid_observed_exit_legs"], 3)
+        self.assertEqual(coverage["signals_with_any_exit_quote_observation"], 1)
+        self.assertAlmostEqual(
+            coverage["sum_of_observed_exit_spread_cost_estimates_usdt"], 0.60
+        )
+        self.assertAlmostEqual(
+            coverage["sum_of_configured_exit_fee_estimates_usdt"], 0.12
+        )
+        self.assertEqual(report.get("total_net_pnl"), None)
+        self.assertIn("not executed fills", coverage["interpretation"])
+
+    def test_exit_quote_coverage_keeps_partial_missing_legs_visible(self):
+        trade = closed_trade(11, won=False)
+        trade["exit_quote_observations"] = [
+            {
+                "level": "TP1", "status": "QUOTE_OBSERVED",
+                "spread_cost_usdt_estimate": 0.10,
+                "fee_estimate_usdt": 0.02,
+            },
+            {"level": "STOP_LOSS", "status": "STALE_OR_FUTURE_BOOK"},
+        ]
+        report = evaluate_edge([trade])
+        coverage = report["exit_quote_coverage"]
+        self.assertEqual(coverage["observed_exit_legs"], 2)
+        self.assertEqual(coverage["valid_observed_exit_legs"], 1)
+        self.assertAlmostEqual(coverage["exit_leg_quote_availability_percent"], 50.0)
+        self.assertEqual(coverage["status_counts"]["STALE_OR_FUTURE_BOOK"], 1)
+        self.assertAlmostEqual(
+            coverage["sum_of_observed_exit_spread_cost_estimates_usdt"], 0.10
+        )
+        self.assertIn("partial diagnostic estimates", coverage["interpretation"])
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
