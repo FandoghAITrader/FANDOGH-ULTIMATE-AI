@@ -168,7 +168,12 @@ class RunCyclePaperRReportTests(unittest.TestCase):
         )
         now = datetime(2026, 12, 27, 2, 5, tzinfo=timezone.utc)
 
-        ), patch.object(run_cycle, "save_report_state") as save_state, patch.object(run_cycle, "build_report") as build:
+        with (
+            patch.object(run_cycle, "load_report_state", return_value={}),
+            patch.object(run_cycle, "save_report_state") as save_state,
+            patch.object(run_cycle, "build_report", return_value="report") as build,
+        ):
+            sent = run_cycle.send_periodic_report(bot, {}, now=now)
 
         self.assertTrue(sent)
         bot.telegram.send_status.assert_called_once_with("report")
@@ -184,7 +189,12 @@ class RunCyclePaperRReportTests(unittest.TestCase):
         )
         now = datetime(2026, 12, 27, 2, 5, tzinfo=timezone.utc)
 
-        ), patch.object(run_cycle, "save_report_state") as save_state, patch.object(run_cycle, "build_report") as build:
+        with (
+            patch.object(run_cycle, "load_report_state", return_value={}),
+            patch.object(run_cycle, "save_report_state") as save_state,
+            patch.object(run_cycle, "build_report", return_value="report"),
+        ):
+            sent = run_cycle.send_periodic_report(bot, {}, now=now)
 
         self.assertFalse(sent)
         bot.telegram.send_status.assert_called_once_with("report")
@@ -197,10 +207,14 @@ class RunCyclePaperRReportTests(unittest.TestCase):
         )
         now = datetime(2026, 12, 27, 2, 55, tzinfo=timezone.utc)
 
-        with patch.object(
-            run_cycle, "load_report_state",
-            return_value={"last_report_bucket": bucket},
-        ), patch.object(run_cycle, "save_report_state") as save_state, patch.object(run_cycle, "build_report") as build:
+        with (
+            patch.object(
+                run_cycle, "load_report_state",
+                return_value={"last_report_bucket": bucket},
+            ),
+            patch.object(run_cycle, "save_report_state") as save_state,
+            patch.object(run_cycle, "build_report") as build,
+        ):
             sent = run_cycle.send_periodic_report(bot, {}, now=now)
 
         self.assertFalse(sent)
