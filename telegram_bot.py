@@ -196,15 +196,15 @@ class TelegramBot:
             symbol = market
 
         timeframe = str(signal.get("timeframe") or context.get("timeframe") or "").strip().upper()
-        if timeframe not in ("1H", "4H"):
+        if timeframe not in ("1H", "4H", "15M"):
             return False
 
         message = (
-            f"{symbol} | {timeframe} | {direction}\\n"
-            f"ورود: {self._format_number(entry)}\\n"
-            f"حد ضرر: {self._format_number(stop_loss)}\\n"
-            f"TP1: {self._format_number(target_values[0])}\\n"
-            f"TP2: {self._format_number(target_values[1])}\\n"
+            f"{symbol} | {timeframe} | {direction}\n"
+            f"ورود: {self._format_number(entry)}\n"
+            f"حد ضرر: {self._format_number(stop_loss)}\n"
+            f"TP1: {self._format_number(target_values[0])}\n"
+            f"TP2: {self._format_number(target_values[1])}\n"
             f"TP3: {self._format_number(target_values[2])}"
         )
         return self.send_message(message)
