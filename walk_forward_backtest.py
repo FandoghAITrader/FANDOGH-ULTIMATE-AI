@@ -9,6 +9,7 @@ import pandas as pd
 
 from risk_engine import RiskEngine
 from position_sizing import calculate_position_size
+from backtest_statistics import evaluate_trade_sample
 
 
 class WalkForwardBacktester:
@@ -379,6 +380,7 @@ class WalkForwardBacktester:
                 round(sum(item["net_pnl_before_funding"] for item in cost_records), 8)
                 if complete_cost_coverage else None
             ),
+            "statistical_evaluation": evaluate_trade_sample(measured),
             "funding_excluded_trades": sum(
                 item.get("net_pnl") is None
                 and item.get("net_pnl_status") != "SYNTHETIC_SHORT_BORROW_COST_EXCLUDED"
