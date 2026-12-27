@@ -117,6 +117,10 @@ class PortfolioRiskBudgetTests(unittest.TestCase):
         ]
         result = self.bot.portfolio_risk_budget()
         self.assertEqual(result["active_reserved"], 15.0)
+        self.assertEqual(result["open_reserved"], 15.0)
+        self.assertEqual(result["review_required_reserved"], 0.0)
+        self.assertEqual(result["open_count"], 1)
+        self.assertEqual(result["review_required_count"], 0)
         self.assertEqual(result["available"], 5.0)
 
     def test_review_required_position_counts_toward_portfolio_cap(self):
