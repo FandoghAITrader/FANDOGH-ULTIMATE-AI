@@ -349,7 +349,7 @@ class UltimateAI:
         return False
 
     def portfolio_risk_budget(self):
-        """Return a fail-closed risk budget using all unresolved paper positions."""
+        """Return a fail-closed risk budget with reservation status diagnostics."""
         try:
             records = self.performance.records_snapshot()
         except Exception:
@@ -373,6 +373,10 @@ class UltimateAI:
             return None
 
         active_reserved = 0.0
+        open_reserved = 0.0
+        review_reserved = 0.0
+        open_count = 0
+        review_count = 0
         for record in records:
             if (
                 not isinstance(record, dict)
@@ -403,20 +407,37 @@ class UltimateAI:
                 )
                 return None
 
-            active_reserved += float(reserved)
+            reserved = float(reserved)
+            active_reserved += reserved
+            if record.get("status") == "OPEN":
+                open_reserved += reserved
+                open_count += 1
+            else:
+                review_reserved += reserved
+                review_count += 1
 
         remaining = aggregate_cap - active_reserved
         available = min(per_trade_cap, remaining)
         if available <= 0.005:
             logger.info(
-                "No portfolio risk budget remains: active=%.4f cap=%.4f",
+                "No portfolio risk budget remains: active=%.4f cap=%.4f "
+                "open_count=%d open_reserved=%.4f "
+                "review_required_count=%d review_required_reserved=%.4f",
                 active_reserved,
                 aggregate_cap,
+                open_count,
+                open_reserved,
+                review_count,
+                review_reserved,
             )
             return None
 
         return {
-            "active_reserved": active_reserved,
+            "active_reserved": round(active_reserved, 2),
+            "open_reserved": round(open_reserved, 2),
+            "review_required_reserved": round(review_reserved, 2),
+            "open_count": open_count,
+            "review_required_count": review_count,
             "aggregate_cap": aggregate_cap,
             "available": round(available, 2),
         }
