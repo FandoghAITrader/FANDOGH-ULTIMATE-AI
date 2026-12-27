@@ -194,6 +194,13 @@ def build_research_report(opportunities, trades, archive_root: Path, folds=None)
         matched = _match_trade(item, trades)
         signal_time = _stamp(item.get("signal_candle_time"))
         history = candles_by_key.get((market, timeframe), [])
+        signal_candle = next(
+            (row for row in history if signal_time is not None and row["time"] == signal_time),
+            None,
+        )
+        if record["reference_price"] is None and signal_candle is not None:
+            record["reference_price"] = float(signal_candle["close"])
+            record["reference_price_basis"] = "SIGNAL_CANDLE_CLOSE_PROXY"
         if matched and _number(matched.get("entry")) and _number(matched.get("stop_loss")):
             record["reference_price"] = float(matched["entry"])
             record["reference_price_basis"] = "ACTUAL_PAPER_ENTRY"
@@ -202,9 +209,9 @@ def build_research_report(opportunities, trades, archive_root: Path, folds=None)
         else:
             atr = _number(context.get("atr"))
             if atr is None or atr <= 0:
-                atr, signal_candle = reconstruct_atr14(history, signal_time) if signal_time is not None else (None, None)
-                if record["reference_price"] is None and signal_candle is not None:
-                    record["reference_price"] = float(signal_candle["close"])
+                atr, reconstructed_signal_candle = reconstruct_atr14(history, signal_time) if signal_time is not None else (None, None)
+                if record["reference_price"] is None and reconstructed_signal_candle is not None:
+                    record["reference_price"] = float(reconstructed_signal_candle["close"])
                     record["reference_price_basis"] = "SIGNAL_CANDLE_CLOSE_PROXY"
                 if atr is not None:
                     record["risk_basis"] = "ARCHIVE_RECONSTRUCTED_ATR14_1_5X"
