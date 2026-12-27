@@ -657,9 +657,10 @@ def report_due(state, now):
     return bucket, state.get("last_report_bucket") != bucket
 
 
-def send_periodic_report(bot, market_results, now=None):
+def send_periodic_report(bot, market_results, now=None, state=None):
     """Send at most one acknowledged two-hour report per UTC bucket."""
-    state = load_report_state()
+    if state is None:
+        state = load_report_state()
     current_time = now or datetime.now(timezone.utc)
     bucket, due = report_due(state, current_time)
 
@@ -732,6 +733,7 @@ def register_approved_candidates(bot, candidates):
 
 def run_cycle():
     bot = UltimateAI()
+    performance_saved_before_report = False
 
     try:
         bot.deliver_pending_notifications()
@@ -890,24 +892,30 @@ def run_cycle():
         # availability. Failed delivery does not advance the persisted bucket,
         # so the next five-minute cycle can retry it.
         try:
-            # Persist the trade snapshot before reporting its statistics. If
-            # this fails, skip the report rather than announce unsaved results.
-            bot.performance.save()
+            report_state = load_report_state()
+            report_time = datetime.now(timezone.utc)
+            _, report_is_due = report_due(report_state, report_time)
+
+            if report_is_due:
+                # Persist the trade snapshot before reporting its statistics.
+                # If this fails, skip the report rather than announce unsaved data.
+                bot.performance.save()
+                performance_saved_before_report = True
+                send_periodic_report(
+                    bot,
+                    market_results,
+                    now=report_time,
+                    state=report_state,
+                )
         except Exception:
-            logger.exception(
-                "Performance save failed before two-hour report; report skipped"
-            )
-        else:
-            try:
-                send_periodic_report(bot, market_results)
-            except Exception:
-                logger.exception("Two-hour Telegram report failed")
+            logger.exception("Two-hour Telegram report failed")
 
     finally:
-        try:
-            bot.performance.save()
-        except Exception:
-            logger.exception("Performance save failed")
+        if not performance_saved_before_report:
+            try:
+                bot.performance.save()
+            except Exception:
+                logger.exception("Performance save failed")
 
         try:
             bot.telegram.close()
