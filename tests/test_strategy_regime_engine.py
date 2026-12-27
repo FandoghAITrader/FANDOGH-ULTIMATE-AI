@@ -109,8 +109,8 @@ class StrategyRegimeAdapterTests(unittest.TestCase):
         original = {"signal": "LONG", "long_score": 5, "short_score": 2,
                     "long_votes": 3, "short_votes": 1, "strategies": rows}
         adapted = self.engine.apply(original, {"status": "OK", "regime": "TRENDING"})
-        valid, errors = SignalValidator().validate_strategy_detailed(adapted)
-        self.assertTrue(valid, errors)
+        errors = SignalValidator().validate_strategy_detailed(adapted)
+        self.assertEqual(errors, [])
 
 
 if __name__ == "__main__":
