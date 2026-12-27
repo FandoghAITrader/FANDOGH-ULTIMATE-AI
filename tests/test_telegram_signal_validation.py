@@ -53,6 +53,9 @@ class TelegramSignalValidationTests(unittest.TestCase):
             "timeframe": "1h",
             "mark_price": 101.0,
             "mark_basis_bps": 9.91,
+            "best_bid": 100.8,
+            "best_ask": 101.0,
+            "spread_bps": 19.82,
             "funding_rate": 0.0001,
             "funding_period": "8H",
             "next_funding_time": 1_800_000_000_000,
@@ -63,6 +66,8 @@ class TelegramSignalValidationTests(unittest.TestCase):
         self.assertIn("امتیاز کیفیت: ۸۰/۱۰۰", message)
         self.assertIn("قیمت مارک: ۱۰۱.۰۰۰۰", message)
         self.assertIn("فاصله آخرین قیمت تا مارک: +9.91 bps", message)
+        self.assertIn("بهترین Bid / Ask: ۱۰۰.۸۰۰۰ / ۱۰۱.۰۰۰۰", message)
+        self.assertIn("اسپرد دفتر سفارش: 19.82 bps", message)
         self.assertIn("فاندینگ فعلی (تخمینی): +0.0100% / 8H", message)
         self.assertIn("تسویه بعدی:", message)
 
@@ -110,6 +115,8 @@ class TelegramSignalValidationTests(unittest.TestCase):
             "TP3: ۹۴.۰۰۰۰\n"
             "قیمت مارک: ناموجود\n"
             "فاصله آخرین قیمت تا مارک: ناموجود\n"
+            "بهترین Bid / Ask: ناموجود\n"
+            "اسپرد دفتر سفارش: ناموجود\n"
             "فاندینگ فعلی (تخمینی): ناموجود\n"
             "تسویه بعدی: ناموجود",
         )

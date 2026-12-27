@@ -6,6 +6,7 @@ import pandas as pd
 from market_data import (
     INTERVALS,
     fetch_current_funding_rate,
+    fetch_live_best_bid_ask,
     fetch_live_mark_price,
     fetch_market_data,
 )
@@ -70,6 +71,46 @@ class ToobitLiveFuturesContextTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(ValueError, "symbol"):
                 fetch_live_mark_price("BTC/USD", now_ms=self.now)
+
+
+    def test_best_bid_ask_quote_and_spread_are_validated(self):
+        with patch(
+            "market_data._get_historical_page",
+            return_value=FakeResponse([{
+                "s": self.symbol, "b": "64999.0", "bq": "2.5",
+                "a": "65001.0", "aq": "3.0", "t": str(self.now - 2_000),
+            }]),
+        ) as get:
+            result = fetch_live_best_bid_ask("BTC/USD", now_ms=self.now)
+        self.assertEqual(result["best_bid"], 64999.0)
+        self.assertEqual(result["best_ask"], 65001.0)
+        self.assertEqual(result["best_bid_quantity"], 2.5)
+        self.assertEqual(result["best_ask_quantity"], 3.0)
+        self.assertAlmostEqual(result["spread_bps"], (2.0 / 65000.0) * 10_000.0)
+        self.assertEqual(result["source"], "TOOBIT_PERPETUAL_BEST_BID_ASK")
+        self.assertIn("/quote/v1/contract/ticker/bookTicker", get.call_args.kwargs["url"])
+
+    def test_best_bid_ask_rejects_crossed_or_invalid_book(self):
+        with patch(
+            "market_data._get_historical_page",
+            return_value=FakeResponse([{
+                "s": self.symbol, "b": "65002.0", "bq": "2.5",
+                "a": "65001.0", "aq": "3.0", "t": str(self.now),
+            }]),
+        ):
+            with self.assertRaisesRegex(ValueError, "Invalid Toobit best bid/ask"):
+                fetch_live_best_bid_ask("BTC/USD", now_ms=self.now)
+
+    def test_best_bid_ask_rejects_stale_quote(self):
+        with patch(
+            "market_data._get_historical_page",
+            return_value=FakeResponse([{
+                "s": self.symbol, "b": "64999.0", "bq": "2.5",
+                "a": "65001.0", "aq": "3.0", "t": str(self.now - 121_000),
+            }]),
+        ):
+            with self.assertRaisesRegex(ValueError, "stale"):
+                fetch_live_best_bid_ask("BTC/USD", now_ms=self.now)
 
     def test_current_funding_rate_is_validated_and_returned(self):
         with patch(
@@ -161,13 +202,24 @@ class ToobitLiveFuturesContextTests(unittest.TestCase):
                     with patch("market_data.fetch_timeframes", return_value={"15m": []}):
                         with patch("market_data.fetch_live_contract_price", return_value=live):
                             with patch("market_data.fetch_live_mark_price", return_value=mark):
-                                with patch("market_data.fetch_current_funding_rate", return_value=funding):
-                                    result = fetch_market_data()
+                                with patch("market_data.fetch_live_best_bid_ask", return_value={
+                                    "best_bid": 100.8, "best_ask": 101.0,
+                                    "best_bid_quantity": 2.0, "best_ask_quantity": 3.0,
+                                    "mid_price": 100.9, "spread_bps": 19.8216,
+                                    "time": self.now, "age_seconds": 0.0,
+                                    "source": "TOOBIT_PERPETUAL_BEST_BID_ASK",
+                                    "symbol": self.symbol,
+                                }):
+                                    with patch("market_data.fetch_current_funding_rate", return_value=funding):
+                                        result = fetch_market_data()
 
         for market in ("BTC/USD", "XAU/USD"):
             self.assertEqual(result[market]["status"], "OK")
             self.assertEqual(result[market]["mark_price"], 100.9)
             self.assertAlmostEqual(result[market]["mark_basis_bps"], (101.0 / 100.9 - 1.0) * 10_000.0)
+            self.assertAlmostEqual(result[market]["spread_bps"], 19.8216, places=3)
+            self.assertEqual(result[market]["best_bid"], 100.8)
+            self.assertEqual(result[market]["best_ask"], 101.0)
             self.assertEqual(result[market]["funding_rate"], 0.0001)
             self.assertEqual(result[market]["funding_period"], "8H")
 
@@ -192,13 +244,16 @@ class ToobitLiveFuturesContextTests(unittest.TestCase):
                     with patch("market_data.fetch_timeframes", return_value={"15m": []}):
                         with patch("market_data.fetch_live_contract_price", return_value=live):
                             with patch("market_data.fetch_live_mark_price", side_effect=ValueError("offline")):
-                                with patch("market_data.fetch_current_funding_rate", side_effect=ValueError("offline")):
-                                    result = fetch_market_data()
+                                with patch("market_data.fetch_live_best_bid_ask", side_effect=ValueError("offline")):
+                                    with patch("market_data.fetch_current_funding_rate", side_effect=ValueError("offline")):
+                                        result = fetch_market_data()
 
         for market in ("BTC/USD", "XAU/USD"):
             self.assertEqual(result[market]["status"], "OK")
             self.assertIsNone(result[market]["mark_price"])
             self.assertIsNone(result[market]["funding_rate"])
+            self.assertIsNone(result[market]["spread_bps"])
+            self.assertIn("book_error", result[market])
             self.assertIn("mark_price_error", result[market])
             self.assertIn("funding_error", result[market])
 
@@ -212,6 +267,15 @@ class ToobitLiveFuturesContextTests(unittest.TestCase):
             "mark_price_age_seconds": 2.0,
             "mark_price_source": "TOOBIT_PERPETUAL_MARK_PRICE",
             "mark_basis_bps": 12.5,
+            "best_bid": 64999.0,
+            "best_ask": 65001.0,
+            "best_bid_quantity": 2.5,
+            "best_ask_quantity": 3.0,
+            "book_mid_price": 65000.0,
+            "spread_bps": 0.30769,
+            "book_time": self.now,
+            "book_age_seconds": 2.0,
+            "book_source": "TOOBIT_PERPETUAL_BEST_BID_ASK",
             "funding_rate": 0.0001,
             "funding_period": "8H",
             "funding_period_ms": 28_800_000,

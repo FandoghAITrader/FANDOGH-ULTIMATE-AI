@@ -35,7 +35,7 @@ class SystemIntegrationTests(unittest.TestCase):
 
     def assert_compact_message(self, message, direction):
         lines = message.splitlines()
-        self.assertEqual(len(lines), 11)
+        self.assertEqual(len(lines), 13)
         self.assertEqual(lines[0], f"BTC-SWAP-USDT | 1H | {direction}")
         self.assertTrue(lines[1].startswith("امتیاز کیفیت: "))
         self.assertTrue(lines[2].startswith("ورود: "))
@@ -45,8 +45,10 @@ class SystemIntegrationTests(unittest.TestCase):
         self.assertTrue(lines[6].startswith("TP3: "))
         self.assertTrue(lines[7].startswith("قیمت مارک: "))
         self.assertTrue(lines[8].startswith("فاصله آخرین قیمت تا مارک: "))
-        self.assertTrue(lines[9].startswith("فاندینگ فعلی (تخمینی): "))
-        self.assertTrue(lines[10].startswith("تسویه بعدی: "))
+        self.assertTrue(lines[9].startswith("بهترین Bid / Ask: "))
+        self.assertTrue(lines[10].startswith("اسپرد دفتر سفارش: "))
+        self.assertTrue(lines[11].startswith("فاندینگ فعلی (تخمینی): "))
+        self.assertTrue(lines[12].startswith("تسویه بعدی: "))
         for forbidden in (
             "بیت‌کوین",
             "خرید",

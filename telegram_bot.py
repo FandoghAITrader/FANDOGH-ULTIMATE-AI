@@ -252,6 +252,28 @@ class TelegramBot:
         if funding_text != "ناموجود" and period:
             funding_text = f"{funding_text} / {period}"
 
+        best_bid = context.get("best_bid")
+        best_ask = context.get("best_ask")
+        spread = context.get("spread_bps")
+        try:
+            bid_value = float(best_bid)
+            ask_value = float(best_ask)
+            spread_value = float(spread)
+            book_text = (
+                f"{self._format_number(bid_value)} / {self._format_number(ask_value)}"
+                if math.isfinite(bid_value) and math.isfinite(ask_value)
+                and bid_value > 0 and ask_value > bid_value
+                else "ناموجود"
+            )
+            spread_text = (
+                f"{spread_value:.2f} bps"
+                if math.isfinite(spread_value) and spread_value > 0
+                else "ناموجود"
+            )
+        except (TypeError, ValueError, OverflowError):
+            book_text = "ناموجود"
+            spread_text = "ناموجود"
+
         next_funding = context.get("next_funding_time")
         try:
             next_ms = int(float(next_funding))
@@ -273,6 +295,8 @@ class TelegramBot:
             f"TP3: {self._format_number(target_values[2])}\n"
             f"قیمت مارک: {mark_text}\n"
             f"فاصله آخرین قیمت تا مارک: {basis_text}\n"
+            f"بهترین Bid / Ask: {book_text}\n"
+            f"اسپرد دفتر سفارش: {spread_text}\n"
             f"فاندینگ فعلی (تخمینی): {funding_text}\n"
             f"تسویه بعدی: {next_text}"
         )
