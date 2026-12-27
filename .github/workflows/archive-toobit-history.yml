@@ -1,6 +1,13 @@
 name: Toobit Low-Timeframe Candle Archive
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - "scripts/archive_toobit_history.py"
+      - ".github/workflows/archive-toobit-history.yml"
+      - "data/market_history/README.md"
   schedule:
     - cron: "17 * * * *"
   workflow_dispatch:
