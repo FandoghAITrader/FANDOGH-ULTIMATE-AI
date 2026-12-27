@@ -33,9 +33,18 @@ class PaperFundingIntegrationTests(unittest.TestCase):
             "summary": {},
         }
         self.rules = {
+            "market": "XAU/USD",
             "instrument_type": "USDT_PERPETUAL",
             "symbol": "XAU-SWAP-USDT",
-            "tick_size": 0.1,
+            "quantity_unit": "CONTRACTS",
+            "lot_size_unit": "BASE_ASSET",
+            "tick_size": "0.1",
+            "contract_multiplier": "0.01",
+            "min_qty": "0.01",
+            "max_qty": "2000",
+            "step_size": "0.01",
+            "underlying_step_size": "0.01",
+            "min_trade_precision": "0.1",
         }
         self.args = SimpleNamespace(
             warmup=250,
