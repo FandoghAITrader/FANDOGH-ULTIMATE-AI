@@ -81,6 +81,25 @@ class AvailableHistoryResearchTests(unittest.TestCase):
         self.assertEqual(report["regime_breakdown"]["RANGE"]["gross_r_total"], -1.0)
         self.assertEqual(report["regime_breakdown"]["TRANSITION"]["trades"], 0)
 
+    def test_regime_direction_crosstab_and_evidence_thresholds(self):
+        trades = (
+            [{"direction": "LONG", "regime": "TREND", "exit_reason": "TARGET", "gross_r": 2.0}
+             for _ in range(10)]
+            + [{"direction": "SHORT", "regime": "RANGE", "exit_reason": "STOP", "gross_r": -1.0}
+               for _ in range(3)]
+        )
+        report = summarize_trades(trades)
+        trend_long = report["regime_direction_breakdown"]["TREND:LONG"]
+        range_short = report["regime_direction_breakdown"]["RANGE:SHORT"]
+        self.assertEqual(trend_long["trades"], 10)
+        self.assertEqual(trend_long["evidence_level"], "EXPLORATORY_ONLY")
+        self.assertEqual(range_short["trades"], 3)
+        self.assertEqual(range_short["evidence_level"], "INSUFFICIENT_SAMPLE")
+        self.assertEqual(
+            report["regime_direction_breakdown"]["TREND:SHORT"]["evidence_level"],
+            "INSUFFICIENT_SAMPLE",
+        )
+
     def test_archive_gap_fails_closed(self):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp) / "BTC_USDT_SPOT" / "5m"
