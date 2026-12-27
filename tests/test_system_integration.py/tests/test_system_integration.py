@@ -1,4 +1,3 @@
-
 import unittest
 from unittest.mock import Mock, patch
 
@@ -215,20 +214,27 @@ class SystemIntegrationTests(unittest.TestCase):
                 "quality_score": payload["quality_score"],
                 "market_context": payload["market_context"],
                 "reasons": payload["reasons"],
+                "timeframe": payload["timeframe"],
             })
 
         self.assertTrue(delivered)
         send_message.assert_called_once()
 
         message = send_message.call_args.args[0]
+        lines = message.splitlines()
 
-        self.assertIn("بیت‌کوین", message)
-        self.assertIn("نقطه ورود", message)
-        self.assertIn("حد ضرر", message)
-        self.assertIn("حد سود اول", message)
-        self.assertIn("حد سود دوم", message)
-        self.assertIn("حد سود سوم", message)
-        self.assertIn("هیچ سفارش واقعی", message)
+        # Signal messages intentionally contain only trade coordinates.
+        self.assertEqual(len(lines), 6)
+        self.assertEqual(lines[0], "BTC/USDT | 4H | LONG")
+        self.assertTrue(lines[1].startswith("ورود: "))
+        self.assertTrue(lines[2].startswith("حد ضرر: "))
+        self.assertTrue(lines[3].startswith("TP1: "))
+        self.assertTrue(lines[4].startswith("TP2: "))
+        self.assertTrue(lines[5].startswith("TP3: "))
+        self.assertNotIn("بیت‌کوین", message)
+        self.assertNotIn("اطمینان", message)
+        self.assertNotIn("تحلیل", message)
+        self.assertNotIn("سفارش واقعی", message)
 
         calculate_indicators.assert_called_once()
         resolve_entry.assert_called_once()
