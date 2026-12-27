@@ -80,9 +80,14 @@ def evaluate_opportunity_outcomes(opportunities: Iterable[dict], candles_by_key:
             "reason": item.get("reason", item.get("latest_reason")),
             "strategy": item.get("strategy", "UNKNOWN"),
             "risk_basis": item.get("risk_basis", "UNSPECIFIED"),
+            "reference_price_basis": item.get("reference_price_basis", "UNSPECIFIED"),
             "regime": item.get("regime", "UNKNOWN"),
             "strategy_votes": item.get("strategy_votes", []),
         }
+        if item.get("signal_candle_available") is False:
+            results.append({**base, "evaluation_status": "NOT_EVALUABLE",
+                            "reason": "POST_SIGNAL_ARCHIVE_COVERAGE_GAP"})
+            continue
         if (signal_time is None or not _finite(entry) or float(entry) <= 0
                 or not _finite(risk) or float(risk) <= 0
                 or direction not in ("LONG", "SHORT")):
