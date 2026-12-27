@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 
 from performance_engine import PerformanceEngine
 
@@ -118,8 +119,11 @@ class PerformanceTimeframeLifecycleTests(unittest.TestCase):
             },
             "cost_model": {"fee_rate": 0.0008, "source": "TEST_SNAPSHOT"},
         })
+        position["created_at"] = (
+            datetime.now(timezone.utc) - timedelta(minutes=2)
+        ).isoformat()
         candle = self.future_candle(position, offset_ms=60_000, high=106, low=99)
-        candle_close = candle["time"] + 60 * 60 * 1000
+        candle_close = candle["time"] + 60_000
         quote_time = candle_close + 2_000
         context = {
             "data_source": "TOOBIT_PERPETUAL",
@@ -132,7 +136,7 @@ class PerformanceTimeframeLifecycleTests(unittest.TestCase):
             "book_time": quote_time,
         }
         events = self.engine.evaluate_open_signals(
-            "BTC/USD", [candle], interval_ms=60 * 60 * 1000,
+            "BTC/USD", [candle], interval_ms=60_000,
             timeframe="1h", instrument_context=context,
         )
         self.assertEqual([event["level"] for event in events], ["TP1"])
@@ -144,7 +148,7 @@ class PerformanceTimeframeLifecycleTests(unittest.TestCase):
         self.assertEqual(observations[0]["observation_type"], "POST_CANDLE_TOP_OF_BOOK_OBSERVATION_NOT_EXECUTION")
         self.assertAlmostEqual(observations[0]["fee_estimate_usdt"], (0.01 / 3.0) * 104.9 * 0.0008)
         replay = self.engine.evaluate_open_signals(
-            "BTC/USD", [candle], interval_ms=60 * 60 * 1000,
+            "BTC/USD", [candle], interval_ms=60_000,
             timeframe="1h", instrument_context=context,
         )
         self.assertEqual(replay, [])
