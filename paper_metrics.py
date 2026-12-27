@@ -295,7 +295,13 @@ class PaperMetrics:
         ):
             return None
 
-        is_perpetual = position.get("instrument_type") == "USDT_PERPETUAL"
+        # Both supported production markets are perpetual-only. Treat legacy
+        # records with missing instrument metadata as perpetual too; never
+        # publish fee/slippage-only net PnL for BTC or XAU.
+        is_perpetual = (
+            position.get("instrument_type") == "USDT_PERPETUAL"
+            or record.get("market") in ("BTC/USD", "XAU/USD")
+        )
         funding_included = record.get("funding_included") is True
         funding_pnl = 0.0
         if is_perpetual:
