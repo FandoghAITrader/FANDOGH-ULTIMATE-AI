@@ -86,7 +86,11 @@ class EdgeEvaluatorTests(unittest.TestCase):
     def test_cost_coverage_explains_missing_net_inputs(self):
         complete = closed_trade(1)
         complete["position_size"] = {
+            "quantity": 3000.0,
+            "quantity_unit": "CONTRACTS",
             "underlying_quantity": 3.0,
+            "contract_multiplier": 0.001,
+            "symbol": "BTC-SWAP-USDT",
             "estimated_stop_loss": 15.0,
             "instrument_type": "USDT_PERPETUAL",
         }
