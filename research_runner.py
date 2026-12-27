@@ -23,7 +23,7 @@ MARKET_DIRS = {
     "XAU/USD": "XAU_USDT_PERPETUAL",
 }
 INTERVAL_MS = {"5m": 300_000, "15m": 900_000}
-SIGNAL_TIMEFRAME_MS = {"1h": 3_600_000, "4h": 14_400_000}
+SIGNAL_TIMEFRAME_MS = {"15m": 900_000, "1h": 3_600_000, "4h": 14_400_000}
 
 
 def to_ms(value):
