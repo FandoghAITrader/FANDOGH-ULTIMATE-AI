@@ -171,13 +171,14 @@ class RunCyclePaperRReportTests(unittest.TestCase):
         with (
             patch.object(run_cycle, "load_report_state", return_value={}),
             patch.object(run_cycle, "save_report_state") as save_state,
-            patch.object(run_cycle, "build_report", return_value="report") as build,
+            patch.object(run_cycle, "build_report", side_effect=AssertionError("historical report must not be used")),
+            patch.object(run_cycle, "build_live_monitor_report", return_value="live report") as build,
         ):
             sent = run_cycle.send_periodic_report(bot, {}, now=now)
 
         self.assertTrue(sent)
-        bot.telegram.send_status.assert_called_once_with("report")
-        build.assert_called_once()
+        bot.telegram.send_status.assert_called_once_with("live report")
+        build.assert_called_once_with(bot, {})
         save_state.assert_called_once_with({
             "last_report_bucket": "2026-12-27T02:00:00+00:00",
             "last_report_sent_at": "2026-12-27T02:05:00+00:00",
@@ -192,12 +193,13 @@ class RunCyclePaperRReportTests(unittest.TestCase):
         with (
             patch.object(run_cycle, "load_report_state", return_value={}),
             patch.object(run_cycle, "save_report_state") as save_state,
-            patch.object(run_cycle, "build_report", return_value="report"),
+            patch.object(run_cycle, "build_report", side_effect=AssertionError("historical report must not be used")),
+            patch.object(run_cycle, "build_live_monitor_report", return_value="live report"),
         ):
             sent = run_cycle.send_periodic_report(bot, {}, now=now)
 
         self.assertFalse(sent)
-        bot.telegram.send_status.assert_called_once_with("report")
+        bot.telegram.send_status.assert_called_once_with("live report")
         save_state.assert_not_called()
 
     def test_periodic_report_is_not_resent_in_same_two_hour_bucket(self):

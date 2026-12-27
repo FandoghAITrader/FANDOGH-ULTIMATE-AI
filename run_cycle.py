@@ -357,7 +357,8 @@ def market_summary(market, item, bot):
 
 def monitoring_report(bot, market_results):
     """Build a transparent status panel for unresolved paper signals."""
-    records = getattr(bot.performance, "records", [])
+    performance = getattr(bot, "performance", None)
+    records = getattr(performance, "records", [])
 
     if not isinstance(records, (list, tuple)):
         records = []
@@ -505,7 +506,8 @@ def monitoring_report(bot, market_results):
 
 def closed_history_report(bot, limit=5):
     """Show the latest closed paper trades with their recorded facts."""
-    records = getattr(bot.performance, "records", [])
+    performance = getattr(bot, "performance", None)
+    records = getattr(performance, "records", [])
 
     if not isinstance(records, (list, tuple)):
         records = []
@@ -659,6 +661,21 @@ def report_due(state, now):
     return bucket, state.get("last_report_bucket") != bucket
 
 
+def build_live_monitor_report(bot, market_results, now=None):
+    """Build the recurring status message from unresolved PAPER positions only."""
+    current_time = now or datetime.now(timezone.utc)
+    if current_time.tzinfo is None:
+        current_time = current_time.replace(tzinfo=timezone.utc)
+    current_time = current_time.astimezone(timezone.utc)
+    return (
+        "💎 فندق آلتیمیت AI | پایش زنده معاملات\n"
+        f"🕒 زمان گزارش: {current_time.strftime('%Y-%m-%d %H:%M:%S UTC')}\n"
+        "🧪 حالت: PAPER ONLY\n"
+        "━━━━━━━━━━━━━━━━━━\n"
+        + monitoring_report(bot, market_results)
+    )
+
+
 def send_periodic_report(bot, market_results, now=None, state=None):
     """Send at most one acknowledged two-hour report per UTC bucket."""
     if state is None:
@@ -669,7 +686,7 @@ def send_periodic_report(bot, market_results, now=None, state=None):
     if not due:
         return False
 
-    message = build_report(bot, market_results)
+    message = build_live_monitor_report(bot, market_results)
     delivered = bot.telegram.send_status(message)
 
     if not delivered:
