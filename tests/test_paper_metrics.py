@@ -218,6 +218,7 @@ class PaperMetricsTests(unittest.TestCase):
 
     def test_net_metrics_include_explicit_fees_and_slippage(self):
         record = make_record()
+        record["market"] = "ETH/USD"
         record["position_size"] = {
             "underlying_quantity": 3.0,
             "estimated_stop_loss": 15.0,
@@ -233,6 +234,21 @@ class PaperMetricsTests(unittest.TestCase):
         self.assertGreater(net["fees"], 0)
         self.assertGreater(net["slippage_cost"], 0)
         self.assertLess(net["net_r"], 2.0)
+
+    def test_btc_and_xau_legacy_records_without_instrument_type_still_require_funding(self):
+        for market in ("BTC/USD", "XAU/USD"):
+            record = make_record()
+            record["market"] = market
+            record["position_size"] = {
+                "underlying_quantity": 3.0,
+                "estimated_stop_loss": 15.0,
+            }
+            record["cost_model"] = {
+                "fee_rate": 0.001,
+                "slippage_bps": 10,
+                "source": "TEST_EXPLICIT_CONFIG",
+            }
+            self.assertIsNone(PaperMetrics.trade_net_metrics(record))
 
     def test_perpetual_net_metrics_are_withheld_until_funding_is_measured(self):
         record = make_record()
