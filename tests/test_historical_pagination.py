@@ -19,7 +19,7 @@ class FakeResponse:
 
 
 class HistoricalPaginationTests(unittest.TestCase):
-    def test_continues_after_short_page_until_requested_end_is_covered(self):
+    def test_splits_long_history_into_bounded_windows_and_continues_short_pages(self):
         interval = INTERVALS["1h"]
         start = 1_700_000_000_000
         end = start + 5 * interval
@@ -29,7 +29,7 @@ class HistoricalPaginationTests(unittest.TestCase):
             return [timestamp, "100", "102", "99", "101", "10"]
 
         pages = [
-            FakeResponse([row(0), row(1)]),  # Deliberately shorter than limit=3.
+            FakeResponse([row(0), row(1)]),
             FakeResponse([row(2), row(3)]),
             FakeResponse([row(4)]),
         ]
@@ -46,6 +46,10 @@ class HistoricalPaginationTests(unittest.TestCase):
             [call.args[0]["startTime"] for call in get.call_args_list],
             [start, start + 2 * interval, start + 4 * interval],
         )
+        self.assertEqual(
+            [call.args[0]["endTime"] for call in get.call_args_list],
+            [start + 2 * interval, start + 4 * interval, end],
+        )
 
     def test_rejects_silent_partial_history_at_requested_start(self):
         interval = INTERVALS["1h"]
@@ -61,6 +65,23 @@ class HistoricalPaginationTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(ValueError, "does not cover requested start"):
                 fetch_historical_toobit("BTC/USD", "1h", start, end, limit=10)
+
+    def test_rejects_missing_candle_between_bounded_pages(self):
+        interval = INTERVALS["1h"]
+        start = 1_700_000_000_000
+        end = start + 5 * interval
+
+        def row(index):
+            timestamp = start + index * interval
+            return [timestamp, "100", "102", "99", "101", "10"]
+
+        pages = [
+            FakeResponse([row(0), row(1)]),
+            FakeResponse([row(3), row(4)]),
+        ]
+        with patch("market_data._get_historical_page", side_effect=pages):
+            with self.assertRaisesRegex(ValueError, "missing candles"):
+                fetch_historical_toobit("BTC/USD", "1h", start, end, limit=3)
 
 
 if __name__ == "__main__":
