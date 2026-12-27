@@ -46,7 +46,7 @@ class ResearchOptimizationEngineTests(unittest.TestCase):
               "risk_distance": 2, "signal_candle_available": False}],
             {("BTC/USD", "1h"): [candle(2000, 100, 101, 99, 100)]}, (1,))
         self.assertEqual(result[0]["evaluation_status"], "NOT_EVALUABLE")
-        self.assertEqual(result[0]["reason"], "SIGNAL_CANDLE_NOT_IN_ARCHIVE")
+        self.assertEqual(result[0]["reason"], "POST_SIGNAL_ARCHIVE_COVERAGE_GAP")
 
     def test_missing_risk_is_not_evaluated(self):
         result = evaluate_opportunity_outcomes(
