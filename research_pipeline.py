@@ -168,6 +168,7 @@ def build_research_report(opportunities, trades, archive_root: Path, folds=None)
         record["status"] = item.get("latest_status", item.get("status"))
         record["reason"] = item.get("latest_reason", item.get("reason"))
         record["reference_price"] = context.get("price")
+        record["strategy_votes"] = context.get("strategy_votes", [])
         record["risk_distance"] = None
         record["risk_basis"] = None
         matched = _match_trade(item, trades)
@@ -181,6 +182,9 @@ def build_research_report(opportunities, trades, archive_root: Path, folds=None)
                 record["risk_distance"] = atr * 1.5
                 record["risk_basis"] = "ATR_PROXY_1_5X"
         signal_time = _stamp(item.get("signal_candle_time"))
+        record["expected_first_candle_time"] = (
+            signal_time + INTERVAL_MS[timeframe] if signal_time is not None else None
+        )
         history = [
             row for row in candles_by_key.get((market, timeframe), [])
             if signal_time is not None and row["time"] <= signal_time
@@ -238,6 +242,38 @@ def build_research_report(opportunities, trades, archive_root: Path, folds=None)
     for item in outcomes:
         outcome_counts[item.get("evaluation_status", "UNKNOWN")] += 1
 
+    vote_groups = defaultdict(lambda: {"observations": 0, "aligned": 0, "mean_mfe_r_values": [], "mean_mae_r_values": []})
+    for outcome in outcomes:
+        if outcome.get("evaluation_status") != "COMPLETE":
+            continue
+        votes = outcome.get("strategy_votes", [])
+        if not isinstance(votes, list):
+            continue
+        for vote in votes:
+            if not isinstance(vote, dict):
+                continue
+            name = str(vote.get("name") or "UNKNOWN")
+            vote_direction = str(vote.get("direction") or "UNKNOWN")
+            key = (name, vote_direction, outcome.get("horizon_candles"))
+            group = vote_groups[key]
+            group["observations"] += 1
+            if vote_direction == outcome.get("direction"):
+                group["aligned"] += 1
+            if _number(outcome.get("mfe_r")) is not None:
+                group["mean_mfe_r_values"].append(float(outcome["mfe_r"]))
+            if _number(outcome.get("mae_r")) is not None:
+                group["mean_mae_r_values"].append(float(outcome["mae_r"]))
+    strategy_vote_outcomes = [
+        {
+            "strategy": key[0], "vote_direction": key[1], "horizon_candles": key[2],
+            "observations": value["observations"], "direction_aligned_count": value["aligned"],
+            "direction_alignment_rate": round(value["aligned"] / value["observations"], 4),
+            "mean_mfe_r": round(sum(value["mean_mfe_r_values"]) / len(value["mean_mfe_r_values"]), 6) if value["mean_mfe_r_values"] else None,
+            "mean_mae_r": round(sum(value["mean_mae_r_values"]) / len(value["mean_mae_r_values"]), 6) if value["mean_mae_r_values"] else None,
+        }
+        for key, value in sorted(vote_groups.items())
+    ]
+
     return {
         "schema_version": 1,
         "mode": "READ_ONLY_PAPER_RESEARCH",
@@ -253,11 +289,16 @@ def build_research_report(opportunities, trades, archive_root: Path, folds=None)
         "opportunity_outcomes": outcomes,
         "execution_diagnostics": execution,
         "strategy_comparison": strategy,
+        "strategy_vote_outcomes": {
+            "groups": strategy_vote_outcomes,
+            "interpretation": "Descriptive alignment of component votes with subsequent market excursions; not isolated strategy P&L or causal attribution.",
+        },
         "promotion_gate": gate,
         "limitations": [
             "ATR_PROXY_1_5X is a normalization proxy, not a recorded historical stop.",
             "Legacy opportunities without a stored price and ATR remain NOT_EVALUABLE.",
             "Entry slippage cannot be measured until expected and actual fill prices are both recorded.",
+            "Opportunity outcomes are withheld when the first archived candle is not exactly the next candle after the signal timeframe closes.",
             "Perpetual funding is excluded unless complete funding evidence is available.",
             "Promotion remains blocked until genuine out-of-sample fold summaries are supplied.",
         ],
