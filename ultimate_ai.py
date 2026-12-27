@@ -373,6 +373,7 @@ class UltimateAI:
             return None
 
         active_reserved = 0.0
+        active_positions = []
         for record in records:
             if (
                 not isinstance(record, dict)
@@ -403,7 +404,41 @@ class UltimateAI:
                 )
                 return None
 
-            active_reserved += float(reserved)
+            reserved = float(reserved)
+            active_reserved += reserved
+            active_positions.append({
+                "id": record.get("id"),
+                "market": record.get("market", "UNKNOWN"),
+                "timeframe": record.get("timeframe", "15m"),
+                "direction": record.get("direction", "UNKNOWN"),
+                "status": record.get("status"),
+                "risk_reserved": round(reserved, 4),
+                "estimated_stop_loss": round(float(estimated_loss), 4),
+                "created_at": record.get("created_at"),
+                "evaluation_status": record.get("evaluation_status"),
+            })
+
+        logger.info(
+            "PORTFOLIO RISK SNAPSHOT | active_positions=%d reserved=%.4f cap=%.4f",
+            len(active_positions),
+            active_reserved,
+            aggregate_cap,
+        )
+        for position in active_positions:
+            logger.info(
+                "PORTFOLIO RISK POSITION | id=%s market=%s timeframe=%s "
+                "direction=%s status=%s reserved=%.4f stop_risk=%.4f "
+                "created_at=%s evaluation=%s",
+                position["id"],
+                position["market"],
+                position["timeframe"],
+                position["direction"],
+                position["status"],
+                position["risk_reserved"],
+                position["estimated_stop_loss"],
+                position["created_at"],
+                position["evaluation_status"],
+            )
 
         remaining = aggregate_cap - active_reserved
         available = min(per_trade_cap, remaining)
@@ -419,6 +454,7 @@ class UltimateAI:
             "active_reserved": active_reserved,
             "aggregate_cap": aggregate_cap,
             "available": round(available, 2),
+            "active_positions": active_positions,
         }
 
     def cooldown_block_reason(self, market, candle_time, timeframe=None):
