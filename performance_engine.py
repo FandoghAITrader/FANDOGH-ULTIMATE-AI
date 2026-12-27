@@ -1372,6 +1372,51 @@ class PerformanceEngine:
         events = []
         changed = False
 
+        def capture_exit_quote(record, level, candle_time, theoretical_price, quantity, final=False):
+            from execution_cost_engine import ExecutionCostEngine
+
+            position = record.get("position_size")
+            cost_model = record.get("cost_model")
+            fee_rate = (
+                cost_model.get("fee_rate")
+                if isinstance(cost_model, dict) else None
+            )
+            observation = ExecutionCostEngine.estimate_exit_observation(
+                market=market,
+                direction=record.get("direction"),
+                theoretical_exit_price=theoretical_price,
+                exit_quantity=quantity,
+                position_size=position,
+                market_context=instrument_context or {},
+                candle_time=candle_time,
+                interval_ms=int(interval_ms),
+                fee_rate=fee_rate,
+            )
+            observation.update({
+                "level": level,
+                "candle_time": int(candle_time),
+                "theoretical_exit_level_price": float(theoretical_price),
+            })
+            observations = record.setdefault("exit_quote_observations", [])
+            if not isinstance(observations, list):
+                observations = []
+                record["exit_quote_observations"] = observations
+            observation_key = (str(level), int(candle_time))
+            already_recorded = any(
+                isinstance(existing, dict)
+                and (
+                    str(existing.get("level")),
+                    self.timestamp_ms(existing.get("candle_time")),
+                ) == observation_key
+                for existing in observations
+            )
+            if not already_recorded and len(observations) < 12:
+                observations.append(observation)
+            if final and record.get("final_exit_quote_observation") is None:
+                record["final_exit_quote_observation"] = copy.deepcopy(observation)
+            return observation
+
+
         try:
             for record in self.records:
                 if (
@@ -1558,6 +1603,21 @@ class PerformanceEngine:
                             "price": stop,
                             "candle_time": candle_time,
                         })
+                        position = record.get("position_size")
+                        total_quantity = (
+                            position.get("underlying_quantity")
+                            if isinstance(position, dict) else None
+                        )
+                        remaining_quantity = (
+                            float(total_quantity) * (3 - highest) / 3.0
+                            if self.valid_number(total_quantity)
+                            and float(total_quantity) > 0 else None
+                        )
+                        if remaining_quantity is not None and remaining_quantity > 0:
+                            capture_exit_quote(
+                                record, "STOP_LOSS", candle_time, stop,
+                                remaining_quantity, final=True,
+                            )
                         changed = True
                         break
 
@@ -1581,6 +1641,22 @@ class PerformanceEngine:
                                     "price": target_price,
                                     "candle_time": candle_time,
                                 })
+                                position = record.get("position_size")
+                                total_quantity = (
+                                    position.get("underlying_quantity")
+                                    if isinstance(position, dict) else None
+                                )
+                                target_quantity = (
+                                    float(total_quantity) / 3.0
+                                    if self.valid_number(total_quantity)
+                                    and float(total_quantity) > 0 else None
+                                )
+                                if target_quantity is not None and target_quantity > 0:
+                                    capture_exit_quote(
+                                        record, f"TP{target_number}", candle_time,
+                                        target_price, target_quantity,
+                                        final=(target_number == 3),
+                                    )
 
                             highest = reached
                             record["highest_target_hit"] = highest
