@@ -380,7 +380,8 @@ class WalkForwardBacktester:
                 if complete_cost_coverage else None
             ),
             "funding_excluded_trades": sum(
-                item.get("net_pnl_status") == "FUNDING_NOT_INCLUDED"
+                item.get("net_pnl") is None
+                and item.get("net_pnl_status") != "SYNTHETIC_SHORT_BORROW_COST_EXCLUDED"
                 for item in cost_records
             ),
             "synthetic_short_borrow_cost_excluded_trades": sum(
