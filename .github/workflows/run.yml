@@ -36,6 +36,19 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Run preflight root regression tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Run preflight nested performance tests
+        run: python -m unittest discover -s tests/tests -p "test*.py" -v
+
+      - name: Run preflight nested system integration tests
+        run: python -m unittest discover -s tests/test_system_integration.py/tests -p "test*.py" -v
+
+      - name: Run preflight legacy system integration tests
+        run: python -m unittest discover -s tests -p "system_integration_test.py" -v
+
+
       - name: Check encrypted state branch
         id: state_branch
         env:
