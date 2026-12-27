@@ -48,6 +48,7 @@ For newly registered Toobit perpetual PAPER trades, the performance engine recor
 - Funding is calculated from the underlying quantity, settlement mark-price candle open, and the settled funding rate.
 - The one-minute candle open is a minute-level proxy, not a tick-exact settlement execution price.
 - A settlement inside an entry, partial-exit, or exit candle is treated as ambiguous; funding and final net PnL remain unavailable.
+- Toobit history marks special-dividend funding records as `fundingType=1`. Because the public API reference does not specify their long/short cash-flow convention, any such settlement inside a trade is withheld rather than assigned a guessed sign.
 - If historical funding pagination or the required settlement mark candle is incomplete, the system withholds funding and retries later. It does not infer a zero payment.
 - Legacy trades without reliable candle timing and manual closes without a candle exit time are excluded from funding measurement.
 - Futures net PnL is reported only when explicit fee/slippage assumptions and complete funding reconciliation are both present. Gross PnL and measured funding cash flow remain separate.
