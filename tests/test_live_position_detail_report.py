@@ -42,7 +42,8 @@ class LivePositionDetailReportTests(unittest.TestCase):
         ]
 
     class Bot:
-        performance = Performance()
+        def __init__(self):
+            self.performance = LivePositionDetailReportTests.Performance()
 
         @staticmethod
         def normalize_candles(raw):
