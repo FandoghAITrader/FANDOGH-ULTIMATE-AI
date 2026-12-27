@@ -1460,6 +1460,7 @@ class UltimateAI:
             "mark_price_time": item.get("mark_price_time"),
             "mark_price_age_seconds": item.get("mark_price_age_seconds"),
             "mark_price_source": item.get("mark_price_source"),
+            "mark_basis_bps": item.get("mark_basis_bps"),
             "funding_rate": item.get("funding_rate"),
             "funding_period": item.get("funding_period"),
             "funding_period_ms": item.get("funding_period_ms"),
