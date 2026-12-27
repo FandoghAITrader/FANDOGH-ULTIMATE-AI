@@ -10,7 +10,7 @@ for BTCUSDT spot and XAU-SWAP-USDT perpetual in UTC-day CSV partitions:
 
 The scheduled GitHub Actions workflow runs hourly and can also be started
 manually. It incrementally requests candles after the latest archived timestamp,
-deduplicates by candle open time, validates OHLCV, and commits only new rows.
+deduplicates by candle open time, validates OHLCV, and commits only new rows. Before any batch is persisted, it checks the complete expected timestamp sequence, including the first and last requested candles; incomplete, shifted, or internally discontinuous API responses fail closed with `ARCHIVE_COVERAGE_INCOMPLETE` and are not written.
 It uses public market-data endpoints only: no API keys, account access, or
 order permissions are involved.
 
