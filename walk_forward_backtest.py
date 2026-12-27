@@ -312,11 +312,12 @@ class WalkForwardBacktester:
 
     @staticmethod
     def _summarize(trades):
-        measured = [
-            float(item["gross_r"])
-            for item in trades
+        measured_trades = [
+            item for item in trades
             if item.get("status") == "CLOSED" and item.get("gross_r") is not None
         ]
+        measured = [float(item["gross_r"]) for item in measured_trades]
+        measured_timestamps = [item.get("entry_candle_time") for item in measured_trades]
         wins = [value for value in measured if value > 0]
         losses = [value for value in measured if value < 0]
         gross_profit = sum(wins)
@@ -380,7 +381,7 @@ class WalkForwardBacktester:
                 round(sum(item["net_pnl_before_funding"] for item in cost_records), 8)
                 if complete_cost_coverage else None
             ),
-            "statistical_evaluation": evaluate_trade_sample(measured),
+            "statistical_evaluation": evaluate_trade_sample(measured, measured_timestamps),
             "funding_excluded_trades": sum(
                 item.get("net_pnl") is None
                 and item.get("net_pnl_status") != "SYNTHETIC_SHORT_BORROW_COST_EXCLUDED"
