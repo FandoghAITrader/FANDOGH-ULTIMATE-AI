@@ -237,7 +237,7 @@ class SystemIntegrationTests(unittest.TestCase):
         self.assertTrue(lines[9].startswith("بهترین خرید / فروش: "))
         self.assertTrue(lines[10].startswith("اسپرد دفتر سفارش: "))
         self.assertTrue(lines[11].startswith("فاندینگ فعلی (تخمینی): "))
-        self.assertTrue(lines[10].startswith("تسویه بعدی: "))
+        self.assertTrue(lines[12].startswith("تسویه بعدی: "))
         self.assertNotIn("بیت‌کوین", message)
         self.assertIn("امتیاز کیفیت", message)
         self.assertNotIn("تحلیل", message)
