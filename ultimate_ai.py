@@ -1444,6 +1444,29 @@ class UltimateAI:
 
             "data_source": item.get("data_source"),
             "data_age_minutes": age,
+            "contract_symbol": item.get("source_symbol"),
+            "instrument_type": (
+                item.get("trading_rules", {}).get("instrument_type")
+                if isinstance(item.get("trading_rules"), dict) else None
+            ),
+            "contract_multiplier": (
+                float(item["trading_rules"]["contract_multiplier"])
+                if isinstance(item.get("trading_rules"), dict)
+                and self.valid_number(item["trading_rules"].get("contract_multiplier"))
+                else None
+            ),
+            "mark_price": item.get("mark_price"),
+            "mark_price_time": item.get("mark_price_time"),
+            "mark_price_age_seconds": item.get("mark_price_age_seconds"),
+            "mark_price_source": item.get("mark_price_source"),
+            "funding_rate": item.get("funding_rate"),
+            "funding_period": item.get("funding_period"),
+            "funding_period_ms": item.get("funding_period_ms"),
+            "next_funding_time": item.get("next_funding_time"),
+            "funding_rate_cap": item.get("funding_rate_cap"),
+            "funding_rate_floor": item.get("funding_rate_floor"),
+            "funding_retrieved_at": item.get("funding_retrieved_at"),
+            "funding_source": item.get("funding_source"),
         }
 
         self.record_opportunity(
