@@ -1622,73 +1622,61 @@ class UltimateAI:
 
     def deliver_pending_notifications(self):
 
-        for record in list(self.performance.records):
+        # Persist an IN_FLIGHT claim before Telegram I/O. On process restart,
+        # unresolved claims become DELIVERY_UNKNOWN and are never auto-retried.
+        try:
+            signal_records = self.performance.records_snapshot()
+        except Exception:
+            logger.exception("Could not read pending PAPER signal notifications")
+            signal_records = []
 
-            if (
-                not isinstance(record, dict)
-                or record.get("notification_status") != "PENDING"
-            ):
+        for snapshot in signal_records:
+            if not isinstance(snapshot, dict) or snapshot.get("notification_status") != "PENDING":
+                continue
+            signal_id = snapshot.get("id")
+            try:
+                claimed = self.performance.claim_signal_notification(signal_id)
+            except Exception:
+                logger.exception("Could not persist delivery claim for signal #%s; not sending", signal_id)
+                continue
+            if not claimed:
+                continue
+
+            record = next((item for item in self.performance.records if item.get("id") == signal_id), None)
+            if not isinstance(record, dict):
+                logger.error("Claimed signal #%s is missing from memory", signal_id)
                 continue
 
             direction = record.get("direction")
-            risk = {
-                "mode": record.get("mode"),
-                "educational_only": record.get("mode") == "PAPER_ONLY",
-                "direction": direction,
-                "entry": record.get("entry"),
-                "stop_loss": record.get("stop_loss"),
-                "take_profits": record.get("take_profits"),
-            }
             message = {
                 "market": record.get("market"),
                 "signal": direction,
                 "timeframe": record.get("timeframe") or "15m",
-                "risk": risk,
+                "risk": {
+                    "mode": record.get("mode"),
+                    "educational_only": record.get("mode") == "PAPER_ONLY",
+                    "direction": direction,
+                    "entry": record.get("entry"),
+                    "stop_loss": record.get("stop_loss"),
+                    "take_profits": record.get("take_profits"),
+                },
                 "quality_score": record.get("confidence"),
                 "market_context": record.get("market_context", {}),
                 "reasons": record.get("notification_reasons", []),
             }
-
             try:
                 sent = bool(self.telegram.send_signal(message))
             except Exception:
-                logger.exception(
-                    "Telegram delivery failed for signal #%s",
-                    record.get("id"),
-                )
-                sent = False
-
+                logger.exception("Telegram outcome is ambiguous for signal #%s; automatic retry disabled", signal_id)
+                continue
             if not sent:
-                logger.warning(
-                    "Telegram notification remains pending for signal #%s",
-                    record.get("id"),
-                )
+                logger.warning("Telegram did not confirm signal #%s; automatic retry disabled", signal_id)
                 continue
-
-            previous_status = record.get("notification_status")
-            previous_sent_at = record.get("telegram_sent_at")
-            record["notification_status"] = "SENT"
-            record["telegram_sent_at"] = datetime.now(timezone.utc).isoformat()
-
             try:
-                self.performance.save()
+                if not self.performance.mark_signal_notification_sent(signal_id):
+                    logger.error("Signal #%s was sent but SENT state could not be confirmed", signal_id)
             except Exception:
-                record["notification_status"] = previous_status
-                if previous_sent_at is None:
-                    record.pop("telegram_sent_at", None)
-                else:
-                    record["telegram_sent_at"] = previous_sent_at
-                logger.exception(
-                    "Could not persist delivery status for signal #%s; "
-                    "notification will be retried",
-                    record.get("id"),
-                )
-                continue
-
-            logger.info(
-                "Telegram notification sent for signal #%s",
-                record.get("id"),
-            )
+                logger.exception("Signal #%s may have been delivered but SENT persistence failed; automatic retry disabled", signal_id)
 
         try:
             pending_events = self.performance.pending_event_notifications()
@@ -1697,58 +1685,34 @@ class UltimateAI:
             return
 
         for event in pending_events:
-
             notification_id = event.get("notification_id")
             message = self.format_performance_event(event)
-
             if not isinstance(notification_id, str) or not notification_id:
                 logger.warning("Skipping performance event without notification ID")
                 continue
-
             if not message:
-                logger.warning(
-                    "Unknown performance event type for notification %s: %s",
-                    notification_id,
-                    event.get("event"),
-                )
+                logger.warning("Unknown performance event type for notification %s: %s", notification_id, event.get("event"))
                 continue
-
+            try:
+                claimed = self.performance.claim_event_notification(notification_id)
+            except Exception:
+                logger.exception("Could not persist delivery claim for event %s; not sending", notification_id)
+                continue
+            if not claimed:
+                continue
             try:
                 sent = bool(self.telegram.send_status(message))
             except Exception:
-                logger.exception(
-                    "Telegram performance notification failed: %s",
-                    notification_id,
-                )
-                sent = False
-
-            if not sent:
-                logger.warning(
-                    "Performance notification remains pending: %s",
-                    notification_id,
-                )
+                logger.exception("Telegram outcome is ambiguous for event %s; automatic retry disabled", notification_id)
                 continue
-
+            if not sent:
+                logger.warning("Telegram did not confirm event %s; automatic retry disabled", notification_id)
+                continue
             try:
-                marked = self.performance.mark_event_notification_sent(
-                    notification_id
-                )
-                if marked:
-                    logger.info(
-                        "Performance notification delivered and saved: %s",
-                        notification_id,
-                    )
-                else:
-                    logger.warning(
-                        "Performance notification was sent but its record "
-                        "was not found: %s",
-                        notification_id,
-                    )
+                if not self.performance.mark_event_notification_sent(notification_id):
+                    logger.error("Event %s was sent but SENT state could not be confirmed", notification_id)
             except Exception:
-                logger.exception(
-                    "Could not save SENT state for performance notification %s",
-                    notification_id,
-                )
+                logger.exception("Event %s may have been delivered but SENT persistence failed; automatic retry disabled", notification_id)
 
     def evaluate_market_performance(
         self,
