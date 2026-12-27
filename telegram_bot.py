@@ -207,6 +207,17 @@ class TelegramBot:
         if timeframe not in ("1H", "4H", "15M"):
             return False
 
+        quality_score = signal.get("quality_score")
+        try:
+            score_value = float(quality_score)
+            score_text = (
+                f"{score_value:.0f}/100".translate(PERSIAN_DIGITS)
+                if math.isfinite(score_value) and 0 <= score_value <= 100
+                else "ناموجود"
+            )
+        except (TypeError, ValueError, OverflowError):
+            score_text = "ناموجود"
+
         mark_price = context.get("mark_price")
         try:
             mark_value = float(mark_price)
@@ -254,6 +265,7 @@ class TelegramBot:
 
         message = (
             f"{symbol} | {timeframe} | {direction}\n"
+            f"امتیاز کیفیت: {score_text}\n"
             f"ورود: {self._format_number(entry)}\n"
             f"حد ضرر: {self._format_number(stop_loss)}\n"
             f"TP1: {self._format_number(target_values[0])}\n"
