@@ -64,7 +64,7 @@ class ToobitHistoryArchiveTests(unittest.TestCase):
         session = FakeSession([first, second])
         with patch("scripts.archive_toobit_history.PAGE_LIMIT", 2):
             result = fetch_history(
-                session, "BTCUSDT", "5m", base,
+                session, "BTC-SWAP-USDT", "5m", base,
                 base + 2 * interval, base + 4 * interval,
             )
         self.assertEqual(
@@ -90,7 +90,7 @@ class ToobitHistoryArchiveTests(unittest.TestCase):
                     RuntimeError, "ARCHIVE_COVERAGE_INCOMPLETE"
                 ):
                     collect_feed(
-                        FakeSession([]), root, "BTC_USDT_SPOT", "BTCUSDT",
+                        FakeSession([]), root, "BTC_USDT_PERPETUAL", "BTCUSDT",
                         "5m", now_ms,
                     )
             self.assertFalse(list(root.rglob("*.csv")))
