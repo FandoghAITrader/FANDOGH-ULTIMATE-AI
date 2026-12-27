@@ -107,5 +107,58 @@ class ResearchOptimizationEngineTests(unittest.TestCase):
         self.assertFalse(blocked["eligible_for_human_review"])
 
 
+
+    def test_paper_trade_path_marks_same_candle_stop_target_ambiguous(self):
+        from research_optimization_engine import evaluate_paper_trade_paths
+        signal = 1_000_000_000_000
+        exit_time = signal + 3_600_000
+        trade = {
+            "id": 7, "status": "REVIEW_REQUIRED", "evaluation_status": "AMBIGUOUS_SAME_CANDLE",
+            "market": "BTC/USD", "timeframe": "1h", "direction": "LONG",
+            "signal_candle_time": signal, "last_evaluated_candle_time": exit_time,
+            "entry": 100, "stop_loss": 98, "take_profits": [102, 104, 106],
+            "highest_target_hit": 0,
+        }
+        rows = [candle(signal, 100, 101, 99, 100),
+                candle(exit_time, 100, 103, 97, 101)]
+        result = evaluate_paper_trade_paths([trade], {("BTC/USD", "1h"): rows})
+        self.assertEqual(result[0]["evaluation_status"], "AMBIGUOUS_SAME_CANDLE")
+        self.assertFalse(result[0]["pnl_simulated"])
+
+    def test_paper_trade_path_replays_tp_then_stop_without_claiming_pnl(self):
+        from research_optimization_engine import evaluate_paper_trade_paths
+        signal = 1_000_000_000_000
+        first = signal + 3_600_000
+        second = signal + 7_200_000
+        trade = {
+            "id": 8, "status": "CLOSED", "evaluation_status": "STOP_LOSS_TOUCHED",
+            "market": "BTC/USD", "timeframe": "1h", "direction": "LONG",
+            "signal_candle_time": signal, "last_evaluated_candle_time": second,
+            "entry": 100, "stop_loss": 98, "take_profits": [102, 104, 106],
+            "highest_target_hit": 1,
+        }
+        rows = [candle(signal, 100, 101, 99, 100),
+                candle(first, 100, 103, 99, 102),
+                candle(second, 100, 101, 97, 99)]
+        result = evaluate_paper_trade_paths([trade], {("BTC/USD", "1h"): rows})
+        self.assertEqual(result[0]["evaluation_status"], "STOP_LOSS_AFTER_TARGET")
+        self.assertEqual(result[0]["highest_target_hit_replayed"], 1)
+        self.assertFalse(result[0]["pnl_simulated"])
+
+    def test_paper_trade_path_requires_exit_candle_boundary_for_closed_trade(self):
+        from research_optimization_engine import evaluate_paper_trade_paths
+        signal = 1_000_000_000_000
+        trade = {
+            "status": "CLOSED", "market": "BTC/USD", "timeframe": "1h",
+            "direction": "LONG", "signal_candle_time": signal,
+            "entry": 100, "stop_loss": 98, "take_profits": [102, 104, 106],
+        }
+        rows = [candle(signal, 100, 101, 99, 100),
+                candle(signal + 3_600_000, 100, 101, 99, 100)]
+        result = evaluate_paper_trade_paths([trade], {("BTC/USD", "1h"): rows})
+        self.assertEqual(result[0]["evaluation_status"], "NOT_EVALUABLE")
+        self.assertEqual(result[0]["reason"], "MISSING_RECORDED_EXIT_CANDLE_BOUNDARY")
+
+
 if __name__ == "__main__":
     unittest.main()

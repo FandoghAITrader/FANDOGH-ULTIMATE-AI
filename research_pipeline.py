@@ -9,7 +9,7 @@ import csv
 import json
 import math
 import pandas as pd
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 from paper_metrics import PaperMetrics
@@ -17,6 +17,7 @@ from research_optimization_engine import (
     classify_market_regime,
     compare_strategies,
     evaluate_opportunity_outcomes,
+    evaluate_paper_trade_paths,
     execution_diagnostics,
     promotion_gate,
 )
@@ -328,6 +329,7 @@ def build_research_report(opportunities, trades, archive_root: Path, folds=None)
     outcomes = evaluate_opportunity_outcomes(
         evaluable, candles_by_key, horizons=(24, 48, 96)
     )
+    trade_path_outcomes = evaluate_paper_trade_paths(trades, candles_by_key)
 
     closed = []
     for trade in trades:
@@ -413,6 +415,13 @@ def build_research_report(opportunities, trades, archive_root: Path, folds=None)
             "outcome_statuses": dict(sorted(outcome_counts.items())),
         },
         "opportunity_outcomes": outcomes,
+        "paper_trade_path_outcomes": trade_path_outcomes,
+        "paper_trade_path_counts": dict(sorted(
+            Counter(
+                item.get("evaluation_status", "UNKNOWN")
+                for item in trade_path_outcomes
+            ).items()
+        )),
         "rejection_diagnostics": aggregate_rejection_diagnostics(outcomes),
         "execution_diagnostics": execution,
         "strategy_comparison": strategy,
