@@ -1,45 +1,55 @@
 import unittest
 from datetime import datetime, timezone
 
-from scheduled_status_report import build_two_hour_report
+from scheduled_status_report import build_live_status_report
 
 
-class TwoHourStatusReportTests(unittest.TestCase):
-    def test_includes_recent_activity_rejections_health_and_paper_mode(self):
-        now = datetime(2026, 12, 27, 12, 0, tzinfo=timezone.utc)
-        performance = [
-            {"status": "OPEN", "created_at": "2026-12-27T11:30:00+00:00"},
-            {"status": "CLOSED", "result": "WIN", "created_at": "2026-12-27T08:00:00+00:00", "closed_at": "2026-12-27T11:00:00+00:00"},
-            {"status": "REVIEW_REQUIRED"},
-        ]
-        opportunities = [{
-            "events": [
-                {"status": "REJECTED_ENTRY_CONFIRMATION", "reason": "trigger missing", "time": "2026-12-27T11:00:00+00:00", "occurrences": 2},
-                {"status": "APPROVED", "reason": "", "time": "2026-12-27T08:00:00+00:00", "occurrences": 1},
+class LiveStatusReportTests(unittest.TestCase):
+    def test_report_contains_open_positions_but_no_closed_history(self):
+        class Performance:
+            records = [
+                {"id": 1, "status": "OPEN", "market": "BTC/USD",
+                 "direction": "LONG", "entry": 100, "stop_loss": 90,
+                 "take_profits": [110, 120, 130], "highest_target_hit": 0,
+                 "evaluation_status": "PENDING"},
+                {"id": 2, "status": "CLOSED", "result": "WIN",
+                 "market": "XAU/USD"},
             ]
-        }]
-        report = build_two_hour_report(
-            "core report",
-            performance,
-            opportunities,
-            {"BTC/USD": {"status": "OK", "age_minutes": 3, "data_source": "SPOT", "source_symbol": "BTCUSDT"},
-             "XAU/USD": {"status": "ERROR", "error": "stale"}},
+
+        class Bot:
+            performance = Performance()
+            MARKETS = ["BTC/USD", "XAU/USD"]
+
+            @staticmethod
+            def normalize_candles(raw):
+                import pandas as pd
+                return pd.DataFrame(raw)
+
+        now = datetime(2026, 12, 27, 12, 0, tzinfo=timezone.utc)
+        report = build_live_status_report(
+            Bot(),
+            {"BTC/USD": {"status": "ERROR"}, "XAU/USD": {"status": "ERROR"}},
             now=now,
         )
-        self.assertIn("سیگنال‌های ثبت‌شده: 1", report)
-        self.assertIn("معاملات بسته‌شده: 1", report)
-        self.assertIn("trigger missing", report)
-        self.assertIn("BTC/USD: داده معتبر", report)
-        self.assertIn("XAU/USD: stale", report)
+        self.assertIn("سیگنال شماره #1", report)
+        self.assertIn("LONG", report)
+        self.assertNotIn("جزئیات آخرین معاملات بسته‌شده", report)
+        self.assertNotIn("معامله #2", report)
         self.assertIn("PAPER ONLY", report)
 
-    def test_empty_history_is_reported_without_inventing_signals(self):
-        now = datetime(2026, 12, 27, 12, 0, tzinfo=timezone.utc)
-        report = build_two_hour_report(
-            "core report", [], [], {}, now=now
+    def test_empty_open_book_reports_no_active_positions(self):
+        class Performance:
+            records = [{"id": 4, "status": "CLOSED", "result": "LOSS"}]
+
+        class Bot:
+            performance = Performance()
+            MARKETS = []
+
+        report = build_live_status_report(
+            Bot(), {}, now=datetime(2026, 12, 27, tzinfo=timezone.utc)
         )
-        self.assertIn("سیگنال‌های ثبت‌شده: 0", report)
-        self.assertIn("در این بازه دلیل رد جدیدی ثبت نشده است.", report)
+        self.assertIn("هیچ معامله باز", report)
+        self.assertNotIn("LOSS", report)
 
 
 if __name__ == "__main__":
