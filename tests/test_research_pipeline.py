@@ -54,6 +54,28 @@ class ResearchPipelineTests(unittest.TestCase):
         self.assertEqual(outcome["risk_basis"], "ARCHIVE_RECONSTRUCTED_ATR14_1_5X")
         self.assertEqual(outcome["reference_price_basis"], "SIGNAL_CANDLE_CLOSE_PROXY")
 
+    def test_report_classifies_15m_closed_trade_regime(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            folder = root / "BTC_USDT_SPOT" / "15m"
+            folder.mkdir(parents=True)
+            rows = ["time,open,high,low,close,volume"]
+            start = 1_767_225_600_000
+            for index in range(40):
+                price = 100 + index * 0.1
+                rows.append(f"{start + index * 900000},{price},{price+1},{price-1},{price+0.5},1")
+            (folder / "2026-01-01.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+            trade = {
+                "status": "CLOSED", "mode": "PAPER_ONLY", "market": "BTC/USD",
+                "timeframe": "15m", "direction": "LONG",
+                "signal_candle_time": str(start + 30 * 900000),
+                "entry": 100, "stop_loss": 99, "take_profits": [101, 102, 103],
+                "highest_target_hit": 0, "evaluation_status": "STOP_LOSS_TOUCHED",
+                "result": "LOSS", "strategy": "FANDOGH_MULTI_FACTOR",
+            }
+            report = build_research_report([], [trade], root, [])
+        self.assertEqual(report["strategy_comparison"]["groups"][0]["regime"], "TRENDING")
+
     def test_report_blocks_promotion_without_oos_folds(self):
         with tempfile.TemporaryDirectory() as temp:
             report = build_research_report([], [], Path(temp), [])
