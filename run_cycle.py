@@ -1091,7 +1091,14 @@ def run_cycle():
         try:
             report_state = load_report_state()
             report_time = datetime.now(timezone.utc)
-            _, report_is_due = report_due(report_state, report_time)
+            report_bucket, report_is_due = report_due(
+                report_state, report_time
+            )
+            logger.info(
+                "Two-hour Telegram report schedule: bucket=%s due=%s",
+                report_bucket,
+                report_is_due,
+            )
 
             if report_is_due:
                 # Persist the trade snapshot before reporting its statistics.
@@ -1103,6 +1110,10 @@ def run_cycle():
                     market_results,
                     now=report_time,
                     state=report_state,
+                )
+            else:
+                logger.info(
+                    "Two-hour Telegram report skipped: current UTC bucket already delivered"
                 )
         except Exception:
             logger.exception("Two-hour Telegram report failed")

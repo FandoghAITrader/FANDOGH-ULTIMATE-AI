@@ -210,6 +210,24 @@ class TelegramBot:
         return self.send_message(message)
 
     def send_status(self, message):
+        if not isinstance(message, str) or not message.strip():
+            return False
+
+        # Historical performance dumps are forbidden on the recurring live-status
+        # channel. Monthly summaries use send_message from their dedicated workflow.
+        forbidden_markers = (
+            "📈 مجموع عملکرد ناخالص",
+            "📉 میانگین عملکرد ناخالص",
+            "🧾 جزئیات آخرین معاملات بسته‌شده",
+            "📚 خلاصه عملکرد معاملات آزمایشی",
+            "📋 گزارش جامع دوره‌ای",
+        )
+        if any(marker in message for marker in forbidden_markers):
+            logger.error(
+                "Blocked historical performance content from live Telegram status channel."
+            )
+            return False
+
         return self.send_message(
             "💎 فندق آلتیمیت AI پرو\n\n"
             f"{message}"
