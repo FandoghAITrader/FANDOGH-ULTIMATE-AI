@@ -1,0 +1,44 @@
+name: Dependency Security Audit
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "requirements.txt"
+      - ".github/workflows/dependency_security_audit.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "requirements.txt"
+      - ".github/workflows/dependency_security_audit.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Install audit tool
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pip-audit
+
+      - name: Audit declared dependencies
+        run: python -m pip_audit -r requirements.txt
