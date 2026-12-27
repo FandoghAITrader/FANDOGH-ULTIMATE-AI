@@ -20,9 +20,14 @@ class PaperBacktestWorkflowTests(unittest.TestCase):
         self.assertIn("4h", self.guide)
         self.assertIn("1h", self.guide)
 
-    def test_auxiliary_timeframes_receive_pre_test_indicator_warmup_for_1h(self):
+    def test_lower_timeframes_start_at_test_boundary_to_avoid_unavailable_history(self):
         start = 1_800_000_000_000
-        for timeframe in ("1d", "4h", "15m", "5m"):
+        for timeframe in ("15m", "5m"):
+            self.assertEqual(auxiliary_history_start(start, timeframe), start)
+
+    def test_higher_timeframes_keep_pre_test_indicator_warmup_for_1h(self):
+        start = 1_800_000_000_000
+        for timeframe in ("1d", "4h"):
             expected = start - INTERVALS[timeframe] * AUXILIARY_CONTEXT_CANDLES
             self.assertEqual(auxiliary_history_start(start, timeframe), expected)
 

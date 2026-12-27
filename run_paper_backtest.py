@@ -26,15 +26,26 @@ AUXILIARY_CONTEXT_CANDLES = 200
 
 
 def auxiliary_history_start(start_ms, timeframe, main_timeframe="1h"):
+    """Choose a safe history boundary for each auxiliary timeframe.
+
+    Toobit does not reliably return 5m/15m candles when the query starts
+    beyond its available lower-timeframe history. Those feeds need no
+    additional pre-test padding: the 250-candle 1h/4h backtest warmup already
+    provides ample completed 5m/15m context before the first scored candle.
+    Higher timeframes retain their explicit 200-candle pre-test warmup.
+    """
     if timeframe not in INTERVALS or timeframe == main_timeframe:
         raise ValueError("Unsupported auxiliary timeframe")
     if isinstance(start_ms, bool) or not isinstance(start_ms, int) or start_ms <= 0:
         raise ValueError("start_ms must be a positive integer")
     if main_timeframe not in SIGNAL_TIMEFRAMES:
         raise ValueError("main_timeframe must be 1h or 4h")
+    context_candles = (
+        0 if timeframe in ("15m", "5m") else AUXILIARY_CONTEXT_CANDLES
+    )
     return max(
         1,
-        start_ms - INTERVALS[timeframe] * AUXILIARY_CONTEXT_CANDLES,
+        start_ms - INTERVALS[timeframe] * context_candles,
     )
 
 
@@ -225,7 +236,13 @@ def run_market(market, args, start_ms, end_ms):
 
             result["auxiliary_history_context"] = {
                 "signal_timeframe": signal_timeframe,
-                "requested_warmup_candles_per_timeframe": AUXILIARY_CONTEXT_CANDLES,
+                "requested_pre_test_context_candles_by_timeframe": {
+                    timeframe: (
+                        0 if timeframe in ("15m", "5m")
+                        else AUXILIARY_CONTEXT_CANDLES
+                    )
+                    for timeframe in auxiliary
+                },
                 "timeframes": {
                     timeframe: {
                         "candles_downloaded": len(frame),
