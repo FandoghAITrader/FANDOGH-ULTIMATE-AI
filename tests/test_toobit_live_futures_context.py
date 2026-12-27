@@ -7,6 +7,7 @@ from market_data import (
     INTERVALS,
     fetch_current_funding_rate,
     fetch_live_best_bid_ask,
+    fetch_live_order_book_depth,
     fetch_live_mark_price,
     fetch_market_data,
 )
@@ -111,6 +112,40 @@ class ToobitLiveFuturesContextTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(ValueError, "stale"):
                 fetch_live_best_bid_ask("BTC/USD", now_ms=self.now)
+
+
+    def test_depth_snapshot_computes_five_and_twenty_level_imbalance(self):
+        bids = [[str(100.0 - i * 0.1), "2.0"] for i in range(20)]
+        asks = [[str(100.2 + i * 0.1), "1.0"] for i in range(20)]
+        with patch("market_data._get_historical_page", return_value=FakeResponse({
+            "t": str(self.now - 2_000), "b": bids, "a": asks,
+        })) as get:
+            result = fetch_live_order_book_depth("BTC/USD", now_ms=self.now, limit=20)
+        self.assertEqual(result["bid_quantity_5"], 10.0)
+        self.assertEqual(result["ask_quantity_5"], 5.0)
+        self.assertAlmostEqual(result["imbalance_5"], 1.0 / 3.0)
+        self.assertEqual(result["bid_quantity_20"], 40.0)
+        self.assertEqual(result["ask_quantity_20"], 20.0)
+        self.assertAlmostEqual(result["imbalance_20"], 1.0 / 3.0)
+        self.assertEqual(result["source"], "TOOBIT_USDT_PERPETUAL_ORDER_BOOK_DEPTH")
+        self.assertEqual(get.call_args.args[0], {"symbol": self.symbol, "limit": 20})
+        self.assertIn("/quote/v1/depth", get.call_args.kwargs["url"])
+
+    def test_depth_snapshot_rejects_stale_or_unsorted_book(self):
+        bids = [[str(100.0 - i * 0.1), "2.0"] for i in range(20)]
+        asks = [[str(100.2 + i * 0.1), "1.0"] for i in range(20)]
+        with patch("market_data._get_historical_page", return_value=FakeResponse({
+            "t": str(self.now - 121_000), "b": bids, "a": asks,
+        })):
+            with self.assertRaisesRegex(ValueError, "stale"):
+                fetch_live_order_book_depth("BTC/USD", now_ms=self.now)
+        unsorted = list(bids)
+        unsorted[0], unsorted[1] = unsorted[1], unsorted[0]
+        with patch("market_data._get_historical_page", return_value=FakeResponse({
+            "t": str(self.now), "b": unsorted, "a": asks,
+        })):
+            with self.assertRaisesRegex(ValueError, "not sorted"):
+                fetch_live_order_book_depth("BTC/USD", now_ms=self.now)
 
     def test_current_funding_rate_is_validated_and_returned(self):
         with patch(
@@ -218,6 +253,8 @@ class ToobitLiveFuturesContextTests(unittest.TestCase):
             self.assertEqual(result[market]["mark_price"], 100.9)
             self.assertAlmostEqual(result[market]["mark_basis_bps"], (101.0 / 100.9 - 1.0) * 10_000.0)
             self.assertAlmostEqual(result[market]["spread_bps"], 19.8216, places=3)
+            self.assertAlmostEqual(result[market]["depth_imbalance_5"], 1.0 / 3.0)
+            self.assertAlmostEqual(result[market]["depth_imbalance_20"], 1.0 / 3.0)
             self.assertEqual(result[market]["best_bid"], 100.8)
             self.assertEqual(result[market]["best_ask"], 101.0)
             self.assertEqual(result[market]["funding_rate"], 0.0001)
@@ -253,6 +290,8 @@ class ToobitLiveFuturesContextTests(unittest.TestCase):
             self.assertIsNone(result[market]["mark_price"])
             self.assertIsNone(result[market]["funding_rate"])
             self.assertIsNone(result[market]["spread_bps"])
+            self.assertIsNone(result[market]["depth_imbalance_5"])
+            self.assertIsNone(result[market]["depth_imbalance_20"])
             self.assertIn("book_error", result[market])
             self.assertIn("mark_price_error", result[market])
             self.assertIn("funding_error", result[market])
@@ -276,6 +315,16 @@ class ToobitLiveFuturesContextTests(unittest.TestCase):
             "book_time": self.now,
             "book_age_seconds": 2.0,
             "book_source": "TOOBIT_PERPETUAL_BEST_BID_ASK",
+            "depth_bid_quantity_5": 10.0,
+            "depth_ask_quantity_5": 5.0,
+            "depth_imbalance_5": 1.0 / 3.0,
+            "depth_bid_quantity_20": 40.0,
+            "depth_ask_quantity_20": 20.0,
+            "depth_imbalance_20": 1.0 / 3.0,
+            "depth_levels_received": 20,
+            "depth_time": self.now,
+            "depth_age_seconds": 2.0,
+            "depth_source": "TOOBIT_USDT_PERPETUAL_ORDER_BOOK_DEPTH",
             "funding_rate": 0.0001,
             "funding_period": "8H",
             "funding_period_ms": 28_800_000,
