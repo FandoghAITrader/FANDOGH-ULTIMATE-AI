@@ -221,16 +221,27 @@ def summarize_trades(trades):
     }
 
 
-def evaluate(rows):
+def evaluate(rows, start_index=None, end_index=None):
+    """Evaluate one chronological segment while retaining earlier indicator warmup.
+
+    start_index is inclusive and end_index is exclusive. Indicator series are
+    calculated causally across the supplied history; no signal before start_index
+    is eligible, and no trade is allowed to inspect candles at/after end_index.
+    """
     if len(rows) < MIN_CANDLES:
         return {"status": "INSUFFICIENT_SAMPLE", "candles": len(rows),
                 "minimum_candles": MIN_CANDLES, "trades": []}
+    segment_start = max(SLOW_EMA, ATR_PERIOD, start_index or 0)
+    segment_end = min(len(rows), end_index if end_index is not None else len(rows))
+    if segment_end - segment_start < 2:
+        return {"status": "INSUFFICIENT_SEGMENT", "candles": len(rows),
+                "segment_candles": max(0, segment_end-segment_start), "trades": []}
     closes = [row["close"] for row in rows]
     fast, slow, ranges = ema(closes, FAST_EMA), ema(closes, SLOW_EMA), atr(rows)
     regimes = adx_regimes(rows)
     trades = []
-    index = max(SLOW_EMA, ATR_PERIOD)
-    while index < len(rows)-1:
+    index = segment_start
+    while index < segment_end-1:
         prior = index-1
         direction = None
         if fast[prior] <= slow[prior] and fast[index] > slow[index]:
@@ -246,7 +257,7 @@ def evaluate(rows):
         stop = entry-risk if direction == "LONG" else entry+risk
         target = entry+risk*TARGET_R if direction == "LONG" else entry-risk*TARGET_R
         exit_record = None
-        for cursor in range(entry_index, len(rows)):
+        for cursor in range(entry_index, segment_end):
             bar = rows[cursor]
             exit_record = resolve_bar_exit(direction, bar, entry, stop, target, risk)
             if exit_record is not None:
@@ -262,7 +273,7 @@ def evaluate(rows):
                 exit_record = (bar["close"], "OPPOSITE_CROSS", pnl_r)
                 break
         if exit_record is None:
-            cursor = len(rows)-1
+            cursor = segment_end-1
             close = rows[cursor]["close"]
             pnl_r = ((close-entry)/risk if direction=="LONG" else (entry-close)/risk)
             exit_record = (close, "END_OF_ARCHIVE", pnl_r)
@@ -282,6 +293,8 @@ def evaluate(rows):
     return {
         "status": "RESEARCH_ONLY",
         "candles": len(rows),
+        "segment_start_index": segment_start,
+        "segment_end_index_exclusive": segment_end,
         "first_candle_utc": datetime.fromtimestamp(rows[0]["time"]/1000, timezone.utc).isoformat(),
         "last_candle_utc": datetime.fromtimestamp(rows[-1]["time"]/1000, timezone.utc).isoformat(),
         "strategy": "EMA20/EMA50 crossover; ATR14 stop 1.5x; target 2R; opposite-cross exit",
@@ -306,7 +319,33 @@ def main():
     reports = {}
     for (market, interval), interval_ms in FEEDS.items():
         rows = load_feed(args.root, market, interval, interval_ms)
-        reports[f"{market}:{interval}"] = evaluate(rows)
+        report = evaluate(rows)
+        split_index = int(len(rows) * 0.70)
+        in_sample = evaluate(rows, end_index=split_index)
+        out_of_sample = evaluate(rows, start_index=split_index)
+        def validation_view(result):
+            return {
+                "status": result.get("status"),
+                "segment_start_index": result.get("segment_start_index"),
+                "segment_end_index_exclusive": result.get("segment_end_index_exclusive"),
+                "closed_trade_metrics": result.get("closed_trade_metrics"),
+                "regime_direction_breakdown": result.get("regime_direction_breakdown"),
+                "open_at_archive_end": result.get("open_at_archive_end"),
+            }
+        report["chronological_validation"] = {
+            "method": "70/30 chronological split; prior candles are indicator warmup only; no shuffling",
+            "split_index": split_index,
+            "split_time_utc": datetime.fromtimestamp(rows[split_index]["time"]/1000, timezone.utc).isoformat()
+                if split_index < len(rows) else None,
+            "in_sample": validation_view(in_sample),
+            "out_of_sample": validation_view(out_of_sample),
+            "limitations": [
+                "One short chronological holdout is preliminary, not proof of durable edge.",
+                "Open positions at each segment boundary are marked but excluded from closed-trade metrics.",
+                "Gross R only; actual trading costs are not deducted.",
+            ],
+        }
+        reports[f"{market}:{interval}"] = report
     payload = {
         "mode": "PAPER_RESEARCH_ONLY",
         "overall_status": "COMPLETED_WITH_DATA" if any(
