@@ -100,6 +100,33 @@ class AvailableHistoryResearchTests(unittest.TestCase):
             "INSUFFICIENT_SAMPLE",
         )
 
+    def test_chronological_oos_excludes_pre_split_entries(self):
+        rows = self.make_rows(180)
+        split = 70
+        result = evaluate(rows, start_index=split)
+        self.assertEqual(result["status"], "RESEARCH_ONLY")
+        self.assertTrue(result["trades"])
+        split_time = rows[split]["time"]
+        self.assertTrue(all(
+            int(__import__("datetime").datetime.fromisoformat(
+                trade["signal_time_utc"].replace("Z", "+00:00")
+            ).timestamp() * 1000) >= split_time
+            for trade in result["trades"]
+        ))
+
+    def test_chronological_segment_never_uses_future_exit_candles(self):
+        rows = self.make_rows(180)
+        end = 100
+        result = evaluate(rows, end_index=end)
+        self.assertEqual(result["status"], "RESEARCH_ONLY")
+        cutoff = rows[end-1]["time"]
+        self.assertTrue(all(
+            int(__import__("datetime").datetime.fromisoformat(
+                trade["exit_time_utc"].replace("Z", "+00:00")
+            ).timestamp() * 1000) <= cutoff
+            for trade in result["trades"]
+        ))
+
     def test_archive_gap_fails_closed(self):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp) / "BTC_USDT_SPOT" / "5m"
