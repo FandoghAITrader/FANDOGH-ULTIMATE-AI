@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from scripts.archive_toobit_history import (
     append_archive,
+    collect_feed,
     fetch_history,
     latest_archived_timestamp,
     normalize_rows,
@@ -71,6 +72,28 @@ class ToobitHistoryArchiveTests(unittest.TestCase):
             [base, base + interval, base + 2 * interval],
         )
         self.assertEqual(session.calls[1]["startTime"], base + 2 * interval)
+
+    def test_collect_feed_rejects_leading_gap_without_archiving_partial_rows(self):
+        interval = 300_000
+        now_ms = 1_800_000_000_000 + 6 * 86_400_000 + 123_456
+        start_ms = ((now_ms - 6 * 86_400_000) // interval) * interval
+        partial = [{
+            "time": start_ms + interval,
+            "open": "10", "high": "12", "low": "9",
+            "close": "11", "volume": "5",
+        }]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch("scripts.archive_toobit_history.fetch_history",
+                       return_value=partial):
+                with self.assertRaisesRegex(
+                    RuntimeError, "ARCHIVE_COVERAGE_INCOMPLETE"
+                ):
+                    collect_feed(
+                        FakeSession([]), root, "BTC_USDT_SPOT", "BTCUSDT",
+                        "5m", now_ms,
+                    )
+            self.assertFalse(list(root.rglob("*.csv")))
 
     def test_archive_is_idempotent_and_latest_timestamp_is_readable(self):
         base = 1_800_000_000_000
