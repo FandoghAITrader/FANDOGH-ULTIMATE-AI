@@ -84,6 +84,40 @@ def _summarize_group(records):
     return metrics
 
 
+
+def _cost_coverage(records):
+    """Describe why measured closed PAPER trades do or do not have net metrics."""
+    measured = [
+        record for record in records
+        if PaperMetrics.trade_r_multiple(record) is not None
+    ]
+    complete = 0
+    missing_cost_model = 0
+    missing_position_size = 0
+    invalid_cost_or_quantity = 0
+
+    for record in measured:
+        cost_model = record.get("cost_model")
+        position_size = record.get("position_size")
+        if not isinstance(cost_model, dict):
+            missing_cost_model += 1
+        if not isinstance(position_size, dict):
+            missing_position_size += 1
+        if PaperMetrics.trade_net_metrics(record) is not None:
+            complete += 1
+        elif isinstance(cost_model, dict) and isinstance(position_size, dict):
+            invalid_cost_or_quantity += 1
+
+    return {
+        "measured_closed_signals": len(measured),
+        "complete_net_cost_signals": complete,
+        "coverage_percent": round(complete / len(measured) * 100, 2) if measured else None,
+        "missing_cost_model": missing_cost_model,
+        "missing_position_size": missing_position_size,
+        "invalid_cost_or_quantity_inputs": invalid_cost_or_quantity,
+    }
+
+
 def evaluate_edge(records):
     """Return descriptive performance slices; never infer probability or causality."""
     if not isinstance(records, (list, tuple)):
@@ -106,6 +140,7 @@ def evaluate_edge(records):
         "review_required_records": sum(
             item.get("status") == "REVIEW_REQUIRED" for item in paper_records
         ),
+        "cost_coverage": _cost_coverage(closed_records),
         "dimensions": {},
         "interpretation": (
             "Descriptive historical PAPER results only. "
