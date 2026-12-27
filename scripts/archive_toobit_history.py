@@ -231,6 +231,32 @@ def collect_feed(session, root, symbol_key, symbol, interval, now_ms):
             )
         return {"symbol": symbol, "interval": interval, "mode": mode,
                 "downloaded": 0, "added": 0, "status": "NO_NEW_DATA"}
+
+    # Validate the entire requested window, including its first and last rows.
+    # A short/shifted API response must never create a silently gapped archive.
+    actual_times = [int(candle["time"]) for candle in candles]
+    expected_times = range(start_ms, end_ms + interval_ms, interval_ms)
+    actual_set = set(actual_times)
+    missing_times = [timestamp for timestamp in expected_times
+                     if timestamp not in actual_set]
+    if (actual_times[0] != start_ms or actual_times[-1] != end_ms
+            or missing_times
+            or any(current - previous != interval_ms
+                   for previous, current in zip(actual_times, actual_times[1:]))):
+        first_missing = missing_times[0] if missing_times else (
+            start_ms if actual_times[0] != start_ms else end_ms
+        )
+        first_missing_utc = datetime.fromtimestamp(
+            first_missing / 1000, timezone.utc
+        ).isoformat()
+        raise RuntimeError(
+            f"ARCHIVE_COVERAGE_INCOMPLETE: {symbol} {interval}; "
+            f"missing {len(missing_times)} expected candles; "
+            f"first_missing_utc={first_missing_utc}; "
+            f"requested_start_ms={start_ms}; requested_end_ms={end_ms}; "
+            f"actual_first_ms={actual_times[0]}; actual_last_ms={actual_times[-1]}"
+        )
+
     added = append_archive(root, symbol_key, interval, candles)
     gaps = sum(
         1 for previous, current in zip(candles, candles[1:])
