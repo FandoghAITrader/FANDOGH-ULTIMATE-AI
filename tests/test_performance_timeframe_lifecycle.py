@@ -92,7 +92,7 @@ class PerformanceTimeframeLifecycleTests(unittest.TestCase):
         )
 
     def test_futures_exit_quote_observation_is_persisted_once(self):
-        position = self.engine.register_signal({
+        signal_id = self.engine.register_signal({
             "market": "BTC/USD",
             "direction": "LONG",
             "timeframe": "1h",
@@ -119,6 +119,9 @@ class PerformanceTimeframeLifecycleTests(unittest.TestCase):
             },
             "cost_model": {"fee_rate": 0.0008, "source": "TEST_SNAPSHOT"},
         })
+        position = next(
+            item for item in self.engine.records if item["id"] == signal_id
+        )
         position["created_at"] = (
             datetime.now(timezone.utc) - timedelta(minutes=2)
         ).isoformat()
