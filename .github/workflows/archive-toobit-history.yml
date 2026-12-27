@@ -9,7 +9,7 @@ on:
       - ".github/workflows/archive-toobit-history.yml"
       - "data/market_history/README.md"
   schedule:
-    - cron: "17 * * * *"
+    - cron: "*/15 * * * *"
   workflow_dispatch:
 
 permissions:
