@@ -211,6 +211,7 @@ class ToobitLiveFuturesContextTests(unittest.TestCase):
             "mark_price_time": self.now,
             "mark_price_age_seconds": 2.0,
             "mark_price_source": "TOOBIT_PERPETUAL_MARK_PRICE",
+            "mark_basis_bps": 12.5,
             "funding_rate": 0.0001,
             "funding_period": "8H",
             "funding_period_ms": 28_800_000,
