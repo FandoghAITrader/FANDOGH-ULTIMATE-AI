@@ -39,6 +39,7 @@ jobs:
           git fetch origin paper-state
           mkdir -p .paper-state
           git show origin/paper-state:performance.json.enc > .paper-state/performance.json.enc
+          git show origin/paper-state:report_state.json.enc > .paper-state/report_state.json.enc
 
       - name: Restore encrypted state read-only for live monitoring
         env:
