@@ -21,6 +21,22 @@ TIMEFRAME_MS = {
 }
 
 
+class _OfflineTelegram:
+    """No-op Telegram transport for historical PAPER analysis only."""
+
+    def send_signal(self, *args, **kwargs):
+        return False
+
+    def send_status(self, *args, **kwargs):
+        return False
+
+    def send_message(self, *args, **kwargs):
+        return False
+
+    def close(self):
+        return None
+
+
 class ProductionSignalProvider:
     def __init__(
         self,
