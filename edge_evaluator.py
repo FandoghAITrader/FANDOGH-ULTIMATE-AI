@@ -1,0 +1,147 @@
+"""Explainable PAPER edge evaluation by market, timeframe, strategy and regime.
+
+This module does not alter signal generation or thresholds. It only measures
+closed PAPER records using the existing PaperMetrics accounting model.
+"""
+import json
+import logging
+from collections import defaultdict
+from pathlib import Path
+
+from paper_metrics import PaperMetrics
+
+logger = logging.getLogger("FANDOGH_EDGE_EVALUATOR")
+
+MIN_EXPLORATORY_SAMPLE = 10
+MIN_ACTIONABLE_SAMPLE = 30
+CONFIDENCE_BANDS = (
+    (0.0, 60.0, "lt60"),
+    (60.0, 70.0, "60_69"),
+    (70.0, 80.0, "70_79"),
+    (80.0, 90.0, "80_89"),
+    (90.0, 100.0000001, "90_100"),
+)
+
+
+def _label(value, default="UNKNOWN"):
+    if value is None:
+        return default
+    text = str(value).strip()
+    return text.upper() if text else default
+
+
+def _confidence_band(record):
+    value = PaperMetrics.number(record.get("confidence"))
+    if value is None or value < 0 or value > 100:
+        return "UNKNOWN"
+    for lower, upper, name in CONFIDENCE_BANDS:
+        if lower <= value < upper:
+            return name
+    return "UNKNOWN"
+
+
+def _market_regime(record):
+    context = record.get("market_context")
+    if not isinstance(context, dict):
+        return "UNKNOWN"
+    for key in ("market_trend", "trend", "structure_trend"):
+        value = context.get(key)
+        if value is not None and str(value).strip():
+            return _label(value)
+    return "UNKNOWN"
+
+
+def _evidence_level(sample_count):
+    if sample_count >= MIN_ACTIONABLE_SAMPLE:
+        return "ACTIONABLE_SAMPLE"
+    if sample_count >= MIN_EXPLORATORY_SAMPLE:
+        return "EXPLORATORY_ONLY"
+    return "INSUFFICIENT_SAMPLE"
+
+
+def _group_key(record, dimension):
+    if dimension == "market":
+        return _label(record.get("market"))
+    if dimension == "timeframe":
+        return _label(record.get("timeframe"))
+    if dimension == "strategy":
+        return _label(record.get("strategy"))
+    if dimension == "regime":
+        return _market_regime(record)
+    if dimension == "confidence_band":
+        return _confidence_band(record)
+    raise ValueError(f"Unsupported edge dimension: {dimension}")
+
+
+def _summarize_group(records):
+    metrics = PaperMetrics.summarize(records)
+    sample_count = metrics["measured_signals"]
+    metrics["evidence_level"] = _evidence_level(sample_count)
+    metrics["sample_warning"] = (
+        None if sample_count >= MIN_ACTIONABLE_SAMPLE
+        else f"Need {MIN_ACTIONABLE_SAMPLE - sample_count} more measured closed trades for an actionable sample"
+    )
+    return metrics
+
+
+def evaluate_edge(records):
+    """Return descriptive performance slices; never infer probability or causality."""
+    if not isinstance(records, (list, tuple)):
+        raise ValueError("PAPER records must be a list or tuple")
+    if any(not isinstance(item, dict) for item in records):
+        raise ValueError("Every PAPER record must be an object")
+
+    paper_records = [
+        item for item in records
+        if item.get("mode") == "PAPER_ONLY"
+    ]
+    closed_records = [
+        item for item in paper_records
+        if item.get("status") == "CLOSED"
+    ]
+    base = _summarize_group(closed_records)
+    base.update({
+        "paper_records": len(paper_records),
+        "open_records": sum(item.get("status") == "OPEN" for item in paper_records),
+        "review_required_records": sum(
+            item.get("status") == "REVIEW_REQUIRED" for item in paper_records
+        ),
+        "dimensions": {},
+        "interpretation": (
+            "Descriptive historical PAPER results only. "
+            "Confirmation score is not a win probability; small samples are not actionable."
+        ),
+    })
+
+    for dimension in ("market", "timeframe", "strategy", "regime", "confidence_band"):
+        groups = defaultdict(list)
+        for record in closed_records:
+            groups[_group_key(record, dimension)].append(record)
+        base["dimensions"][dimension] = {
+            name: _summarize_group(group)
+            for name, group in sorted(groups.items())
+        }
+    return base
+
+
+def load_records(filename="performance.json"):
+    path = Path(filename)
+    try:
+        with path.open("r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except FileNotFoundError:
+        logger.warning("PAPER performance file does not exist: %s", path)
+        return []
+    if not isinstance(data, list):
+        raise ValueError("PAPER performance file must contain a JSON list")
+    return data
+
+
+def main():
+    report = evaluate_edge(load_records())
+    print(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False))
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+    main()
