@@ -30,6 +30,7 @@ from entry_price_guard import resolve_entry_price
 from performance_engine import PerformanceEngine
 from paper_metrics import PaperMetrics
 from daily_loss_guard import DailyPaperLossGuard
+from adaptive_risk_budget import AdaptiveRiskBudget
 from decision_engine import DecisionEngine
 from signal_policy import (
     MIN_SIGNAL_SCORE as SHARED_MIN_SIGNAL_SCORE,
@@ -1349,14 +1350,34 @@ class UltimateAI:
             )
             return None
 
+        adaptive_budget = AdaptiveRiskBudget().calculate(
+            base_risk_amount=portfolio_budget["available"],
+            market_regime=market_regime,
+            daily_loss=daily_loss,
+        )
+        if adaptive_budget["blocked"]:
+            logger.info(
+                "%s: adaptive PAPER risk budget blocked: %s",
+                market,
+                adaptive_budget["reason"],
+            )
+            self.record_opportunity(
+                market, proposed_direction, item, "REJECTED_ADAPTIVE_RISK",
+                adaptive_budget["reason"],
+                indicators=indicators, strategy=strategy,
+                timeframe_results=timeframe_results, decision=decision,
+            )
+            return None
+
         risk = self.risk_engine.calculate(
             direction=final_direction,
             entry=entry,
             atr=atr,
             account_balance=self.PAPER_BALANCE,
             tick_size=float(tick_size),
-            risk_amount=portfolio_budget["available"],
+            risk_amount=adaptive_budget["risk_amount"],
         )
+        risk["adaptive_risk"] = adaptive_budget
 
         if not self.validate_risk_output(
             risk,
