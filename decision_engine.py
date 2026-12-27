@@ -206,15 +206,20 @@ class DecisionEngine:
         market_structure=None,
         liquidity=None,
         order_blocks=None,
-        multi_timeframe=None
+        multi_timeframe=None,
+        market_regime=None
     ):
+        if market_regime is None:
+            market_regime = {}
+
         inputs = (
             indicators,
             strategy,
             market_structure,
             liquidity,
             order_blocks,
-            multi_timeframe
+            multi_timeframe,
+            market_regime
         )
 
         if any(not isinstance(item, dict) for item in inputs):
@@ -767,7 +772,51 @@ class DecisionEngine:
             reasons.append("No nearby order block confirmation")
 
         # --------------------------------------------------
-        # 15. Final weighted quality score
+        # 15. Market-regime suitability
+        # --------------------------------------------------
+
+        regime_name = self.word(
+            market_regime, "regime", "UNKNOWN"
+        )
+        regime_direction = self.word(
+            market_regime, "direction", "UNKNOWN"
+        )
+        regime_factor = 1.0
+
+        if market_regime.get("status") == "OK":
+            if regime_name == "RANGING":
+                regime_factor = 0.50
+                reasons.append(
+                    "Market regime is ranging; directional strategy quality reduced"
+                )
+            elif regime_name == "TRENDING":
+                if regime_direction in ("BULLISH", "BEARISH"):
+                    if regime_direction != expected_trend:
+                        regime_factor = 0.70
+                        reasons.append(
+                            "Detected trend regime opposes the candidate direction"
+                        )
+                    else:
+                        reasons.append(
+                            "Detected trend regime supports the candidate direction"
+                        )
+            elif regime_name == "HIGH_VOLATILITY":
+                regime_factor = 0.75
+                reasons.append(
+                    "Elevated volatility regime reduces signal quality pending confirmation"
+                )
+            elif regime_name == "TRANSITIONAL":
+                regime_factor = 0.85
+                reasons.append(
+                    "Transitional market regime reduces directional conviction"
+                )
+
+        factors["strategy"] = self.clamp(
+            factors["strategy"] * regime_factor
+        )
+
+        # --------------------------------------------------
+        # 16. Final weighted quality score
         # --------------------------------------------------
 
         weighted_score = sum(
@@ -789,6 +838,13 @@ class DecisionEngine:
                 )
             }
             for name in self.WEIGHTS
+        }
+        breakdown["market_regime"] = {
+            "regime": regime_name,
+            "direction": regime_direction,
+            "factor": round(regime_factor, 3),
+            "weight": 0.0,
+            "points": 0.0,
         }
 
         reasons.append(
