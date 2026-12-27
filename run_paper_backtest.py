@@ -2,6 +2,7 @@
 import argparse
 import json
 import logging
+import math
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -262,9 +263,63 @@ def _cost_configuration(market, cost_model, environ=None):
     }
 
 
+
+EXPECTED_TOOBIT_PERPETUAL_SYMBOLS = {
+    "BTC/USD": "BTC-SWAP-USDT",
+    "XAU/USD": "XAU-SWAP-USDT",
+}
+
+
+def validate_toobit_perpetual_rules(market, rules):
+    """Fail closed unless exchange metadata identifies the exact Toobit USDT perpetual."""
+    expected_symbol = EXPECTED_TOOBIT_PERPETUAL_SYMBOLS.get(market)
+    if expected_symbol is None:
+        raise ValueError(f"Unsupported market for Toobit perpetual backtest: {market}")
+    if not isinstance(rules, dict):
+        raise ValueError("Toobit perpetual contract rules are unavailable")
+    if (
+        rules.get("market") != market
+        or rules.get("symbol") != expected_symbol
+        or rules.get("instrument_type") != "USDT_PERPETUAL"
+        or rules.get("quantity_unit") != "CONTRACTS"
+        or rules.get("lot_size_unit") != "BASE_ASSET"
+    ):
+        raise ValueError(
+            f"{market}: exchange rules do not match the required Toobit USDT perpetual "
+            f"contract {expected_symbol}"
+        )
+
+    positive_fields = (
+        "tick_size", "contract_multiplier", "min_qty", "max_qty",
+        "step_size", "underlying_step_size", "min_trade_precision",
+    )
+    parsed = {}
+    for field in positive_fields:
+        value = rules.get(field)
+        if isinstance(value, bool):
+            raise ValueError(f"{market}: invalid futures rule {field}")
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError) as error:
+            raise ValueError(f"{market}: invalid futures rule {field}") from error
+        if not math.isfinite(number) or number <= 0:
+            raise ValueError(f"{market}: invalid futures rule {field}")
+        parsed[field] = number
+    if parsed["min_qty"] > parsed["max_qty"]:
+        raise ValueError(f"{market}: futures minimum quantity exceeds maximum")
+    return {
+        **rules,
+        "validated_instrument": "TOOBIT_USDT_PERPETUAL",
+        "validated_contract_symbol": expected_symbol,
+        "contract_multiplier": parsed["contract_multiplier"],
+    }
+
+
 def run_market(market, args, start_ms, end_ms):
     logger.info("Starting PAPER backtests for %s", market)
-    rules = fetch_market_rules(market)
+    rules = validate_toobit_perpetual_rules(
+        market, fetch_market_rules(market)
+    )
     tick_size = float(rules["tick_size"])
     cost_model = PaperMetrics.configured_cost_model(market)
     cost_configuration = _cost_configuration(market, cost_model)
@@ -453,7 +508,10 @@ def run_market(market, args, start_ms, end_ms):
                 "source": "TOOBIT_CURRENT_EXCHANGE_INFO_SNAPSHOT",
                 "symbol": rules.get("symbol"),
                 "instrument_type": rules.get("instrument_type"),
+                "quantity_unit": rules.get("quantity_unit"),
+                "contract_multiplier": rules.get("contract_multiplier"),
                 "tick_size": tick_size,
+                "validation": rules.get("validated_instrument"),
             }
             result["historical_rules_limitation"] = (
                 "Current exchange rules are used for historical simulation; "
