@@ -686,14 +686,40 @@ class DecisionEngine:
             liquidity, "liquidity_sweep", "NONE"
         )
 
-        if sweep == "LOW_SWEEP":
-            factors["liquidity"] = (
-                1.0 if candidate == "LONG" else 0.20
+        aligned_sweep = (
+            (sweep == "LOW_SWEEP" and candidate == "LONG")
+            or (sweep == "HIGH_SWEEP" and candidate == "SHORT")
+        )
+        opposed_sweep = (
+            (sweep == "HIGH_SWEEP" and candidate == "LONG")
+            or (sweep == "LOW_SWEEP" and candidate == "SHORT")
+        )
+
+        if aligned_sweep:
+            relative_volume = self.number(
+                liquidity, "relative_volume"
             )
-        elif sweep == "HIGH_SWEEP":
-            factors["liquidity"] = (
-                1.0 if candidate == "SHORT" else 0.20
-            )
+            if relative_volume is None or relative_volume < 0:
+                # Missing volume is unknown, never fabricated as confirmation.
+                volume_factor = 0.50
+                reasons.append(
+                    "Aligned liquidity sweep has no valid relative-volume confirmation"
+                )
+            else:
+                # 1.0x average volume is neutral; 2.0x or higher receives
+                # full confirmation. The score changes continuously in between.
+                volume_factor = self.clamp(
+                    0.50 + 0.50 * (relative_volume - 1.0),
+                    0.25,
+                    1.0,
+                )
+                reasons.append(
+                    f"Aligned sweep relative volume: {relative_volume:.2f}x"
+                )
+            factors["liquidity"] = volume_factor
+        elif opposed_sweep:
+            factors["liquidity"] = 0.20
+            reasons.append("Liquidity sweep opposes the candidate direction")
         elif sweep == "BOTH_SWEEP":
             factors["liquidity"] = 0.35
         else:
