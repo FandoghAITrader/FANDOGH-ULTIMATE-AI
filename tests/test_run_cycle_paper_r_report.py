@@ -202,6 +202,20 @@ class RunCyclePaperRReportTests(unittest.TestCase):
         bot.telegram.send_status.assert_called_once_with("live report")
         save_state.assert_not_called()
 
+    def test_report_due_schedule_bucket_is_logged_for_delivery_audit(self):
+        now = datetime(2026, 12, 27, 2, 5, tzinfo=timezone.utc)
+        bucket, due = run_cycle.report_due({}, now)
+
+        self.assertEqual(bucket, "2026-12-27T02:00:00+00:00")
+        self.assertTrue(due)
+
+        already_sent_bucket, already_due = run_cycle.report_due(
+            {"last_report_bucket": bucket},
+            now,
+        )
+        self.assertEqual(already_sent_bucket, bucket)
+        self.assertFalse(already_due)
+
     def test_periodic_report_is_not_resent_in_same_two_hour_bucket(self):
         bucket = "2026-12-27T02:00:00+00:00"
         bot = SimpleNamespace(
