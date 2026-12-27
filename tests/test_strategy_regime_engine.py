@@ -3,6 +3,7 @@ import unittest
 import pandas as pd
 
 from strategy_regime_engine import FakeBreakoutFilter, StrategyRegimeAdapter
+from signal_validator import SignalValidator
 
 
 def candles_for_breakout(direction="LONG", close=112.0, volume=200.0):
@@ -95,6 +96,21 @@ class StrategyRegimeAdapterTests(unittest.TestCase):
         self.assertEqual(result["long_score"], 3)
         self.assertEqual(result["short_score"], 1)
         self.assertEqual(result["signal"], "LONG")
+
+
+    def test_adapted_output_preserves_integer_validator_contract(self):
+        rows = [
+            {"name": "TREND_FOLLOWING", "direction": "LONG", "long_score": 2, "short_score": 0, "score": 2, "reasons": []},
+            {"name": "MOMENTUM", "direction": "LONG", "long_score": 1, "short_score": 0, "score": 1, "reasons": []},
+            {"name": "MEAN_REVERSION", "direction": "SHORT", "long_score": 0, "short_score": 2, "score": -2, "reasons": []},
+            {"name": "BREAKOUT", "direction": "LONG", "long_score": 2, "short_score": 0, "score": 2, "reasons": []},
+            {"name": "VOLUME_CONFIRMATION", "direction": "WAIT", "long_score": 0, "short_score": 0, "score": 0, "reasons": []},
+        ]
+        original = {"signal": "LONG", "long_score": 5, "short_score": 2,
+                    "long_votes": 3, "short_votes": 1, "strategies": rows}
+        adapted = self.engine.apply(original, {"status": "OK", "regime": "TRENDING"})
+        valid, errors = SignalValidator().validate_strategy_detailed(adapted)
+        self.assertTrue(valid, errors)
 
 
 if __name__ == "__main__":
