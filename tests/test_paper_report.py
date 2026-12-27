@@ -58,7 +58,10 @@ class PaperPerformanceReporterTests(unittest.TestCase):
         record["position_size"] = {
             "underlying_quantity": 3.0,
             "estimated_stop_loss": 15.0,
+            "instrument_type": "USDT_PERPETUAL",
         }
+        record["funding_included"] = True
+        record["funding_pnl"] = 0.0
         record["cost_model"] = {
             "fee_rate": 0.001,
             "slippage_bps": 10,

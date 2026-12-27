@@ -40,3 +40,17 @@ Changing variables does not backfill old trades. The six historical closed trade
 ## Safety
 
 This configuration affects PAPER accounting only. It does not submit orders, change risk limits, alter signal thresholds, or establish that a strategy is profitable. Gross and net PAPER estimates are not proof of live execution costs or profitability.
+
+## Live PAPER perpetual funding reconciliation
+
+For newly registered Toobit perpetual PAPER trades, the performance engine records the first eligible entry candle, the exit candle, the evaluation interval, and the candle time of each TP partial exit. After a trade closes, the live PAPER runner retrieves settled funding records and one-minute mark-price candles from Toobit and applies only settlements that fall within the recorded exposure window.
+
+- Funding is calculated from the underlying quantity, settlement mark-price candle open, and the settled funding rate.
+- The one-minute candle open is a minute-level proxy, not a tick-exact settlement execution price.
+- A settlement inside an entry, partial-exit, or exit candle is treated as ambiguous; funding and final net PnL remain unavailable.
+- Toobit history marks special-dividend funding records as `fundingType=1`. Because the public API reference does not specify their long/short cash-flow convention, any such settlement inside a trade is withheld rather than assigned a guessed sign.
+- If historical funding pagination or the required settlement mark candle is incomplete, the system withholds funding and retries later. It does not infer a zero payment.
+- Legacy trades without reliable candle timing and manual closes without a candle exit time are excluded from funding measurement.
+- Futures net PnL is reported only when explicit fee/slippage assumptions and complete funding reconciliation are both present. Gross PnL and measured funding cash flow remain separate.
+
+This process uses public read-only market-data endpoints. It does not access account positions, submit orders, change leverage, or modify risk limits.

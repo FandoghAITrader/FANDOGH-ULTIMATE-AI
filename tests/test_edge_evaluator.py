@@ -88,7 +88,10 @@ class EdgeEvaluatorTests(unittest.TestCase):
         complete["position_size"] = {
             "underlying_quantity": 3.0,
             "estimated_stop_loss": 15.0,
+            "instrument_type": "USDT_PERPETUAL",
         }
+        complete["funding_included"] = True
+        complete["funding_pnl"] = 0.0
         complete["cost_model"] = {
             "fee_rate": 0.001,
             "slippage_bps": 10,

@@ -101,6 +101,18 @@ class HistoricalFundingEngineTests(unittest.TestCase):
         self.assertEqual(result["funding_pnl"], 0.0)
         self.assertEqual(result["net_pnl"], 12.5)
 
+    def test_special_dividend_settlement_is_withheld_without_sign_guess(self):
+        records = [dict(self.records[0], funding_type=1)]
+        result = apply_historical_funding(
+            self.trade, records, self.marks, True
+        )
+        self.assertFalse(result["funding_included"])
+        self.assertEqual(
+            result["funding_status"],
+            "SPECIAL_DIVIDEND_SETTLEMENT_UNSUPPORTED",
+        )
+        self.assertIsNone(result["net_pnl"])
+
     def test_entry_at_settlement_timestamp_is_ambiguous(self):
         records = [dict(self.records[0], settle_time=self.entry)]
         result = apply_historical_funding(

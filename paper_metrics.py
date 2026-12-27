@@ -269,8 +269,8 @@ class PaperMetrics:
         }
 
     @classmethod
-    def trade_net_metrics(cls, record):
-        """Return net PAPER PnL only when explicit cost inputs and size exist."""
+    def trade_net_metrics(cls, record, require_funding=True):
+        """Return net PAPER PnL only when all instrument-specific costs are measured."""
         if not isinstance(record, dict):
             return None
 
@@ -294,6 +294,28 @@ class PaperMetrics:
             or risk_amount is None or risk_amount <= 0
         ):
             return None
+
+        # Both supported production markets are perpetual-only. Treat legacy
+        # records with missing instrument metadata as perpetual too; never
+        # publish fee/slippage-only net PnL for BTC or XAU.
+        supported_perpetual_market = record.get("market") in ("BTC/USD", "XAU/USD")
+        is_perpetual = position.get("instrument_type") == "USDT_PERPETUAL"
+        if supported_perpetual_market and not is_perpetual:
+            # Older BTC records may have been Spot before the Futures-only
+            # migration. Missing/Spot metadata is not evidence of a perpetual.
+            return None
+        funding_included = record.get("funding_included") is True
+        funding_pnl = 0.0
+        if is_perpetual:
+            if funding_included:
+                measured_funding = cls.number(record.get("funding_pnl"))
+                if measured_funding is None:
+                    return None
+                funding_pnl = measured_funding
+            elif require_funding:
+                # A futures net result without its full settlement funding
+                # history is incomplete and must not be reported as net.
+                return None
 
         direction = record.get("direction")
         levels = cls.validated_levels(
@@ -350,13 +372,17 @@ class PaperMetrics:
 
         fees = fee_rate * (entry_notional + exit_notional)
         slippage_cost = gross_pnl - pnl_after_slippage
-        net_pnl = pnl_after_slippage - fees
+        net_pnl_before_funding = pnl_after_slippage - fees
+        net_pnl = net_pnl_before_funding + funding_pnl
         return {
             "gross_pnl": round(gross_pnl, 8),
             "fees": round(fees, 8),
             "slippage_bps": slippage_bps,
             "slippage_cost": round(slippage_cost, 8),
             "pnl_after_slippage_before_fees": round(pnl_after_slippage, 8),
+            "net_pnl_before_funding": round(net_pnl_before_funding, 8),
+            "funding_pnl": round(funding_pnl, 8),
+            "funding_included": funding_included,
             "net_pnl": round(net_pnl, 8),
             "net_r": round(net_pnl / risk_amount, 8),
             "fee_rate": fee_rate,
@@ -501,6 +527,12 @@ class PaperMetrics:
             "total_estimated_slippage_cost": round(
                 sum(item["slippage_cost"] for item in net_measured), 8
             ) if net_measured else None,
+            "total_funding_pnl": round(
+                sum(item["funding_pnl"] for item in net_measured), 8
+            ) if net_measured else None,
+            "funding_measured_signals": sum(
+                item["funding_included"] for item in net_measured
+            ),
         }
 
     @classmethod
