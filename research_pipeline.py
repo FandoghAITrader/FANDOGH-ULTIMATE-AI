@@ -368,6 +368,9 @@ def build_research_report(opportunities, trades, archive_root: Path, folds=None)
     approved_event_opportunity_ids = set()
     approved_latest_opportunity_ids = set()
     approved_event_trade_matches = set()
+    registration_event_status_counts = defaultdict(int)
+    registered_opportunity_ids = set()
+    registration_rejected_opportunity_ids = set()
     outcome_counts = defaultdict(int)
     for item in enriched:
         latest_status = str(item.get("latest_status", item.get("status", "UNKNOWN")))
@@ -386,6 +389,50 @@ def build_research_report(opportunities, trades, archive_root: Path, folds=None)
                     approved_event_opportunity_ids.add(opportunity_id)
                     if _match_trade(item, trades):
                         approved_event_trade_matches.add(opportunity_id)
+                if event_status in (
+                    "PAPER_SIGNAL_REGISTERED",
+                    "PAPER_SIGNAL_REGISTRATION_REJECTED",
+                ):
+                    registration_event_status_counts[event_status] += 1
+                    opportunity_id = item.get("opportunity_id")
+                    if event_status == "PAPER_SIGNAL_REGISTERED":
+                        registered_opportunity_ids.add(opportunity_id)
+                    else:
+                        registration_rejected_opportunity_ids.add(opportunity_id)
+
+    approved_without_registered_trade = sorted(
+        opportunity_id for opportunity_id in approved_event_opportunity_ids
+        if opportunity_id not in registered_opportunity_ids
+    )
+    trade_keys_with_approval = {
+        (
+            trade.get("market"),
+            str(trade.get("timeframe") or "").lower(),
+            trade.get("direction"),
+            _stamp(trade.get("signal_candle_time")),
+        )
+        for item in enriched
+        if any(
+            isinstance(event, dict)
+            and event.get("status") == "APPROVED_PAPER_SIGNAL"
+            for event in item.get("events", [])
+        )
+        for trade in trades
+        if _match_trade(item, [trade]) is not None
+    }
+    trades_without_approval_by_timeframe = defaultdict(int)
+    for trade in trades:
+        trade_key = (
+            trade.get("market"),
+            str(trade.get("timeframe") or "").lower(),
+            trade.get("direction"),
+            _stamp(trade.get("signal_candle_time")),
+        )
+        if trade_key not in trade_keys_with_approval:
+            trades_without_approval_by_timeframe[
+                str(trade.get("timeframe") or "UNKNOWN").lower()
+            ] += 1
+
     for item in outcomes:
         outcome_counts[item.get("evaluation_status", "UNKNOWN")] += 1
 
@@ -435,6 +482,11 @@ def build_research_report(opportunities, trades, archive_root: Path, folds=None)
             "approved_latest_opportunities": len(approved_latest_opportunity_ids),
             "approved_historical_opportunities": len(approved_event_opportunity_ids),
             "approved_historical_opportunities_with_trade_match": len(approved_event_trade_matches),
+            "approved_opportunities_without_registration_event": len(approved_without_registered_trade),
+            "paper_registration_events": dict(sorted(registration_event_status_counts.items())),
+            "paper_registered_opportunities": len(registered_opportunity_ids),
+            "paper_registration_rejected_opportunities": len(registration_rejected_opportunity_ids),
+            "trades_without_matching_approved_opportunity_by_timeframe": dict(sorted(trades_without_approval_by_timeframe.items())),
             "outcome_statuses": dict(sorted(outcome_counts.items())),
         },
         "opportunity_outcomes": outcomes,

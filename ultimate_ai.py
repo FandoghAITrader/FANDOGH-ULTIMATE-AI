@@ -1414,6 +1414,36 @@ class UltimateAI:
             "aggregate_risk_cap": portfolio_budget["aggregate_cap"],
         }
 
+    def record_signal_registration(self, payload, status, reason, signal_id=None):
+        """Audit the outcome after the PAPER performance store accepts or rejects a signal."""
+        try:
+            audit = getattr(self, "opportunity_audit", None)
+            if audit is None or not isinstance(payload, dict):
+                return
+            market = payload.get("market")
+            direction = payload.get("signal")
+            candle_time = payload.get("signal_candle_time")
+            timeframe = payload.get("timeframe")
+            if candle_time is None:
+                logger.warning(
+                    "%s: cannot audit PAPER registration without signal candle time",
+                    market or "UNKNOWN",
+                )
+                return
+            context = {
+                "paper_signal_id": signal_id,
+                "registration_status": status,
+            }
+            audit.record(
+                market, direction, candle_time, status, reason,
+                context=context, timeframe=timeframe,
+            )
+        except Exception:
+            logger.exception(
+                "%s: PAPER signal registration audit write failed",
+                payload.get("market", "UNKNOWN") if isinstance(payload, dict) else "UNKNOWN",
+            )
+
     def register_and_send(self, payload):
 
         report = {
@@ -1440,12 +1470,23 @@ class UltimateAI:
         # ثبت نشدن سیگنال یعنی سیگنال تکراری یا ردشده است.
         # در این حالت هیچ اعلان تلگرامی نباید ارسال شود.
         if signal_id is None:
+            self.record_signal_registration(
+                payload,
+                "PAPER_SIGNAL_REGISTRATION_REJECTED",
+                "Performance engine did not register the approved candidate",
+            )
             logger.info(
-                "%s: duplicate active paper signal rejected; "
-                "Telegram delivery suppressed",
+                "%s: PAPER signal registration rejected; Telegram delivery suppressed",
                 payload.get("market", "UNKNOWN"),
             )
             return None
+
+        self.record_signal_registration(
+            payload,
+            "PAPER_SIGNAL_REGISTERED",
+            "Performance engine registered the PAPER trade",
+            signal_id=signal_id,
+        )
 
         logger.info(
             "Paper signal #%s registered: %s %s",
