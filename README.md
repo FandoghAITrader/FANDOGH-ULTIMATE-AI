@@ -89,10 +89,10 @@ Run the test suites:
 ```bash
 python -m unittest discover -s tests -v
 python -m unittest discover -s tests/tests -p "test*.py" -v
-python -m unittest discover -s tests/test_system_integration.py -p "test*.py" -v
+python -m unittest discover -s tests -p "system_integration_test.py" -v
 ```
 
-The same three discovery commands are included in the repository's regression workflows. A successful test run checks code behavior; it does not prove that an external data provider, Telegram, GitHub schedule, or secret configuration is currently available.
+The same three discovery commands are included in the repository's regression workflows. The integration-test discovery pattern intentionally targets `system_integration_test.py`; the older nested directory pattern discovered zero tests. A successful test run checks code behavior; it does not prove that an external data provider, Telegram, GitHub schedule, or secret configuration is currently available.
 
 ## Maintenance notes
 
