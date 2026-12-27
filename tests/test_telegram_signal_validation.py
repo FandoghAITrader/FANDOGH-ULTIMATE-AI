@@ -60,6 +60,7 @@ class TelegramSignalValidationTests(unittest.TestCase):
         self.assertTrue(self.telegram.send_signal(signal))
         message = self.telegram.send_message.call_args.args[0]
         self.assertIn("BTC-SWAP-USDT | 1H | LONG", message)
+        self.assertIn("امتیاز کیفیت: ۸۰/۱۰۰", message)
         self.assertIn("قیمت مارک: ۱۰۱.۰۰۰۰", message)
         self.assertIn("فاصله آخرین قیمت تا مارک: +9.91 bps", message)
         self.assertIn("فاندینگ فعلی (تخمینی): +0.0100% / 8H", message)
@@ -101,6 +102,7 @@ class TelegramSignalValidationTests(unittest.TestCase):
         self.assertEqual(
             self.telegram.send_message.call_args.args[0],
             "BTC-SWAP-USDT | 4H | SHORT\n"
+            "امتیاز کیفیت: ۸۰/۱۰۰\n"
             "ورود: ۱۰۰.۰۰۰۰\n"
             "حد ضرر: ۱۰۲.۰۰۰۰\n"
             "TP1: ۹۸.۰۰۰۰\n"
@@ -121,6 +123,7 @@ class TelegramSignalValidationTests(unittest.TestCase):
         self.assertTrue(self.telegram.send_signal(signal))
         message = self.telegram.send_message.call_args.args[0]
         self.assertIn("BTC-SWAP-USDT | 1H | SHORT", message)
+        self.assertIn("امتیاز کیفیت: ۸۰/۱۰۰", message)
         self.assertIn("قیمت مارک: ناموجود", message)
         self.assertIn("فاندینگ فعلی (تخمینی): ناموجود", message)
 
