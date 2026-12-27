@@ -176,6 +176,7 @@ def build_research_report(opportunities, trades, candles_by_market, observed_at=
             "timeframe": timeframe,
             "direction": item.get("direction"),
             "signal_candle_time": (signal_open + duration - 1) if signal_open is not None and duration else None,
+            "expected_first_candle_time": (signal_open + duration) if signal_open is not None and duration else None,
             "reference_price": reference,
             "risk_distance": risk_distance,
             "status": item.get("latest_status"),
@@ -212,6 +213,10 @@ def build_research_report(opportunities, trades, candles_by_market, observed_at=
     pending = sum(row.get("evaluation_status") == "PENDING" for row in outcomes)
     not_evaluable = sum(row.get("evaluation_status") == "NOT_EVALUABLE" for row in outcomes)
     partial = sum(row.get("evaluation_status") == "PARTIAL" for row in outcomes)
+    outcome_reason_counts = Counter(
+        str(row.get("reason") or "NO_REASON")
+        for row in outcomes if row.get("evaluation_status") == "NOT_EVALUABLE"
+    )
 
     gross_trade_rows = []
     comparison_rows = []
@@ -280,6 +285,7 @@ def build_research_report(opportunities, trades, candles_by_market, observed_at=
             "partial_rows": partial,
             "pending_rows": pending,
             "not_evaluable_rows": not_evaluable,
+            "not_evaluable_reason_counts": dict(sorted(outcome_reason_counts.items())),
             "outcome_rows_preview": outcomes[:500],
             "horizon_unit": "15-minute archived candles",
             "risk_unit_note": "Actual paper stop distance when matched; otherwise ATR proxy. ATR-proxy rows are not realized trade R.",
