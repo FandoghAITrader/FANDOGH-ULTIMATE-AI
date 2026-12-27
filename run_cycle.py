@@ -355,7 +355,8 @@ def market_summary(market, item, bot):
             )
 
         technical_text = (
-            f"📊 {market}\n"\n            f"🔧 نوع ابزار: {display_label}\n"
+            f"📊 {market}\n"
+            f"🔧 نوع ابزار: {display_label}\n"
             f"💰 قیمت آخرین کندل بسته‌شده: {number(price, 4)}\n"
             f"📈 وضعیت EMA20/EMA50: {trend}\n"
             f"📉 RSI: {number(rsi)}\n"
