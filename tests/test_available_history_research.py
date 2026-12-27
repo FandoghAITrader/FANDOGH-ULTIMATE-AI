@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from scripts.run_available_history_research import (
-    evaluate, load_feed, resolve_bar_exit, summarize_trades,
+    adx_regimes, evaluate, load_feed, resolve_bar_exit, summarize_trades,
 )
 
 
@@ -58,6 +58,28 @@ class AvailableHistoryResearchTests(unittest.TestCase):
         self.assertEqual(report["closed_trade_metrics"]["gross_r_total"], 1.0)
         self.assertEqual(report["cost_sensitivity_only_not_actual_costs"][0]["net_r_sensitivity"], 0.96)
         self.assertFalse(report["cost_sensitivity_only_not_actual_costs"][0]["is_actual_fee_estimate"])
+
+    def test_regime_labels_are_causal_and_complete(self):
+        rows = self.make_rows(140)
+        labels = adx_regimes(rows)
+        self.assertEqual(len(labels), len(rows))
+        changed_future = [dict(row) for row in rows]
+        for row in changed_future[100:]:
+            row["high"] += 500
+            row["low"] -= 500
+        changed_labels = adx_regimes(changed_future)
+        self.assertEqual(labels[:100], changed_labels[:100])
+        self.assertTrue(set(labels).issubset({"UNKNOWN", "TREND", "RANGE", "TRANSITION"}))
+
+    def test_regime_breakdown_is_descriptive_and_complete(self):
+        trades = [
+            {"direction": "LONG", "regime": "TREND", "exit_reason": "TARGET", "gross_r": 2.0},
+            {"direction": "SHORT", "regime": "RANGE", "exit_reason": "STOP", "gross_r": -1.0},
+        ]
+        report = summarize_trades(trades)
+        self.assertEqual(report["regime_breakdown"]["TREND"]["trades"], 1)
+        self.assertEqual(report["regime_breakdown"]["RANGE"]["gross_r_total"], -1.0)
+        self.assertEqual(report["regime_breakdown"]["TRANSITION"]["trades"], 0)
 
     def test_archive_gap_fails_closed(self):
         with tempfile.TemporaryDirectory() as temp:
