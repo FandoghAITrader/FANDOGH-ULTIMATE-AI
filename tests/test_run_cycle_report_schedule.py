@@ -1,5 +1,6 @@
 
 import unittest
+from unittest.mock import patch
 from datetime import datetime, timezone
 
 import run_cycle
@@ -76,6 +77,30 @@ class RunCycleReportScheduleTests(unittest.TestCase):
             bucket,
             "2026-12-24T10:00:00+00:00",
         )
+
+    def test_periodic_report_uses_live_monitor_not_historical_summary(self):
+        class Telegram:
+            def __init__(self):
+                self.message = None
+
+            def send_status(self, message):
+                self.message = message
+                return True
+
+        class Bot:
+            telegram = Telegram()
+
+        bot = Bot()
+        now = datetime(2026, 12, 24, 12, 35, tzinfo=timezone.utc)
+        state = {}
+        with patch("run_cycle.monitoring_report", return_value="LIVE OPEN POSITIONS"):
+            with patch("run_cycle.build_report", side_effect=AssertionError("historical report called")):
+                with patch("run_cycle.save_report_state"):
+                    self.assertTrue(run_cycle.send_periodic_report(bot, {}, now=now, state=state))
+
+        self.assertIn("LIVE OPEN POSITIONS", bot.telegram.message)
+        self.assertNotIn("خلاصه عملکرد معاملات", bot.telegram.message)
+        self.assertNotIn("جزئیات آخرین معاملات بسته‌شده", bot.telegram.message)
 
     def test_failed_delivery_does_not_mark_report_as_sent(self):
         state = {}
