@@ -93,9 +93,11 @@ def apply_historical_funding(
             settle_time = record["settle_time"]
             rate = float(record["settle_rate"])
             record_id = str(record["id"])
+            funding_type = record.get("funding_type", 0)
             if (
                 isinstance(settle_time, bool) or not isinstance(settle_time, int)
                 or settle_time <= 0 or not math.isfinite(rate)
+                or isinstance(funding_type, bool) or funding_type not in (0, 1)
             ):
                 raise ValueError
         except (KeyError, TypeError, ValueError, OverflowError):
@@ -105,6 +107,11 @@ def apply_historical_funding(
         # the exit candle. Events outside this interval do not apply.
         if settle_time < entry_time or settle_time > exit_time + interval - 1:
             continue
+        # Toobit labels type=1 as a special-dividend funding record. The public
+        # API reference does not define its position-side cash-flow convention,
+        # so do not treat it as ordinary funding or guess its sign.
+        if funding_type == 1:
+            return {**base, "funding_status": "SPECIAL_DIVIDEND_SETTLEMENT_UNSUPPORTED"}
         if settle_time == entry_time:
             return {**base, "funding_status": "AMBIGUOUS_ENTRY_SETTLEMENT"}
         if exit_time <= settle_time < exit_time + interval:
@@ -140,7 +147,7 @@ def apply_historical_funding(
             "mark_price": mark,
             "underlying_quantity": quantity * exposure_fraction,
             "funding_pnl": round(cash_flow, 10),
-            "funding_type": record.get("funding_type", 0),
+            "funding_type": funding_type,
         })
 
     final_net = float(costs["net_pnl_before_funding"]) + total
