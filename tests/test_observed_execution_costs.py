@@ -87,6 +87,21 @@ class ObservedExecutionCostTests(unittest.TestCase):
         self.assertAlmostEqual(result["round_trip_spread_cost_estimate_usdt"], 0.63)
         self.assertIsNone(result["round_trip_cost_estimate_usdt"])
 
+    def test_summary_exposes_quote_cost_coverage_separately_from_net_pnl(self):
+        record = self.make_record()
+        summary = PaperMetrics.summarize([record])
+        self.assertEqual(summary["exit_quote_complete_signals"], 1)
+        self.assertEqual(summary["round_trip_quote_fee_measured_signals"], 1)
+        self.assertAlmostEqual(
+            summary["total_round_trip_quote_spread_cost_estimate_usdt"], 0.63
+        )
+        self.assertAlmostEqual(
+            summary["total_round_trip_quote_cost_estimate_usdt"], 1.06
+        )
+        # Quote observations never masquerade as confirmed fills or net PnL.
+        self.assertEqual(summary["net_measured_signals"], 0)
+        self.assertIsNone(summary["total_net_pnl"])
+
     def test_manual_close_without_timestamped_exit_quote_is_excluded(self):
         record = self.make_record("MANUALLY_CLOSED", 0)
         record["evaluation_status"] = "MANUALLY_CLOSED"
