@@ -1,0 +1,68 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from research_pipeline import aggregate_timeframe, build_research_report, load_15m_archive
+
+
+def candle(timestamp, price):
+    return {"time": timestamp, "open": price, "high": price + 1,
+            "low": price - 1, "close": price + 0.5, "volume": 1}
+
+
+class ResearchPipelineTests(unittest.TestCase):
+    def test_aggregate_requires_complete_bucket(self):
+        base = [candle(i * 900_000, 100 + i) for i in range(4)]
+        self.assertEqual(len(aggregate_timeframe(base, "1h")), 1)
+        self.assertEqual(aggregate_timeframe(base[:3], "1h"), [])
+
+    def test_archive_loader_rejects_gaps(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp) / "BTC_USDT_SPOT" / "15m"
+            folder.mkdir(parents=True)
+            path = folder / "2026-01-01.csv"
+            path.write_text(
+                "time,open,high,low,close,volume\n"
+                "1767225600000,100,102,99,101,1\n"
+                "1767226500000,101,103,100,102,1\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "ARCHIVE_COVERAGE_GAP"):
+                load_15m_archive(Path(temp), "BTC/USD")
+
+    def test_report_blocks_promotion_without_oos_folds(self):
+        with tempfile.TemporaryDirectory() as temp:
+            report = build_research_report([], [], Path(temp), [])
+        self.assertFalse(report["promotion_gate"]["eligible_for_human_review"])
+        self.assertFalse(report["automatic_promotion"])
+        self.assertEqual(report["mode"], "READ_ONLY_PAPER_RESEARCH")
+
+    def test_report_uses_actual_stop_for_matched_signal(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            folder = root / "BTC_USDT_SPOT" / "15m"
+            folder.mkdir(parents=True)
+            rows = ["time,open,high,low,close,volume"]
+            start = 1_767_225_600_000
+            for index in range(4 * 30):
+                price = 100 + index * 0.1
+                rows.append(f"{start + index * 900000},{price},{price+1},{price-1},{price+0.5},1")
+            (folder / "2026-01-01.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+            opportunities = [{
+                "opportunity_id": "BTC/USD|1h|LONG|1767225600000",
+                "market": "BTC/USD", "timeframe": "1h", "direction": "LONG",
+                "signal_candle_time": str(start + 3 * 900000),
+                "latest_status": "APPROVED_PAPER_SIGNAL",
+                "latest_context": {"price": 100.5, "atr": 2.0},
+            }]
+            trades = [{
+                "market": "BTC/USD", "timeframe": "1h", "direction": "LONG",
+                "signal_candle_time": str(start + 3 * 900000),
+                "entry": 101, "stop_loss": 99, "strategy": "FANDOGH_MULTI_FACTOR",
+            }]
+            report = build_research_report(opportunities, trades, root, [])
+        self.assertEqual(report["opportunity_outcomes"][0]["risk_basis"], "ACTUAL_PAPER_SIGNAL_STOP")
+
+
+if __name__ == "__main__":
+    unittest.main()
