@@ -151,6 +151,7 @@ class PerformanceLifecycleTests(unittest.TestCase):
         self.record["funding_timing_version"] = 1
         self.record["funding_status"] = "PENDING"
         self.record["funding_included"] = False
+        self.engine.save()
         candle_time = (
             PerformanceEngine.timestamp_ms(self.record["created_at"]) + 300_000
         )
@@ -176,6 +177,7 @@ class PerformanceLifecycleTests(unittest.TestCase):
             "funding_timing_version": 1,
             "funding_included": False,
         })
+        self.engine.save()
         result = {
             "funding_included": True,
             "funding_pnl": -1.25,
