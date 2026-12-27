@@ -16,6 +16,7 @@ from strategy_engine import StrategyEngine
 from signal_engine import SignalEngine
 from signal_validator import SignalValidator
 from market_intelligence import MarketIntelligence
+from market_regime_engine import MarketRegimeEngine
 from liquidity_engine import LiquidityEngine
 from order_block_engine import OrderBlockEngine
 from multi_timeframe import MultiTimeframeAnalyzer
@@ -1140,6 +1141,11 @@ class UltimateAI:
             structure.get("trend", "UNKNOWN")
         )
 
+        market_regime = MarketRegimeEngine().analyze(
+            item.get("candles"),
+            decision_indicators,
+        )
+
         decision = self.decision_engine.analyze(
             indicators=decision_indicators,
             strategy=strategy,
@@ -1147,6 +1153,7 @@ class UltimateAI:
             liquidity=liquidity,
             order_blocks=order_blocks,
             multi_timeframe=mtf,
+            market_regime=market_regime,
         )
 
         if not isinstance(decision, dict):
@@ -1396,6 +1403,10 @@ class UltimateAI:
             "short_votes": strategy.get("short_votes"),
 
             "quality_score": float(quality_score),
+            "market_regime": market_regime.get("regime"),
+            "market_regime_direction": market_regime.get("direction"),
+            "market_regime_atr_ratio": market_regime.get("atr_ratio"),
+            "market_regime_efficiency": market_regime.get("trend_efficiency"),
 
             "trend": structure.get("trend"),
             "market_trend": decision_structure.get("market_trend"),
