@@ -70,8 +70,10 @@ class EdgeEvaluatorTests(unittest.TestCase):
         ]
         records[0]["direction"] = "LONG"
         records[1]["direction"] = "LONG"
-        records[2]["direction"] = "SHORT"
-        records[3]["direction"] = "SHORT"
+        for record in records[2:]:
+            record["direction"] = "SHORT"
+            record["stop_loss"] = 110.0
+            record["take_profits"] = [90.0, 80.0, 70.0]
         report = evaluate_edge(records)
         directions = report["dimensions"]["direction"]
         self.assertEqual(set(directions), {"LONG", "SHORT"})
