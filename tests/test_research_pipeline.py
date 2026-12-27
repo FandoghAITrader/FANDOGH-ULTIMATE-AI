@@ -47,7 +47,7 @@ class ResearchPipelineTests(unittest.TestCase):
             for index in range(4 * 30):
                 price = 100 + index * 0.1
                 rows.append(f"{start + index * 900000},{price},{price+1},{price-1},{price+0.5},1")
-            (folder / "2026-01-01.csv").write_text("\\n".join(rows) + "\\n", encoding="utf-8")
+            (folder / "2026-01-01.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
             signal_open = start - 2 * 3_600_000
             opportunities = [{
                 "opportunity_id": "BTC/USD|1h|LONG|old",
