@@ -66,6 +66,9 @@ def _group_key(record, dimension):
         return _label(record.get("timeframe"))
     if dimension == "strategy":
         return _label(record.get("strategy"))
+    if dimension == "direction":
+        direction = _label(record.get("direction"))
+        return direction if direction in ("LONG", "SHORT") else "UNKNOWN"
     if dimension == "regime":
         return _market_regime(record)
     if dimension == "confidence_band":
@@ -349,7 +352,7 @@ def evaluate_edge(records):
         ),
     })
 
-    for dimension in ("market", "timeframe", "strategy", "regime", "confidence_band"):
+    for dimension in ("market", "timeframe", "strategy", "direction", "regime", "confidence_band"):
         groups = defaultdict(list)
         for record in closed_records:
             groups[_group_key(record, dimension)].append(record)
