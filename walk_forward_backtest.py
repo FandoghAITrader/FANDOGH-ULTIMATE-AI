@@ -333,12 +333,15 @@ class WalkForwardBacktester:
             and item["costs"].get("net_pnl_before_funding") is not None
         ]
         complete_cost_coverage = bool(closed) and len(cost_records) == len(closed)
-        has_perpetual = any(
-            item.get("net_pnl_status") == "FUNDING_NOT_INCLUDED"
-            for item in cost_records
-        )
         has_synthetic_short = any(
             item.get("net_pnl_status") == "SYNTHETIC_SHORT_BORROW_COST_EXCLUDED"
+            for item in cost_records
+        )
+        # Preserve compatibility with older/per-test perpetual cost records
+        # that carry net_pnl=None but predate the explicit status field.
+        has_perpetual = any(
+            item.get("net_pnl") is None
+            and item.get("net_pnl_status") != "SYNTHETIC_SHORT_BORROW_COST_EXCLUDED"
             for item in cost_records
         )
         if not complete_cost_coverage:
