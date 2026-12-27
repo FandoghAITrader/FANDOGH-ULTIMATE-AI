@@ -1,12 +1,15 @@
 # Toobit low-timeframe archive
 
 The archive_toobit_history.py collector stores completed public Toobit candles
-for BTCUSDT spot and XAU-SWAP-USDT perpetual in UTC-day CSV partitions:
+for BTC-SWAP-USDT and XAU-SWAP-USDT perpetual contracts in UTC-day CSV partitions:
 
-- data/market_history/BTC_USDT_SPOT/5m/
-- data/market_history/BTC_USDT_SPOT/15m/
+- data/market_history/BTC_USDT_PERPETUAL/5m/
+- data/market_history/BTC_USDT_PERPETUAL/15m/
 - data/market_history/XAU_USDT_PERPETUAL/5m/
 - data/market_history/XAU_USDT_PERPETUAL/15m/
+
+Both feeds are USDT-settled Toobit perpetual instruments. No spot symbols or
+spot candles are used by the live analysis or this archive.
 
 The scheduled GitHub Actions workflow runs every 15 minutes and can also be
 started manually. This cadence is intentionally more frequent than the 5m and
