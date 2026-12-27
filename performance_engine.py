@@ -1401,9 +1401,18 @@ class PerformanceEngine:
             if not isinstance(observations, list):
                 observations = []
                 record["exit_quote_observations"] = observations
-            if len(observations) < 12:
+            observation_key = (str(level), int(candle_time))
+            already_recorded = any(
+                isinstance(existing, dict)
+                and (
+                    str(existing.get("level")),
+                    self.timestamp_ms(existing.get("candle_time")),
+                ) == observation_key
+                for existing in observations
+            )
+            if not already_recorded and len(observations) < 12:
                 observations.append(observation)
-            if final:
+            if final and record.get("final_exit_quote_observation") is None:
                 record["final_exit_quote_observation"] = copy.deepcopy(observation)
             return observation
 
