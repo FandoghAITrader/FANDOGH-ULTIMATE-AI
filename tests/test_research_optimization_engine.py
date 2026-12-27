@@ -26,6 +26,19 @@ class ResearchOptimizationEngineTests(unittest.TestCase):
         self.assertEqual(result[1]["mfe_r"], 1.0)
         self.assertEqual(result[1]["mae_r"], 2.0)
 
+    def test_rejects_non_contiguous_post_signal_archive(self):
+        rows = [candle(2000, 100, 101, 99, 100), candle(3000, 100, 101, 99, 100)]
+        opportunity = {
+            "market": "BTC/USD", "timeframe": "1h", "direction": "LONG",
+            "signal_candle_time": 1000, "expected_first_candle_time": 1500,
+            "reference_price": 100, "risk_distance": 1,
+        }
+        result = evaluate_opportunity_outcomes(
+            [opportunity], {("BTC/USD", "1h"): rows}, (1,)
+        )
+        self.assertEqual(result[0]["evaluation_status"], "NOT_EVALUABLE")
+        self.assertEqual(result[0]["reason"], "POST_SIGNAL_ARCHIVE_COVERAGE_GAP")
+
     def test_missing_risk_is_not_evaluated(self):
         result = evaluate_opportunity_outcomes(
             [{"market": "BTC/USD", "timeframe": "1h", "direction": "LONG",
