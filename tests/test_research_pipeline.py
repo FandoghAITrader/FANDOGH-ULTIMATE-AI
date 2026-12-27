@@ -103,6 +103,31 @@ class ResearchPipelineTests(unittest.TestCase):
         self.assertEqual(result[0]["mean_mfe_r_partial"], 2.0)
         self.assertEqual(result[0]["interpretation"], "MIXED_COMPLETE_AND_PARTIAL")
 
+    def test_report_counts_historical_approved_audit_events(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            folder = root / "BTC_USDT_SPOT" / "15m"
+            folder.mkdir(parents=True)
+            rows = ["time,open,high,low,close,volume"]
+            start = 1_767_225_600_000
+            for index in range(40):
+                price = 100 + index * 0.1
+                rows.append(f"{start + index * 900000},{price},{price+1},{price-1},{price+0.5},1")
+            (folder / "2026-01-01.csv").write_text("\\n".join(rows) + "\\n", encoding="utf-8")
+            signal_time = start + 30 * 900000
+            opportunity = {
+                "opportunity_id": "BTC/USD|1h|LONG|1767225600000",
+                "market": "BTC/USD", "timeframe": "1h", "direction": "LONG",
+                "signal_candle_time": str(signal_time),
+                "latest_status": "REJECTED_DECISION",
+                "events": [{"status": "APPROVED_PAPER_SIGNAL"}, {"status": "REJECTED_DECISION"}],
+            }
+            report = build_research_report([opportunity], [], root, [])
+        counts = report["counts"]
+        self.assertEqual(counts["opportunity_statuses"]["REJECTED_DECISION"], 1)
+        self.assertEqual(counts["audit_event_statuses"]["APPROVED_PAPER_SIGNAL"], 1)
+        self.assertEqual(counts["approved_latest_opportunities"], 0)
+        self.assertEqual(counts["approved_historical_opportunities"], 1)
     def test_report_blocks_promotion_without_oos_folds(self):
         with tempfile.TemporaryDirectory() as temp:
             report = build_research_report([], [], Path(temp), [])
