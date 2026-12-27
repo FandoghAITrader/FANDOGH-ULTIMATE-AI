@@ -810,9 +810,22 @@ def register_approved_candidates(bot, candidates):
                 if _created_utc_date(blocking_record.get("created_at")) == now.date()
                 else "Existing PAPER record has an invalid creation timestamp; daily slot fails closed"
             )
+            blocker_created_date = _created_utc_date(
+                blocking_record.get("created_at")
+            )
             logger.warning(
-                "Daily signal slot unavailable for %s: %s",
+                "DAILY_SLOT_BLOCKER | timeframe=%s | record_id=%s | market=%s | "
+                "direction=%s | status=%s | created_at=%s | created_utc_date=%s | "
+                "closed_at=%s | evaluation_status=%s | reason=%s",
                 timeframe,
+                blocking_record.get("id"),
+                blocking_record.get("market"),
+                blocking_record.get("direction", blocking_record.get("signal")),
+                blocking_record.get("status"),
+                blocking_record.get("created_at"),
+                blocker_created_date.isoformat() if blocker_created_date else "INVALID",
+                blocking_record.get("closed_at"),
+                blocking_record.get("evaluation_status"),
                 reason,
             )
             for candidate in timeframe_candidates:
