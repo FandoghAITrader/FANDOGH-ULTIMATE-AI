@@ -364,9 +364,28 @@ def build_research_report(opportunities, trades, archive_root: Path, folds=None)
     strategy = compare_strategies(closed, minimum_sample=30)
     gate = promotion_gate(folds or [])
     status_counts = defaultdict(int)
+    audit_event_status_counts = defaultdict(int)
+    approved_event_opportunity_ids = set()
+    approved_latest_opportunity_ids = set()
+    approved_event_trade_matches = set()
     outcome_counts = defaultdict(int)
     for item in enriched:
-        status_counts[str(item.get("latest_status", item.get("status", "UNKNOWN")))] += 1
+        latest_status = str(item.get("latest_status", item.get("status", "UNKNOWN")))
+        status_counts[latest_status] += 1
+        if latest_status == "APPROVED_PAPER_SIGNAL":
+            approved_latest_opportunity_ids.add(item.get("opportunity_id"))
+        events = item.get("events", [])
+        if isinstance(events, list):
+            for event in events:
+                if not isinstance(event, dict):
+                    continue
+                event_status = str(event.get("status", "UNKNOWN"))
+                audit_event_status_counts[event_status] += 1
+                if event_status == "APPROVED_PAPER_SIGNAL":
+                    opportunity_id = item.get("opportunity_id")
+                    approved_event_opportunity_ids.add(opportunity_id)
+                    if _match_trade(item, trades):
+                        approved_event_trade_matches.add(opportunity_id)
     for item in outcomes:
         outcome_counts[item.get("evaluation_status", "UNKNOWN")] += 1
 
@@ -412,6 +431,10 @@ def build_research_report(opportunities, trades, archive_root: Path, folds=None)
             "opportunities": len(enriched),
             "closed_paper_trades": len(closed),
             "opportunity_statuses": dict(sorted(status_counts.items())),
+            "audit_event_statuses": dict(sorted(audit_event_status_counts.items())),
+            "approved_latest_opportunities": len(approved_latest_opportunity_ids),
+            "approved_historical_opportunities": len(approved_event_opportunity_ids),
+            "approved_historical_opportunities_with_trade_match": len(approved_event_trade_matches),
             "outcome_statuses": dict(sorted(outcome_counts.items())),
         },
         "opportunity_outcomes": outcomes,
