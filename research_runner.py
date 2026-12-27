@@ -14,6 +14,8 @@ from research_optimization_engine import (
     classify_market_regime,
     evaluate_opportunity_outcomes,
     execution_diagnostics,
+    compare_strategies,
+    promotion_gate,
 )
 
 ROOT = Path(__file__).resolve().parent
@@ -183,6 +185,8 @@ def build_research_report(opportunities, trades, candles_by_market, observed_at=
     partial = sum(row.get("evaluation_status") == "PARTIAL" for row in outcomes)
 
     gross_trade_rows = []
+    comparison_rows = []
+    execution_rows = []
     for trade in trades:
         if not isinstance(trade, dict) or trade.get("status") != "CLOSED":
             continue
@@ -199,6 +203,18 @@ def build_research_report(opportunities, trades, candles_by_market, observed_at=
                 "strategy": trade.get("strategy"), "result": trade.get("result"),
                 "gross_r_from_final_exit": round(signed / risk, 6),
                 "closed_at": trade.get("closed_at"),
+            })
+            comparison_rows.append({
+                "status": "CLOSED", "strategy": trade.get("strategy"),
+                "regime": "UNKNOWN", "net_r": trade.get("net_r"),
+            })
+            market_context = trade.get("market_context") if isinstance(trade.get("market_context"), dict) else {}
+            execution_rows.append({
+                "expected_entry": market_context.get("price"),
+                "actual_entry": entry,
+                "fees": trade.get("fees"),
+                "slippage_cost": trade.get("slippage_cost"),
+                "net_r": trade.get("net_r"),
             })
         except (KeyError, TypeError, ValueError, ZeroDivisionError):
             continue
@@ -230,6 +246,11 @@ def build_research_report(opportunities, trades, candles_by_market, observed_at=
             "horizon_unit": "15-minute archived candles",
             "risk_unit_note": "Actual paper stop distance when matched; otherwise ATR proxy. ATR-proxy rows are not realized trade R.",
         },
+        "strategy_comparison": compare_strategies(comparison_rows),
+        "execution_diagnostics": {
+            **execution_diagnostics(execution_rows),
+            "entry_slippage_interpretation": "Reference candle close versus registered paper entry; not verified exchange fill slippage.",
+        },
         "closed_paper_trades": {
             "count": len([t for t in trades if isinstance(t, dict) and t.get("status") == "CLOSED"]),
             "gross_exit_r_samples": len(gross_trade_rows),
@@ -238,11 +259,7 @@ def build_research_report(opportunities, trades, candles_by_market, observed_at=
             "trades": gross_trade_rows[:500],
             "net_performance": "NOT_CALCULATED: complete fee, slippage, funding and position-size accounting is not established for every record.",
         },
-        "promotion": {
-            "eligible_for_human_review": False,
-            "automatic_promotion": False,
-            "reason": "This report is descriptive research, not a validated out-of-sample promotion study.",
-        },
+        "promotion": promotion_gate([]),
         "production_policy_changed": False,
     }
 
