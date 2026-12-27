@@ -68,10 +68,29 @@ def apply_historical_funding(
         target_times = trade.get("target_hit_candle_times", [None, None, None])
         if not isinstance(target_times, (list, tuple)) or len(target_times) != 3:
             raise ValueError
-        for value in target_times:
-            if value is not None and (
-                not isinstance(value, int) or isinstance(value, bool) or value <= 0
-            ):
+        highest = trade.get(
+            "highest_target_hit",
+            sum(value is not None for value in target_times),
+        )
+        if (
+            isinstance(highest, bool) or not isinstance(highest, int)
+            or not 0 <= highest <= 3
+        ):
+            raise ValueError
+        previous_target_time = None
+        for index, value in enumerate(target_times):
+            if index < highest:
+                if (
+                    not isinstance(value, int) or isinstance(value, bool)
+                    or value < entry_time or value > exit_time
+                    or (
+                        previous_target_time is not None
+                        and value < previous_target_time
+                    )
+                ):
+                    raise ValueError
+                previous_target_time = value
+            elif value is not None:
                 raise ValueError
         records = list(funding_records or [])
         mark_map = {}
@@ -82,16 +101,29 @@ def apply_historical_funding(
                 isinstance(timestamp, int) and not isinstance(timestamp, bool)
                 and timestamp > 0 and _finite(price) and float(price) > 0
             ):
-                mark_map[timestamp] = float(price)
+                normalized_price = float(price)
+                if (
+                    timestamp in mark_map
+                    and not math.isclose(
+                        mark_map[timestamp], normalized_price,
+                        rel_tol=1e-12, abs_tol=1e-12,
+                    )
+                ):
+                    raise ValueError
+                mark_map[timestamp] = normalized_price
     except (TypeError, ValueError, AttributeError):
         return {**base, "funding_status": "INVALID_FUNDING_OR_MARK_DATA"}
 
     payments = []
     total = 0.0
+    seen_records = {}
     for record in records:
         try:
             settle_time = record["settle_time"]
-            rate = float(record["settle_rate"])
+            raw_rate = record["settle_rate"]
+            if isinstance(raw_rate, bool):
+                raise ValueError
+            rate = float(raw_rate)
             record_id = str(record["id"])
             funding_type = record.get("funding_type", 0)
             if (
@@ -102,6 +134,18 @@ def apply_historical_funding(
                 raise ValueError
         except (KeyError, TypeError, ValueError, OverflowError):
             return {**base, "funding_status": "INVALID_FUNDING_RECORD"}
+
+        # A repeated API row must never be counted twice. Identical overlap
+        # rows are safely collapsed; conflicting rows for one ID fail closed.
+        fingerprint = (settle_time, rate, funding_type)
+        if record_id in seen_records:
+            if seen_records[record_id] != fingerprint:
+                return {
+                    **base,
+                    "funding_status": "DUPLICATE_FUNDING_RECORD_CONFLICT",
+                }
+            continue
+        seen_records[record_id] = fingerprint
 
         # Position is open at entry candle open and closes sometime inside
         # the exit candle. Events outside this interval do not apply.

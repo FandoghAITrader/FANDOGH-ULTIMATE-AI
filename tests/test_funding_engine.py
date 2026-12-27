@@ -121,5 +121,65 @@ class HistoricalFundingEngineTests(unittest.TestCase):
         self.assertEqual(result["funding_status"], "AMBIGUOUS_ENTRY_SETTLEMENT")
 
 
+    def test_duplicate_identical_funding_rows_are_counted_once(self):
+        result = apply_historical_funding(
+            self.trade, self.records * 2, self.marks, True
+        )
+        self.assertTrue(result["funding_included"])
+        self.assertAlmostEqual(result["funding_pnl"], -5.0)
+        self.assertEqual(len(result["funding_payments"]), 1)
+
+    def test_conflicting_duplicate_funding_id_fails_closed(self):
+        duplicate = dict(self.records[0], settle_rate=0.002)
+        result = apply_historical_funding(
+            self.trade, self.records + [duplicate], self.marks, True
+        )
+        self.assertFalse(result["funding_included"])
+        self.assertEqual(
+            result["funding_status"],
+            "DUPLICATE_FUNDING_RECORD_CONFLICT",
+        )
+
+    def test_boolean_funding_rate_is_rejected(self):
+        records = [dict(self.records[0], settle_rate=True)]
+        result = apply_historical_funding(
+            self.trade, records, self.marks, True
+        )
+        self.assertEqual(result["funding_status"], "INVALID_FUNDING_RECORD")
+
+    def test_conflicting_duplicate_mark_timestamp_fails_closed(self):
+        marks = self.marks + [{"time": self.event_time, "open": 2600.0}]
+        result = apply_historical_funding(
+            self.trade, self.records, marks, True
+        )
+        self.assertEqual(
+            result["funding_status"], "INVALID_FUNDING_OR_MARK_DATA"
+        )
+
+    def test_target_timing_after_exit_is_rejected(self):
+        trade = dict(self.trade, target_hit_candle_times=[
+            self.trade["exit_candle_time"] + self.hour, None, None
+        ])
+        result = apply_historical_funding(
+            trade, self.records, self.marks, True
+        )
+        self.assertEqual(
+            result["funding_status"], "INVALID_FUNDING_OR_MARK_DATA"
+        )
+
+    def test_target_timing_must_be_chronological(self):
+        trade = dict(self.trade, target_hit_candle_times=[
+            self.entry + 3 * self.hour,
+            self.entry + self.hour,
+            None,
+        ])
+        result = apply_historical_funding(
+            trade, self.records, self.marks, True
+        )
+        self.assertEqual(
+            result["funding_status"], "INVALID_FUNDING_OR_MARK_DATA"
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
