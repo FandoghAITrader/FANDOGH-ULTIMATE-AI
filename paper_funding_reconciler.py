@@ -81,7 +81,12 @@ def reconcile_closed_futures(performance, now_ms=None):
         ):
             continue
         position = record.get("position_size")
-        if not isinstance(position, dict) or position.get("instrument_type") != "USDT_PERPETUAL":
+        if not isinstance(position, dict):
+            continue
+        if (
+            position.get("instrument_type") != "USDT_PERPETUAL"
+            and record.get("market") not in ("BTC/USD", "XAU/USD")
+        ):
             continue
         if record.get("funding_included") is True:
             continue
