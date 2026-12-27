@@ -34,6 +34,18 @@ class RunCycleDispatchTests(unittest.TestCase):
         self.market_results = {
             "BTC/USD": {
                 "status": "OK",
+                "data_source": "TOOBIT_PERPETUAL",
+                "source_symbol": "BTC-SWAP-USDT",
+                "trading_rules": {
+                    "instrument_type": "USDT_PERPETUAL",
+                    "contract_multiplier": 0.001,
+                },
+                "best_bid": 99.9,
+                "best_ask": 100.1,
+                "book_mid_price": 100.0,
+                "book_time": now_ms - 1000,
+                "book_age_seconds": 1.0,
+                "book_source": "TOOBIT_PERPETUAL_BEST_BID_ASK",
                 "candles": [candle(now_ms - 960_000, 100)],
                 "timeframes": {
                     "1h": [candle(now_ms - 3_660_000, 100)],
@@ -42,6 +54,18 @@ class RunCycleDispatchTests(unittest.TestCase):
             },
             "XAU/USD": {
                 "status": "OK",
+                "data_source": "TOOBIT_PERPETUAL",
+                "source_symbol": "XAU-SWAP-USDT",
+                "trading_rules": {
+                    "instrument_type": "USDT_PERPETUAL",
+                    "contract_multiplier": 1.0,
+                },
+                "best_bid": 199.9,
+                "best_ask": 200.1,
+                "book_mid_price": 200.0,
+                "book_time": now_ms - 1000,
+                "book_age_seconds": 1.0,
+                "book_source": "TOOBIT_PERPETUAL_BEST_BID_ASK",
                 "candles": [candle(now_ms - 960_000, 200)],
                 "timeframes": {
                     "1h": [candle(now_ms - 3_660_000, 200)],
@@ -87,6 +111,22 @@ class RunCycleDispatchTests(unittest.TestCase):
         self.bot.deliver_pending_notifications.assert_called_once()
         self.bot.performance.save.assert_called_once()
         self.bot.telegram.close.assert_called_once()
+
+    def test_verified_perpetual_quote_context_is_forwarded_to_all_lifecycle_checks(self):
+        run_cycle.run_cycle()
+        calls = self.bot.evaluate_market_performance.call_args_list
+        self.assertEqual(len(calls), 6)
+        btc_call = next(
+            call for call in calls
+            if call.args[0] == "BTC/USD" and call.kwargs.get("timeframe") == "15m"
+        )
+        context = btc_call.kwargs["instrument_context"]
+        self.assertEqual(context["data_source"], "TOOBIT_PERPETUAL")
+        self.assertEqual(context["contract_symbol"], "BTC-SWAP-USDT")
+        self.assertEqual(context["best_bid"], 99.9)
+        self.assertEqual(context["best_ask"], 100.1)
+        self.assertEqual(context["book_mid_price"], 100.0)
+        self.assertEqual(context["book_time"], self.market_results["BTC/USD"]["book_time"])
 
     def test_only_highest_quality_candidate_is_registered_per_market_and_timeframe(self):
         candidates = [
