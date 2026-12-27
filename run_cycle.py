@@ -890,9 +890,18 @@ def run_cycle():
         # availability. Failed delivery does not advance the persisted bucket,
         # so the next five-minute cycle can retry it.
         try:
-            send_periodic_report(bot, market_results)
+            # Persist the trade snapshot before reporting its statistics. If
+            # this fails, skip the report rather than announce unsaved results.
+            bot.performance.save()
         except Exception:
-            logger.exception("Two-hour Telegram report failed")
+            logger.exception(
+                "Performance save failed before two-hour report; report skipped"
+            )
+        else:
+            try:
+                send_periodic_report(bot, market_results)
+            except Exception:
+                logger.exception("Two-hour Telegram report failed")
 
     finally:
         try:
