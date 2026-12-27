@@ -7,6 +7,7 @@ import pandas as pd
 
 from run_paper_backtest import (
     load_archived_low_timeframe_candles,
+    ARCHIVE_MARKET_KEYS,
     merge_low_timeframe_history,
 )
 
@@ -63,7 +64,7 @@ class LowTimeframeArchiveBacktestTests(unittest.TestCase):
             day = datetime.fromtimestamp(
                 timestamp / 1000, timezone.utc
             ).strftime("%Y-%m-%d")
-            folder = root / "BTC_USDT_SPOT" / "5m"
+            folder = root / "BTC_USDT_PERPETUAL" / "5m"
             folder.mkdir(parents=True)
             self.frame([timestamp]).to_csv(
                 folder / f"{day}.csv", index=False
@@ -77,6 +78,9 @@ class LowTimeframeArchiveBacktestTests(unittest.TestCase):
                 "BTC/USD", "5m", timestamp, timestamp, archive_root=root
             )
             self.assertEqual(result["time"].tolist(), [timestamp])
+
+    def test_btc_archive_key_is_perpetual_not_spot(self):
+        self.assertEqual(ARCHIVE_MARKET_KEYS["BTC/USD"], "BTC_USDT_PERPETUAL")
 
     def test_missing_archive_returns_empty_frame_without_fabrication(self):
         with tempfile.TemporaryDirectory() as directory:

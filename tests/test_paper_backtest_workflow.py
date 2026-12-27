@@ -123,10 +123,11 @@ class PaperBacktestWorkflowTests(unittest.TestCase):
         self.assertIn("1h", self.workflow)
         self.assertIn("4h", self.workflow)
 
-    def test_guide_discloses_spot_short_and_strategy_attribution_limits(self):
-        self.assertIn("cannot be shorted", self.guide)
+    def test_guide_discloses_futures_only_and_strategy_attribution_limits(self):
+        self.assertIn("USDT-M perpetual contracts", self.guide)
         self.assertIn("does **not** claim isolated counterfactual performance", self.guide)
         self.assertIn("200 completed candles", self.guide)
+        self.assertNotIn("BTC spot", self.guide)
 
     def test_perpetual_net_pnl_funding_limitation_is_documented(self):
         self.assertIn("historical funding payments", self.guide)

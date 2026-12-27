@@ -68,7 +68,7 @@ def auxiliary_history_start(
 
 
 ARCHIVE_MARKET_KEYS = {
-    "BTC/USD": "BTC_USDT_SPOT",
+    "BTC/USD": "BTC_USDT_PERPETUAL",
     "XAU/USD": "XAU_USDT_PERPETUAL",
 }
 LOW_TIMEFRAME_ARCHIVE_ROOT = Path("data/market_history")

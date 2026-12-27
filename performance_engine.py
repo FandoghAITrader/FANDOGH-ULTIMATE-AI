@@ -120,6 +120,11 @@ class PerformanceEngine:
         "multi_timeframe_status", "entry_timeframe_trend",
         "main_timeframe_trend", "price_position",
         "is_pullback", "data_source", "data_age_minutes",
+        "contract_symbol", "instrument_type", "contract_multiplier",
+        "mark_price", "mark_price_time", "mark_price_age_seconds",
+        "funding_rate", "funding_period", "funding_period_ms",
+        "next_funding_time", "funding_rate_cap", "funding_rate_floor",
+        "funding_retrieved_at", "mark_price_source", "funding_source",
     }
 
     def __init__(self, filename="performance.json"):
