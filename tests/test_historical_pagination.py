@@ -43,7 +43,7 @@ class HistoricalPaginationTests(unittest.TestCase):
         self.assertEqual(int(result["time"].iloc[-1]), start + 4 * interval)
         self.assertEqual(get.call_count, 3)
         self.assertEqual(
-            [call.kwargs["params"]["startTime"] for call in get.call_args_list],
+            [call.args[0]["startTime"] for call in get.call_args_list],
             [start, start + 2 * interval, start + 4 * interval],
         )
 
