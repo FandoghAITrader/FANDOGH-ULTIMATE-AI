@@ -132,31 +132,57 @@ def execution_diagnostics(trades: Iterable[dict]) -> dict:
 
 
 def compare_strategies(trades: Iterable[dict], minimum_sample: int = 30) -> dict:
-    """Compare closed trades by strategy/regime; small samples are not proof."""
+    """Compare gross and net outcomes by market, timeframe, strategy, and regime."""
     if minimum_sample < 1:
         raise ValueError("minimum_sample must be positive")
     groups = defaultdict(list)
     for trade in trades:
         if not isinstance(trade, dict) or trade.get("status") != "CLOSED":
             continue
-        groups[(str(trade.get("strategy") or "UNKNOWN"),
-                str(trade.get("regime") or "UNKNOWN"))].append(trade)
+        key = (
+            str(trade.get("market") or "UNKNOWN"),
+            str(trade.get("timeframe") or "UNKNOWN"),
+            str(trade.get("strategy") or "UNKNOWN"),
+            str(trade.get("regime") or "UNKNOWN"),
+        )
+        groups[key].append(trade)
     output = []
-    for (strategy, regime), items in sorted(groups.items()):
-        values = [float(t["net_r"]) for t in items if _finite(t.get("net_r"))]
-        complete = len(values) == len(items)
-        wins = sum(value > 0 for value in values)
-        gross_profit = sum(value for value in values if value > 0)
-        gross_loss = abs(sum(value for value in values if value < 0))
+    for (market, timeframe, strategy, regime), items in sorted(groups.items()):
+        gross_values = [float(t["gross_r"]) for t in items if _finite(t.get("gross_r"))]
+        net_values = [float(t["net_r"]) for t in items if _finite(t.get("net_r"))]
+        gross_complete = len(gross_values) == len(items)
+        net_complete = len(net_values) == len(items)
+        gross_wins = sum(value > 0 for value in gross_values)
+        net_wins = sum(value > 0 for value in net_values)
+        gross_profit = sum(value for value in gross_values if value > 0)
+        gross_loss = abs(sum(value for value in gross_values if value < 0))
+        net_profit = sum(value for value in net_values if value > 0)
+        net_loss = abs(sum(value for value in net_values if value < 0))
         output.append({
-            "strategy": strategy, "regime": regime, "closed_trades": len(items),
-            "net_r_samples": len(values), "cost_coverage_complete": complete,
-            "win_rate": round(wins / len(values), 4) if values else None,
-            "expectancy_net_r": round(mean(values), 6) if values and complete else None,
-            "profit_factor": round(gross_profit / gross_loss, 4)
-                if complete and gross_loss > 0 else None,
+            "market": market,
+            "timeframe": timeframe,
+            "strategy": strategy,
+            "regime": regime,
+            "closed_trades": len(items),
+            "gross_r_samples": len(gross_values),
+            "gross_coverage_complete": gross_complete,
+            "win_rate_gross": round(gross_wins / len(gross_values), 4) if gross_values else None,
+            "expectancy_gross_r": round(mean(gross_values), 6) if gross_values and gross_complete else None,
+            "profit_factor_gross": round(gross_profit / gross_loss, 4)
+                if gross_complete and gross_loss > 0 else None,
+            "net_r_samples": len(net_values),
+            "cost_coverage_complete": net_complete,
+            "win_rate_net": round(net_wins / len(net_values), 4) if net_values else None,
+            "expectancy_net_r": round(mean(net_values), 6) if net_values and net_complete else None,
+            "profit_factor_net": round(net_profit / net_loss, 4)
+                if net_complete and net_loss > 0 else None,
+            # Backward-compatible aliases remain explicitly NET metrics.
+            "win_rate": round(net_wins / len(net_values), 4) if net_values else None,
+            "profit_factor": round(net_profit / net_loss, 4)
+                if net_complete and net_loss > 0 else None,
             "evidence_status": "SAMPLE_TOO_SMALL" if len(items) < minimum_sample
-                else "INCOMPLETE_COST_DATA" if not complete else "MEASURABLE",
+                else "INCOMPLETE_NET_COST_DATA" if not net_complete
+                else "MEASURABLE",
         })
     return {"minimum_sample": minimum_sample, "groups": output}
 
