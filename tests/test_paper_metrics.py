@@ -234,6 +234,52 @@ class PaperMetricsTests(unittest.TestCase):
         self.assertGreater(net["slippage_cost"], 0)
         self.assertLess(net["net_r"], 2.0)
 
+    def test_perpetual_net_metrics_are_withheld_until_funding_is_measured(self):
+        record = make_record()
+        record["position_size"] = {
+            "underlying_quantity": 3.0,
+            "estimated_stop_loss": 15.0,
+            "instrument_type": "USDT_PERPETUAL",
+        }
+        record["cost_model"] = {
+            "fee_rate": 0.001,
+            "slippage_bps": 10,
+            "source": "TEST_EXPLICIT_CONFIG",
+        }
+        self.assertIsNone(PaperMetrics.trade_net_metrics(record))
+
+        base = PaperMetrics.trade_net_metrics(record, require_funding=False)
+        self.assertIsNotNone(base)
+        self.assertFalse(base["funding_included"])
+
+        record["funding_included"] = True
+        record["funding_pnl"] = -2.5
+        net = PaperMetrics.trade_net_metrics(record)
+        self.assertIsNotNone(net)
+        self.assertAlmostEqual(
+            net["net_pnl"],
+            net["net_pnl_before_funding"] - 2.5,
+        )
+        self.assertAlmostEqual(net["funding_pnl"], -2.5)
+
+    def test_perpetual_summary_reports_funding_separately(self):
+        record = make_record()
+        record["position_size"] = {
+            "underlying_quantity": 3.0,
+            "estimated_stop_loss": 15.0,
+            "instrument_type": "USDT_PERPETUAL",
+        }
+        record["cost_model"] = {
+            "fee_rate": 0.001,
+            "slippage_bps": 10,
+            "source": "TEST_EXPLICIT_CONFIG",
+        }
+        record["funding_included"] = True
+        record["funding_pnl"] = -1.25
+        summary = PaperMetrics.summarize([record])
+        self.assertEqual(summary["funding_measured_signals"], 1)
+        self.assertAlmostEqual(summary["total_funding_pnl"], -1.25)
+
     def test_net_metrics_are_unavailable_without_explicit_costs(self):
         record = make_record()
         record["position_size"] = {
