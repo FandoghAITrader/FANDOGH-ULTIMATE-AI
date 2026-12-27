@@ -317,6 +317,105 @@ class DecisionEngineTests(unittest.TestCase):
         self.assertEqual(result["status"], "PAPER_SIGNAL_CANDIDATE")
 
 
+
+    def test_confirmed_bullish_reversal_receives_structure_quality_bonus(self):
+        structure = {
+            "trend": "BEARISH",
+            "market_trend": "BEARISH",
+            "structure": "BULLISH_BOS",
+            "structure_event": "CHOCH_BULLISH",
+            "liquidity_sweep": "LOW_SWEEP",
+            "entry_confirmation_reason": (
+                "15M_REVERSAL_CONFIRMED_BY_CHOCH_BULLISH_AND_LOW_SWEEP_AND_5M"
+            ),
+        }
+        liquidity = {
+            "liquidity_sweep": "LOW_SWEEP",
+            "relative_volume": 1.8,
+        }
+        result = self.analyze(
+            market_structure=structure,
+            liquidity=liquidity,
+        )
+        self.assertEqual(result["direction"], "LONG")
+        self.assertTrue(
+            result["score_breakdown"]["reversal_confirmation"]["confirmed"]
+        )
+        self.assertEqual(result["score_breakdown"]["structure"]["factor"], 0.9)
+        self.assertTrue(
+            any("Reversal quality bonus" in reason for reason in result["reasons"])
+        )
+
+    def test_confirmed_bearish_reversal_receives_symmetric_structure_bonus(self):
+        structure = {
+            "trend": "BULLISH",
+            "market_trend": "BULLISH",
+            "structure": "BEARISH_BOS",
+            "structure_event": "CHOCH_BEARISH",
+            "liquidity_sweep": "HIGH_SWEEP",
+            "entry_confirmation_reason": (
+                "15M_REVERSAL_CONFIRMED_BY_CHOCH_BEARISH_AND_HIGH_SWEEP_AND_5M"
+            ),
+        }
+        liquidity = {
+            "liquidity_sweep": "HIGH_SWEEP",
+            "relative_volume": 1.8,
+        }
+        result = self.analyze(
+            strategy={
+                **self.strategy,
+                "signal": "SHORT",
+                "long_score": 0,
+                "short_score": 6,
+                "long_votes": 0,
+                "short_votes": 3,
+            },
+            market_structure=structure,
+            liquidity=liquidity,
+            indicators={
+                **self.indicators,
+                "price": 90.0,
+                "ema20": 91.0,
+                "ema50": 92.0,
+                "ema200": 95.0,
+                "rsi": 42.0,
+                "macd_histogram": -0.5,
+                "plus_di": 15.0,
+                "minus_di": 30.0,
+            },
+            multi_timeframe={
+                "timeframes": {
+                    "1h": {"trend": "BEARISH"},
+                    "4h": {"trend": "BEARISH"},
+                }
+            },
+        )
+        self.assertEqual(result["direction"], "SHORT")
+        self.assertTrue(
+            result["score_breakdown"]["reversal_confirmation"]["confirmed"]
+        )
+        self.assertEqual(result["score_breakdown"]["structure"]["factor"], 0.9)
+
+    def test_choch_without_validated_entry_trigger_does_not_receive_bonus(self):
+        structure = {
+            "trend": "BEARISH",
+            "market_trend": "BEARISH",
+            "structure": "BULLISH_BOS",
+            "structure_event": "CHOCH_BULLISH",
+            "liquidity_sweep": "LOW_SWEEP",
+        }
+        result = self.analyze(
+            market_structure=structure,
+            liquidity={
+                "liquidity_sweep": "LOW_SWEEP",
+                "relative_volume": 1.8,
+            },
+        )
+        self.assertFalse(
+            result["score_breakdown"]["reversal_confirmation"]["confirmed"]
+        )
+        self.assertEqual(result["score_breakdown"]["structure"]["factor"], 0.55)
+
     def test_aligned_sweep_quality_increases_with_relative_volume(self):
         ordinary = self.analyze(
             liquidity={
