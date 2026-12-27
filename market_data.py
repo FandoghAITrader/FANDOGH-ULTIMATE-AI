@@ -39,6 +39,8 @@ TOOBIT_KLINES_URL = "https://api.toobit.com/quote/v1/klines"
 TOOBIT_CONTRACT_TICKER_24HR_URL = (
     "https://api.toobit.com/quote/v1/contract/ticker/24hr"
 )
+TOOBIT_MARK_PRICE_URL = "https://api.toobit.com/quote/v1/markPrice"
+TOOBIT_FUNDING_RATE_URL = "https://api.toobit.com/api/v1/futures/fundingRate"
 TOOBIT_EXCHANGE_INFO_URL = "https://api.toobit.com/api/v1/exchangeInfo"
 
 MARKET_SYMBOLS = {
@@ -431,6 +433,106 @@ def fetch_live_contract_price(market, now_ms=None):
         "symbol": symbol,
     }
 
+
+
+
+def fetch_live_mark_price(market, now_ms=None):
+    """Fetch and freshness-check the current Toobit USDT-M perpetual mark price."""
+    if market not in MARKET_SYMBOLS or MARKET_SYMBOLS[market]["source"] != "TOOBIT_PERPETUAL":
+        raise ValueError(f"Mark price is not configured for {market}")
+
+    symbol = MARKET_SYMBOLS[market]["symbol"]
+    response = _get_historical_page(
+        {"symbol": symbol},
+        url=TOOBIT_MARK_PRICE_URL,
+    )
+    payload = response.json()
+    if not isinstance(payload, dict) or payload.get("symbolId") != symbol:
+        raise ValueError("Toobit mark-price symbol missing or mismatched")
+
+    try:
+        price = float(payload.get("price"))
+        timestamp = int(float(payload.get("time")))
+    except (TypeError, ValueError, OverflowError) as error:
+        raise ValueError("Malformed Toobit mark-price response") from error
+
+    if not np.isfinite(price) or price <= 0 or timestamp <= 0:
+        raise ValueError("Invalid Toobit mark price or timestamp")
+
+    current_ms = int(time.time() * 1000) if now_ms is None else int(now_ms)
+    age_seconds = (current_ms - timestamp) / 1000.0
+    if age_seconds < -5.0:
+        raise ValueError("Toobit mark-price timestamp is in the future")
+    if age_seconds > MAX_LIVE_PRICE_AGE_SECONDS:
+        raise ValueError(
+            f"Toobit mark price is stale ({age_seconds:.1f} seconds)"
+        )
+
+    return {
+        "price": price,
+        "time": timestamp,
+        "age_seconds": max(0.0, age_seconds),
+        "source": "TOOBIT_PERPETUAL_MARK_PRICE",
+        "symbol": symbol,
+    }
+
+
+def fetch_current_funding_rate(market, now_ms=None):
+    """Fetch the current funding quote and validate its next settlement window."""
+    if market not in MARKET_SYMBOLS or MARKET_SYMBOLS[market]["source"] != "TOOBIT_PERPETUAL":
+        raise ValueError(f"Funding rate is not configured for {market}")
+
+    symbol = MARKET_SYMBOLS[market]["symbol"]
+    response = _get_historical_page(
+        {"symbol": symbol},
+        url=TOOBIT_FUNDING_RATE_URL,
+    )
+    payload = response.json()
+    if not isinstance(payload, list):
+        raise ValueError("Invalid Toobit current funding response")
+
+    matches = [
+        item for item in payload
+        if isinstance(item, dict) and item.get("symbol") == symbol
+    ]
+    if len(matches) != 1:
+        raise ValueError("Toobit current funding symbol missing or ambiguous")
+
+    row = matches[0]
+    try:
+        rate = float(row.get("rate"))
+        next_funding_time = int(float(row.get("nextFundingTime")))
+        period_ms = _funding_period_to_ms(row.get("period"))
+        cap = float(row.get("fundingRateCap"))
+        floor = float(row.get("fundingRateFloor"))
+    except (TypeError, ValueError, OverflowError) as error:
+        raise ValueError("Malformed Toobit current funding response") from error
+
+    if (
+        not np.isfinite(rate) or not np.isfinite(cap) or not np.isfinite(floor)
+        or period_ms is None or next_funding_time <= 0
+        or floor > cap or rate < floor - 1e-12 or rate > cap + 1e-12
+    ):
+        raise ValueError("Invalid Toobit current funding values")
+
+    current_ms = int(time.time() * 1000) if now_ms is None else int(now_ms)
+    until_settlement = next_funding_time - current_ms
+    if until_settlement <= 0:
+        raise ValueError("Toobit next funding settlement is not in the future")
+    if until_settlement > period_ms + 60_000:
+        raise ValueError("Toobit next funding settlement is outside its period")
+
+    return {
+        "rate": rate,
+        "period": str(row.get("period")),
+        "period_ms": period_ms,
+        "next_funding_time": next_funding_time,
+        "funding_rate_cap": cap,
+        "funding_rate_floor": floor,
+        "retrieved_at": current_ms,
+        "source": "TOOBIT_CURRENT_PERPETUAL_FUNDING_RATE",
+        "symbol": symbol,
+    }
 
 
 def _funding_period_to_ms(value):
@@ -974,8 +1076,9 @@ def fetch_market_data():
                 "trading_rules": trading_rules,
             }
 
-            # Live ticker is supplemental display data. Its failure must not
-            # invalidate the closed-candle analysis or silently reuse an old quote.
+            # Live ticker, mark price and current funding are supplemental
+            # perpetual context. Each feed is independently validated; failure
+            # is recorded as unavailable and never replaced with stale data.
             if config["source"] == "TOOBIT_PERPETUAL":
                 try:
                     live = fetch_live_contract_price(market)
@@ -999,6 +1102,50 @@ def fetch_market_data():
                         market,
                         live_error,
                     )
+
+                try:
+                    mark = fetch_live_mark_price(market)
+                    results[market].update({
+                        "mark_price": mark["price"],
+                        "mark_price_time": mark["time"],
+                        "mark_price_age_seconds": mark["age_seconds"],
+                        "mark_price_source": mark["source"],
+                    })
+                except Exception as mark_error:
+                    results[market].update({
+                        "mark_price": None,
+                        "mark_price_time": None,
+                        "mark_price_age_seconds": None,
+                        "mark_price_source": None,
+                        "mark_price_error": str(mark_error),
+                    })
+                    logger.warning("%s mark price unavailable: %s", market, mark_error)
+
+                try:
+                    funding = fetch_current_funding_rate(market)
+                    results[market].update({
+                        "funding_rate": funding["rate"],
+                        "funding_period": funding["period"],
+                        "funding_period_ms": funding["period_ms"],
+                        "next_funding_time": funding["next_funding_time"],
+                        "funding_rate_cap": funding["funding_rate_cap"],
+                        "funding_rate_floor": funding["funding_rate_floor"],
+                        "funding_retrieved_at": funding["retrieved_at"],
+                        "funding_source": funding["source"],
+                    })
+                except Exception as funding_error:
+                    results[market].update({
+                        "funding_rate": None,
+                        "funding_period": None,
+                        "funding_period_ms": None,
+                        "next_funding_time": None,
+                        "funding_rate_cap": None,
+                        "funding_rate_floor": None,
+                        "funding_retrieved_at": None,
+                        "funding_source": None,
+                        "funding_error": str(funding_error),
+                    })
+                    logger.warning("%s current funding unavailable: %s", market, funding_error)
 
             logger.info(
                 "%s %s main data received: %s candles; "
