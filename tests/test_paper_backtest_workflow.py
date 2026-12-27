@@ -5,6 +5,7 @@ from run_paper_backtest import (
     auxiliary_history_start,
     AUXILIARY_CONTEXT_CANDLES,
     SIGNAL_TIMEFRAMES,
+    all_requested_backtests_succeeded,
 )
 from market_data import INTERVALS
 
@@ -14,6 +15,47 @@ class PaperBacktestWorkflowTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         self.workflow = (root / ".github" / "workflows" / "paper-walk-forward-backtest.yml").read_text(encoding="utf-8")
         self.guide = (root / "PAPER_BACKTEST_GUIDE.md").read_text(encoding="utf-8")
+
+    @staticmethod
+    def successful_market():
+        return {
+            "mode": "PAPER_BACKTEST_ONLY",
+            "timeframes": {
+                timeframe: {
+                    "mode": "PAPER_BACKTEST_ONLY",
+                    "summary": {"closed_trades": 3},
+                }
+                for timeframe in SIGNAL_TIMEFRAMES
+            },
+        }
+
+    def test_all_requested_markets_and_timeframes_must_succeed(self):
+        reports = {"BTC/USD": self.successful_market(), "XAU/USD": self.successful_market()}
+        self.assertTrue(all_requested_backtests_succeeded(reports, ("BTC/USD", "XAU/USD")))
+
+    def test_one_failed_market_makes_overall_backtest_fail(self):
+        reports = {
+            "BTC/USD": self.successful_market(),
+            "XAU/USD": {"mode": "PAPER_BACKTEST_ONLY", "status": "ERROR", "error": "data unavailable"},
+        }
+        self.assertFalse(all_requested_backtests_succeeded(reports, ("BTC/USD", "XAU/USD")))
+
+    def test_one_failed_timeframe_makes_overall_backtest_fail(self):
+        failed_market = self.successful_market()
+        failed_market["timeframes"]["4h"] = {
+            "mode": "PAPER_BACKTEST_ONLY", "status": "ERROR", "error": "incomplete history"
+        }
+        self.assertFalse(
+            all_requested_backtests_succeeded({"BTC/USD": failed_market}, ("BTC/USD",))
+        )
+
+    def test_missing_market_or_timeframe_is_not_reported_as_success(self):
+        self.assertFalse(
+            all_requested_backtests_succeeded({"BTC/USD": self.successful_market()}, ("BTC/USD", "XAU/USD"))
+        )
+        partial = self.successful_market()
+        del partial["timeframes"]["1h"]
+        self.assertFalse(all_requested_backtests_succeeded({"BTC/USD": partial}, ("BTC/USD",)))
 
     def test_backtest_covers_both_production_signal_timeframes(self):
         self.assertEqual(SIGNAL_TIMEFRAMES, ("4h", "1h"))

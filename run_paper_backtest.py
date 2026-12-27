@@ -470,6 +470,27 @@ def run_market(market, args, start_ms, end_ms):
     }
 
 
+def all_requested_backtests_succeeded(reports, requested_markets, required_timeframes=SIGNAL_TIMEFRAMES):
+    """Return true only when every requested market/timeframe has a valid summary."""
+    if not isinstance(reports, dict) or not requested_markets or not required_timeframes:
+        return False
+    for market in requested_markets:
+        market_report = reports.get(market)
+        if not isinstance(market_report, dict) or market_report.get("status") == "ERROR":
+            return False
+        timeframes = market_report.get("timeframes")
+        if not isinstance(timeframes, dict):
+            return False
+        for timeframe in required_timeframes:
+            result = timeframes.get(timeframe)
+            if (
+                not isinstance(result, dict)
+                or result.get("mode") != "PAPER_BACKTEST_ONLY"
+                or not isinstance(result.get("summary"), dict)
+            ):
+                return False
+    return True
+
 def main():
     logging.basicConfig(
         level=logging.INFO,
@@ -518,7 +539,6 @@ def main():
         json.dump(reports, output, ensure_ascii=False, indent=2)
 
     summary_output = {}
-    successful = False
     for market, market_report in reports.items():
         timeframes = market_report.get("timeframes", {})
         summary_output[market] = {}
@@ -526,11 +546,11 @@ def main():
             summary_output[market][timeframe] = report.get(
                 "summary", report
             )
-            if "summary" in report:
-                successful = True
 
+    successful = all_requested_backtests_succeeded(reports, markets)
     print(json.dumps({
         "output": output_path,
+        "overall_status": "SUCCESS" if successful else "FAILED_OR_PARTIAL",
         "markets": summary_output,
     }, ensure_ascii=False, indent=2))
 
