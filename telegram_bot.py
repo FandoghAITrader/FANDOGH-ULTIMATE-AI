@@ -274,6 +274,19 @@ class TelegramBot:
             book_text = "ناموجود"
             spread_text = "ناموجود"
 
+        depth5 = context.get("depth_imbalance_5")
+        depth20 = context.get("depth_imbalance_20")
+        def format_imbalance(value):
+            try:
+                numeric = float(value)
+                if math.isfinite(numeric) and -1.0 <= numeric <= 1.0:
+                    return f"{numeric:+.3f}"
+            except (TypeError, ValueError, OverflowError):
+                pass
+            return "ناموجود"
+        depth5_text = format_imbalance(depth5)
+        depth20_text = format_imbalance(depth20)
+
         next_funding = context.get("next_funding_time")
         try:
             next_ms = int(float(next_funding))
@@ -297,6 +310,7 @@ class TelegramBot:
             f"فاصله آخرین قیمت تا مارک: {basis_text}\n"
             f"بهترین Bid / Ask: {book_text}\n"
             f"اسپرد دفتر سفارش: {spread_text}\n"
+            f"عدم‌تعادل عمق (۵ / ۲۰ سطح): {depth5_text} / {depth20_text}\n"
             f"فاندینگ فعلی (تخمینی): {funding_text}\n"
             f"تسویه بعدی: {next_text}"
         )
