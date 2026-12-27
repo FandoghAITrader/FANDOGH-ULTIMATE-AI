@@ -435,7 +435,10 @@ class DecisionEngine:
 
         if adx < self.minimum_adx:
             return blocked(
-                "ADX is below configured minimum",
+                (
+                    f"ADX {adx:.2f} is below configured minimum "
+                    f"{self.minimum_adx:.2f}"
+                ),
                 "RANGE_FILTER"
             )
 
