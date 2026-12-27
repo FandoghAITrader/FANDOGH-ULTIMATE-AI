@@ -1626,12 +1626,20 @@ class UltimateAI:
         # unresolved claims become DELIVERY_UNKNOWN and are never auto-retried.
         try:
             signal_records = self.performance.records_snapshot()
+            if not isinstance(signal_records, (list, tuple)):
+                signal_records = list(getattr(self.performance, "records", []))
         except Exception:
             logger.exception("Could not read pending PAPER signal notifications")
             signal_records = []
 
         for snapshot in signal_records:
             if not isinstance(snapshot, dict) or snapshot.get("notification_status") != "PENDING":
+                continue
+            if snapshot.get("mode") != "PAPER_ONLY":
+                logger.warning(
+                    "Skipping non-PAPER or unlabelled signal notification #%s",
+                    snapshot.get("id"),
+                )
                 continue
             signal_id = snapshot.get("id")
             try:
@@ -1668,9 +1676,17 @@ class UltimateAI:
                 sent = bool(self.telegram.send_signal(message))
             except Exception:
                 logger.exception("Telegram outcome is ambiguous for signal #%s; automatic retry disabled", signal_id)
+                try:
+                    self.performance.mark_signal_notification_unknown(signal_id)
+                except Exception:
+                    logger.exception("Could not persist DELIVERY_UNKNOWN for signal #%s", signal_id)
                 continue
             if not sent:
                 logger.warning("Telegram did not confirm signal #%s; automatic retry disabled", signal_id)
+                try:
+                    self.performance.mark_signal_notification_unknown(signal_id)
+                except Exception:
+                    logger.exception("Could not persist DELIVERY_UNKNOWN for signal #%s", signal_id)
                 continue
             try:
                 if not self.performance.mark_signal_notification_sent(signal_id):
@@ -1704,9 +1720,17 @@ class UltimateAI:
                 sent = bool(self.telegram.send_status(message))
             except Exception:
                 logger.exception("Telegram outcome is ambiguous for event %s; automatic retry disabled", notification_id)
+                try:
+                    self.performance.mark_event_notification_unknown(notification_id)
+                except Exception:
+                    logger.exception("Could not persist DELIVERY_UNKNOWN for event %s", notification_id)
                 continue
             if not sent:
                 logger.warning("Telegram did not confirm event %s; automatic retry disabled", notification_id)
+                try:
+                    self.performance.mark_event_notification_unknown(notification_id)
+                except Exception:
+                    logger.exception("Could not persist DELIVERY_UNKNOWN for event %s", notification_id)
                 continue
             try:
                 if not self.performance.mark_event_notification_sent(notification_id):
