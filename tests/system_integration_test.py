@@ -24,10 +24,31 @@ class SystemIntegrationTests(unittest.TestCase):
             "market": "BTC/USD",
             "signal": direction,
             "risk": risk,
+            "timeframe": "1h",
             "quality_score": 85.0,
             "reasons": ["Integration test"],
             "market_context": {"data_source": "TEST"},
         }
+
+    def assert_compact_message(self, message, direction):
+        lines = message.splitlines()
+        self.assertEqual(len(lines), 6)
+        self.assertEqual(lines[0], f"BTC/USDT | 1H | {direction}")
+        self.assertTrue(lines[1].startswith("ورود: "))
+        self.assertTrue(lines[2].startswith("حد ضرر: "))
+        self.assertTrue(lines[3].startswith("TP1: "))
+        self.assertTrue(lines[4].startswith("TP2: "))
+        self.assertTrue(lines[5].startswith("TP3: "))
+        for forbidden in (
+            "بیت‌کوین",
+            "خرید",
+            "فروش",
+            "اطمینان",
+            "تحلیل",
+            "شبیه‌سازی آزمایشی",
+            "سفارش واقعی",
+        ):
+            self.assertNotIn(forbidden, message)
 
     def test_long_risk_to_telegram_message(self):
         signal = self.build_signal("LONG")
@@ -35,15 +56,7 @@ class SystemIntegrationTests(unittest.TestCase):
 
         self.assertTrue(result)
         message = self.telegram.send_message.call_args.args[0]
-
-        self.assertIn("بیت‌کوین", message)
-        self.assertIn("خرید (لانگ)", message)
-        self.assertIn("نقطه ورود", message)
-        self.assertIn("حد ضرر", message)
-        self.assertIn("حد سود اول", message)
-        self.assertIn("حد سود دوم", message)
-        self.assertIn("حد سود سوم", message)
-        self.assertIn("شبیه‌سازی آزمایشی", message)
+        self.assert_compact_message(message, "LONG")
 
     def test_short_risk_to_telegram_message(self):
         signal = self.build_signal("SHORT")
@@ -51,11 +64,7 @@ class SystemIntegrationTests(unittest.TestCase):
 
         self.assertTrue(result)
         message = self.telegram.send_message.call_args.args[0]
-
-        self.assertIn("فروش (شورت)", message)
-        self.assertIn("نقطه ورود", message)
-        self.assertIn("حد ضرر", message)
-        self.assertIn("حد سود سوم", message)
+        self.assert_compact_message(message, "SHORT")
 
     def test_risk_levels_are_ordered_for_long(self):
         risk = self.risk_engine.calculate("LONG", 100.0, 2.0)

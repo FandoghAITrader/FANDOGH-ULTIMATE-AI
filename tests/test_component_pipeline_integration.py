@@ -252,15 +252,13 @@ class ComponentPipelineIntegrationTests(unittest.TestCase):
 
         message = telegram.send_message.call_args.args[0]
 
-        self.assertIn("فندق آلتیمیت AI", message)
-        self.assertIn("بیت‌کوین", message)
-        self.assertIn("خرید (لانگ)", message)
-        self.assertIn("نقطه ورود", message)
-        self.assertIn("حد ضرر", message)
-        self.assertIn("حد سود اول", message)
-        self.assertIn("حد سود دوم", message)
-        self.assertIn("حد سود سوم", message)
-        self.assertIn("فقط تحلیل و شبیه‌سازی آموزشی", message)
+        self.assertIn("BTC/USDT | 15M | LONG", message)
+        self.assertIn("ورود:", message)
+        self.assertIn("حد ضرر:", message)
+        self.assertIn("TP1:", message)
+        self.assertIn("TP2:", message)
+        self.assertIn("TP3:", message)
+        self.assertEqual(len(message.splitlines()), 6)
 
         self.assertEqual(payload["risk"]["mode"], "PAPER_ONLY")
         self.assertEqual(len(payload["risk"]["take_profits"]), 3)

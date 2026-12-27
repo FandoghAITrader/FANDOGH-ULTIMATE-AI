@@ -885,6 +885,32 @@ class PerformanceEngine:
             return None
 
         signal_timeframe = str(report.get("timeframe") or "15m").strip().lower()
+        enforce_daily_timeframe_uniqueness = report.get(
+            "enforce_daily_timeframe_uniqueness", False
+        )
+        if not isinstance(enforce_daily_timeframe_uniqueness, bool):
+            raise ValueError("Invalid enforce_daily_timeframe_uniqueness")
+
+        if enforce_daily_timeframe_uniqueness:
+            if signal_timeframe not in ("1h", "4h"):
+                raise ValueError("Daily signal limit only supports 1h and 4h")
+            today_utc = datetime.now(timezone.utc).date()
+            for existing in self.records:
+                if str(existing.get("timeframe") or "").strip().lower() != signal_timeframe:
+                    continue
+                try:
+                    created = datetime.fromisoformat(
+                        str(existing.get("created_at")).replace("Z", "+00:00")
+                    )
+                    if created.tzinfo is None:
+                        created = created.replace(tzinfo=timezone.utc)
+                    created_date = created.astimezone(timezone.utc).date()
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if created_date == today_utc:
+                    logger.info("Daily PAPER signal limit reached for timeframe=%s", signal_timeframe)
+                    return None
+
         if enforce_uniqueness:
             for existing in self.records:
                 if (
