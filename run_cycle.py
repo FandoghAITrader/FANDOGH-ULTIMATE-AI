@@ -1,5 +1,6 @@
 import json
 import logging
+import math
 import os
 import tempfile
 from datetime import datetime, timezone
@@ -689,44 +690,66 @@ def send_periodic_report(bot, market_results, now=None, state=None):
     return True
 
 
+def _created_utc_date(value):
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc).date()
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def register_approved_candidates(bot, candidates):
-    """
-    Register every independently approved market signal.
-
-    A valid BTC signal must not suppress a valid XAU signal (or vice versa).
-    Duplicate protection remains inside UltimateAI.register_and_send and
-    PerformanceEngine, where it is scoped to the individual market.
-    """
+    """Register at most the highest-quality candidate per 1h/4h timeframe each UTC day."""
     registered = []
+    now = datetime.now(timezone.utc)
+    records = bot.performance.records_snapshot()
 
-    for candidate in candidates:
-        if not isinstance(candidate, dict):
-            logger.warning("Skipping malformed paper signal candidate")
+    for timeframe in ("4h", "1h"):
+        if any(
+            isinstance(record, dict)
+            and str(record.get("timeframe") or "").lower() == timeframe
+            and _created_utc_date(record.get("created_at")) == now.date()
+            for record in records
+        ):
+            logger.info("Daily signal slot already used for %s", timeframe)
             continue
 
-        market = candidate.get("market")
-        direction = candidate.get("signal")
-        score = candidate.get("quality_score")
+        eligible = []
+        for candidate in candidates:
+            if not isinstance(candidate, dict):
+                continue
+            if (
+                candidate.get("market") not in bot.MARKETS
+                or candidate.get("signal") not in ("LONG", "SHORT")
+                or str(candidate.get("timeframe") or "").lower() != timeframe
+            ):
+                continue
+            try:
+                score = float(candidate.get("quality_score"))
+                if not math.isfinite(score):
+                    continue
+            except (TypeError, ValueError, OverflowError):
+                continue
+            eligible.append((score, candidate))
 
-        if market not in bot.MARKETS or direction not in ("LONG", "SHORT"):
-            logger.warning(
-                "Skipping invalid candidate: market=%s direction=%s",
-                market,
-                direction,
-            )
-            continue
-
-        signal_id = bot.register_and_send(candidate)
-
-        if signal_id is not None:
+        eligible.sort(key=lambda item: item[0], reverse=True)
+        # If the best candidate's market is blocked by an existing open
+        # position, try the next-best market. The engine enforces the daily
+        # cap atomically to protect against concurrent workflow runs.
+        for score, candidate in eligible:
+            signal_id = bot.register_and_send(candidate)
+            if signal_id is None:
+                continue
             registered.append(signal_id)
             logger.info(
-                "Approved paper candidate registered: %s %s score=%s id=%s",
-                market,
-                direction,
-                score,
-                signal_id,
+                "Best daily PAPER candidate registered: %s %s %s score=%s id=%s",
+                candidate["market"], timeframe, candidate["signal"], score, signal_id,
             )
+            break
 
     return registered
 
