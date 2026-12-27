@@ -483,7 +483,7 @@ class PerformanceEngineTests(unittest.TestCase):
         )
 
 
-    def test_daily_limit_is_global_per_timeframe_and_includes_closed_records(self):
+    def test_daily_limit_is_scoped_per_market_and_timeframe_including_closed_records(self):
         def report(market, timeframe):
             return {
                 "market": market,
@@ -510,8 +510,13 @@ class PerformanceEngineTests(unittest.TestCase):
         self.assertEqual(first, 1)
         self.engine.records[0]["status"] = "CLOSED"
         self.engine.save()
-        self.assertIsNone(self.engine.register_signal(report("XAU/USD", "4h")))
-        self.assertEqual(self.engine.register_signal(report("XAU/USD", "1h")), 2)
+
+        # The same market/timeframe remains capped even after closure.
+        self.assertIsNone(self.engine.register_signal(report("BTC/USD", "4h")))
+
+        # A different market has its own independent daily slot.
+        self.assertEqual(self.engine.register_signal(report("XAU/USD", "4h")), 2)
+        self.assertEqual(self.engine.register_signal(report("XAU/USD", "1h")), 3)
 
     def test_daily_limit_fails_closed_on_invalid_existing_creation_timestamp(self):
         report = {
@@ -539,11 +544,15 @@ class PerformanceEngineTests(unittest.TestCase):
         self.engine.records[0]["created_at"] = "not-a-valid-timestamp"
         self.engine.save()
 
-        self.assertIsNone(self.engine.register_signal({
+        # Invalid timestamps fail closed for the matching market/timeframe.
+        self.assertIsNone(self.engine.register_signal(report))
+
+        # They do not consume another market's independent slot.
+        self.assertEqual(self.engine.register_signal({
             **report,
             "market": "XAU/USD",
-        }))
-        self.assertEqual(len(self.engine.records), 1)
+        }), 2)
+        self.assertEqual(len(self.engine.records), 2)
 
     def test_daily_limit_rejects_unsupported_timeframe(self):
         report = {
