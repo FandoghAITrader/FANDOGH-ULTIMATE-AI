@@ -80,6 +80,7 @@ def evaluate_opportunity_outcomes(opportunities: Iterable[dict], candles_by_key:
             "strategy": item.get("strategy", "UNKNOWN"),
             "risk_basis": item.get("risk_basis", "UNSPECIFIED"),
             "regime": item.get("regime", "UNKNOWN"),
+            "strategy_votes": item.get("strategy_votes", []),
         }
         if (signal_time is None or not _finite(entry) or float(entry) <= 0
                 or not _finite(risk) or float(risk) <= 0
@@ -91,6 +92,16 @@ def evaluate_opportunity_outcomes(opportunities: Iterable[dict], candles_by_key:
         if not future:
             results.append({**base, "evaluation_status": "PENDING",
                             "reason": "NO_POST_SIGNAL_CLOSED_CANDLES"})
+            continue
+        expected_first = _timestamp(item.get("expected_first_candle_time"))
+        actual_first = _timestamp(future[0].get("time"))
+        if expected_first is not None and actual_first != expected_first:
+            results.append({
+                **base, "evaluation_status": "NOT_EVALUABLE",
+                "reason": "POST_SIGNAL_ARCHIVE_COVERAGE_GAP",
+                "expected_first_candle_time": expected_first,
+                "actual_first_candle_time": actual_first,
+            })
             continue
         entry, risk = float(entry), float(risk)
         for horizon in horizons:
