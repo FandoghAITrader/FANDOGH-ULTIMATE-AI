@@ -90,3 +90,10 @@ When the lifecycle evaluator confirms a TP or stop touch on a newly closed candl
 **These are post-candle market observations, not executed fills.** The quote may be observed seconds after the candle close and cannot prove that the theoretical stop/target was filled at that price. The values are kept out of realized PnL and the net-cost evaluator. The weekly edge review reports quote-observation coverage, timing, spread, and configured fee estimates separately, including isolated coverage breakdowns by market (BTC/XAU) and timeframe so missing or stale quotes in one instrument cannot be hidden by another. Missing, stale, future, or non-contemporaneous quotes are explicitly marked unavailable.
 
 No change is made to the signal, candle-based TP/SL logic, risk reservation, close decision, or real order execution (which remains disabled).
+
+
+## Weekly round-trip spread coverage
+
+The weekly PAPER edge review separately reports complete round-trip spread-observation coverage. A signal is counted as complete only when its persisted entry quote is valid and every recorded exit leg (partial targets and/or final stop) has a valid exit quote and spread estimate. It sums the entry spread estimate and all exit-leg spread estimates only for those complete signals. Configured fee estimates are summed separately and only when an explicit entry fee and every exit-leg fee estimate are present.
+
+This diagnostic is not a fill reconstruction, realized cost, or net PnL. It does not infer missing legs, funding, depth impact, or actual execution prices. Incomplete signals remain excluded from complete round-trip totals and are counted in coverage gaps. No historical records are retrofitted.
