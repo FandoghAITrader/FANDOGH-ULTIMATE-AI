@@ -26,16 +26,17 @@ logger = logging.getLogger("FANDOGH_BACKTEST")
 SIGNAL_TIMEFRAMES = ("4h", "1h")
 ALL_TIMEFRAMES = ("1d", "4h", "1h", "15m", "5m")
 AUXILIARY_CONTEXT_CANDLES = 200
+LOW_TIMEFRAME_CONTEXT_CANDLES = 60
 
 
-def auxiliary_history_start(start_ms, timeframe, main_timeframe="1h"):
-    """Choose a safe history boundary for each auxiliary timeframe.
+def auxiliary_history_start(
+    start_ms, timeframe, main_timeframe="1h", warmup_candles=250
+):
+    """Choose auxiliary history start without demanding unavailable warmup data.
 
-    Toobit does not reliably return 5m/15m candles when the query starts
-    beyond its available lower-timeframe history. Those feeds need no
-    additional pre-test padding: the 250-candle 1h/4h backtest warmup already
-    provides ample completed 5m/15m context before the first scored candle.
-    Higher timeframes retain their explicit 200-candle pre-test warmup.
+    Higher timeframes retain 200 pre-test context candles. Lower timeframes are
+    needed only after the main signal warmup; include 60 completed auxiliary
+    candles before the first eligible signal so MTF/trigger indicators are valid.
     """
     if timeframe not in INTERVALS or timeframe == main_timeframe:
         raise ValueError("Unsupported auxiliary timeframe")
@@ -43,12 +44,26 @@ def auxiliary_history_start(start_ms, timeframe, main_timeframe="1h"):
         raise ValueError("start_ms must be a positive integer")
     if main_timeframe not in SIGNAL_TIMEFRAMES:
         raise ValueError("main_timeframe must be 1h or 4h")
-    context_candles = (
-        0 if timeframe in ("15m", "5m") else AUXILIARY_CONTEXT_CANDLES
-    )
+    if (
+        isinstance(warmup_candles, bool)
+        or not isinstance(warmup_candles, int)
+        or warmup_candles < 250
+    ):
+        raise ValueError("warmup_candles must be an integer >= 250")
+
+    if timeframe in ("15m", "5m"):
+        first_eligible_close = (
+            start_ms + (warmup_candles + 1) * INTERVALS[main_timeframe]
+        )
+        return max(
+            1,
+            first_eligible_close
+            - INTERVALS[timeframe] * LOW_TIMEFRAME_CONTEXT_CANDLES,
+        )
+
     return max(
         1,
-        start_ms - INTERVALS[timeframe] * context_candles,
+        start_ms - INTERVALS[timeframe] * AUXILIARY_CONTEXT_CANDLES,
     )
 
 
@@ -187,6 +202,12 @@ def parse_args():
         default="ALL",
     )
     parser.add_argument("--days", type=int, default=90)
+    parser.add_argument(
+        "--timeframe",
+        choices=("ALL", "1h", "4h"),
+        default="ALL",
+        help="ALL requires the full long-history window; 1h and 4h can be validated separately.",
+    )
     parser.add_argument("--warmup", type=int, default=250)
     parser.add_argument("--test-window", type=int, default=250)
     parser.add_argument("--step", type=int, default=250)
@@ -257,7 +278,7 @@ def run_market(market, args, start_ms, end_ms):
     )
 
     reports = {}
-    for signal_timeframe in SIGNAL_TIMEFRAMES:
+    for signal_timeframe in selected_signal_timeframes(args):
         try:
             main = fetch_historical_toobit(
                 market, signal_timeframe, start_ms, end_ms, limit=1000
@@ -266,8 +287,11 @@ def run_market(market, args, start_ms, end_ms):
             for timeframe in ALL_TIMEFRAMES:
                 if timeframe == signal_timeframe:
                     continue
+                if timeframe == "5m" and signal_timeframe == "4h":
+                    auxiliary[timeframe] = pd.DataFrame(columns=OHLCV_COLUMNS)
+                    continue
                 history_start = auxiliary_history_start(
-                    start_ms, timeframe, signal_timeframe
+                    start_ms, timeframe, signal_timeframe, args.warmup
                 )
                 if timeframe in ("15m", "5m"):
                     api_candles = pd.DataFrame(columns=OHLCV_COLUMNS)
@@ -389,7 +413,11 @@ def run_market(market, args, start_ms, end_ms):
                 "signal_timeframe": signal_timeframe,
                 "requested_pre_test_context_candles_by_timeframe": {
                     timeframe: (
-                        0 if timeframe in ("15m", "5m")
+                        LOW_TIMEFRAME_CONTEXT_CANDLES
+                        if timeframe in ("15m", "5m") and not (
+                            timeframe == "5m" and signal_timeframe == "4h"
+                        )
+                        else 0 if timeframe == "5m"
                         else AUXILIARY_CONTEXT_CANDLES
                     )
                     for timeframe in auxiliary
@@ -397,8 +425,11 @@ def run_market(market, args, start_ms, end_ms):
                 "timeframes": {
                     timeframe: {
                         "candles_downloaded": len(frame),
-                        "requested_start_time": auxiliary_history_start(
-                            start_ms, timeframe, signal_timeframe
+                        "requested_start_time": (
+                            None if timeframe == "5m" and signal_timeframe == "4h"
+                            else auxiliary_history_start(
+                                start_ms, timeframe, signal_timeframe, args.warmup
+                            )
                         ),
                         "first_candle_time": (
                             int(frame["time"].iloc[0])
@@ -465,9 +496,19 @@ def run_market(market, args, start_ms, end_ms):
     return {
         "mode": "PAPER_BACKTEST_ONLY",
         "market": market,
-        "signal_timeframes": list(SIGNAL_TIMEFRAMES),
+        "signal_timeframes": list(selected_signal_timeframes(args)),
         "timeframes": reports,
     }
+
+
+def selected_signal_timeframes(args):
+    """Resolve the requested production signal horizons."""
+    selected = getattr(args, "timeframe", "ALL")
+    if selected == "ALL":
+        return SIGNAL_TIMEFRAMES
+    if selected in SIGNAL_TIMEFRAMES:
+        return (selected,)
+    raise ValueError(f"Unsupported signal timeframe selection: {selected}")
 
 
 def all_requested_backtests_succeeded(reports, requested_markets, required_timeframes=SIGNAL_TIMEFRAMES):
@@ -497,8 +538,12 @@ def main():
         format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
     )
     args = parse_args()
-    if not 30 <= args.days <= 365:
-        raise SystemExit("--days must be between 30 and 365")
+    minimum_days = {"1h": 16, "4h": 60, "ALL": 90}[args.timeframe]
+    if not minimum_days <= args.days <= 365:
+        raise SystemExit(
+            f"--days must be between {minimum_days} and 365 "
+            f"for timeframe={args.timeframe}"
+        )
     if args.warmup < 250:
         raise SystemExit("--warmup must be at least 250 for the production indicators")
     if args.step < args.test_window:
@@ -547,7 +592,9 @@ def main():
                 "summary", report
             )
 
-    successful = all_requested_backtests_succeeded(reports, markets)
+    successful = all_requested_backtests_succeeded(
+        reports, markets, selected_signal_timeframes(args)
+    )
     print(json.dumps({
         "output": output_path,
         "overall_status": "SUCCESS" if successful else "FAILED_OR_PARTIAL",

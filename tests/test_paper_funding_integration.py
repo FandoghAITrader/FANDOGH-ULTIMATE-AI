@@ -49,6 +49,7 @@ class PaperFundingIntegrationTests(unittest.TestCase):
         return [
             patch("run_paper_backtest.fetch_historical_toobit", return_value=[]),
             patch("run_paper_backtest.merge_low_timeframe_history", return_value=[]),
+            patch("run_paper_backtest.auxiliary_history_start", side_effect=lambda start, timeframe, main, warmup: start),
             patch("run_paper_backtest.fetch_market_rules", return_value=self.rules),
             patch("run_paper_backtest.PaperMetrics.configured_cost_model", return_value={
                 "fee_rate": 0.001, "slippage_bps": 2, "source": "TEST"

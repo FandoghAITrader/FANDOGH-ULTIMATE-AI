@@ -12,8 +12,17 @@ on:
           - BTC/USD
           - XAU/USD
         default: ALL
+      timeframe:
+        description: Production signal horizon to evaluate
+        required: true
+        type: choice
+        options:
+          - ALL
+          - 1h
+          - 4h
+        default: ALL
       days:
-        description: Historical lookback window (30 to 365 days)
+        description: Lookback days (minimum 16 for 1h, 60 for 4h, 90 for ALL)
         required: true
         type: number
         default: 90
@@ -57,6 +66,7 @@ jobs:
           python run_paper_backtest.py \
             --market "${{ inputs.market }}" \
             --days "${{ inputs.days }}" \
+            --timeframe "${{ inputs.timeframe }}" \
             --warmup 250 \
             --test-window 250 \
             --step 250 \
