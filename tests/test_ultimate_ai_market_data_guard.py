@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pandas as pd
 
@@ -48,6 +48,29 @@ class TestUltimateAIMarketDataGuard(unittest.TestCase):
                 self.ai.analyze_market("BTC/USD", self.item)
 
             calculate.assert_not_called()
+
+    def test_verified_futures_instrument_context_is_forwarded_to_lifecycle(self):
+        self.ai.performance = Mock()
+        self.ai.deliver_pending_notifications = Mock()
+        context = {
+            "data_source": "TOOBIT_PERPETUAL",
+            "contract_symbol": "BTC-SWAP-USDT",
+            "instrument_type": "USDT_PERPETUAL",
+            "contract_multiplier": "0.001",
+        }
+
+        self.ai.evaluate_market_performance(
+            "BTC/USD",
+            self.make_candles(),
+            timeframe="1h",
+            instrument_context=context,
+        )
+
+        kwargs = self.ai.performance.evaluate_open_signals.call_args.kwargs
+        self.assertEqual(kwargs["market"], "BTC/USD")
+        self.assertEqual(kwargs["timeframe"], "1h")
+        self.assertEqual(kwargs["instrument_context"], context)
+        self.ai.deliver_pending_notifications.assert_called_once()
 
     def test_stale_market_data_is_rejected(self):
         self.assert_rejected_before_analysis(81.0)
