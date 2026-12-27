@@ -248,8 +248,8 @@ class EdgeEvaluatorTests(unittest.TestCase):
         self.assertEqual(by_market["BTC/USD"]["valid_observed_exit_legs"], 1)
         self.assertEqual(by_market["XAU/USD"]["closed_paper_signals"], 1)
         self.assertEqual(by_market["XAU/USD"]["valid_observed_exit_legs"], 0)
-        self.assertEqual(by_timeframe["15m"]["valid_observed_exit_legs"], 1)
-        self.assertEqual(by_timeframe["1h"]["valid_observed_exit_legs"], 0)
+        self.assertEqual(by_timeframe["15M"]["valid_observed_exit_legs"], 1)
+        self.assertEqual(by_timeframe["1H"]["valid_observed_exit_legs"], 0)
         self.assertEqual(report["exit_quote_coverage"]["observed_exit_legs"], 2)
 
 if __name__ == "__main__":
