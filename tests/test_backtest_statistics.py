@@ -32,6 +32,33 @@ class BacktestStatisticsTests(unittest.TestCase):
             evaluate_trade_sample(values),
         )
 
+    def test_timestamped_samples_use_dependence_aware_daily_blocks(self):
+        day_ms = 86_400_000
+        values = [1.0, -0.5] * 20
+        timestamps = [1_800_000_000_000 + (index // 2) * day_ms for index in range(len(values))]
+        result = evaluate_trade_sample(values, timestamps)
+        self.assertEqual(result["method"], "MOVING_BLOCK_BOOTSTRAP_BY_UTC_ENTRY_DAY")
+        self.assertEqual(result["bootstrap_day_count"], 20)
+        self.assertEqual(result["statistical_status"], "DEPENDENCE_AWARE_INTERVALS_AVAILABLE")
+        self.assertEqual(result["bootstrap_replicates"], 2000)
+        self.assertIsNotNone(result["expectancy_95_ci_r"])
+
+    def test_too_few_independent_days_withhold_intervals(self):
+        day_ms = 86_400_000
+        values = [1.0, -0.5] * 4
+        timestamps = [1_800_000_000_000 + (index // 2) * day_ms for index in range(len(values))]
+        result = evaluate_trade_sample(values, timestamps)
+        self.assertEqual(result["statistical_status"], "INSUFFICIENT_INDEPENDENT_TIME_CLUSTERS")
+        self.assertIsNone(result["expectancy_95_ci_r"])
+        self.assertIsNone(result["win_rate_95_ci_percent"])
+
+    def test_missing_timestamp_withholds_dependence_aware_intervals(self):
+        values = [1.0, -0.5] * 12
+        timestamps = [None] * len(values)
+        result = evaluate_trade_sample(values, timestamps)
+        self.assertEqual(result["statistical_status"], "INVALID_TIMESTAMP_COVERAGE")
+        self.assertIsNone(result["expectancy_95_ci_r"])
+        self.assertIsNone(result["win_rate_95_ci_percent"])
     def test_invalid_samples_fail_closed(self):
         for values in ([float("nan")], [float("inf")], [True], ["bad"]):
             with self.subTest(values=values):
