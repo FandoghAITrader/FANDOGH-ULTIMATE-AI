@@ -122,6 +122,7 @@ class PerformanceEngine:
         "is_pullback", "data_source", "data_age_minutes",
         "contract_symbol", "instrument_type", "contract_multiplier",
         "mark_price", "mark_price_time", "mark_price_age_seconds",
+        "mark_basis_bps",
         "funding_rate", "funding_period", "funding_period_ms",
         "next_funding_time", "funding_rate_cap", "funding_rate_floor",
         "funding_retrieved_at", "mark_price_source", "funding_source",
