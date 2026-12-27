@@ -1,6 +1,8 @@
 name: FANDOGH read-only research report
 
 on:
+  pull_request:
+    branches: [main]
   workflow_dispatch:
   schedule:
     - cron: "40 2 * * *"
@@ -52,9 +54,12 @@ jobs:
           fi
           git -c http.https://github.com/.extraheader="$AUTH_HEADER" fetch origin paper-state
           mkdir -p .paper-state
-          for file in performance.json.enc report_state.json.enc opportunities.json.enc; do
+          for file in performance.json.enc report_state.json.enc; do
             git show "origin/paper-state:$file" > ".paper-state/$file"
           done
+          if git cat-file -e origin/paper-state:opportunities.json.enc 2>/dev/null; then
+            git show origin/paper-state:opportunities.json.enc > .paper-state/opportunities.json.enc
+          fi
 
       - name: Restore encrypted PAPER state
         env:
