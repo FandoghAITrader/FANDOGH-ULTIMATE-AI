@@ -123,8 +123,8 @@ class PerformanceTimeframeLifecycleTests(unittest.TestCase):
             item for item in self.engine.records if item["id"] == signal_id
         )
         position["created_at"] = (
-            datetime.now(timezone.utc) - timedelta(minutes=2)
-        ).isoformat()
+            int(datetime.now(timezone.utc).timestamp() * 1000) - 120_000
+        )
         candle = self.future_candle(position, offset_ms=60_000, high=106, low=99)
         candle_close = candle["time"] + 60_000
         quote_time = candle_close + 2_000
