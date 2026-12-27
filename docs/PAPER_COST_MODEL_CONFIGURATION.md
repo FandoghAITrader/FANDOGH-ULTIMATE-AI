@@ -58,3 +58,20 @@ This process uses public read-only market-data endpoints. It does not access acc
 ## Futures-only lifecycle migration guard
 
 When current BTC/XAU market data is verified as a Toobit USDT perpetual, an existing open PAPER position is evaluated only if its saved instrument type, data source, contract symbol (or legacy verified perpetual source), and contract multiplier match the current contract. A Spot position, missing instrument metadata, or changed contract multiplier is moved to `REVIEW_REQUIRED` before any candle evaluation. The original risk reservation is retained; no position is auto-closed or released during this migration.
+
+
+## Live entry execution-cost telemetry
+
+New PAPER signal records also capture an entry-only execution snapshot when a fresh Toobit perpetual best-bid/ask quote and validated contract sizing are available:
+
+- LONG entries are compared with the current best ask; SHORT entries with the current best bid.
+- The observed one-sided spread premium is measured against the quote midpoint and multiplied by validated underlying quantity.
+- An entry fee estimate is added only when an explicit market-specific `PAPER_*_FEE_RATE` is configured. This is a one-fill estimate, not a confirmed maker/taker classification.
+- The planned entry-to-quote adverse difference is stored separately from the midpoint spread premium.
+- This is an entry-time observation only. It is not a forecast of exit spread, total round-trip cost, or final net PnL.
+
+### Depth-based market impact is deliberately withheld
+
+The public Toobit USDT-M depth response documents each level's price and quantity but does not state the quantity unit. The exchange specification separately defines order quantity in contracts and the contract multiplier used to convert contracts to underlying quantity. Until Toobit explicitly documents the depth-level quantity unit or it is otherwise verified from an authoritative contract-specific source, the bot does not walk the book, convert depth quantities, or estimate market impact. Telegram and PAPER records state this limitation explicitly.
+
+This telemetry is read-only and descriptive. It does not modify signal direction, entry, stop loss, targets, position size, risk reservation, or trade lifecycle. It does not replace the explicit two-sided fee/slippage assumptions and full funding reconciliation required for net PAPER PnL.
