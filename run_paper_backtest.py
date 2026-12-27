@@ -148,7 +148,7 @@ def merge_low_timeframe_history(
     if frames:
         combined = pd.concat(frames, ignore_index=True)
         combined = (
-            combined.sort_values("time")
+            combined.sort_values("time", kind="stable")
             .drop_duplicates("time", keep="last")
             .reset_index(drop=True)
         )
