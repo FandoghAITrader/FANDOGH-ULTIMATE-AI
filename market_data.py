@@ -739,10 +739,12 @@ def fetch_historical_toobit(
     limit=1000,
     max_pages=1000,
 ):
-    """Fetch complete historical OHLCV candles using startTime/endTime paging.
+    """Fetch complete historical OHLCV in bounded windows.
 
-    Unlike live fetch_toobit(), historical data is not rejected for being old.
-    Candle structure and completion boundaries are still validated strictly.
+    Toobit caps kline responses at 1000 candles. Requesting a 90-day 1h
+    interval in one call can therefore return only a suffix of the range.
+    Split the requested period into windows no wider than the page limit,
+    and keep advancing from the last returned candle even when a page is short.
     """
     if market not in MARKET_SYMBOLS:
         raise ValueError(f"Unsupported market: {market}")
@@ -776,11 +778,18 @@ def fetch_historical_toobit(
         if pages > max_pages:
             raise RuntimeError("Historical download exceeded max_pages")
 
+        # Keep each query window within the exchange's maximum candle count.
+        # This avoids Toobit's 1000-row cap silently truncating long 1h/15m/5m
+        # requests to only the newest part of the requested historical range.
+        window_end = min(
+            end_time_ms,
+            cursor + (limit - 1) * interval_ms,
+        )
         response = _get_historical_page({
             "symbol": config["symbol"],
             "interval": interval,
             "startTime": cursor,
-            "endTime": end_time_ms,
+            "endTime": window_end,
             "limit": limit,
         })
         rows = _extract_rows(response.json())
@@ -790,7 +799,7 @@ def fetch_historical_toobit(
         page = _normalize_candle_rows(rows, market)
         page = page[
             (page["time"] >= cursor)
-            & (page["time"] <= end_time_ms)
+            & (page["time"] <= window_end)
         ].copy()
         if page.empty:
             break
@@ -802,8 +811,8 @@ def fetch_historical_toobit(
         collected.append(page)
 
         # A short page is not proof that the requested history is complete.
-        # Some Toobit responses are capped below the requested limit. Continue
-        # from the last returned candle until the requested end is reached.
+        # Continue from the last returned candle; coverage/gap checks below
+        # reject any omitted interval rather than silently accepting it.
         next_cursor = last_time + interval_ms
         if next_cursor <= cursor:
             raise RuntimeError("Historical pagination did not advance")
@@ -870,7 +879,7 @@ def fetch_historical_toobit(
 
     result["time"] = result["time"].astype("int64")
     logger.info(
-        "%s downloaded %s completed historical %s candles from Toobit in %s pages",
+        "%s downloaded %s completed historical %s candles from Toobit in %s bounded pages",
         market, len(result), interval, pages,
     )
     return result

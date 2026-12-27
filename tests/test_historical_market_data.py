@@ -63,8 +63,14 @@ class HistoricalMarketDataTests(unittest.TestCase):
             get.call_args_list[1].kwargs["params"]["startTime"],
             self.start + 2 * self.hour,
         )
+        # The first request is intentionally bounded to limit candles;
+        # it must not ask the exchange for the entire multi-page range.
         self.assertEqual(
             get.call_args_list[0].kwargs["params"]["endTime"],
+            self.start + self.hour,
+        )
+        self.assertEqual(
+            get.call_args_list[1].kwargs["params"]["endTime"],
             self.end,
         )
 
