@@ -1550,6 +1550,7 @@ class UltimateAI:
             message = {
                 "market": record.get("market"),
                 "signal": direction,
+                "timeframe": record.get("timeframe") or "15m",
                 "risk": risk,
                 "quality_score": record.get("confidence"),
                 "market_context": record.get("market_context", {}),
