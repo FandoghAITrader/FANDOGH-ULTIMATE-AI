@@ -421,6 +421,24 @@ class DecisionEngine:
             + structure_type + " "
             + market_trend
         )
+        entry_confirmation_reason = self.word(
+            market_structure, "entry_confirmation_reason", ""
+        )
+        expected_choch = (
+            "CHOCH_BULLISH" if candidate == "LONG"
+            else "CHOCH_BEARISH"
+        )
+        expected_sweep = (
+            "LOW_SWEEP" if candidate == "LONG"
+            else "HIGH_SWEEP"
+        )
+        reversal_confirmation = (
+            expected_choch in entry_confirmation_reason
+            and "REVERSAL_CONFIRMED_BY" in entry_confirmation_reason
+            and self.word(market_structure, "structure_event", "NONE") == expected_choch
+            and self.word(market_structure, "liquidity_sweep", "NONE") == expected_sweep
+            and self.word(liquidity, "liquidity_sweep", "NONE") == expected_sweep
+        )
 
         if (
             "RANGING" in structure_text
@@ -672,7 +690,12 @@ class DecisionEngine:
             structure_aligned = "BEARISH" in structure_text
             structure_opposed = "BULLISH" in structure_text
 
-        if structure_aligned and structure_opposed:
+        if reversal_confirmation:
+            factors["structure"] = 0.90
+            reasons.append(
+                "Reversal quality bonus: CHoCH, matching liquidity sweep and lower-timeframe trigger confirmed"
+            )
+        elif structure_aligned and structure_opposed:
             factors["structure"] = 0.55
         elif structure_aligned:
             factors["structure"] = 1.0
@@ -845,6 +868,15 @@ class DecisionEngine:
             "factor": round(regime_factor, 3),
             "weight": 0.0,
             "points": 0.0,
+        }
+        breakdown["reversal_confirmation"] = {
+            "confirmed": reversal_confirmation,
+            "structure_event": self.word(market_structure, "structure_event", "NONE"),
+            "expected_event": expected_choch,
+            "liquidity_sweep": self.word(liquidity, "liquidity_sweep", "NONE"),
+            "expected_sweep": expected_sweep,
+            "entry_confirmation_reason": entry_confirmation_reason or None,
+            "weight": 0.0,
         }
 
         reasons.append(
