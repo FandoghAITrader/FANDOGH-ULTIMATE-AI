@@ -1057,7 +1057,6 @@ class UltimateAI:
             "rsi": indicators.get("rsi"),
             "macd_histogram": indicators.get("macd_hist"),
             "atr": indicators.get("atr"),
-            "strategy_votes": strategy.get("strategies", []),
             "plus_di": indicators.get("plus_di"),
             "minus_di": indicators.get("minus_di"),
         }
@@ -1334,6 +1333,7 @@ class UltimateAI:
             "rsi": indicators.get("rsi"),
             "macd_histogram": indicators.get("macd_hist"),
             "atr": indicators.get("atr"),
+            "strategy_votes": strategy.get("strategies", []),
             "plus_di": indicators.get("plus_di"),
             "minus_di": indicators.get("minus_di"),
 
