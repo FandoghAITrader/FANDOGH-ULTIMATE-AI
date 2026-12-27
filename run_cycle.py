@@ -1049,10 +1049,36 @@ def run_cycle():
                 continue
 
             try:
+                # Forward only verified Toobit perpetual metadata and the
+                # independently timestamped top-of-book quote. Missing quote
+                # fields remain unavailable; they never block lifecycle work.
+                trading_rules = item.get("trading_rules")
+                trading_rules = trading_rules if isinstance(trading_rules, dict) else {}
+                instrument_context = None
+                if (
+                    item.get("data_source") == "TOOBIT_PERPETUAL"
+                    and item.get("source_symbol") in ("BTC-SWAP-USDT", "XAU-SWAP-USDT")
+                    and trading_rules.get("instrument_type") == "USDT_PERPETUAL"
+                    and trading_rules.get("contract_multiplier") is not None
+                ):
+                    instrument_context = {
+                        "data_source": item.get("data_source"),
+                        "contract_symbol": item.get("source_symbol"),
+                        "instrument_type": trading_rules.get("instrument_type"),
+                        "contract_multiplier": trading_rules.get("contract_multiplier"),
+                        "best_bid": item.get("best_bid"),
+                        "best_ask": item.get("best_ask"),
+                        "book_mid_price": item.get("book_mid_price"),
+                        "book_time": item.get("book_time"),
+                        "book_age_seconds": item.get("book_age_seconds"),
+                        "book_source": item.get("book_source"),
+                    }
+
                 # Continue evaluating legacy 15m PAPER positions separately.
                 main_candles = bot.normalize_candles(item.get("candles"))
                 bot.evaluate_market_performance(
-                    market, main_candles, timeframe="15m"
+                    market, main_candles, timeframe="15m",
+                    instrument_context=instrument_context,
                 )
 
                 timeframe_data = item.get("timeframes")
@@ -1094,7 +1120,8 @@ def run_cycle():
                             continue
 
                         bot.evaluate_market_performance(
-                            market, candles, timeframe=signal_timeframe
+                            market, candles, timeframe=signal_timeframe,
+                            instrument_context=instrument_context,
                         )
 
                         signal_item = {
