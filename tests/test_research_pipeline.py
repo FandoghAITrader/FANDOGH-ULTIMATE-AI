@@ -77,17 +77,19 @@ class ResearchPipelineTests(unittest.TestCase):
             opportunities = [{
                 "opportunity_id": "BTC/USD|1h|LONG|1767225600000",
                 "market": "BTC/USD", "timeframe": "1h", "direction": "LONG",
-                "signal_candle_time": str(start + 3 * 900000),
+                "signal_candle_time": str(start),
                 "latest_status": "APPROVED_PAPER_SIGNAL",
-                "latest_context": {"price": 100.5, "atr": 2.0},
+                "latest_context": {"price": 100.5, "atr": 2.0, "strategy_votes": [{"name": "MOMENTUM", "direction": "LONG"}]},
             }]
             trades = [{
                 "market": "BTC/USD", "timeframe": "1h", "direction": "LONG",
-                "signal_candle_time": str(start + 3 * 900000),
+                "signal_candle_time": str(start),
                 "entry": 101, "stop_loss": 99, "strategy": "FANDOGH_MULTI_FACTOR",
             }]
             report = build_research_report(opportunities, trades, root, [])
         self.assertEqual(report["opportunity_outcomes"][0]["risk_basis"], "ACTUAL_PAPER_SIGNAL_STOP")
+        self.assertEqual(report["opportunity_outcomes"][0]["strategy_votes"][0]["name"], "MOMENTUM")
+        self.assertTrue(report["strategy_vote_outcomes"]["groups"])
 
 
 if __name__ == "__main__":
