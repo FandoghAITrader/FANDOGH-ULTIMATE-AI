@@ -162,12 +162,16 @@ class PerformanceLifecycleTests(unittest.TestCase):
             interval_ms=300_000,
         )
 
-        self.assertEqual(self.record["status"], "CLOSED")
-        self.assertEqual(self.record["entry_candle_time"], candle_time)
-        self.assertEqual(self.record["exit_candle_time"], candle_time)
-        self.assertEqual(self.record["candle_interval_ms"], 300_000)
+        saved = next(
+            item for item in self.engine.records
+            if item["id"] == self.signal_id
+        )
+        self.assertEqual(saved["status"], "CLOSED")
+        self.assertEqual(saved["entry_candle_time"], candle_time)
+        self.assertEqual(saved["exit_candle_time"], candle_time)
+        self.assertEqual(saved["candle_interval_ms"], 300_000)
         self.assertEqual(
-            self.record["target_hit_candle_times"],
+            saved["target_hit_candle_times"],
             [candle_time, candle_time, candle_time],
         )
 
