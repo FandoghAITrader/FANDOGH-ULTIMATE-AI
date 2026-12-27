@@ -1,0 +1,97 @@
+import csv
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from scripts.archive_toobit_history import (
+    append_archive,
+    fetch_history,
+    latest_archived_timestamp,
+    normalize_rows,
+)
+
+
+class FakeResponse:
+    def __init__(self, payload):
+        self.payload = payload
+
+    def raise_for_status(self):
+        return None
+
+    def json(self):
+        return self.payload
+
+
+class FakeSession:
+    def __init__(self, payloads):
+        self.payloads = list(payloads)
+        self.calls = []
+
+    def get(self, url, params, timeout):
+        self.calls.append(dict(params))
+        return FakeResponse(self.payloads.pop(0))
+
+
+class ToobitHistoryArchiveTests(unittest.TestCase):
+    def test_normalize_sorts_deduplicates_and_discards_open_candle(self):
+        interval = 300_000
+        base = 1_800_000_000_000
+        rows = [
+            [base, "10", "12", "9", "11", "5"],
+            [base - interval, "8", "10", "7", "9", "4"],
+            [base, "10", "12", "9", "11", "5"],
+            [base + interval, "11", "13", "10", "12", "6"],
+        ]
+        result = normalize_rows(rows, "5m", base + interval)
+        self.assertEqual([row["time"] for row in result], [base - interval, base])
+
+    def test_normalize_rejects_invalid_ohlc(self):
+        base = 1_800_000_000_000
+        with self.assertRaises(ValueError):
+            normalize_rows([[base, "10", "9", "8", "11", "1"]],
+                           "5m", base + 300_000)
+
+    def test_fetch_history_pages_without_overlapping_or_skipping(self):
+        interval = 300_000
+        base = 1_800_000_000_000
+        first = [
+            [base, "10", "12", "9", "11", "5"],
+            [base + interval, "11", "13", "10", "12", "6"],
+        ]
+        second = [[base + 2 * interval, "12", "14", "11", "13", "7"]]
+        session = FakeSession([first, second])
+        with patch("scripts.archive_toobit_history.PAGE_LIMIT", 2):
+            result = fetch_history(
+                session, "BTCUSDT", "5m", base,
+                base + 2 * interval, base + 4 * interval,
+            )
+        self.assertEqual(
+            [row["time"] for row in result],
+            [base, base + interval, base + 2 * interval],
+        )
+        self.assertEqual(session.calls[1]["startTime"], base + 2 * interval)
+
+    def test_archive_is_idempotent_and_latest_timestamp_is_readable(self):
+        base = 1_800_000_000_000
+        candles = [
+            {"time": base, "open": "10", "high": "12", "low": "9",
+             "close": "11", "volume": "5"},
+            {"time": base + 300_000, "open": "11", "high": "13", "low": "10",
+             "close": "12", "volume": "6"},
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.assertEqual(append_archive(root, "BTC_USDT_SPOT", "5m", candles), 2)
+            self.assertEqual(append_archive(root, "BTC_USDT_SPOT", "5m", candles), 0)
+            self.assertEqual(
+                latest_archived_timestamp(root, "BTC_USDT_SPOT", "5m"),
+                base + 300_000,
+            )
+            files = list((root / "BTC_USDT_SPOT" / "5m").glob("*.csv"))
+            with files[0].open(encoding="utf-8", newline="") as handle:
+                self.assertEqual(len(list(csv.DictReader(handle))), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

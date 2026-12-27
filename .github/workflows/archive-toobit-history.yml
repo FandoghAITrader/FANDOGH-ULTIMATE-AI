@@ -1,0 +1,48 @@
+name: Toobit Low-Timeframe Candle Archive
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: toobit-low-timeframe-archive-main
+  cancel-in-progress: false
+
+jobs:
+  archive:
+    name: Archive completed 5m and 15m candles
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout main archive
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install read-only collector dependency
+        run: python -m pip install "requests>=2.33,<3"
+
+      - name: Collect and validate completed Toobit candles
+        run: python scripts/archive_toobit_history.py
+
+      - name: Commit new archive rows
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/market_history
+          if git diff --cached --quiet; then
+            echo "No new closed candles to commit."
+          else
+            git commit -m "Archive Toobit low-timeframe candles [skip ci]"
+            git push origin HEAD:main
+          fi
