@@ -74,6 +74,19 @@ Never commit secret values, paste them into issues, or include them in logs. If 
 
 The analysis job receives the Telegram secrets only in the Telegram cycle step and the encryption key only in the state restore/encrypt steps. The publishing job does not need those secrets.
 
+## Optional GitHub Actions variables for net paper metrics
+
+The workflow reads these non-secret repository **Variables** (not Secrets):
+
+| Variable | Unit | Meaning |
+| --- | --- | --- |
+| `PAPER_BTC_FEE_RATE` | Fraction | BTC spot fee rate (for example, 0.001 means 0.1%). |
+| `PAPER_BTC_SLIPPAGE_BPS` | Basis points | Estimated adverse execution slippage for BTC. |
+| `PAPER_XAU_FEE_RATE` | Fraction | XAU perpetual-contract fee rate for the account's applicable fee tier. |
+| `PAPER_XAU_SLIPPAGE_BPS` | Basis points | Estimated adverse execution slippage for the XAU contract. |
+
+Set the values under **Settings → Secrets and variables → Actions → Variables** using the current Toobit fee schedule and the account's actual tier. No default rates are assumed. Both values for a market must be present; otherwise the bot keeps gross PAPER statistics and marks net metrics unavailable. Net figures remain estimates, not actual fills.
+
 ## Local setup and tests
 
 The workflow uses Python 3.11.

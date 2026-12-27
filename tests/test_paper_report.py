@@ -5,63 +5,86 @@ from paper_report import PaperPerformanceReporter
 
 class PaperPerformanceReporterTests(unittest.TestCase):
 
+    def sample_record(self, market="BTC/USD"):
+        return {
+            "market": market,
+            "direction": "LONG",
+            "mode": "PAPER_ONLY",
+            "status": "CLOSED",
+            "result": "WIN",
+            "evaluation_status": "TP3_TOUCHED",
+            "entry": 100,
+            "stop_loss": 95,
+            "take_profits": [105, 110, 115],
+            "highest_target_hit": 3,
+            "exit_price": 115,
+        }
+
     def test_empty_report_is_paper_only_and_in_persian(self):
         report = PaperPerformanceReporter.build_report([])
 
         self.assertIn("PAPER ONLY", report)
         self.assertIn("گزارش عملکرد آزمایشی فندق", report)
         self.assertIn("معاملات بسته‌شده", report)
+        self.assertIn("عملکرد خالص: محاسبه نشده", report)
 
     def test_report_contains_overall_and_market_sections(self):
-        records = [
-            {
-                "market": "BTC/USD",
-                "direction": "LONG",
-                "mode": "PAPER_ONLY",
-                "status": "CLOSED",
-                "result": "WIN",
-                "evaluation_status": "TP3_TOUCHED",
-                "entry": 100,
-                "stop_loss": 95,
-                "take_profits": [105, 110, 115],
-                "highest_target_hit": 3,
-                "exit_price": 115,
-            },
-            {
-                "market": "XAU/USD",
-                "direction": "SHORT",
-                "mode": "PAPER_ONLY",
-                "status": "CLOSED",
-                "result": "LOSS",
-                "evaluation_status": "STOP_LOSS_TOUCHED",
-                "entry": 100,
-                "stop_loss": 105,
-                "take_profits": [95, 90, 85],
-                "highest_target_hit": 0,
-                "exit_price": 105,
-            },
-        ]
+        btc = self.sample_record()
+        gold = self.sample_record("XAU/USD")
+        gold.update({
+            "direction": "SHORT",
+            "result": "LOSS",
+            "evaluation_status": "STOP_LOSS_TOUCHED",
+            "entry": 100,
+            "stop_loss": 105,
+            "take_profits": [95, 90, 85],
+            "highest_target_hit": 0,
+            "exit_price": 105,
+        })
 
-        report = PaperPerformanceReporter.build_report(records)
+        report = PaperPerformanceReporter.build_report([btc, gold])
 
         self.assertIn("عملکرد کلی", report)
         self.assertIn("بیت‌کوین", report)
-        self.assertIn("طلای جهانی", report)
+        self.assertIn("قرارداد دائمی طلا (XAU-SWAP-USDT)", report)
         self.assertIn("۲٫۰۰R", report)
         self.assertIn("-۱٫۰۰R", report)
+        self.assertIn("مجموع عملکرد ناخالص", report)
+        self.assertIn("حداکثر افت سرمایه", report)
+        self.assertIn("نرخ برد", report)
 
-    def test_report_discloses_exit_model_and_excluded_costs(self):
+    def test_report_shows_net_metrics_only_with_explicit_costs_and_size(self):
+        record = self.sample_record()
+        record["position_size"] = {
+            "underlying_quantity": 3.0,
+            "estimated_stop_loss": 15.0,
+        }
+        record["cost_model"] = {
+            "fee_rate": 0.001,
+            "slippage_bps": 10,
+            "source": "TEST_EXPLICIT_CONFIG",
+        }
+
+        report = PaperPerformanceReporter.build_report([record])
+
+        self.assertIn("عملکرد خالص برآوردی", report)
+        self.assertIn("سود/زیان خالص برآوردی", report)
+        self.assertIn("کارمزد برآوردی", report)
+        self.assertIn("هزینه لغزش برآوردی", report)
+        self.assertIn("USDT", report)
+
+    def test_report_discloses_exit_model_and_estimate_limits(self):
         report = PaperPerformanceReporter.build_report([])
 
         self.assertIn("سه بخش مساوی", report)
-        self.assertIn("کارمزد و لغزش قیمت", report)
+        self.assertIn("مدل صریح کارمزد", report)
         self.assertIn("تضمین عملکرد آینده نیست", report)
 
     def test_invalid_input_returns_safe_empty_report(self):
         report = PaperPerformanceReporter.build_report(None)
 
         self.assertIn("PAPER ONLY", report)
-        self.assertIn("نامشخص", report)
+        self.assertIn("عملکرد خالص: محاسبه نشده", report)
 
 
 if __name__ == "__main__":

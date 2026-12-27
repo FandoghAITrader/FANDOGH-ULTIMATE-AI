@@ -74,7 +74,7 @@ class RunCyclePaperRReportTests(unittest.TestCase):
         self.assertIn("گزارش عملکرد آزمایشی فندق", report)
         self.assertIn("عملکرد کلی", report)
         self.assertIn("بیت‌کوین", report)
-        self.assertIn("طلای جهانی", report)
+        self.assertIn("قرارداد دائمی طلا (XAU-SWAP-USDT)", report)
         self.assertIn("۲٫۰۰R", report)
         self.assertIn("-۱٫۰۰R", report)
 
