@@ -40,6 +40,7 @@ TOOBIT_CONTRACT_TICKER_24HR_URL = (
     "https://api.toobit.com/quote/v1/contract/ticker/24hr"
 )
 TOOBIT_MARK_PRICE_URL = "https://api.toobit.com/quote/v1/markPrice"
+TOOBIT_CONTRACT_BOOK_TICKER_URL = "https://api.toobit.com/quote/v1/contract/ticker/bookTicker"
 TOOBIT_FUNDING_RATE_URL = "https://api.toobit.com/api/v1/futures/fundingRate"
 TOOBIT_EXCHANGE_INFO_URL = "https://api.toobit.com/api/v1/exchangeInfo"
 
@@ -473,6 +474,71 @@ def fetch_live_mark_price(market, now_ms=None):
         "time": timestamp,
         "age_seconds": max(0.0, age_seconds),
         "source": "TOOBIT_PERPETUAL_MARK_PRICE",
+        "symbol": symbol,
+    }
+
+
+
+def fetch_live_best_bid_ask(market, now_ms=None):
+    """Fetch a fresh Toobit perpetual top-of-book quote and calculate spread."""
+    if market not in MARKET_SYMBOLS or MARKET_SYMBOLS[market]["source"] != "TOOBIT_PERPETUAL":
+        raise ValueError(f"Order-book quote is not configured for {market}")
+
+    symbol = MARKET_SYMBOLS[market]["symbol"]
+    response = _get_historical_page(
+        {"symbol": symbol},
+        url=TOOBIT_CONTRACT_BOOK_TICKER_URL,
+    )
+    payload = response.json()
+    if not isinstance(payload, list):
+        raise ValueError("Invalid Toobit contract book-ticker response")
+
+    matches = [
+        item for item in payload
+        if isinstance(item, dict) and item.get("s") == symbol
+    ]
+    if len(matches) != 1:
+        raise ValueError("Toobit order-book symbol missing or ambiguous")
+
+    row = matches[0]
+    try:
+        bid = float(row.get("b"))
+        ask = float(row.get("a"))
+        bid_quantity = float(row.get("bq"))
+        ask_quantity = float(row.get("aq"))
+        timestamp = int(float(row.get("t")))
+    except (TypeError, ValueError, OverflowError) as error:
+        raise ValueError("Malformed Toobit best bid/ask response") from error
+
+    if (
+        not all(np.isfinite(value) for value in (bid, ask, bid_quantity, ask_quantity))
+        or bid <= 0 or ask <= 0 or bid >= ask
+        or bid_quantity <= 0 or ask_quantity <= 0 or timestamp <= 0
+    ):
+        raise ValueError("Invalid Toobit best bid/ask values")
+
+    current_ms = int(time.time() * 1000) if now_ms is None else int(now_ms)
+    age_seconds = (current_ms - timestamp) / 1000.0
+    if age_seconds < -5.0:
+        raise ValueError("Toobit order-book timestamp is in the future")
+    if age_seconds > MAX_LIVE_PRICE_AGE_SECONDS:
+        raise ValueError(f"Toobit order-book quote is stale ({age_seconds:.1f} seconds)")
+
+    mid = (bid + ask) / 2.0
+    spread_bps = ((ask - bid) / mid) * 10_000.0
+    if not np.isfinite(spread_bps) or spread_bps <= 0:
+        raise ValueError("Invalid Toobit order-book spread")
+
+    return {
+        "best_bid": bid,
+        "best_ask": ask,
+        "best_bid_quantity": bid_quantity,
+        "best_ask_quantity": ask_quantity,
+        "mid_price": mid,
+        "spread_bps": spread_bps,
+        "time": timestamp,
+        "age_seconds": max(0.0, age_seconds),
+        "source": "TOOBIT_PERPETUAL_BEST_BID_ASK",
         "symbol": symbol,
     }
 
@@ -1120,6 +1186,34 @@ def fetch_market_data():
                         "mark_price_error": str(mark_error),
                     })
                     logger.warning("%s mark price unavailable: %s", market, mark_error)
+
+                try:
+                    book = fetch_live_best_bid_ask(market)
+                    results[market].update({
+                        "best_bid": book["best_bid"],
+                        "best_ask": book["best_ask"],
+                        "best_bid_quantity": book["best_bid_quantity"],
+                        "best_ask_quantity": book["best_ask_quantity"],
+                        "book_mid_price": book["mid_price"],
+                        "spread_bps": book["spread_bps"],
+                        "book_time": book["time"],
+                        "book_age_seconds": book["age_seconds"],
+                        "book_source": book["source"],
+                    })
+                except Exception as book_error:
+                    results[market].update({
+                        "best_bid": None,
+                        "best_ask": None,
+                        "best_bid_quantity": None,
+                        "best_ask_quantity": None,
+                        "book_mid_price": None,
+                        "spread_bps": None,
+                        "book_time": None,
+                        "book_age_seconds": None,
+                        "book_source": None,
+                        "book_error": str(book_error),
+                    })
+                    logger.warning("%s best bid/ask unavailable: %s", market, book_error)
 
                 try:
                     funding = fetch_current_funding_rate(market)
