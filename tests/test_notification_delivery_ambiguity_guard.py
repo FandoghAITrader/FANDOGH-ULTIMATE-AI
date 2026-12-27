@@ -46,7 +46,7 @@ class DeliveryAmbiguityGuardTests(unittest.TestCase):
         bot.deliver_pending_notifications()
 
         self.assertEqual(bot.telegram.send_signal.call_count, 1)
-        self.assertEqual(self.engine.records[0]["notification_status"], "IN_FLIGHT")
+        self.assertEqual(self.engine.records[0]["notification_status"], "DELIVERY_UNKNOWN")
 
     def test_restart_converts_ambiguous_signal_to_unknown_without_retry(self):
         self.assertTrue(self.engine.claim_signal_notification(self.signal_id))
