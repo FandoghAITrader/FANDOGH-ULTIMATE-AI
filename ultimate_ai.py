@@ -76,9 +76,11 @@ class UltimateAI:
         "volume",
     )
 
-    def __init__(self, performance_filename="performance.json"):
+    def __init__(self, performance_filename="performance.json", telegram=None):
 
-        self.telegram = TelegramBot()
+        # Keep live Telegram delivery as the default. Offline analysis tools
+        # may inject a no-op transport so they never need bot credentials.
+        self.telegram = telegram if telegram is not None else TelegramBot()
         self.opportunity_audit = OpportunityAudit()
 
         self.strategy_engine = StrategyEngine()
