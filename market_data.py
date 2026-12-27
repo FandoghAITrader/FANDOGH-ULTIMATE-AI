@@ -41,6 +41,7 @@ TOOBIT_CONTRACT_TICKER_24HR_URL = (
 )
 TOOBIT_MARK_PRICE_URL = "https://api.toobit.com/quote/v1/markPrice"
 TOOBIT_CONTRACT_BOOK_TICKER_URL = "https://api.toobit.com/quote/v1/contract/ticker/bookTicker"
+TOOBIT_CONTRACT_DEPTH_URL = "https://api.toobit.com/quote/v1/depth"
 TOOBIT_FUNDING_RATE_URL = "https://api.toobit.com/api/v1/futures/fundingRate"
 TOOBIT_EXCHANGE_INFO_URL = "https://api.toobit.com/api/v1/exchangeInfo"
 
@@ -477,6 +478,77 @@ def fetch_live_mark_price(market, now_ms=None):
         "symbol": symbol,
     }
 
+
+
+
+def fetch_live_order_book_depth(market, now_ms=None, limit=20):
+    """Fetch a fresh USDT-M perpetual depth snapshot and compute quantity imbalance."""
+    if market not in MARKET_SYMBOLS or MARKET_SYMBOLS[market]["source"] != "TOOBIT_PERPETUAL":
+        raise ValueError(f"Order-book depth is not configured for {market}")
+    if isinstance(limit, bool) or limit not in (5, 10, 20, 50, 100):
+        raise ValueError("Unsupported Toobit order-book depth limit")
+    symbol = MARKET_SYMBOLS[market]["symbol"]
+    response = _get_historical_page({"symbol": symbol, "limit": limit}, url=TOOBIT_CONTRACT_DEPTH_URL)
+    payload = response.json()
+    if not isinstance(payload, dict):
+        raise ValueError("Invalid Toobit perpetual depth response")
+    try:
+        timestamp = int(float(payload.get("t")))
+    except (TypeError, ValueError, OverflowError) as error:
+        raise ValueError("Malformed Toobit depth timestamp") from error
+
+    def parse_levels(raw, side):
+        if not isinstance(raw, list):
+            raise ValueError(f"Invalid Toobit {side} depth levels")
+        levels = []
+        for level in raw:
+            if not isinstance(level, (list, tuple)) or len(level) < 2:
+                raise ValueError(f"Malformed Toobit {side} depth level")
+            try:
+                price, quantity = float(level[0]), float(level[1])
+            except (TypeError, ValueError, OverflowError) as error:
+                raise ValueError(f"Malformed Toobit {side} depth values") from error
+            if not np.isfinite(price) or not np.isfinite(quantity) or price <= 0 or quantity <= 0:
+                raise ValueError(f"Invalid Toobit {side} depth values")
+            levels.append((price, quantity))
+        return levels
+
+    bids, asks = parse_levels(payload.get("b"), "bid"), parse_levels(payload.get("a"), "ask")
+    if len(bids) < 5 or len(asks) < 5:
+        raise ValueError("Insufficient Toobit depth levels; at least five per side required")
+    if any(bids[i][0] < bids[i + 1][0] for i in range(len(bids) - 1)):
+        raise ValueError("Toobit bid depth is not sorted high-to-low")
+    if any(asks[i][0] > asks[i + 1][0] for i in range(len(asks) - 1)):
+        raise ValueError("Toobit ask depth is not sorted low-to-high")
+    if bids[0][0] >= asks[0][0]:
+        raise ValueError("Invalid or crossed Toobit depth book")
+
+    current_ms = int(time.time() * 1000) if now_ms is None else int(now_ms)
+    age_seconds = (current_ms - timestamp) / 1000.0
+    if age_seconds < -5.0:
+        raise ValueError("Toobit depth timestamp is in the future")
+    if age_seconds > MAX_LIVE_PRICE_AGE_SECONDS:
+        raise ValueError(f"Toobit depth snapshot is stale ({age_seconds:.1f} seconds)")
+
+    def summarize_depth(count):
+        if len(bids) < count or len(asks) < count:
+            return None, None, None
+        bid_quantity = sum(qty for _, qty in bids[:count])
+        ask_quantity = sum(qty for _, qty in asks[:count])
+        total = bid_quantity + ask_quantity
+        if not np.isfinite(total) or total <= 0:
+            raise ValueError("Invalid Toobit cumulative depth quantity")
+        return bid_quantity, ask_quantity, (bid_quantity - ask_quantity) / total
+
+    bid5, ask5, imbalance5 = summarize_depth(5)
+    bid20, ask20, imbalance20 = summarize_depth(20)
+    return {
+        "bid_quantity_5": bid5, "ask_quantity_5": ask5, "imbalance_5": imbalance5,
+        "bid_quantity_20": bid20, "ask_quantity_20": ask20, "imbalance_20": imbalance20,
+        "levels_received": min(len(bids), len(asks)), "time": timestamp,
+        "age_seconds": max(0.0, age_seconds),
+        "source": "TOOBIT_USDT_PERPETUAL_ORDER_BOOK_DEPTH", "symbol": symbol,
+    }
 
 
 def fetch_live_best_bid_ask(market, now_ms=None):
@@ -1214,6 +1286,31 @@ def fetch_market_data():
                         "book_error": str(book_error),
                     })
                     logger.warning("%s best bid/ask unavailable: %s", market, book_error)
+
+                try:
+                    depth = fetch_live_order_book_depth(market, limit=20)
+                    results[market].update({
+                        "depth_bid_quantity_5": depth["bid_quantity_5"],
+                        "depth_ask_quantity_5": depth["ask_quantity_5"],
+                        "depth_imbalance_5": depth["imbalance_5"],
+                        "depth_bid_quantity_20": depth["bid_quantity_20"],
+                        "depth_ask_quantity_20": depth["ask_quantity_20"],
+                        "depth_imbalance_20": depth["imbalance_20"],
+                        "depth_levels_received": depth["levels_received"],
+                        "depth_time": depth["time"],
+                        "depth_age_seconds": depth["age_seconds"],
+                        "depth_source": depth["source"],
+                    })
+                except Exception as depth_error:
+                    results[market].update({
+                        "depth_bid_quantity_5": None, "depth_ask_quantity_5": None,
+                        "depth_imbalance_5": None, "depth_bid_quantity_20": None,
+                        "depth_ask_quantity_20": None, "depth_imbalance_20": None,
+                        "depth_levels_received": None, "depth_time": None,
+                        "depth_age_seconds": None, "depth_source": None,
+                        "depth_error": str(depth_error),
+                    })
+                    logger.warning("%s order-book depth unavailable: %s", market, depth_error)
 
                 try:
                     funding = fetch_current_funding_rate(market)
