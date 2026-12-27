@@ -127,7 +127,12 @@ class PerformanceEngine:
         self.filename = filename
         self.records = []
         self.load_error = None
+        self._startup_recovery_pending = True
+        self._startup_recovered_notifications = False
         self.load()
+        self._startup_recovery_pending = False
+        if self._startup_recovered_notifications and self.load_error is None:
+            self.save()
 
     @staticmethod
     def valid_number(value):
@@ -382,6 +387,10 @@ class PerformanceEngine:
                 record = copy.deepcopy(original_record)
                 rid = record.get("id")
 
+                if self._startup_recovery_pending and record.get("notification_status") == "IN_FLIGHT":
+                    record["notification_status"] = "DELIVERY_UNKNOWN"
+                    self._startup_recovered_notifications = True
+
                 if (
                     isinstance(rid, bool)
                     or not isinstance(rid, int)
@@ -437,10 +446,11 @@ class PerformanceEngine:
 
                     seen_notification_ids.add(notification_id)
 
-                    notification_status = event.get(
-                        "notification_status"
-                    )
-                    if notification_status not in ("PENDING", "SENT"):
+                    notification_status = event.get("notification_status")
+                    if self._startup_recovery_pending and notification_status == "IN_FLIGHT":
+                        event["notification_status"] = "DELIVERY_UNKNOWN"
+                        self._startup_recovered_notifications = True
+                    elif notification_status not in ("PENDING", "IN_FLIGHT", "DELIVERY_UNKNOWN", "SENT"):
                         event["notification_status"] = "PENDING"
 
                     normalized_events.append(event)
@@ -635,6 +645,50 @@ class PerformanceEngine:
 
     @_transactional
     @_synchronized
+    def claim_event_notification(self, notification_id):
+        """Persist a delivery claim before network I/O."""
+        if not isinstance(notification_id, str) or not notification_id.strip():
+            raise ValueError("Invalid notification ID")
+        for record in self.records:
+            for event in record.get("pending_events", []):
+                if not isinstance(event, dict) or event.get("notification_id") != notification_id:
+                    continue
+                if event.get("notification_status") != "PENDING":
+                    return False
+                snapshot = copy.deepcopy(self.records)
+                try:
+                    event["notification_status"] = "IN_FLIGHT"
+                    event["attempted_at"] = self.now()
+                    self.save()
+                except Exception:
+                    self.records = snapshot
+                    raise
+                return True
+        return False
+
+    @_transactional
+    @_synchronized
+    def mark_event_notification_unknown(self, notification_id):
+        if not isinstance(notification_id, str) or not notification_id.strip():
+            raise ValueError("Invalid notification ID")
+        for record in self.records:
+            for event in record.get("pending_events", []):
+                if isinstance(event, dict) and event.get("notification_id") == notification_id:
+                    if event.get("notification_status") == "SENT":
+                        return False
+                    snapshot = copy.deepcopy(self.records)
+                    try:
+                        event["notification_status"] = "DELIVERY_UNKNOWN"
+                        event["unknown_at"] = self.now()
+                        self.save()
+                    except Exception:
+                        self.records = snapshot
+                        raise
+                    return True
+        return False
+
+    @_transactional
+    @_synchronized
     def mark_event_notification_sent(self, notification_id):
         if (
             not isinstance(notification_id, str)
@@ -672,6 +726,49 @@ class PerformanceEngine:
                 )
                 return True
 
+        return False
+
+    @_transactional
+    @_synchronized
+    def claim_signal_notification(self, signal_id):
+        """Persist a delivery claim before Telegram I/O."""
+        if isinstance(signal_id, bool) or not isinstance(signal_id, int) or signal_id <= 0:
+            raise ValueError("Invalid signal ID")
+        for record in self.records:
+            if record.get("id") != signal_id:
+                continue
+            if record.get("notification_status") != "PENDING":
+                return False
+            snapshot = copy.deepcopy(self.records)
+            try:
+                record["notification_status"] = "IN_FLIGHT"
+                record["telegram_attempted_at"] = self.now()
+                self.save()
+            except Exception:
+                self.records = snapshot
+                raise
+            return True
+        return False
+
+    @_transactional
+    @_synchronized
+    def mark_signal_notification_unknown(self, signal_id):
+        if isinstance(signal_id, bool) or not isinstance(signal_id, int) or signal_id <= 0:
+            raise ValueError("Invalid signal ID")
+        for record in self.records:
+            if record.get("id") != signal_id:
+                continue
+            if record.get("notification_status") == "SENT":
+                return False
+            snapshot = copy.deepcopy(self.records)
+            try:
+                record["notification_status"] = "DELIVERY_UNKNOWN"
+                record["telegram_unknown_at"] = self.now()
+                self.save()
+            except Exception:
+                self.records = snapshot
+                raise
+            return True
         return False
 
     @_transactional

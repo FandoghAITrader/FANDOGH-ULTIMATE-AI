@@ -106,7 +106,7 @@ class PerformanceLifecycleTests(unittest.TestCase):
             "SENT",
         )
 
-    def test_failed_telegram_delivery_keeps_event_pending(self):
+    def test_ambiguous_telegram_delivery_is_not_automatically_retried(self):
         candle_time = (
             PerformanceEngine.timestamp_ms(
                 self.record["created_at"]
@@ -133,12 +133,9 @@ class PerformanceLifecycleTests(unittest.TestCase):
 
         bot.telegram.send_status.assert_called_once()
 
-        pending = self.engine.pending_event_notifications()
-        self.assertEqual(len(pending), 1)
-        self.assertEqual(
-            pending[0]["notification_status"],
-            "PENDING",
-        )
+        self.assertEqual(self.engine.pending_event_notifications(), [])
+        saved = self.engine.records[0]["pending_events"][0]
+        self.assertEqual(saved["notification_status"], "DELIVERY_UNKNOWN")
 
     def test_same_candle_stop_and_target_requires_review(self):
         candle_time = (

@@ -151,7 +151,7 @@ class SignalCycleIntegrationTests(unittest.TestCase):
             )
         )
 
-    def test_failed_event_delivery_recovers_after_restart(self):
+    def test_ambiguous_event_delivery_is_not_retried_after_restart(self):
         record = self.register_signal()
 
         created_ms = PerformanceEngine.timestamp_ms(
@@ -167,40 +167,18 @@ class SignalCycleIntegrationTests(unittest.TestCase):
         self.bot.telegram.send_status.return_value = False
         self.bot.deliver_pending_notifications()
 
-        pending = self.engine.pending_event_notifications()
-
-        self.assertEqual(len(pending), 1)
-        self.assertEqual(
-            pending[0]["notification_status"],
-            "PENDING",
-        )
+        self.assertEqual(self.engine.pending_event_notifications(), [])
+        saved_event = self.engine.records[0]["pending_events"][0]
+        self.assertEqual(saved_event["notification_status"], "DELIVERY_UNKNOWN")
 
         restored = PerformanceEngine(self.filename)
-
-        self.assertIsNone(restored.load_error)
-        self.assertEqual(
-            len(restored.pending_event_notifications()),
-            1,
-        )
-
         restarted_bot = self.make_bot(restored)
         restarted_bot.deliver_pending_notifications()
-
+        restarted_bot.telegram.send_status.assert_not_called()
+        self.assertEqual(restored.pending_event_notifications(), [])
         self.assertEqual(
-            restarted_bot.telegram.send_status.call_count,
-            1,
-        )
-
-        self.assertEqual(
-            restored.pending_event_notifications(),
-            [],
-        )
-
-        saved_event = restored.records[0]["pending_events"][0]
-
-        self.assertEqual(
-            saved_event["notification_status"],
-            "SENT",
+            restored.records[0]["pending_events"][0]["notification_status"],
+            "DELIVERY_UNKNOWN",
         )
 
     def test_same_candle_stop_and_target_requires_manual_review(self):
