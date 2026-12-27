@@ -44,7 +44,7 @@ class PaperBacktestWorkflowTests(unittest.TestCase):
             "PAPER_XAU_FEE_RATE",
             "PAPER_XAU_SLIPPAGE_BPS",
         ):
-            self.assertIn(f"{name}: ${{{{ secrets.{name} }}}}", self.workflow)
+            self.assertIn(f"{name}: ${{{{ vars.{name} }}}}", self.workflow)
             self.assertIn(f"`{name}`", self.guide)
 
     def test_backtest_workflow_has_no_order_submission_credentials(self):
