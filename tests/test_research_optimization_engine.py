@@ -10,6 +10,23 @@ def candle(t, o, h, low, c):
 
 
 class ResearchOptimizationEngineTests(unittest.TestCase):
+    def test_rejects_archive_that_starts_after_expected_first_post_signal_candle(self):
+        rows = [
+            {"time": 1_800_000_000_900, "open": 100, "high": 101, "low": 99, "close": 100},
+            {"time": 1_800_000_900_900, "open": 100, "high": 101, "low": 99, "close": 100},
+        ]
+        opportunity = {
+            "market": "BTC/USD", "timeframe": "1h", "direction": "LONG",
+            "signal_candle_time": 1_800_000_000_000,
+            "expected_first_candle_time": 1_800_000_360_000,
+            "reference_price": 100, "risk_distance": 1,
+        }
+        result = evaluate_opportunity_outcomes(
+            [opportunity], {("BTC/USD", "1h"): rows}, horizons=(1,)
+        )
+        self.assertEqual(result[0]["evaluation_status"], "NOT_EVALUABLE")
+        self.assertEqual(result[0]["reason"], "POST_SIGNAL_ARCHIVE_COVERAGE_GAP")
+
     def test_outcome_uses_only_post_signal_candles_for_long_and_short(self):
         rows = [candle(1000, 100, 101, 99, 100),
                 candle(2000, 100, 104, 98, 102),
