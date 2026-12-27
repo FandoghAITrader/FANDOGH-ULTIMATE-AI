@@ -100,7 +100,7 @@ class PendingSignalTelegramIntegrationTests(unittest.TestCase):
         message = self.telegram.send_message.call_args.args[0]
 
         self.assertIn("BTC-SWAP-USDT | 15M | LONG", message)
-        self.assertEqual(len(message.splitlines()), 14)
+        self.assertEqual(len(message.splitlines()), 17)
 
         # Verify SENT status was persisted.
         after_delivery = PerformanceEngine(
