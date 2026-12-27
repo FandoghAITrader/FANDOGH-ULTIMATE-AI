@@ -86,8 +86,10 @@ def audit_feed(root, market_key, interval, interval_ms, now_ms=None):
             if missing is not None:
                 missing_count += missing
 
-    status = "EMPTY" if not timestamps else (
-        "ISSUES_FOUND" if errors or duplicate_count or gaps else "INTEGRITY_OK"
+    status = (
+        "ISSUES_FOUND" if errors or duplicate_count or gaps
+        else "EMPTY" if not timestamps
+        else "INTEGRITY_OK"
     )
     return {
         "market": market_key,
