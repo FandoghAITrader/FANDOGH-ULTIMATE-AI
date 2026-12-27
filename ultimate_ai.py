@@ -416,6 +416,15 @@ class UltimateAI:
                 "estimated_stop_loss": round(float(estimated_loss), 4),
                 "created_at": record.get("created_at"),
                 "evaluation_status": record.get("evaluation_status"),
+                "entry": record.get("entry"),
+                "stop_loss": record.get("stop_loss"),
+                "take_profits": list(record.get("take_profits", []))
+                if isinstance(record.get("take_profits"), list) else None,
+                "highest_target_hit": record.get("highest_target_hit", 0),
+                "last_evaluated_candle_time": record.get(
+                    "last_evaluated_candle_time"
+                ),
+                "ambiguous_candle_time": record.get("ambiguous_candle_time"),
             })
 
         logger.info(
