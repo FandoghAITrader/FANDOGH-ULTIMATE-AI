@@ -385,9 +385,23 @@ def monitoring_report(bot, market_results):
         market = record.get("market", "نامشخص")
         direction = record.get("direction", "نامشخص")
         status = record.get("status")
+        timeframe = str(record.get("timeframe") or "15m").strip().upper()
         entry = record.get("entry")
         stop = record.get("stop_loss")
         targets = record.get("take_profits", [])
+        confidence = record.get("confidence")
+        position_size = record.get("position_size")
+        reserved_risk = (
+            position_size.get("risk_budget")
+            if isinstance(position_size, dict) else record.get("reserved_risk_amount")
+        )
+        target_levels = (
+            " | ".join(
+                f"TP{index + 1}: {number(value, 4)}"
+                for index, value in enumerate(targets[:3])
+            )
+            if isinstance(targets, (list, tuple)) else "ثبت نشده"
+        )
 
         highest = int(
             record.get("highest_target_hit", 0) or 0
@@ -399,7 +413,9 @@ def monitoring_report(bot, market_results):
         if status == "REVIEW_REQUIRED":
             sections.append(
                 f"\n⚠️ سیگنال شماره #{signal_id} — نیازمند بررسی\n"
-                f"📊 بازار: {market} | جهت: {direction}\n"
+                f"📊 بازار: {market} | جهت: {direction} | تایم‌فریم: {timeframe}\n"
+                f"🎯 ورود: {number(entry, 4)} | 🛑 حد ضرر: {number(stop, 4)}\n"
+                f"🎯 سطوح هدف: {target_levels}\n"
                 f"🕯 کندل مبهم: "
                 f"{timestamp_text(record.get('ambiguous_candle_time'))}\n"
                 "علت: حد سود و حد ضرر در یک کندل لمس شده‌اند؛ "
@@ -482,13 +498,16 @@ def monitoring_report(bot, market_results):
 
         sections.append(
             f"\n🟡 سیگنال شماره #{signal_id} — باز\n"
-            f"📊 بازار: {market} | جهت: {direction}\n"
+            f"📊 بازار: {market} | جهت: {direction} | تایم‌فریم: {timeframe}\n"
             f"🎯 ورود: {number(entry, 4)}\n"
-            f"💰 آخرین قیمت کندل بسته‌شده: {current_text}\n"
+            f"💰 آخرین قیمت کندل بسته‌شده ۱۵دقیقه‌ای (مرجع بازار): {current_text}\n"
             f"🛑 حد ضرر: {number(stop, 4)} | {stop_distance_text}\n"
+            f"🎯 همه اهداف: {target_levels}\n"
             f"🎯 هدف بعدی: {next_target_name} = "
             f"{number(next_target, 4)} | {target_distance_text}\n"
             f"📌 پیشرفت: {progress_text}\n"
+            f"⭐ امتیاز کیفیت ثبت‌شده: {number(confidence, 1)} از ۱۰۰\n"
+            f"💼 ریسک رزروشده: {number(reserved_risk, 2)} دلار PAPER\n"
             f"🕯 آخرین کندل بازار: {current_candle_text}\n"
             f"🧮 آخرین کندل ارزیابی‌شده: "
             f"{timestamp_text(record.get('last_evaluated_candle_time'))}\n"
