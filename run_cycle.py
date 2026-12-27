@@ -255,15 +255,17 @@ def opportunity_summary(market, candles):
 
 
 def market_instrument_label(market, source, symbol):
-    """Describe the exact provider instrument instead of implying a different market."""
+    """Never label the supported BTC/XAU markets as Spot."""
     source = str(source or "").upper()
     symbol = str(symbol or "").upper()
-    if market == "BTC/USD" and source == "TOOBIT_SPOT" and symbol == "BTCUSDT":
-        return "بازار نقدی بیت‌کوین (BTC/USDT)"
-    if market == "BTC/USD" and source == "TOOBIT_PERPETUAL" and symbol == "BTC-SWAP-USDT":
-        return "قرارداد دائمی بیت‌کوین (BTC-SWAP-USDT؛ تسویه با USDT)"
-    if market == "XAU/USD" and source == "TOOBIT_PERPETUAL" and symbol == "XAU-SWAP-USDT":
-        return "قرارداد دائمی طلا (XAU-SWAP-USDT؛ تسویه با USDT)"
+    if market == "BTC/USD":
+        if source == "TOOBIT_PERPETUAL" and symbol == "BTC-SWAP-USDT":
+            return "قرارداد دائمی بیت‌کوین (BTC-SWAP-USDT؛ تسویه با USDT)"
+        return "ابزار فیوچرز بیت‌کوین نامعتبر یا در دسترس نیست"
+    if market == "XAU/USD":
+        if source == "TOOBIT_PERPETUAL" and symbol == "XAU-SWAP-USDT":
+            return "قرارداد دائمی طلا (XAU-SWAP-USDT؛ تسویه با USDT)"
+        return "ابزار فیوچرز طلا نامعتبر یا در دسترس نیست"
     return str(market)
 
 
