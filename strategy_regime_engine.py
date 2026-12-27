@@ -139,8 +139,8 @@ class FakeBreakoutFilter:
 
     @staticmethod
     def _reaggregate(strategy, rows):
-        long_score = sum(float(row.get("long_score", 0) or 0) for row in rows)
-        short_score = sum(float(row.get("short_score", 0) or 0) for row in rows)
+        long_score = sum(int(row.get("long_score", 0) or 0) for row in rows)
+        short_score = sum(int(row.get("short_score", 0) or 0) for row in rows)
         long_votes = sum(row.get("direction") == "LONG" for row in rows)
         short_votes = sum(row.get("direction") == "SHORT" for row in rows)
         strategy.update({
@@ -206,8 +206,8 @@ class StrategyRegimeAdapter:
             row["raw_direction"] = row.get("direction", "WAIT")
             row["raw_long_score"] = float(row.get("long_score", 0) or 0)
             row["raw_short_score"] = float(row.get("short_score", 0) or 0)
-            row["long_score"] = round(row["raw_long_score"] * weight, 2)
-            row["short_score"] = round(row["raw_short_score"] * weight, 2)
+            row["long_score"] = int(round(row["raw_long_score"] * weight))
+            row["short_score"] = int(round(row["raw_short_score"] * weight))
             if weight == 0:
                 row["direction"] = "WAIT"
                 row["score"] = 0.0
