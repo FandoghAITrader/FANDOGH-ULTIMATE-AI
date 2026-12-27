@@ -93,6 +93,16 @@ def evaluate_opportunity_outcomes(opportunities: Iterable[dict], candles_by_key:
             results.append({**base, "evaluation_status": "PENDING",
                             "reason": "NO_POST_SIGNAL_CLOSED_CANDLES"})
             continue
+        expected_first = _timestamp(item.get("expected_first_candle_time"))
+        actual_first = _timestamp(future[0].get("time"))
+        if expected_first is not None and actual_first != expected_first:
+            results.append({
+                **base, "evaluation_status": "NOT_EVALUABLE",
+                "reason": "POST_SIGNAL_ARCHIVE_COVERAGE_GAP",
+                "expected_first_candle_time": expected_first,
+                "actual_first_candle_time": actual_first,
+            })
+            continue
         entry, risk = float(entry), float(risk)
         for horizon in horizons:
             window = future[:horizon]
