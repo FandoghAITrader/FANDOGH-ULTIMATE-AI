@@ -82,6 +82,37 @@ class EdgeEvaluatorTests(unittest.TestCase):
         self.assertEqual(directions["LONG"]["measured_signals"], 2)
         self.assertEqual(directions["SHORT"]["measured_signals"], 2)
 
+
+    def test_joint_dimensions_split_market_timeframe_strategy_and_direction(self):
+        records = [
+            closed_trade(1, market="BTC/USD", timeframe="15m", strategy="TREND_FOLLOWING", won=True),
+            closed_trade(2, market="BTC/USD", timeframe="15m", strategy="TREND_FOLLOWING", won=False),
+            closed_trade(3, market="XAU/USD", timeframe="1h", strategy="BREAKOUT", won=True),
+        ]
+        records[1]["direction"] = "SHORT"
+        records[1]["stop_loss"] = 110.0
+        records[1]["take_profits"] = [90.0, 80.0, 70.0]
+        report = evaluate_edge(records)
+        cohorts = report["joint_dimensions"]
+        self.assertEqual(len(cohorts), 3)
+        keys = {
+            (row["market"], row["timeframe"], row["strategy"], row["direction"])
+            for row in cohorts
+        }
+        self.assertIn(("BTC/USD", "15M", "TREND_FOLLOWING", "LONG"), keys)
+        self.assertIn(("BTC/USD", "15M", "TREND_FOLLOWING", "SHORT"), keys)
+        self.assertIn(("XAU/USD", "1H", "BREAKOUT", "LONG"), keys)
+        self.assertTrue(all(row["metrics"]["evidence_level"] == "INSUFFICIENT_SAMPLE" for row in cohorts))
+
+    def test_joint_dimensions_keep_unknown_direction_separate(self):
+        record = closed_trade(1)
+        record["direction"] = "BUY"
+        report = evaluate_edge([record])
+        row = report["joint_dimensions"][0]
+        self.assertEqual(row["direction"], "UNKNOWN")
+        self.assertEqual(row["metrics"]["measured_signals"], 1)
+
+
     def test_unknown_direction_is_not_merged_into_long_or_short(self):
         record = closed_trade(1)
         record["direction"] = "BUY"
