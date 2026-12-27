@@ -3,9 +3,10 @@ import argparse
 import json
 import logging
 import os
-from pathlib import Path
-import pandas as pd
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pandas as pd
 
 from market_data import (
     INTERVALS,
@@ -105,7 +106,7 @@ def load_archived_low_timeframe_candles(
         (combined["time"] >= start_ms) & (combined["time"] <= end_ms)
     ]
     return (
-        combined.sort_values("time")
+        combined.sort_values("time", kind="stable")
         .drop_duplicates("time", keep="last")
         .reset_index(drop=True)
     )
