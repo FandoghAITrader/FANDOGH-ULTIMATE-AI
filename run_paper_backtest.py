@@ -287,12 +287,12 @@ def run_market(market, args, start_ms, end_ms):
             for timeframe in ALL_TIMEFRAMES:
                 if timeframe == signal_timeframe:
                     continue
-                history_start = auxiliary_history_start(
-                    start_ms, timeframe, signal_timeframe, args.warmup
-                )
                 if timeframe == "5m" and signal_timeframe == "4h":
                     auxiliary[timeframe] = pd.DataFrame(columns=OHLCV_COLUMNS)
                     continue
+                history_start = auxiliary_history_start(
+                    start_ms, timeframe, signal_timeframe, args.warmup
+                )
                 if timeframe in ("15m", "5m"):
                     api_candles = pd.DataFrame(columns=OHLCV_COLUMNS)
                     try:
