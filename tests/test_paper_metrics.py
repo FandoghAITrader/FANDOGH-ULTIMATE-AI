@@ -235,7 +235,7 @@ class PaperMetricsTests(unittest.TestCase):
         self.assertGreater(net["slippage_cost"], 0)
         self.assertLess(net["net_r"], 2.0)
 
-    def test_btc_and_xau_legacy_records_without_instrument_type_still_require_funding(self):
+    def test_btc_and_xau_legacy_records_without_instrument_type_are_not_reported_as_net(self):
         for market in ("BTC/USD", "XAU/USD"):
             record = make_record()
             record["market"] = market
