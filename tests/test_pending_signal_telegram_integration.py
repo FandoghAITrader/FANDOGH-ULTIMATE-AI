@@ -51,6 +51,10 @@ class PendingSignalTelegramIntegrationTests(unittest.TestCase):
                 ],
             },
             "reasons": ["Restart recovery integration test"],
+            "market_context": {
+                "data_source": "TOOBIT_PERPETUAL",
+                "contract_symbol": "BTC-SWAP-USDT",
+            },
         })
 
         record = self.performance.records[0]
@@ -95,8 +99,8 @@ class PendingSignalTelegramIntegrationTests(unittest.TestCase):
 
         message = self.telegram.send_message.call_args.args[0]
 
-        self.assertIn("BTC/USDT | 15M | LONG", message)
-        self.assertEqual(len(message.splitlines()), 6)
+        self.assertIn("BTC-SWAP-USDT | 15M | LONG", message)
+        self.assertEqual(len(message.splitlines()), 11)
 
         # Verify SENT status was persisted.
         after_delivery = PerformanceEngine(

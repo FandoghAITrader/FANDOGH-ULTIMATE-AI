@@ -2,6 +2,7 @@ import os
 import math
 import logging
 import requests
+from datetime import datetime, timezone
 
 logger = logging.getLogger("FANDOGH_TELEGRAM")
 
@@ -188,10 +189,17 @@ class TelegramBot:
         if not isinstance(context, dict):
             context = {}
         source = str(context.get("data_source") or "").upper()
+        contract_symbol = str(context.get("contract_symbol") or "").upper()
         if market in ("BTC/USD", "BTC/USDT"):
-            symbol = "BTC-SWAP-USDT" if ("PERPETUAL" in source or "SWAP" in source) else "BTC/USDT"
+            symbol = "BTC-SWAP-USDT"
+            if source != "TOOBIT_PERPETUAL" or contract_symbol != symbol:
+                logger.error("Blocked BTC signal without verified Toobit perpetual metadata")
+                return False
         elif market in ("XAU/USD", "XAUUSD"):
-            symbol = "XAU-SWAP-USDT" if ("PERPETUAL" in source or "SWAP" in source) else "XAU/USD"
+            symbol = "XAU-SWAP-USDT"
+            if source != "TOOBIT_PERPETUAL" or contract_symbol != symbol:
+                logger.error("Blocked XAU signal without verified Toobit perpetual metadata")
+                return False
         else:
             symbol = market
 
@@ -199,13 +207,74 @@ class TelegramBot:
         if timeframe not in ("1H", "4H", "15M"):
             return False
 
+        quality_score = signal.get("quality_score")
+        try:
+            score_value = float(quality_score)
+            score_text = (
+                f"{score_value:.0f}/100".translate(PERSIAN_DIGITS)
+                if math.isfinite(score_value) and 0 <= score_value <= 100
+                else "ناموجود"
+            )
+        except (TypeError, ValueError, OverflowError):
+            score_text = "ناموجود"
+
+        mark_price = context.get("mark_price")
+        try:
+            mark_value = float(mark_price)
+            mark_text = (
+                self._format_number(mark_value)
+                if math.isfinite(mark_value) and mark_value > 0 else "ناموجود"
+            )
+        except (TypeError, ValueError, OverflowError):
+            mark_value = None
+            mark_text = "ناموجود"
+
+        basis = context.get("mark_basis_bps")
+        try:
+            basis_value = float(basis)
+            basis_text = (
+                f"{basis_value:+.2f} bps"
+                if math.isfinite(basis_value) else "ناموجود"
+            )
+        except (TypeError, ValueError, OverflowError):
+            basis_text = "ناموجود"
+
+        funding = context.get("funding_rate")
+        try:
+            funding_value = float(funding)
+            funding_text = (
+                f"{funding_value * 100:+.4f}%"
+                if math.isfinite(funding_value) else "ناموجود"
+            )
+        except (TypeError, ValueError, OverflowError):
+            funding_text = "ناموجود"
+        period = str(context.get("funding_period") or "").strip().upper()
+        if funding_text != "ناموجود" and period:
+            funding_text = f"{funding_text} / {period}"
+
+        next_funding = context.get("next_funding_time")
+        try:
+            next_ms = int(float(next_funding))
+            next_text = (
+                datetime.fromtimestamp(next_ms / 1000, tz=timezone.utc)
+                .strftime("%Y-%m-%d %H:%M UTC")
+                if next_ms > 0 else "ناموجود"
+            )
+        except (TypeError, ValueError, OverflowError, OSError):
+            next_text = "ناموجود"
+
         message = (
             f"{symbol} | {timeframe} | {direction}\n"
+            f"امتیاز کیفیت: {score_text}\n"
             f"ورود: {self._format_number(entry)}\n"
             f"حد ضرر: {self._format_number(stop_loss)}\n"
             f"TP1: {self._format_number(target_values[0])}\n"
             f"TP2: {self._format_number(target_values[1])}\n"
-            f"TP3: {self._format_number(target_values[2])}"
+            f"TP3: {self._format_number(target_values[2])}\n"
+            f"قیمت مارک: {mark_text}\n"
+            f"فاصله آخرین قیمت تا مارک: {basis_text}\n"
+            f"فاندینگ فعلی (تخمینی): {funding_text}\n"
+            f"تسویه بعدی: {next_text}"
         )
         return self.send_message(message)
 

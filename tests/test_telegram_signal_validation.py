@@ -31,7 +31,10 @@ class TelegramSignalValidationTests(unittest.TestCase):
             "risk": risk,
             "quality_score": 80.0,
             "reasons": ["آزمون شبیه‌سازی"],
-            "market_context": {"data_source": "TEST_FEED"},
+            "market_context": {
+                "data_source": "TOOBIT_PERPETUAL",
+                "contract_symbol": "BTC-SWAP-USDT",
+            },
         }
 
     def test_valid_paper_long_signal_is_sent(self):
@@ -44,40 +47,85 @@ class TelegramSignalValidationTests(unittest.TestCase):
         self.assertTrue(result)
         self.telegram.send_message.assert_called_once()
 
-    def test_signal_message_contains_only_symbol_timeframe_and_trade_levels(self):
+    def test_signal_message_uses_perpetual_and_shows_mark_funding_context(self):
         signal = self.make_signal("LONG")
-        signal["market_context"].update({"data_source": "TOOBIT_SPOT", "timeframe": "1h"})
+        signal["market_context"].update({
+            "timeframe": "1h",
+            "mark_price": 101.0,
+            "mark_basis_bps": 9.91,
+            "funding_rate": 0.0001,
+            "funding_period": "8H",
+            "next_funding_time": 1_800_000_000_000,
+        })
         self.assertTrue(self.telegram.send_signal(signal))
-        self.assertEqual(
-            self.telegram.send_message.call_args.args[0],
-            "BTC/USDT | 1H | LONG\n"
-            "ورود: ۱۰۰.۰۰۰۰\n"
-            "حد ضرر: ۹۸.۰۰۰۰\n"
-            "TP1: ۱۰۲.۰۰۰۰\n"
-            "TP2: ۱۰۴.۰۰۰۰\n"
-            "TP3: ۱۰۶.۰۰۰۰",
-        )
+        message = self.telegram.send_message.call_args.args[0]
+        self.assertIn("BTC-SWAP-USDT | 1H | LONG", message)
+        self.assertIn("امتیاز کیفیت: ۸۰/۱۰۰", message)
+        self.assertIn("قیمت مارک: ۱۰۱.۰۰۰۰", message)
+        self.assertIn("فاصله آخرین قیمت تا مارک: +9.91 bps", message)
+        self.assertIn("فاندینگ فعلی (تخمینی): +0.0100% / 8H", message)
+        self.assertIn("تسویه بعدی:", message)
+
+    def test_spot_or_unknown_btc_source_is_rejected(self):
+        signal = self.make_signal("LONG")
+        signal["market_context"] = {
+            "data_source": "TOOBIT_SPOT",
+            "contract_symbol": "BTCUSDT",
+        }
+        self.assertFalse(self.telegram.send_signal(signal))
+        self.telegram.send_message.assert_not_called()
+
+    def test_wrong_perpetual_contract_symbol_is_rejected(self):
+        signal = self.make_signal("LONG")
+        signal["market_context"]["contract_symbol"] = "BTCUSDT"
+        self.assertFalse(self.telegram.send_signal(signal))
+        self.telegram.send_message.assert_not_called()
+
+    def test_xau_signal_uses_verified_perpetual_contract(self):
+        signal = self.make_signal("LONG")
+        signal["market"] = "XAU/USD"
+        signal["market_context"] = {
+            "data_source": "TOOBIT_PERPETUAL",
+            "contract_symbol": "XAU-SWAP-USDT",
+        }
+        self.assertTrue(self.telegram.send_signal(signal))
+        self.assertIn("XAU-SWAP-USDT | 1H | LONG", self.telegram.send_message.call_args.args[0])
 
     def test_short_signal_message_uses_compact_format(self):
         signal = self.make_signal("SHORT")
         signal["timeframe"] = "4h"
-        signal["market_context"] = {"data_source": "TOOBIT_PERPETUAL"}
+        signal["market_context"] = {
+            "data_source": "TOOBIT_PERPETUAL",
+            "contract_symbol": "BTC-SWAP-USDT",
+        }
         self.assertTrue(self.telegram.send_signal(signal))
         self.assertEqual(
             self.telegram.send_message.call_args.args[0],
             "BTC-SWAP-USDT | 4H | SHORT\n"
+            "امتیاز کیفیت: ۸۰/۱۰۰\n"
             "ورود: ۱۰۰.۰۰۰۰\n"
             "حد ضرر: ۱۰۲.۰۰۰۰\n"
             "TP1: ۹۸.۰۰۰۰\n"
             "TP2: ۹۶.۰۰۰۰\n"
-            "TP3: ۹۴.۰۰۰۰",
+            "TP3: ۹۴.۰۰۰۰\n"
+            "قیمت مارک: ناموجود\n"
+            "فاصله آخرین قیمت تا مارک: ناموجود\n"
+            "فاندینگ فعلی (تخمینی): ناموجود\n"
+            "تسویه بعدی: ناموجود",
         )
 
     def test_missing_optional_context_does_not_block_signal(self):
         signal = self.make_signal("SHORT")
-        signal["market_context"] = {}
+        signal["market_context"] = {
+            "data_source": "TOOBIT_PERPETUAL",
+            "contract_symbol": "BTC-SWAP-USDT",
+        }
         self.assertTrue(self.telegram.send_signal(signal))
-        self.assertIn("BTC/USDT | 1H | SHORT", self.telegram.send_message.call_args.args[0])
+        message = self.telegram.send_message.call_args.args[0]
+        self.assertIn("BTC-SWAP-USDT | 1H | SHORT", message)
+        self.assertIn("امتیاز کیفیت: ۸۰/۱۰۰", message)
+        self.assertIn("قیمت مارک: ناموجود", message)
+        self.assertIn("فاندینگ فعلی (تخمینی): ناموجود", message)
 
     def test_live_mode_is_rejected(self):
         signal = self.make_signal()
