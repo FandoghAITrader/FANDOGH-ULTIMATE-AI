@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - "scripts/archive_toobit_history.py"
+      - "market_data.py"
       - ".github/workflows/archive-toobit-history.yml"
       - "data/market_history/README.md"
   schedule:
