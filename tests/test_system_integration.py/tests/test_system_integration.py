@@ -237,7 +237,7 @@ class SystemIntegrationTests(unittest.TestCase):
         self.assertTrue(lines[9].startswith("فاندینگ فعلی (تخمینی): "))
         self.assertTrue(lines[10].startswith("تسویه بعدی: "))
         self.assertNotIn("بیت‌کوین", message)
-        self.assertIn("اطمینان", message)
+        self.assertIn("امتیاز کیفیت", message)
         self.assertNotIn("تحلیل", message)
         self.assertNotIn("سفارش واقعی", message)
 
