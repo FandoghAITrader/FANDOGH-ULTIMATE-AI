@@ -1,0 +1,27 @@
+# Toobit low-timeframe archive
+
+The archive_toobit_history.py collector stores completed public Toobit candles
+for BTCUSDT spot and XAU-SWAP-USDT perpetual in UTC-day CSV partitions:
+
+- data/market_history/BTC_USDT_SPOT/5m/
+- data/market_history/BTC_USDT_SPOT/15m/
+- data/market_history/XAU_USDT_PERPETUAL/5m/
+- data/market_history/XAU_USDT_PERPETUAL/15m/
+
+The scheduled GitHub Actions workflow runs hourly and can also be started
+manually. It incrementally requests candles after the latest archived timestamp,
+deduplicates by candle open time, validates OHLCV, and commits only new rows.
+It uses public market-data endpoints only: no API keys, account access, or
+order permissions are involved.
+
+The initial bootstrap intentionally stays within conservative observed
+availability windows (6 days for 5m, 28 days for 15m). These are not claims
+about guaranteed Toobit retention. If collection is interrupted beyond the
+available API window, the collector reports an unrecoverable gap rather than
+fabricating or silently filling candles.
+
+Important: this archive starts collecting now; it cannot recreate candles
+that Toobit no longer serves. A genuine 90-day backtest still requires verified
+historical lower-timeframe coverage. Do not treat a shorter archive as a
+90-day dataset, and do not mix another exchange's prices into Toobit results
+without a separately labelled data-source methodology.
