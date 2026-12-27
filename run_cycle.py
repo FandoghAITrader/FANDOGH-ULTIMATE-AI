@@ -919,11 +919,47 @@ def register_approved_candidates(bot, candidates):
 
     return registered
 
+def log_portfolio_risk_snapshot(bot):
+    """Log unresolved PAPER risk reservations on every analysis cycle."""
+    budget_reader = getattr(bot, "portfolio_risk_budget", None)
+    if not callable(budget_reader):
+        logger.error(
+            "PAPER PORTFOLIO RISK SNAPSHOT unavailable: "
+            "portfolio risk reader is missing"
+        )
+        return None
+
+    try:
+        budget = budget_reader()
+    except Exception:
+        logger.exception(
+            "PAPER PORTFOLIO RISK SNAPSHOT failed unexpectedly"
+        )
+        return None
+
+    if budget is None:
+        logger.warning(
+            "PAPER PORTFOLIO RISK SNAPSHOT | "
+            "new_entries_blocked=true | reason=NO_SAFE_BUDGET_OR_INVALID_STATE"
+        )
+        return None
+
+    logger.info(
+        "PAPER PORTFOLIO RISK AVAILABILITY | reserved=%.4f cap=%.4f available=%.4f",
+        float(budget["active_reserved"]),
+        float(budget["aggregate_cap"]),
+        float(budget["available"]),
+    )
+    return budget
+
+
 def run_cycle():
     bot = UltimateAI()
     performance_saved_before_report = False
 
     try:
+        # Read-only risk audit runs even when no signal candidate is produced.
+        log_portfolio_risk_snapshot(bot)
         bot.deliver_pending_notifications()
 
         try:
