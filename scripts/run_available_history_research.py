@@ -80,6 +80,45 @@ def atr(rows, period=ATR_PERIOD):
     return result
 
 
+def adx_regimes(rows, period=14):
+    """Causal ADX-style regime labels using only candles up to each index.
+
+    DX is derived from rolling period sums of directional movement and true range;
+    ADX is a rolling mean of the latest period DX values. Labels are descriptive,
+    not tuned entry filters: TREND >=25, RANGE <20, otherwise TRANSITION.
+    """
+    count = len(rows)
+    tr = [0.0] * count
+    plus_dm = [0.0] * count
+    minus_dm = [0.0] * count
+    for i in range(1, count):
+        up = rows[i]["high"] - rows[i-1]["high"]
+        down = rows[i-1]["low"] - rows[i]["low"]
+        plus_dm[i] = up if up > down and up > 0 else 0.0
+        minus_dm[i] = down if down > up and down > 0 else 0.0
+        tr[i] = max(rows[i]["high"]-rows[i]["low"],
+                    abs(rows[i]["high"]-rows[i-1]["close"]),
+                    abs(rows[i]["low"]-rows[i-1]["close"]))
+    dx = [None] * count
+    for i in range(period, count):
+        start = i-period+1
+        tr_sum = sum(tr[start:i+1])
+        if tr_sum <= 0:
+            continue
+        plus = sum(plus_dm[start:i+1]) / tr_sum * 100.0
+        minus = sum(minus_dm[start:i+1]) / tr_sum * 100.0
+        denominator = plus + minus
+        dx[i] = abs(plus-minus)/denominator*100.0 if denominator > 0 else 0.0
+    regimes = ["UNKNOWN"] * count
+    for i in range((2*period)-2, count):
+        window = [value for value in dx[i-period+1:i+1] if value is not None]
+        if len(window) != period:
+            continue
+        adx = sum(window)/period
+        regimes[i] = "TREND" if adx >= 25 else "RANGE" if adx < 20 else "TRANSITION"
+    return regimes
+
+
 def resolve_bar_exit(direction, bar, entry, stop, target, risk):
     """Resolve open gaps before intrabar touches; ambiguous touches are stop-first."""
     opening = bar["open"]
@@ -142,6 +181,10 @@ def summarize_trades(trades):
         for direction in ("LONG", "SHORT")
     }
     gross = _closed_metrics(closed)
+    by_regime = {
+        regime: _closed_metrics([trade for trade in closed if trade.get("regime") == regime])
+        for regime in ("TREND", "RANGE", "TRANSITION", "UNKNOWN")
+    }
     cost_sensitivity = []
     for cost_r in COST_SENSITIVITY_R:
         net_total = sum(trade["gross_r"]-cost_r for trade in closed)
@@ -154,6 +197,7 @@ def summarize_trades(trades):
     return {
         "closed_trade_metrics": gross,
         "direction_breakdown": by_direction,
+        "regime_breakdown": by_regime,
         "cost_sensitivity_only_not_actual_costs": cost_sensitivity,
         "open_at_archive_end": sum(1 for trade in trades if trade["exit_reason"]=="END_OF_ARCHIVE"),
         "all_trade_gross_r_including_open_mark": round(sum(t["gross_r"] for t in trades), 6),
@@ -166,6 +210,7 @@ def evaluate(rows):
                 "minimum_candles": MIN_CANDLES, "trades": []}
     closes = [row["close"] for row in rows]
     fast, slow, ranges = ema(closes, FAST_EMA), ema(closes, SLOW_EMA), atr(rows)
+    regimes = adx_regimes(rows)
     trades = []
     index = max(SLOW_EMA, ATR_PERIOD)
     while index < len(rows)-1:
@@ -207,6 +252,7 @@ def evaluate(rows):
         exit_price, reason, pnl_r = exit_record
         trades.append({
             "direction": direction,
+            "regime": regimes[index],
             "signal_time_utc": datetime.fromtimestamp(rows[index]["time"]/1000, timezone.utc).isoformat(),
             "entry_time_utc": datetime.fromtimestamp(rows[entry_index]["time"]/1000, timezone.utc).isoformat(),
             "exit_time_utc": datetime.fromtimestamp(rows[cursor]["time"]/1000, timezone.utc).isoformat(),
@@ -229,6 +275,7 @@ def evaluate(rows):
             "Gross R only; actual fees, spread, slippage and funding are unknown and not deducted.",
             "Cost sensitivity subtracts illustrative R amounts; it is not an exchange fee estimate.",
             "Open gaps are filled at the candle open; intrabar stop/target ambiguity is stop-first.",
+            "ADX-style regime labels are descriptive (TREND >=25, RANGE <20); no regime filter is applied.",
             "Small samples are descriptive only and do not establish a durable trading edge.",
         ],
     }
