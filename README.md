@@ -49,7 +49,7 @@ It can be started manually with **Actions → FANDOGH ULTIMATE AI → Run workfl
 
 The workflow is split into two permission boundaries:
 
-1. **paper-analysis** has repository read permission only. Checkout credentials are not persisted. It runs tests, restores state, performs the paper-analysis cycle, and encrypts the resulting state.
+1. **paper-analysis** has repository read permission only. Checkout credentials are not persisted. It restores state, performs the paper-analysis cycle, and encrypts the resulting state. It does not run the test suites; those are run by separate CI workflows on pushes and pull requests.
 2. **publish-paper-state** runs only after successful analysis. It has the write permission needed to publish the encrypted state files to the `paper-state` branch.
 
 Only these encrypted files are passed between jobs:
