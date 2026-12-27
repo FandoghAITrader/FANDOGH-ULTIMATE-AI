@@ -160,6 +160,7 @@ def build_research_report(opportunities, trades, archive_root: Path, folds=None)
     for market in MARKET_DIR:
         try:
             base = load_15m_archive(archive_root, market)
+            candles_by_key[(market, "15m")] = base
             for timeframe in ("1h", "4h"):
                 candles_by_key[(market, timeframe)] = aggregate_timeframe(base, timeframe)
             archive_status[market] = {
