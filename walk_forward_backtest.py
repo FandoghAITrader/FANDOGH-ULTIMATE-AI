@@ -377,7 +377,12 @@ class WalkForwardBacktester:
                 if complete_cost_coverage else None
             ),
             "funding_excluded_trades": sum(
-                item.get("net_pnl") is None for item in cost_records
+                item.get("net_pnl_status") == "FUNDING_NOT_INCLUDED"
+                for item in cost_records
+            ),
+            "synthetic_short_borrow_cost_excluded_trades": sum(
+                item.get("net_pnl_status") == "SYNTHETIC_SHORT_BORROW_COST_EXCLUDED"
+                for item in cost_records
             ),
         }
 
@@ -517,6 +522,12 @@ class WalkForwardBacktester:
                         trading_rules=trading_rules,
                         cost_model=cost_model,
                     )
+                if (
+                    isinstance(trading_rules, dict)
+                    and trading_rules.get("instrument_type") == "SPOT"
+                    and direction == "SHORT"
+                ):
+                    trade["paper_execution_mode"] = "SYNTHETIC_SHORT_PAPER_ONLY"
                 trade.update({
                     "market": market,
                     "timeframe": timeframe,
