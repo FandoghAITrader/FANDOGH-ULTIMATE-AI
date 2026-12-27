@@ -1,0 +1,37 @@
+name: Toobit Archive Integrity Audit
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 0 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Audit archived BTC and XAU candles
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout main archive
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Audit all four market feeds
+        run: python scripts/audit_market_history_archive.py --output archive_integrity_report.json
+
+      - name: Upload integrity report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: toobit-archive-integrity-report
+          path: archive_integrity_report.json
+          if-no-files-found: warn
+          retention-days: 30
