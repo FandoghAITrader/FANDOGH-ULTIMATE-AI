@@ -37,7 +37,7 @@ class PaperBacktestWorkflowTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             auxiliary_history_start(1_800_000_000_000, "2h")
 
-    def test_cost_inputs_are_optional_repository_secrets(self):
+    def test_cost_inputs_use_shared_repository_variables(self):
         for name in (
             "PAPER_BTC_FEE_RATE",
             "PAPER_BTC_SLIPPAGE_BPS",
