@@ -51,11 +51,11 @@ class TelegramSignalValidationTests(unittest.TestCase):
         self.assertEqual(
             self.telegram.send_message.call_args.args[0],
             "BTC/USDT | 1H | LONG\n"
-            "ورود: 100.0000\n"
-            "حد ضرر: 98.0000\n"
-            "TP1: 102.0000\n"
-            "TP2: 104.0000\n"
-            "TP3: 106.0000",
+            "ورود: ۱۰۰.۰۰۰۰\n"
+            "حد ضرر: ۹۸.۰۰۰۰\n"
+            "TP1: ۱۰۲.۰۰۰۰\n"
+            "TP2: ۱۰۴.۰۰۰۰\n"
+            "TP3: ۱۰۶.۰۰۰۰",
         )
 
     def test_short_signal_message_uses_compact_format(self):
@@ -66,11 +66,11 @@ class TelegramSignalValidationTests(unittest.TestCase):
         self.assertEqual(
             self.telegram.send_message.call_args.args[0],
             "BTC-SWAP-USDT | 4H | SHORT\n"
-            "ورود: 100.0000\n"
-            "حد ضرر: 102.0000\n"
-            "TP1: 98.0000\n"
-            "TP2: 96.0000\n"
-            "TP3: 94.0000",
+            "ورود: ۱۰۰.۰۰۰۰\n"
+            "حد ضرر: ۱۰۲.۰۰۰۰\n"
+            "TP1: ۹۸.۰۰۰۰\n"
+            "TP2: ۹۶.۰۰۰۰\n"
+            "TP3: ۹۴.۰۰۰۰",
         )
 
     def test_missing_optional_context_does_not_block_signal(self):
