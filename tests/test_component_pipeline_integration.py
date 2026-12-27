@@ -107,21 +107,23 @@ class ComponentPipelineIntegrationTests(unittest.TestCase):
                 "1h": {},
                 "4h": {},
             },
-            "data_source": "TEST_FEED",
+            "data_source": "TOOBIT_PERPETUAL",
+            "source_symbol": "BTC-SWAP-USDT",
             "tick_size": 0.1,
             "trading_rules": {
                 "market": "BTC/USD",
-                "symbol": "BTCUSDT",
-                "instrument_type": "SPOT",
+                "symbol": "BTC-SWAP-USDT",
+                "instrument_type": "USDT_PERPETUAL",
                 "tick_size": "0.1",
                 "min_qty": "0.0001",
                 "max_qty": "10",
                 "step_size": "0.0001",
                 "underlying_step_size": "0.0001",
-                "quantity_unit": "BASE_ASSET",
-                "contract_multiplier": "1",
-                "quantity_precision": 4,
-                "min_notional": "5",
+                "quantity_unit": "CONTRACTS",
+                "contract_multiplier": "0.001",
+                "min_trade_precision": "0.1",
+                "quantity_precision": 1,
+                "min_notional": "0",
             },
         }
 
@@ -252,13 +254,14 @@ class ComponentPipelineIntegrationTests(unittest.TestCase):
 
         message = telegram.send_message.call_args.args[0]
 
-        self.assertIn("BTC/USDT | 15M | LONG", message)
+        self.assertIn("BTC-SWAP-USDT | 15M | LONG", message)
+        self.assertIn("امتیاز کیفیت: ۸۵/۱۰۰", message)
         self.assertIn("ورود:", message)
         self.assertIn("حد ضرر:", message)
         self.assertIn("TP1:", message)
         self.assertIn("TP2:", message)
         self.assertIn("TP3:", message)
-        self.assertEqual(len(message.splitlines()), 6)
+        self.assertEqual(len(message.splitlines()), 11)
 
         self.assertEqual(payload["risk"]["mode"], "PAPER_ONLY")
         self.assertEqual(len(payload["risk"]["take_profits"]), 3)
