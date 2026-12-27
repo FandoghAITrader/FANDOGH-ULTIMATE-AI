@@ -142,7 +142,12 @@ class PerformanceTimeframeLifecycleTests(unittest.TestCase):
             "BTC/USD", [candle], interval_ms=60_000,
             timeframe="1h", instrument_context=context,
         )
-        self.assertEqual([event["level"] for event in events], ["TP1"])
+        self.assertEqual(
+            [event["level"] for event in events], ["TP1"],
+            f"status={position.get('status')} evaluation={position.get('evaluation_status')} "
+            f"created={position.get('created_at')} candle={candle.get('time')} "
+            f"position_size={position.get('position_size')} context={position.get('market_context')}",
+        )
         observations = position.get("exit_quote_observations")
         self.assertEqual(len(observations), 1)
         self.assertEqual(observations[0]["status"], "QUOTE_OBSERVED")
