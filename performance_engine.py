@@ -906,7 +906,12 @@ class PerformanceEngine:
                         created = created.replace(tzinfo=timezone.utc)
                     created_date = created.astimezone(timezone.utc).date()
                 except (TypeError, ValueError, OverflowError):
-                    continue
+                    logger.warning(
+                        "Daily PAPER signal limit fails closed: invalid created_at for existing timeframe=%s record_id=%s",
+                        signal_timeframe,
+                        existing.get("id"),
+                    )
+                    return None
                 if created_date == today_utc:
                     logger.info("Daily PAPER signal limit reached for timeframe=%s", signal_timeframe)
                     return None
