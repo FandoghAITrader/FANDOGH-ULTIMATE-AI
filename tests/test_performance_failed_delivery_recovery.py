@@ -43,112 +43,30 @@ class FailedDeliveryRecoveryTests(unittest.TestCase):
         bot.telegram = Mock()
         return bot
 
-    def test_failed_delivery_recovers_after_restart(self):
-
-        # Queue a paper performance notification.
+    def test_ambiguous_delivery_is_not_retried_after_restart(self):
         self.assertTrue(
-            self.engine.queue_event_notification(
-                self.signal_id,
-                self.event,
-            )
+            self.engine.queue_event_notification(self.signal_id, self.event)
         )
+        notification_id = self.engine.pending_event_notifications()[0]["notification_id"]
 
-        original_pending = (
-            self.engine.pending_event_notifications()
-        )
-
-        self.assertEqual(len(original_pending), 1)
-
-        original_id = original_pending[0]["notification_id"]
-
-        # First delivery fails with a simulated Telegram exception.
         first_bot = self.make_bot(self.engine)
-
-        first_bot.telegram.send_status.side_effect = (
-            RuntimeError("Simulated Telegram connection failure")
+        first_bot.telegram.send_status.side_effect = RuntimeError(
+            "Simulated Telegram connection failure"
         )
-
         first_bot.deliver_pending_notifications()
-
         first_bot.telegram.send_status.assert_called_once()
 
-        # The notification must remain pending.
-        pending_after_failure = (
-            self.engine.pending_event_notifications()
-        )
+        # Ambiguous delivery is persisted as unknown, not returned to the retry queue.
+        saved = PerformanceEngine(self.filename)
+        self.assertEqual(saved.pending_event_notifications(), [])
+        event = saved.records[0]["pending_events"][0]
+        self.assertEqual(event["notification_id"], notification_id)
+        self.assertEqual(event["notification_status"], "DELIVERY_UNKNOWN")
 
-        self.assertEqual(len(pending_after_failure), 1)
-
-        self.assertEqual(
-            pending_after_failure[0]["notification_id"],
-            original_id,
-        )
-
-        self.assertEqual(
-            pending_after_failure[0]["notification_status"],
-            "PENDING",
-        )
-
-        # Simulate application restart.
-        restored = PerformanceEngine(self.filename)
-
-        self.assertIsNone(restored.load_error)
-
-        restored_pending = (
-            restored.pending_event_notifications()
-        )
-
-        self.assertEqual(len(restored_pending), 1)
-
-        self.assertEqual(
-            restored_pending[0]["notification_id"],
-            original_id,
-        )
-
-        # Retry delivery after restart.
-        second_bot = self.make_bot(restored)
-        second_bot.telegram.send_status.return_value = True
-
+        second_bot = self.make_bot(saved)
         second_bot.deliver_pending_notifications()
+        second_bot.telegram.send_status.assert_not_called()
 
-        second_bot.telegram.send_status.assert_called_once()
-
-        # Verify persisted SENT status.
-        after_success = PerformanceEngine(self.filename)
-
-        self.assertEqual(
-            after_success.pending_event_notifications(),
-            [],
-        )
-
-        saved_event = (
-            after_success.records[0]["pending_events"][0]
-        )
-
-        self.assertEqual(
-            saved_event["notification_id"],
-            original_id,
-        )
-
-        self.assertEqual(
-            saved_event["notification_status"],
-            "SENT",
-        )
-
-        self.assertTrue(saved_event["sent_at"])
-
-        # A further restart must not send it again.
-        final_engine = PerformanceEngine(self.filename)
-        final_bot = self.make_bot(final_engine)
-
-        final_bot.deliver_pending_notifications()
-
-        final_bot.telegram.send_status.assert_not_called()
-
-        self.assertEqual(
-            final_engine.pending_event_notifications(),
-            [],
-        )
 
 
 if __name__ == "__main__":
