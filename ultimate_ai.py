@@ -17,6 +17,10 @@ from signal_engine import SignalEngine
 from signal_validator import SignalValidator
 from market_intelligence import MarketIntelligence
 from market_regime_engine import MarketRegimeEngine
+from strategy_regime_engine import (
+    FakeBreakoutFilter,
+    StrategyRegimeAdapter,
+)
 from liquidity_engine import LiquidityEngine
 from order_block_engine import OrderBlockEngine
 from multi_timeframe import MultiTimeframeAnalyzer
@@ -870,6 +874,32 @@ class UltimateAI:
             candles,
         )
 
+        # Classify the same validated Toobit Futures candle series before
+        # strategy validation so the strategy votes are regime-aware.
+        market_regime = MarketRegimeEngine().analyze(
+            candles,
+            indicators,
+        )
+        strategy, breakout_validation = FakeBreakoutFilter().apply(
+            strategy,
+            candles,
+            indicators.get("atr") if isinstance(indicators, dict) else None,
+        )
+        strategy = StrategyRegimeAdapter().apply(
+            strategy,
+            market_regime,
+        )
+        logger.info(
+            "%s | BREAKOUT VALIDATION | %s",
+            market,
+            breakout_validation,
+        )
+        logger.info(
+            "%s | STRATEGY REGIME ADAPTATION | %s",
+            market,
+            strategy.get("strategy_regime", {}) if isinstance(strategy, dict) else {},
+        )
+
         self.log_strategy_diagnostics(market, strategy)
 
         raw_direction = strategy.get("signal") if isinstance(strategy, dict) else None
@@ -1139,11 +1169,6 @@ class UltimateAI:
 
         decision_structure["market_trend"] = (
             structure.get("trend", "UNKNOWN")
-        )
-
-        market_regime = MarketRegimeEngine().analyze(
-            item.get("candles"),
-            decision_indicators,
         )
 
         decision = self.decision_engine.analyze(
