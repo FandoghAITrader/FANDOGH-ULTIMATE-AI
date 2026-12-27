@@ -28,6 +28,7 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
         self.assertIn("name: encrypted-paper-state", self.analysis)
         self.assertIn(".paper-state/performance.json.enc", self.analysis)
         self.assertIn(".paper-state/report_state.json.enc", self.analysis)
+        self.assertIn(".paper-state/opportunities.json.enc", self.analysis)
         self.assertIn("retention-days: 1", self.analysis)
         artifact_step = self.analysis.split(
             "name: Upload encrypted state artifact", 1
