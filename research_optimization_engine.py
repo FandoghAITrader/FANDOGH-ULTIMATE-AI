@@ -27,7 +27,7 @@ def _valid_candle(candle: dict) -> bool:
     if not all(_finite(value) for value in values):
         return False
     o, h, low, close = map(float, values[1:])
-    return min(o, h, low, close) > 0 and h >= max(o, close, low) and low <= min(o, close, high)
+    return min(o, h, low, close) > 0 and h >= max(o, close, low) and low <= min(o, close)
 
 
 def classify_market_regime(candles: Iterable[dict], lookback: int = 20) -> dict:
