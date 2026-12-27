@@ -1,4 +1,4 @@
-name: FANDOGH Two-Hour Telegram Status Report
+name: FANDOGH Two-Hour Live Telegram Monitor
 
 on:
   workflow_dispatch:
@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  status-report:
+  live-monitor:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -32,24 +32,20 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Fetch encrypted paper state
+      - name: Fetch encrypted active PAPER state
         shell: bash
         run: |
           set -euo pipefail
           git fetch origin paper-state
           mkdir -p .paper-state
           git show origin/paper-state:performance.json.enc > .paper-state/performance.json.enc
-          git show origin/paper-state:report_state.json.enc > .paper-state/report_state.json.enc
-          if git cat-file -e origin/paper-state:opportunities.json.enc 2>/dev/null; then
-            git show origin/paper-state:opportunities.json.enc > .paper-state/opportunities.json.enc
-          fi
 
-      - name: Restore encrypted state read-only for reporting
+      - name: Restore encrypted state read-only for live monitoring
         env:
           PAPER_STATE_ENCRYPTION_KEY: ${{ secrets.PAPER_STATE_ENCRYPTION_KEY }}
         run: python state_store.py restore --encrypted-dir .paper-state
 
-      - name: Send two-hour status report
+      - name: Send live open-position monitor
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           CHAT_ID: ${{ secrets.CHAT_ID }}
