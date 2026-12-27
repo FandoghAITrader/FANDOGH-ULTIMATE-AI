@@ -756,7 +756,7 @@ def _audit_candidate_selection(bot, candidate, status, reason, rank=None):
 
 
 def register_approved_candidates(bot, candidates):
-    """Register the highest-quality fully-qualified candidate per 1h/4h UTC-day slot."""
+    """Register the best candidate per market/timeframe UTC-day slot."""
     registered = []
     now = datetime.now(timezone.utc)
     timeframe_candidates = [
@@ -765,8 +765,7 @@ def register_approved_candidates(bot, candidates):
         and str(candidate.get("timeframe") or "").strip().lower() in ("1h", "4h")
     ]
 
-    # Compatibility for older callers/tests that submit timeframe-less
-    # candidates: retain the previous per-market registration behavior.
+    # Compatibility for older callers/tests that submit timeframe-less candidates.
     if not timeframe_candidates:
         for candidate in candidates:
             if not isinstance(candidate, dict):
@@ -788,158 +787,137 @@ def register_approved_candidates(bot, candidates):
         logger.error("PAPER history has an invalid shape; daily candidate dispatch fails closed")
         return []
 
+    # Independent slots: BTC/USD 1h, BTC/USD 4h, XAU/USD 1h, XAU/USD 4h.
     for timeframe in ("4h", "1h"):
-        timeframe_records = [
-            record for record in records
-            if isinstance(record, dict)
-            and str(record.get("timeframe") or "").strip().lower() == timeframe
-        ]
-        blocking_record = next(
-            (
-                record for record in timeframe_records
-                if (
-                    _created_utc_date(record.get("created_at")) is None
-                    or _created_utc_date(record.get("created_at")) == now.date()
-                )
-            ),
-            None,
-        )
-        if blocking_record is not None:
-            reason = (
-                "Existing daily PAPER slot is occupied"
-                if _created_utc_date(blocking_record.get("created_at")) == now.date()
-                else "Existing PAPER record has an invalid creation timestamp; daily slot fails closed"
-            )
-            blocker_created_date = _created_utc_date(
-                blocking_record.get("created_at")
-            )
-            logger.warning(
-                "DAILY_SLOT_BLOCKER | timeframe=%s | record_id=%s | market=%s | "
-                "direction=%s | status=%s | created_at=%s | created_utc_date=%s | "
-                "closed_at=%s | evaluation_status=%s | reason=%s",
-                timeframe,
-                blocking_record.get("id"),
-                blocking_record.get("market"),
-                blocking_record.get("direction", blocking_record.get("signal")),
-                blocking_record.get("status"),
-                blocking_record.get("created_at"),
-                blocker_created_date.isoformat() if blocker_created_date else "INVALID",
-                blocking_record.get("closed_at"),
-                blocking_record.get("evaluation_status"),
-                reason,
-            )
-            for candidate in timeframe_candidates:
-                if str(candidate.get("timeframe") or "").strip().lower() == timeframe:
-                    _audit_candidate_selection(
-                        bot, candidate, "SKIPPED_DAILY_SLOT", reason
+        for market in bot.MARKETS:
+            pair_candidates = [
+                candidate for candidate in timeframe_candidates
+                if candidate.get("market") == market
+                and str(candidate.get("timeframe") or "").strip().lower() == timeframe
+            ]
+            if not pair_candidates:
+                continue
+
+            blocking_record = next(
+                (
+                    record for record in records
+                    if isinstance(record, dict)
+                    and record.get("market") == market
+                    and str(record.get("timeframe") or "").strip().lower() == timeframe
+                    and (
+                        _created_utc_date(record.get("created_at")) is None
+                        or _created_utc_date(record.get("created_at")) == now.date()
                     )
-            continue
-
-        eligible = []
-        for candidate in timeframe_candidates:
-            if (
-                candidate.get("market") not in bot.MARKETS
-                or candidate.get("signal") not in ("LONG", "SHORT")
-                or str(candidate.get("timeframe") or "").strip().lower() != timeframe
-            ):
-                continue
-            raw_score = candidate.get("quality_score")
-            if isinstance(raw_score, bool):
-                continue
-            try:
-                score = float(raw_score)
-            except (TypeError, ValueError, OverflowError):
-                continue
-            minimum_score = DAILY_TIMEFRAME_MINIMUM_SCORES[timeframe]
-            if not math.isfinite(score) or not minimum_score <= score <= 100.0:
-                _audit_candidate_selection(
-                    bot,
-                    candidate,
-                    "REJECTED_SELECTOR_VALIDATION",
-                    f"Quality score must be finite and between {minimum_score:.1f} and 100.0",
+                ),
+                None,
+            )
+            if blocking_record is not None:
+                reason = (
+                    "Existing daily PAPER market/timeframe slot is occupied"
+                    if _created_utc_date(blocking_record.get("created_at")) == now.date()
+                    else "Existing PAPER record has an invalid creation timestamp; market/timeframe slot fails closed"
                 )
+                blocker_created_date = _created_utc_date(blocking_record.get("created_at"))
+                logger.warning(
+                    "DAILY_SLOT_BLOCKER | market=%s | timeframe=%s | record_id=%s | "
+                    "direction=%s | status=%s | created_at=%s | created_utc_date=%s | "
+                    "closed_at=%s | evaluation_status=%s | reason=%s",
+                    market, timeframe, blocking_record.get("id"),
+                    blocking_record.get("direction", blocking_record.get("signal")),
+                    blocking_record.get("status"), blocking_record.get("created_at"),
+                    blocker_created_date.isoformat() if blocker_created_date else "INVALID",
+                    blocking_record.get("closed_at"), blocking_record.get("evaluation_status"),
+                    reason,
+                )
+                for candidate in pair_candidates:
+                    _audit_candidate_selection(bot, candidate, "SKIPPED_DAILY_SLOT", reason)
                 continue
-            eligible.append((score, candidate))
 
-        # Deterministic tie-breaking avoids implicit dependence on market-loop order.
-        eligible.sort(
-            key=lambda item: (
+            eligible = []
+            for candidate in pair_candidates:
+                if candidate.get("signal") not in ("LONG", "SHORT"):
+                    continue
+                raw_score = candidate.get("quality_score")
+                if isinstance(raw_score, bool):
+                    continue
+                try:
+                    score = float(raw_score)
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                minimum_score = DAILY_TIMEFRAME_MINIMUM_SCORES[timeframe]
+                if not math.isfinite(score) or not minimum_score <= score <= 100.0:
+                    _audit_candidate_selection(
+                        bot, candidate, "REJECTED_SELECTOR_VALIDATION",
+                        f"Quality score must be finite and between {minimum_score:.1f} and 100.0",
+                    )
+                    continue
+                eligible.append((score, candidate))
+
+            eligible.sort(key=lambda item: (
                 -item[0],
-                str(item[1].get("market", "")),
                 str(item[1].get("signal", "")),
                 str(item[1].get("signal_candle_time", "")),
-            )
-        )
+            ))
 
-        for rank, (score, candidate) in enumerate(eligible, start=1):
-            logger.info(
-                "Daily candidate ranked: timeframe=%s rank=%s market=%s direction=%s score=%.1f minimum=%.1f",
-                timeframe,
-                rank,
-                candidate["market"],
-                candidate["signal"],
-                score,
-                DAILY_TIMEFRAME_MINIMUM_SCORES[timeframe],
-            )
-
-        # A failed registration (e.g. active-market uniqueness or portfolio risk)
-        # must not prevent trying the next-best fully-qualified market.
-        selected = False
-        for rank, (score, candidate) in enumerate(eligible, start=1):
-            try:
-                signal_id = bot.register_and_send(candidate)
-            except Exception:
-                logger.exception(
-                    "Daily candidate registration raised: timeframe=%s rank=%s market=%s",
-                    timeframe, rank, candidate["market"],
-                )
-                _audit_candidate_selection(
-                    bot, candidate, "REGISTRATION_FAILED",
-                    "Registration raised an exception; trying the next-ranked candidate",
-                    rank,
-                )
-                continue
-
-            if signal_id is None:
+            for rank, (score, candidate) in enumerate(eligible, start=1):
                 logger.info(
-                    "Daily candidate registration rejected: timeframe=%s rank=%s market=%s score=%.1f; trying next candidate",
-                    timeframe, rank, candidate["market"], score,
+                    "Daily candidate ranked: market=%s timeframe=%s rank=%s direction=%s score=%.1f minimum=%.1f",
+                    market, timeframe, rank, candidate["signal"], score,
+                    DAILY_TIMEFRAME_MINIMUM_SCORES[timeframe],
+                )
+
+            selected = False
+            for rank, (score, candidate) in enumerate(eligible, start=1):
+                try:
+                    signal_id = bot.register_and_send(candidate)
+                except Exception:
+                    logger.exception(
+                        "Daily candidate registration raised: market=%s timeframe=%s rank=%s",
+                        market, timeframe, rank,
+                    )
+                    _audit_candidate_selection(
+                        bot, candidate, "REGISTRATION_FAILED",
+                        "Registration raised an exception; trying the next-ranked candidate", rank,
+                    )
+                    continue
+
+                if signal_id is None:
+                    logger.info(
+                        "Daily candidate registration rejected: market=%s timeframe=%s rank=%s score=%.1f; trying next candidate",
+                        market, timeframe, rank, score,
+                    )
+                    _audit_candidate_selection(
+                        bot, candidate, "REGISTRATION_REJECTED",
+                        "Registration gate rejected this candidate; next-ranked candidate will be tried", rank,
+                    )
+                    continue
+
+                registered.append(signal_id)
+                selected = True
+                logger.info(
+                    "Best daily PAPER candidate registered: %s %s %s score=%s id=%s",
+                    market, timeframe, candidate["signal"], score, signal_id,
                 )
                 _audit_candidate_selection(
-                    bot, candidate, "REGISTRATION_REJECTED",
-                    "Registration gate rejected this candidate; next-ranked candidate will be tried",
+                    bot, candidate, "SELECTED_DAILY_CANDIDATE",
+                    "Highest-ranked candidate successfully registered for this UTC-day market/timeframe slot",
                     rank,
                 )
-                continue
+                for lower_rank, (_, lower_candidate) in enumerate(eligible[rank:], start=rank + 1):
+                    _audit_candidate_selection(
+                        bot, lower_candidate, "NOT_SELECTED_DAILY_RANK",
+                        f"A higher-ranked candidate was successfully registered at rank {rank}",
+                        lower_rank,
+                    )
+                break
 
-            registered.append(signal_id)
-            selected = True
-            logger.info(
-                "Best daily PAPER candidate registered: %s %s %s score=%s id=%s",
-                candidate["market"], timeframe, candidate["signal"], score, signal_id,
-            )
-            _audit_candidate_selection(
-                bot, candidate, "SELECTED_DAILY_CANDIDATE",
-                "Highest-ranked candidate successfully registered for this UTC-day timeframe slot",
-                rank,
-            )
-            for lower_rank, (_, lower_candidate) in enumerate(eligible[rank:], start=rank + 1):
-                _audit_candidate_selection(
-                    bot, lower_candidate, "NOT_SELECTED_DAILY_RANK",
-                    f"A higher-ranked candidate was successfully registered at rank {rank}",
-                    lower_rank,
+            if not selected and eligible:
+                logger.warning(
+                    "No daily candidate could be registered: market=%s timeframe=%s eligible=%s",
+                    market, timeframe, len(eligible),
                 )
-            break
-
-        if not selected and eligible:
-            logger.warning(
-                "No daily candidate could be registered: timeframe=%s eligible=%s",
-                timeframe,
-                len(eligible),
-            )
 
     return registered
-
 
 def run_cycle():
     bot = UltimateAI()
