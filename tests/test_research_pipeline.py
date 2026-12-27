@@ -128,6 +128,53 @@ class ResearchPipelineTests(unittest.TestCase):
         self.assertEqual(counts["audit_event_statuses"]["APPROVED_PAPER_SIGNAL"], 1)
         self.assertEqual(counts["approved_latest_opportunities"], 0)
         self.assertEqual(counts["approved_historical_opportunities"], 1)
+
+    def test_registration_lifecycle_reconciles_approved_and_legacy_trades(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            opportunities = [
+                {
+                    "opportunity_id": "BTC/USD|1h|LONG|1767225600000",
+                    "market": "BTC/USD", "timeframe": "1h", "direction": "LONG",
+                    "signal_candle_time": "1767225600000",
+                    "latest_status": "PAPER_SIGNAL_REGISTERED",
+                    "events": [
+                        {"status": "APPROVED_PAPER_SIGNAL"},
+                        {"status": "PAPER_SIGNAL_REGISTERED"},
+                    ],
+                },
+                {
+                    "opportunity_id": "XAU/USD|4h|SHORT|1767225600000",
+                    "market": "XAU/USD", "timeframe": "4h", "direction": "SHORT",
+                    "signal_candle_time": "1767225600000",
+                    "latest_status": "PAPER_SIGNAL_REGISTRATION_REJECTED",
+                    "events": [
+                        {"status": "APPROVED_PAPER_SIGNAL"},
+                        {"status": "PAPER_SIGNAL_REGISTRATION_REJECTED"},
+                    ],
+                },
+            ]
+            trades = [
+                {
+                    "market": "BTC/USD", "timeframe": "1h", "direction": "LONG",
+                    "signal_candle_time": "1767225600000", "status": "OPEN",
+                },
+                {
+                    "market": "BTC/USD", "timeframe": "15m", "direction": "LONG",
+                    "signal_candle_time": "1767226500000", "status": "CLOSED",
+                },
+            ]
+            report = build_research_report(opportunities, trades, root, [])
+
+        counts = report["counts"]
+        self.assertEqual(counts["approved_historical_opportunities"], 2)
+        self.assertEqual(counts["approved_historical_opportunities_with_trade_match"], 1)
+        self.assertEqual(counts["paper_registration_events"]["PAPER_SIGNAL_REGISTERED"], 1)
+        self.assertEqual(counts["paper_registration_events"]["PAPER_SIGNAL_REGISTRATION_REJECTED"], 1)
+        self.assertEqual(counts["paper_registered_opportunities"], 1)
+        self.assertEqual(counts["paper_registration_rejected_opportunities"], 1)
+        self.assertEqual(counts["trades_without_matching_approved_opportunity_by_timeframe"], {"15m": 1})
+
     def test_report_blocks_promotion_without_oos_folds(self):
         with tempfile.TemporaryDirectory() as temp:
             report = build_research_report([], [], Path(temp), [])
