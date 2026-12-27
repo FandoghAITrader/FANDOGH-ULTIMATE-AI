@@ -209,15 +209,16 @@ class StrategyRegimeAdapter:
             row["long_score"] = int(round(row["raw_long_score"] * weight))
             row["short_score"] = int(round(row["raw_short_score"] * weight))
             if weight == 0:
-                row["direction"] = "WAIT"
-                row["score"] = 0.0
                 row.setdefault("reasons", []).append(
                     f"REGIME FILTER: {name} disabled in {regime}"
                 )
-            elif row["direction"] == "LONG" and row["long_score"] <= 0:
-                row["direction"] = "WAIT"
-                row["score"] = 0.0
-            elif row["direction"] == "SHORT" and row["short_score"] <= 0:
+            if row["long_score"] > row["short_score"]:
+                row["direction"] = "LONG"
+                row["score"] = float(row["long_score"])
+            elif row["short_score"] > row["long_score"]:
+                row["direction"] = "SHORT"
+                row["score"] = -float(row["short_score"])
+            else:
                 row["direction"] = "WAIT"
                 row["score"] = 0.0
 
