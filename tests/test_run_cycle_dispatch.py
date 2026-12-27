@@ -151,5 +151,135 @@ class RunCycleDispatchTests(unittest.TestCase):
         self.bot.telegram.close.assert_called_once()
 
 
+    def test_selects_best_candidate_independently_for_each_timeframe_and_audits_ranks(self):
+        audit_record = Mock()
+        self.bot.opportunity_audit = SimpleNamespace(record=audit_record)
+        four_hour_lower = {
+            "market": "BTC/USD", "signal": "LONG",
+            "quality_score": 74, "timeframe": "4h",
+        }
+        four_hour_best = {
+            "market": "XAU/USD", "signal": "SHORT",
+            "quality_score": 88, "timeframe": "4h",
+        }
+        one_hour_lower = {
+            "market": "BTC/USD", "signal": "SHORT",
+            "quality_score": 68, "timeframe": "1h",
+        }
+        one_hour_best = {
+            "market": "XAU/USD", "signal": "LONG",
+            "quality_score": 93, "timeframe": "1h",
+        }
+        self.bot.register_and_send.side_effect = [41, 42]
+
+        registered = run_cycle.register_approved_candidates(
+            self.bot,
+            [four_hour_lower, one_hour_lower, four_hour_best, one_hour_best],
+        )
+
+        self.assertEqual(registered, [41, 42])
+        self.assertEqual(
+            self.bot.register_and_send.call_args_list,
+            [unittest.mock.call(four_hour_best), unittest.mock.call(one_hour_best)],
+        )
+        audit_statuses = [call.args[3] for call in audit_record.call_args_list]
+        self.assertEqual(audit_statuses.count("SELECTED_DAILY_CANDIDATE"), 2)
+        self.assertEqual(audit_statuses.count("NOT_SELECTED_DAILY_RANK"), 2)
+        selected_ranks = [
+            call.kwargs["context"]["rank"]
+            for call in audit_record.call_args_list
+            if call.args[3] == "SELECTED_DAILY_CANDIDATE"
+        ]
+        self.assertEqual(selected_ranks, [1, 1])
+
+    def test_registration_exception_on_best_candidate_falls_back_and_is_audited(self):
+        audit_record = Mock()
+        self.bot.opportunity_audit = SimpleNamespace(record=audit_record)
+        best = {
+            "market": "BTC/USD", "signal": "LONG",
+            "quality_score": 91, "timeframe": "1h",
+        }
+        fallback = {
+            "market": "XAU/USD", "signal": "SHORT",
+            "quality_score": 84, "timeframe": "1h",
+        }
+        self.bot.register_and_send.side_effect = [RuntimeError("simulated failure"), 52]
+
+        registered = run_cycle.register_approved_candidates(
+            self.bot, [best, fallback]
+        )
+
+        self.assertEqual(registered, [52])
+        self.assertEqual(self.bot.register_and_send.call_count, 2)
+        statuses = [call.args[3] for call in audit_record.call_args_list]
+        self.assertIn("REGISTRATION_FAILED", statuses)
+        self.assertIn("SELECTED_DAILY_CANDIDATE", statuses)
+        selected = next(
+            call for call in audit_record.call_args_list
+            if call.args[3] == "SELECTED_DAILY_CANDIDATE"
+        )
+        self.assertEqual(selected.kwargs["context"]["rank"], 2)
+
+    def test_occupied_four_hour_slot_does_not_block_one_hour_selection(self):
+        from datetime import datetime, timezone
+
+        audit_record = Mock()
+        self.bot.opportunity_audit = SimpleNamespace(record=audit_record)
+        self.bot.performance.records_snapshot.return_value = [{
+            "timeframe": "4h",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }]
+        four_hour = {
+            "market": "BTC/USD", "signal": "LONG",
+            "quality_score": 90, "timeframe": "4h",
+        }
+        one_hour = {
+            "market": "XAU/USD", "signal": "SHORT",
+            "quality_score": 86, "timeframe": "1h",
+        }
+        self.bot.register_and_send.return_value = 61
+
+        registered = run_cycle.register_approved_candidates(
+            self.bot, [four_hour, one_hour]
+        )
+
+        self.assertEqual(registered, [61])
+        self.bot.register_and_send.assert_called_once_with(one_hour)
+        statuses = [call.args[3] for call in audit_record.call_args_list]
+        self.assertIn("SKIPPED_DAILY_SLOT", statuses)
+        self.assertIn("SELECTED_DAILY_CANDIDATE", statuses)
+
+    def test_invalid_candidate_scores_are_audited_without_blocking_valid_candidate(self):
+        audit_record = Mock()
+        self.bot.opportunity_audit = SimpleNamespace(record=audit_record)
+        invalid_nan = {
+            "market": "BTC/USD", "signal": "LONG",
+            "quality_score": float("nan"), "timeframe": "1h",
+        }
+        invalid_bool = {
+            "market": "XAU/USD", "signal": "SHORT",
+            "quality_score": True, "timeframe": "1h",
+        }
+        below_minimum = {
+            "market": "BTC/USD", "signal": "SHORT",
+            "quality_score": 64.9, "timeframe": "1h",
+        }
+        valid = {
+            "market": "XAU/USD", "signal": "LONG",
+            "quality_score": 76, "timeframe": "1h",
+        }
+        self.bot.register_and_send.return_value = 71
+
+        registered = run_cycle.register_approved_candidates(
+            self.bot, [invalid_nan, invalid_bool, below_minimum, valid]
+        )
+
+        self.assertEqual(registered, [71])
+        self.bot.register_and_send.assert_called_once_with(valid)
+        statuses = [call.args[3] for call in audit_record.call_args_list]
+        self.assertEqual(statuses.count("REJECTED_SELECTOR_VALIDATION"), 2)
+        self.assertIn("SELECTED_DAILY_CANDIDATE", statuses)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
