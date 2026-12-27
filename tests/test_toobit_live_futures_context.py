@@ -167,6 +167,7 @@ class ToobitLiveFuturesContextTests(unittest.TestCase):
         for market in ("BTC/USD", "XAU/USD"):
             self.assertEqual(result[market]["status"], "OK")
             self.assertEqual(result[market]["mark_price"], 100.9)
+            self.assertAlmostEqual(result[market]["mark_basis_bps"], (101.0 / 100.9 - 1.0) * 10_000.0)
             self.assertEqual(result[market]["funding_rate"], 0.0001)
             self.assertEqual(result[market]["funding_period"], "8H")
 
