@@ -119,7 +119,7 @@ def _cost_coverage(records):
 
 
 def _exit_quote_coverage(records):
-    """Report quote-observation coverage without treating quotes as executed fills."""
+    """Report all exit-leg quote observations without treating them as fills."""
     closed = [
         record for record in records
         if record.get("mode") == "PAPER_ONLY" and record.get("status") == "CLOSED"
@@ -129,33 +129,59 @@ def _exit_quote_coverage(records):
         for record in closed
         if isinstance(record.get("final_exit_quote_observation"), dict)
     ]
-    valid = [
+    valid_final = [
         item for item in final_observations
+        if item.get("status") == "QUOTE_OBSERVED"
+    ]
+    all_observations = []
+    signals_with_any_observation = 0
+    for record in closed:
+        observations = record.get("exit_quote_observations")
+        if isinstance(observations, list):
+            valid_items = [item for item in observations if isinstance(item, dict)]
+            if valid_items:
+                signals_with_any_observation += 1
+                all_observations.extend(valid_items)
+
+    valid_legs = [
+        item for item in all_observations
         if item.get("status") == "QUOTE_OBSERVED"
     ]
     statuses = defaultdict(int)
     delays = []
     spreads = []
+    spread_costs = []
     fee_estimates = []
-    for item in final_observations:
+    for item in all_observations:
         statuses[_label(item.get("status"), "UNKNOWN")] += 1
         delay = PaperMetrics.number(item.get("quote_delay_after_candle_close_seconds"))
         spread = PaperMetrics.number(item.get("spread_bps"))
+        spread_cost = PaperMetrics.number(item.get("spread_cost_usdt_estimate"))
         fee = PaperMetrics.number(item.get("fee_estimate_usdt"))
         if delay is not None:
             delays.append(delay)
         if spread is not None:
             spreads.append(spread)
+        if spread_cost is not None:
+            spread_costs.append(spread_cost)
         if fee is not None:
             fee_estimates.append(fee)
+
     return {
         "closed_paper_signals": len(closed),
+        "signals_with_any_exit_quote_observation": signals_with_any_observation,
         "signals_with_final_exit_quote_observation": len(final_observations),
-        "final_quote_available_signals": len(valid),
+        "final_quote_available_signals": len(valid_final),
         "coverage_percent": (
-            round(len(valid) / len(closed) * 100, 2) if closed else None
+            round(len(valid_final) / len(closed) * 100, 2) if closed else None
         ),
-        "unavailable_or_rejected_final_quotes": len(final_observations) - len(valid),
+        "unavailable_or_rejected_final_quotes": len(final_observations) - len(valid_final),
+        "observed_exit_legs": len(all_observations),
+        "valid_observed_exit_legs": len(valid_legs),
+        "exit_leg_quote_availability_percent": (
+            round(len(valid_legs) / len(all_observations) * 100, 2)
+            if all_observations else None
+        ),
         "status_counts": dict(sorted(statuses.items())),
         "average_quote_delay_after_candle_close_seconds": (
             round(sum(delays) / len(delays), 3) if delays else None
@@ -166,13 +192,17 @@ def _exit_quote_coverage(records):
         "average_observed_spread_bps": (
             round(sum(spreads) / len(spreads), 4) if spreads else None
         ),
+        "sum_of_observed_exit_spread_cost_estimates_usdt": (
+            round(sum(spread_costs), 8) if spread_costs else None
+        ),
         "sum_of_configured_exit_fee_estimates_usdt": (
             round(sum(fee_estimates), 8) if fee_estimates else None
         ),
         "interpretation": (
-            "Top-of-book observations after candle close, not executed fills. "
-            "These values are diagnostics only and must not be added to realized "
-            "PAPER PnL or described as actual exit fees/slippage."
+            "All exit-leg values are post-candle top-of-book observations, not executed fills. "
+            "Spread and configured fee sums are partial diagnostic estimates only; missing legs, "
+            "actual fills, funding and market impact are not inferred. Never add these values to "
+            "realized PAPER PnL or describe them as actual exit costs."
         ),
     }
 
