@@ -226,5 +226,62 @@ class EdgeEvaluatorTests(unittest.TestCase):
         )
         self.assertIn("partial diagnostic estimates", coverage["interpretation"])
 
+
+    def test_round_trip_spread_coverage_requires_entry_and_every_exit_leg(self):
+        trade = closed_trade(20)
+        trade["market_context"] = {
+            "entry_quote_status": "QUOTE_OBSERVED",
+            "entry_spread_cost_usdt": 0.25,
+            "entry_fee_estimate_usdt": 0.05,
+        }
+        trade["exit_quote_observations"] = [
+            {"level": "TP1", "status": "QUOTE_OBSERVED",
+             "spread_cost_usdt_estimate": 0.10, "fee_estimate_usdt": 0.02},
+            {"level": "TP2", "status": "QUOTE_OBSERVED",
+             "spread_cost_usdt_estimate": 0.15, "fee_estimate_usdt": 0.03},
+            {"level": "TP3", "status": "QUOTE_OBSERVED",
+             "spread_cost_usdt_estimate": 0.20, "fee_estimate_usdt": 0.04},
+        ]
+        report = evaluate_edge([trade])
+        coverage = report["round_trip_spread_coverage"]
+        self.assertEqual(coverage["complete_round_trip_spread_signals"], 1)
+        self.assertAlmostEqual(
+            coverage["complete_entry_spread_cost_estimate_usdt"], 0.25
+        )
+        self.assertAlmostEqual(
+            coverage["complete_exit_spread_cost_estimate_usdt"], 0.45
+        )
+        self.assertAlmostEqual(
+            coverage["complete_round_trip_spread_cost_estimate_usdt"], 0.70
+        )
+        self.assertEqual(coverage["complete_round_trip_fee_estimate_signals"], 1)
+        self.assertAlmostEqual(
+            coverage["complete_round_trip_configured_fee_estimate_usdt"], 0.14
+        )
+        self.assertIsNone(report.get("total_net_pnl"))
+        self.assertIn("not actual fills", coverage["interpretation"])
+
+    def test_round_trip_spread_coverage_excludes_partial_or_missing_legs(self):
+        trade = closed_trade(21)
+        trade["market_context"] = {
+            "entry_quote_status": "QUOTE_OBSERVED",
+            "entry_spread_cost_usdt": 0.25,
+            "entry_fee_estimate_usdt": 0.05,
+        }
+        trade["exit_quote_observations"] = [
+            {"level": "TP1", "status": "QUOTE_OBSERVED",
+             "spread_cost_usdt_estimate": 0.10, "fee_estimate_usdt": 0.02},
+            {"level": "STOP_LOSS", "status": "STALE_OR_FUTURE_BOOK"},
+        ]
+        report = evaluate_edge([trade])
+        coverage = report["round_trip_spread_coverage"]
+        self.assertEqual(coverage["complete_round_trip_spread_signals"], 0)
+        self.assertEqual(coverage["missing_or_unavailable_exit_legs"], 1)
+        self.assertEqual(coverage["signals_with_partial_or_unavailable_exit_legs"], 1)
+        self.assertIsNone(
+            coverage["complete_round_trip_spread_cost_estimate_usdt"]
+        )
+        self.assertEqual(coverage["complete_round_trip_fee_estimate_signals"], 0)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
