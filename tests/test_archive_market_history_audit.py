@@ -3,7 +3,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.audit_market_history_archive import audit_archive, audit_feed
+from scripts.audit_market_history_archive import (
+    REQUIRED_BACKTEST_DAYS,
+    _coverage_days,
+    audit_archive,
+    audit_feed,
+)
 
 
 class ArchiveIntegrityAuditTests(unittest.TestCase):
@@ -46,6 +51,8 @@ class ArchiveIntegrityAuditTests(unittest.TestCase):
         self.assertEqual(report["status"], "INTEGRITY_OK")
         self.assertEqual(report["row_count"], 2)
         self.assertEqual(report["gap_count"], 0)
+        self.assertFalse(report["backtest_ready"])
+        self.assertLess(report["coverage_days"], REQUIRED_BACKTEST_DAYS)
 
     def test_missing_candle_is_reported(self):
         interval = 300_000
@@ -89,6 +96,15 @@ class ArchiveIntegrityAuditTests(unittest.TestCase):
         self.assertEqual(report["overall_status"], "ISSUES_FOUND")
         self.assertEqual(len(report["feeds"]), 4)
         self.assertTrue(all(feed["status"] == "EMPTY" for feed in report["feeds"]))
+        self.assertFalse(report["backtest_ready"])
+        self.assertEqual(report["backtest_readiness"], "COLLECTING_HISTORY")
+        self.assertTrue(all(feed["days_remaining_for_backtest"] == 90 for feed in report["feeds"]))
+
+    def test_coverage_days_uses_inclusive_candle_duration(self):
+        interval = 300_000
+        first = 1_800_000_000_000 - 90 * 86_400_000
+        last = 1_800_000_000_000 - interval
+        self.assertEqual(_coverage_days([first, last], interval), 90.0)
 
 
 if __name__ == "__main__":
