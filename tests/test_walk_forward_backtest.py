@@ -263,19 +263,28 @@ class WalkForwardBacktesterTests(unittest.TestCase):
         self.assertEqual(trade["position_size"]["sizing_mode"], "PAPER_ONLY_EXCHANGE_RULES")
         self.assertEqual(result["position_sizing"], "TOOBIT_CURRENT_EXCHANGE_RULES")
 
-    def test_spot_short_signal_is_rejected_as_unavailable(self):
+    def test_spot_short_is_evaluated_as_synthetic_paper_only(self):
         frame = candles([
-            (100, 101, 99, 100),
-            (100, 101, 99, 100),
-            (100, 101, 99, 100),
+            (100, 100.5, 99.5, 100),
+            (100, 100.5, 98.8, 99),
+            (99, 99.5, 97.8, 98),
+            (98, 98.5, 96.8, 97),
+            (97, 97.5, 96.5, 97),
         ])
         result = self.engine._simulate_trade(
             frame, 0, "SHORT", 1.0, 1000.0, 1.0, None,
-            trading_rules={"instrument_type": "SPOT"},
+            trading_rules={"instrument_type": "SPOT", "symbol": "BTCUSDT"},
+            cost_model={"fee_rate": 0.001, "slippage_bps": 2.0},
         )
-        self.assertEqual(result["status"], "REJECTED")
-        self.assertEqual(result["reason"], "SPOT_SHORT_NOT_SUPPORTED")
-        self.assertIsNone(result["position_size"])
+        self.assertEqual(result["status"], "CLOSED")
+        self.assertEqual(result["reason"], "TP3")
+        self.assertEqual(result["position_size"]["instrument_type"], "PAPER_SYNTHETIC_SHORT")
+        self.assertEqual(result["position_size"]["sizing_mode"], "PAPER_ONLY_SYNTHETIC_SHORT")
+        self.assertIsNone(result["costs"]["net_pnl"])
+        self.assertEqual(
+            result["costs"]["net_pnl_status"],
+            "SYNTHETIC_SHORT_BORROW_COST_EXCLUDED",
+        )
 
     def test_gold_contract_multiplier_is_applied_to_paper_size(self):
         frame = candles([
