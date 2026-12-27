@@ -12,8 +12,13 @@ class LiveAnalysisCadenceTests(unittest.TestCase):
     def test_main_data_freshness_matches_fifteen_minute_candles(self):
         self.assertEqual(UltimateAI.MAX_DATA_AGE_MINUTES, 20.0)
 
-    def test_five_minute_entry_trigger_remains_enabled(self):
-        self.assertEqual(UltimateAI.ENTRY_TIMEFRAME, "15m")
+    def test_four_hour_signal_uses_one_hour_entry_confirmation(self):
+        self.assertEqual(UltimateAI.TIMEFRAME_ENTRY_MAP["4h"], "1h")
+        self.assertEqual(UltimateAI.TIMEFRAME_TRIGGER_MAP["4h"], "15m")
+
+    def test_one_hour_signal_uses_fifteen_minute_entry_and_five_minute_trigger(self):
+        self.assertEqual(UltimateAI.TIMEFRAME_ENTRY_MAP["1h"], "15m")
+        self.assertEqual(UltimateAI.TIMEFRAME_TRIGGER_MAP["1h"], "5m")
 
 
 if __name__ == "__main__":

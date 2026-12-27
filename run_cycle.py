@@ -332,7 +332,7 @@ def market_summary(market, item, bot):
             f"📈 وضعیت EMA20/EMA50: {trend}\n"
             f"📉 RSI: {number(rsi)}\n"
             f"💪 قدرت روند ADX: {number(adx)}\n"
-            f"🕯 زمان آخرین کندل ۱ ساعته: "
+            f"🕯 زمان آخرین کندل بسته‌شده ۱۵ دقیقه‌ای: "
             f"{timestamp_text(candle_time)}\n"
             f"🕒 تازگی داده کندل: {number(age)} دقیقه\n"
             f"🔌 منبع داده تحلیل: {source} ({symbol})"
