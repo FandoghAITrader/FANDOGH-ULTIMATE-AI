@@ -5,6 +5,8 @@ from run_paper_backtest import (
     auxiliary_history_start,
     AUXILIARY_CONTEXT_CANDLES,
     SIGNAL_TIMEFRAMES,
+    LOW_TIMEFRAME_CONTEXT_CANDLES,
+    selected_signal_timeframes,
     all_requested_backtests_succeeded,
 )
 from market_data import INTERVALS
@@ -62,10 +64,28 @@ class PaperBacktestWorkflowTests(unittest.TestCase):
         self.assertIn("4h", self.guide)
         self.assertIn("1h", self.guide)
 
-    def test_lower_timeframes_start_at_test_boundary_to_avoid_unavailable_history(self):
+    def test_lower_timeframes_start_after_signal_warmup_with_indicator_context(self):
         start = 1_800_000_000_000
+        warmup = 250
+        first_eligible_close = start + (warmup + 1) * INTERVALS["1h"]
         for timeframe in ("15m", "5m"):
-            self.assertEqual(auxiliary_history_start(start, timeframe), start)
+            expected = (
+                first_eligible_close
+                - INTERVALS[timeframe] * LOW_TIMEFRAME_CONTEXT_CANDLES
+            )
+            self.assertEqual(
+                auxiliary_history_start(start, timeframe, "1h", warmup),
+                expected,
+            )
+
+    def test_selected_timeframe_limits_production_replay_scope(self):
+        class Args:
+            timeframe = "1h"
+        self.assertEqual(selected_signal_timeframes(Args()), ("1h",))
+        Args.timeframe = "4h"
+        self.assertEqual(selected_signal_timeframes(Args()), ("4h",))
+        Args.timeframe = "ALL"
+        self.assertEqual(selected_signal_timeframes(Args()), SIGNAL_TIMEFRAMES)
 
     def test_higher_timeframes_keep_pre_test_indicator_warmup_for_1h(self):
         start = 1_800_000_000_000
@@ -99,6 +119,9 @@ class PaperBacktestWorkflowTests(unittest.TestCase):
         self.assertNotIn("TOOBIT_API_KEY", self.workflow)
         self.assertNotIn("TOOBIT_API_SECRET", self.workflow)
         self.assertIn("python run_paper_backtest.py", self.workflow)
+        self.assertIn("--timeframe", self.workflow)
+        self.assertIn("1h", self.workflow)
+        self.assertIn("4h", self.workflow)
 
     def test_guide_discloses_spot_short_and_strategy_attribution_limits(self):
         self.assertIn("cannot be shorted", self.guide)
