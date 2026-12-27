@@ -316,7 +316,11 @@ class PaperMetricsTests(unittest.TestCase):
     def test_perpetual_summary_reports_funding_separately(self):
         record = make_record()
         record["position_size"] = {
+            "quantity": 3000.0,
+            "quantity_unit": "CONTRACTS",
             "underlying_quantity": 3.0,
+            "contract_multiplier": 0.001,
+            "symbol": "BTC-SWAP-USDT",
             "estimated_stop_loss": 15.0,
             "instrument_type": "USDT_PERPETUAL",
         }
