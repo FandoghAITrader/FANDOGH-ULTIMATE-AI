@@ -1,0 +1,130 @@
+name: FANDOGH PAPER EDGE REVIEW
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "15 2 * * 0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fandogh-paper-edge-review
+  cancel-in-progress: false
+
+jobs:
+  edge-review:
+    name: Read-only PAPER edge evaluation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Fetch encrypted PAPER state
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch origin paper-state
+          mkdir -p .paper-state
+          git show origin/paper-state:performance.json.enc > .paper-state/performance.json.enc
+          git show origin/paper-state:report_state.json.enc > .paper-state/report_state.json.enc
+          if git cat-file -e origin/paper-state:opportunities.json.enc 2>/dev/null; then
+            git show origin/paper-state:opportunities.json.enc > .paper-state/opportunities.json.enc
+          fi
+
+      - name: Restore encrypted PAPER state
+        env:
+          PAPER_STATE_ENCRYPTION_KEY: ${{ secrets.PAPER_STATE_ENCRYPTION_KEY }}
+        run: python state_store.py restore --encrypted-dir .paper-state
+
+      - name: Evaluate closed PAPER trades
+        run: |
+          set -euo pipefail
+          python edge_evaluator.py > paper_edge_report.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          report = json.loads(Path("paper_edge_report.json").read_text(encoding="utf-8"))
+          lines = [
+              "# FANDOGH PAPER Edge Review",
+              "",
+              "> Read-only descriptive analysis of closed PAPER_ONLY trades. This report does not change signal thresholds or execute orders.",
+              "",
+              "## Overall",
+              "",
+              f"- PAPER records: **{report['paper_records']}**",
+              f"- Open positions: **{report['open_records']}**",
+              f"- Review required: **{report['review_required_records']}**",
+              f"- Closed / measured / excluded: **{report['closed_signals']} / {report['measured_signals']} / {report['excluded_signals']}**",
+              f"- Evidence level: **{report['evidence_level']}**",
+              f"- Gross expectancy: **{report['expectancy_gross_r']} R**",
+              f"- Win rate: **{report['win_rate_percent']}%**",
+              f"- Profit factor: **{report['profit_factor']}**",
+              f"- Maximum drawdown: **{report['max_drawdown_r']} R**",
+              "",
+              "## Breakdown",
+              "",
+          ]
+          for dimension, groups in report["dimensions"].items():
+              lines.extend([f"### {dimension.replace('_', ' ').title()}", ""])
+              if not groups:
+                  lines.extend(["No measured closed trades.", ""])
+                  continue
+              lines.extend([
+                  "| Group | N | Expectancy (R) | Win rate | Profit factor | Max DD (R) | Evidence |",
+                  "|---|---:|---:|---:|---:|---:|---|",
+              ])
+              for name, metrics in groups.items():
+                  lines.append(
+                      f"| {name} | {metrics['measured_signals']} | "
+                      f"{metrics['expectancy_gross_r']} | {metrics['win_rate_percent']}% | "
+                      f"{metrics['profit_factor']} | {metrics['max_drawdown_r']} | "
+                      f"{metrics['evidence_level']} |"
+                  )
+              lines.append("")
+          lines.extend([
+              "## Interpretation safeguards",
+              "",
+              "- Fewer than 10 measured trades: insufficient sample.",
+              "- 10–29 measured trades: exploratory only.",
+              "- 30 or more measured trades: actionable sample size for review, not proof of profitability.",
+              "- Metrics are descriptive gross-R results unless explicit valid costs were stored with trades.",
+              "- Confirmation/confidence score is not a win probability.",
+              "- No strategy, timeframe, market, or confidence threshold is automatically promoted or disabled.",
+          ])
+          Path("paper_edge_summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+          Path("paper_edge_report.json").write_text(
+              json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
+              encoding="utf-8",
+          )
+          Path(__import__("os").environ["GITHUB_STEP_SUMMARY"]).write_text(
+              "\n".join(lines) + "\n", encoding="utf-8"
+          )
+          PY
+
+      - name: Upload edge review artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: fandogh-paper-edge-review-${{ github.run_id }}
+          path: |
+            paper_edge_report.json
+            paper_edge_summary.md
+          if-no-files-found: error
+          retention-days: 30
