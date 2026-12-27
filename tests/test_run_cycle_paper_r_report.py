@@ -1,5 +1,7 @@
 import unittest
+from datetime import datetime, timezone, timedelta
 from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import run_cycle
 
@@ -128,6 +130,90 @@ class RunCyclePaperRReportTests(unittest.TestCase):
         self.assertIn("سه بخش مساوی", report)
         self.assertIn("کارمزد و لغزش قیمت", report)
         self.assertIn("تضمین عملکرد آینده نیست", report)
+
+    def test_report_due_uses_two_hour_utc_buckets(self):
+        state = {}
+        before_boundary = datetime(2026, 12, 27, 1, 59, tzinfo=timezone.utc)
+        at_boundary = datetime(2026, 12, 27, 2, 0, tzinfo=timezone.utc)
+
+        first_bucket, first_due = run_cycle.report_due(state, before_boundary)
+        second_bucket, second_due = run_cycle.report_due(
+            {"last_report_bucket": first_bucket},
+            before_boundary,
+        )
+        next_bucket, next_due = run_cycle.report_due(
+            {"last_report_bucket": first_bucket},
+            at_boundary,
+        )
+
+        self.assertEqual(first_bucket, "2026-12-27T00:00:00+00:00")
+        self.assertTrue(first_due)
+        self.assertFalse(second_due)
+        self.assertEqual(next_bucket, "2026-12-27T02:00:00+00:00")
+        self.assertTrue(next_due)
+
+    def test_report_due_normalizes_timezone_offsets_to_utc(self):
+        local_time = datetime(
+            2026, 12, 27, 5, 30,
+            tzinfo=timezone(timedelta(hours=3, minutes=30)),
+        )
+        bucket, due = run_cycle.report_due({}, local_time)
+
+        self.assertEqual(bucket, "2026-12-27T02:00:00+00:00")
+        self.assertTrue(due)
+
+    def test_periodic_report_persists_bucket_only_after_successful_delivery(self):
+        bot = SimpleNamespace(
+            telegram=SimpleNamespace(send_status=Mock(return_value=True))
+        )
+        now = datetime(2026, 12, 27, 2, 5, tzinfo=timezone.utc)
+
+        with patch.object(run_cycle, "load_report_state", return_value={}), \\
+             patch.object(run_cycle, "save_report_state") as save_state, \\
+             patch.object(run_cycle, "build_report", return_value="report") as build:
+            sent = run_cycle.send_periodic_report(bot, {}, now=now)
+
+        self.assertTrue(sent)
+        bot.telegram.send_status.assert_called_once_with("report")
+        build.assert_called_once()
+        save_state.assert_called_once_with({
+            "last_report_bucket": "2026-12-27T02:00:00+00:00",
+            "last_report_sent_at": "2026-12-27T02:05:00+00:00",
+        })
+
+    def test_failed_periodic_delivery_does_not_advance_bucket(self):
+        bot = SimpleNamespace(
+            telegram=SimpleNamespace(send_status=Mock(return_value=False))
+        )
+        now = datetime(2026, 12, 27, 2, 5, tzinfo=timezone.utc)
+
+        with patch.object(run_cycle, "load_report_state", return_value={}), \\
+             patch.object(run_cycle, "save_report_state") as save_state, \\
+             patch.object(run_cycle, "build_report", return_value="report"):
+            sent = run_cycle.send_periodic_report(bot, {}, now=now)
+
+        self.assertFalse(sent)
+        bot.telegram.send_status.assert_called_once_with("report")
+        save_state.assert_not_called()
+
+    def test_periodic_report_is_not_resent_in_same_two_hour_bucket(self):
+        bucket = "2026-12-27T02:00:00+00:00"
+        bot = SimpleNamespace(
+            telegram=SimpleNamespace(send_status=Mock(return_value=True))
+        )
+        now = datetime(2026, 12, 27, 2, 55, tzinfo=timezone.utc)
+
+        with patch.object(
+            run_cycle, "load_report_state",
+            return_value={"last_report_bucket": bucket},
+        ), patch.object(run_cycle, "save_report_state") as save_state, \\
+             patch.object(run_cycle, "build_report") as build:
+            sent = run_cycle.send_periodic_report(bot, {}, now=now)
+
+        self.assertFalse(sent)
+        bot.telegram.send_status.assert_not_called()
+        build.assert_not_called()
+        save_state.assert_not_called()
 
     def test_closed_history_shows_only_latest_five_closed_records(self):
         records = [
