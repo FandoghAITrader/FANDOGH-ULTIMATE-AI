@@ -1147,6 +1147,20 @@ def fetch_market_data():
                     })
                     logger.warning("%s current funding unavailable: %s", market, funding_error)
 
+                last_trade_price = results[market].get("live_price")
+                mark_price = results[market].get("mark_price")
+                if (
+                    isinstance(last_trade_price, (int, float))
+                    and np.isfinite(last_trade_price) and last_trade_price > 0
+                    and isinstance(mark_price, (int, float))
+                    and np.isfinite(mark_price) and mark_price > 0
+                ):
+                    results[market]["mark_basis_bps"] = (
+                        (last_trade_price / mark_price) - 1.0
+                    ) * 10_000.0
+                else:
+                    results[market]["mark_basis_bps"] = None
+
             logger.info(
                 "%s %s main data received: %s candles; "
                 "source=%s; symbol=%s; tick_size=%s; age=%.2f minutes",
