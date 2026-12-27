@@ -357,7 +357,8 @@ def market_summary(market, item, bot):
 
 def monitoring_report(bot, market_results):
     """Build a transparent status panel for unresolved paper signals."""
-    records = getattr(bot.performance, "records", [])
+    performance = getattr(bot, "performance", None)
+    records = getattr(performance, "records", [])
 
     if not isinstance(records, (list, tuple)):
         records = []
@@ -505,7 +506,8 @@ def monitoring_report(bot, market_results):
 
 def closed_history_report(bot, limit=5):
     """Show the latest closed paper trades with their recorded facts."""
-    records = getattr(bot.performance, "records", [])
+    performance = getattr(bot, "performance", None)
+    records = getattr(performance, "records", [])
 
     if not isinstance(records, (list, tuple)):
         records = []
