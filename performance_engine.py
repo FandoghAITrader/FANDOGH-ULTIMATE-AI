@@ -1097,6 +1097,31 @@ class PerformanceEngine:
             "mode": "PAPER_ONLY",
             "highest_target_hit": 0,
             "last_evaluated_candle_time": None,
+            "entry_candle_time": None,
+            "exit_candle_time": None,
+            "candle_interval_ms": None,
+            "target_hit_candle_times": [None, None, None],
+            "funding_timing_version": (
+                1
+                if isinstance(risk.get("position_size"), dict)
+                and risk["position_size"].get("instrument_type") == "USDT_PERPETUAL"
+                else None
+            ),
+            "funding_status": (
+                "PENDING"
+                if isinstance(risk.get("position_size"), dict)
+                and risk["position_size"].get("instrument_type") == "USDT_PERPETUAL"
+                else None
+            ),
+            "funding_included": (
+                False
+                if isinstance(risk.get("position_size"), dict)
+                and risk["position_size"].get("instrument_type") == "USDT_PERPETUAL"
+                else None
+            ),
+            "funding_pnl": None,
+            "funding_payments": [],
+            "funding_checked_at": None,
             "evaluation_status": "PENDING",
             "pending_events": [],
             "signal_candle_time": (
@@ -1184,6 +1209,11 @@ class PerformanceEngine:
                     "exit_price": float(exit_price),
                     "closed_at": self.now(),
                     "evaluation_status": "MANUALLY_CLOSED",
+                    "funding_status": (
+                        "MANUAL_CLOSE_CANDLE_TIME_UNAVAILABLE"
+                        if record.get("funding_timing_version") == 1
+                        else record.get("funding_status")
+                    ),
                 })
                 self.save()
 
@@ -1191,6 +1221,77 @@ class PerformanceEngine:
                 self.records = snapshot
                 raise
 
+            return True
+
+        raise ValueError("Signal not found")
+
+
+    @_transactional
+    @_synchronized
+    def update_funding_reconciliation(self, signal_id, result):
+        """Persist a read-only historical funding result for a closed PAPER trade."""
+        if (
+            isinstance(signal_id, bool)
+            or not isinstance(signal_id, int)
+            or signal_id <= 0
+        ):
+            raise ValueError("Invalid signal ID")
+        if not isinstance(result, dict):
+            raise ValueError("Funding reconciliation result must be a dictionary")
+
+        status = result.get("funding_status")
+        included = result.get("funding_included")
+        payments = result.get("funding_payments", [])
+        funding_pnl = result.get("funding_pnl")
+        if not isinstance(status, str) or not status.strip():
+            raise ValueError("Invalid funding reconciliation status")
+        if not isinstance(included, bool):
+            raise ValueError("Invalid funding inclusion flag")
+        if not isinstance(payments, list) or not all(
+            isinstance(item, dict) for item in payments
+        ):
+            raise ValueError("Invalid funding payment details")
+        if included and (
+            not self.valid_number(funding_pnl)
+        ):
+            raise ValueError("Included funding must have a finite PnL")
+
+        for record in self.records:
+            if record.get("id") != signal_id:
+                continue
+            if record.get("status") != "CLOSED":
+                raise ValueError("Funding can only be reconciled for closed trades")
+            if record.get("funding_included") is True:
+                return False
+
+            snapshot = copy.deepcopy(self.records)
+            try:
+                record.update({
+                    "funding_included": included,
+                    "funding_pnl": float(funding_pnl) if included else None,
+                    "funding_payments": copy.deepcopy(payments),
+                    "funding_status": status,
+                    "funding_source": result.get("funding_source"),
+                    "funding_history_source": result.get("funding_history_source"),
+                    "funding_mark_source": result.get("funding_mark_source"),
+                    "funding_base_costs_available": bool(
+                        result.get("funding_base_costs_available", False)
+                    ),
+                    "net_pnl_after_funding": (
+                        float(result["net_pnl_after_funding"])
+                        if self.valid_number(result.get("net_pnl_after_funding"))
+                        else None
+                    ),
+                    "funding_error": (
+                        str(result.get("funding_error"))
+                        if result.get("funding_error") is not None else None
+                    ),
+                    "funding_checked_at": self.now(),
+                })
+                self.save()
+            except Exception:
+                self.records = snapshot
+                raise
             return True
 
         raise ValueError("Signal not found")
@@ -1293,6 +1394,11 @@ class PerformanceEngine:
                     if candle_time < created_ms or candle_time <= last_seen:
                         continue
 
+                    if record.get("entry_candle_time") is None:
+                        record["entry_candle_time"] = candle_time
+                        record["candle_interval_ms"] = int(interval_ms)
+                        changed = True
+
                     stop_hit = (
                         low <= stop if direction == "LONG"
                         else high >= stop
@@ -1335,6 +1441,8 @@ class PerformanceEngine:
                             "closed_at": self.now(),
                             "evaluation_status": "STOP_LOSS_TOUCHED",
                             "last_evaluated_candle_time": candle_time,
+                            "exit_candle_time": candle_time,
+                            "candle_interval_ms": int(interval_ms),
                         })
                         events.append({
                             "id": record["id"],
@@ -1352,7 +1460,12 @@ class PerformanceEngine:
                         reached = max(hit_targets)
 
                         if reached > highest:
+                            target_times = record.get("target_hit_candle_times")
+                            if not isinstance(target_times, list) or len(target_times) != 3:
+                                target_times = [None, None, None]
                             for target_number in range(highest + 1, reached + 1):
+                                if target_times[target_number - 1] is None:
+                                    target_times[target_number - 1] = candle_time
                                 target_price = targets[target_number - 1]
                                 events.append({
                                     "id": record["id"],
@@ -1367,6 +1480,7 @@ class PerformanceEngine:
                             highest = reached
                             record["highest_target_hit"] = highest
                             record["last_target_hit_at"] = candle_time
+                            record["target_hit_candle_times"] = target_times
 
                         record["last_evaluated_candle_time"] = candle_time
                         record["evaluation_status"] = f"TP{highest}_TOUCHED"
@@ -1379,6 +1493,8 @@ class PerformanceEngine:
                                 "exit_price": targets[2],
                                 "closed_at": self.now(),
                                 "evaluation_status": "TP3_TOUCHED",
+                                "exit_candle_time": candle_time,
+                                "candle_interval_ms": int(interval_ms),
                             })
                             events.append({
                                 "id": record["id"],
