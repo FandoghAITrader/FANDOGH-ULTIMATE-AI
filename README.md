@@ -49,13 +49,14 @@ It can be started manually with **Actions → FANDOGH ULTIMATE AI → Run workfl
 
 The workflow is split into two permission boundaries:
 
-1. **paper-analysis** has repository read permission only. Checkout credentials are not persisted. It restores state, performs the paper-analysis cycle, and encrypts the resulting state. It does not run the test suites; those are run by separate CI workflows on pushes and pull requests.
+1. **paper-analysis** has repository read permission only. Checkout credentials are not persisted. It runs the regression and integration tests before restoring or modifying persistent state, then performs the paper-analysis cycle and encrypts the resulting state.
 2. **publish-paper-state** runs only after successful analysis. It has the write permission needed to publish the encrypted state files to the `paper-state` branch.
 
 Only these encrypted files are passed between jobs:
 
 - `performance.json.enc`
 - `report_state.json.enc`
+- `opportunities.json.enc`
 
 The transfer artifact is configured to expire after one day. The `paper-state` branch contains encrypted state, not plaintext state. Encryption still depends on keeping the encryption key secret.
 
@@ -89,10 +90,11 @@ Run the test suites:
 ```bash
 python -m unittest discover -s tests -v
 python -m unittest discover -s tests/tests -p "test*.py" -v
+python -m unittest discover -s tests/test_system_integration.py/tests -p "test*.py" -v
 python -m unittest discover -s tests -p "system_integration_test.py" -v
 ```
 
-The same three discovery commands are included in the repository's regression workflows. The integration-test discovery pattern intentionally targets `system_integration_test.py`; the older nested directory pattern discovered zero tests. A successful test run checks code behavior; it does not prove that an external data provider, Telegram, GitHub schedule, or secret configuration is currently available.
+The same four test commands are included in the scheduled preflight and regression workflows. The nested integration suite and the legacy root integration suite are distinct and both are run. A successful test run checks code behavior; it does not prove that an external data provider, Telegram, GitHub schedule, or secret configuration is currently available.
 
 ## Maintenance notes
 
