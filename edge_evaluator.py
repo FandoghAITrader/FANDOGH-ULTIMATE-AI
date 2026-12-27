@@ -139,9 +139,15 @@ def _exit_quote_coverage(records):
         observations = record.get("exit_quote_observations")
         if isinstance(observations, list):
             valid_items = [item for item in observations if isinstance(item, dict)]
-            if valid_items:
-                signals_with_any_observation += 1
-                all_observations.extend(valid_items)
+        else:
+            valid_items = []
+        # Backward-compatible fallback for records persisted before exit-leg
+        # arrays existed; never double-count a final item also in the array.
+        if not valid_items and isinstance(record.get("final_exit_quote_observation"), dict):
+            valid_items = [record["final_exit_quote_observation"]]
+        if valid_items:
+            signals_with_any_observation += 1
+            all_observations.extend(valid_items)
 
     valid_legs = [
         item for item in all_observations
