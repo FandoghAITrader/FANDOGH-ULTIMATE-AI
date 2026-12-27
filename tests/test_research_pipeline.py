@@ -24,7 +24,7 @@ class ResearchPipelineTests(unittest.TestCase):
             path.write_text(
                 "time,open,high,low,close,volume\n"
                 "1767225600000,100,102,99,101,1\n"
-                "1767226500000,101,103,100,102,1\n",
+                "1767227400000,101,103,100,102,1\n",
                 encoding="utf-8",
             )
             with self.assertRaisesRegex(ValueError, "ARCHIVE_COVERAGE_GAP"):
