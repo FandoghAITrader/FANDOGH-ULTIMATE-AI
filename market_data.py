@@ -801,9 +801,9 @@ def fetch_historical_toobit(
         last_time = int(page["time"].max())
         collected.append(page)
 
-        if len(rows) < limit:
-            break
-
+        # A short page is not proof that the requested history is complete.
+        # Some Toobit responses are capped below the requested limit. Continue
+        # from the last returned candle until the requested end is reached.
         next_cursor = last_time + interval_ms
         if next_cursor <= cursor:
             raise RuntimeError("Historical pagination did not advance")
@@ -844,6 +844,29 @@ def fetch_historical_toobit(
     ].copy().reset_index(drop=True)
     if result.empty:
         raise ValueError("No completed historical candles in requested range")
+
+    # Fail closed if the API silently returns only a suffix/prefix of the
+    # requested range or omits candles. Never label partial data as a full
+    # 90-day backtest.
+    first_time = int(result["time"].iloc[0])
+    last_close_time = int(result["time"].iloc[-1]) + interval_ms
+    if first_time > start_time_ms + interval_ms:
+        raise ValueError(
+            f"Historical {interval} data does not cover requested start: "
+            f"first candle is {(first_time - start_time_ms) / 60000:.1f} minutes late"
+        )
+    if end_time_ms - last_close_time > interval_ms:
+        raise ValueError(
+            f"Historical {interval} data does not cover requested end: "
+            f"last completed candle is {(end_time_ms - last_close_time) / 60000:.1f} minutes before cutoff"
+        )
+    gaps = result["time"].diff().dropna()
+    if not gaps.empty and (gaps > interval_ms * 1.5).any():
+        largest_gap = int(gaps.max())
+        raise ValueError(
+            f"Historical {interval} data contains missing candles "
+            f"(largest gap {largest_gap / 60000:.1f} minutes)"
+        )
 
     result["time"] = result["time"].astype("int64")
     logger.info(
