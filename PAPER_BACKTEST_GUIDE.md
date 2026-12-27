@@ -1,6 +1,6 @@
 # FANDOGH ULTIMATE AI — PAPER Walk-Forward Backtest
 
-This workflow evaluates the existing production analysis pipeline on historical Toobit candles. It is an offline PAPER simulation only. It does not submit orders or use trading API credentials.
+This workflow evaluates the existing production analysis pipeline separately for both supported signal horizons: **4h and 1h**. Each horizon has its own sequential out-of-sample folds and its own trade statistics. This is an offline PAPER simulation only. It does not submit orders or use trading API credentials.
 
 ## Run from GitHub Actions
 
@@ -11,18 +11,20 @@ This workflow evaluates the existing production analysis pipeline on historical 
 5. Press **Run workflow**.
 6. When the run finishes, download the artifact named `fandogh-paper-backtest-<run-id>`.
 
-Default settings are 90 days of history, 250 warm-up candles, 250-candle test folds, a $1,000 simulated balance, and 1% risk budget per trade.
+Default settings are 90 days of history, 250 warm-up candles, 250-candle test folds, a $1,000 simulated balance, and 1% risk budget per trade. Results are reported independently under each market's `timeframes.4h` and `timeframes.1h` sections.
 
 ## Method and safeguards
 
 - The production FANDOGH analysis stack evaluates each signal using only completed candles available at that historical point.
-- Entry is simulated at the next 1-hour candle open.
+- The 4h evaluation enters at the next 4h candle open; the 1h evaluation enters at the next 1h candle open.
+- The provider explicitly passes the selected signal timeframe into the production analyzer; a 1h backtest cannot silently run the default 15m analysis logic.
+- Every auxiliary feed is truncated to candles fully closed at or before the selected signal candle's close.
 - An entry is rejected if the next open differs from the production reference entry by more than 1 ATR.
 - Stop/target touches in the same candle are marked ambiguous and excluded from measured results.
 - Stop gaps are filled at the worse candle open when that is worse than the stop level.
 - Positions still open at the end of a test fold are unresolved, not counted as wins.
 - Test folds do not overlap; the strategy is not optimized on the test data.
-- The auxiliary 1d/4h/15m/5m feeds include 200 completed candles of pre-test context so higher-timeframe EMA calculations are not starved by a short requested test window.
+- All non-signal 1d/4h/1h/15m/5m feeds include 200 completed candles of pre-test context so higher-timeframe EMA calculations are not starved by a short requested test window.
 - Strategy attribution is at the production signal-model label. The current production pipeline combines five component strategies into one multi-factor decision; this report does **not** claim isolated counterfactual performance for each component strategy.
 - Spot instruments cannot be shorted in this PAPER model; SHORT candidates on spot markets are rejected rather than simulated as if borrowing/margin were available.
 - The current exchange tick/quantity rules are recorded as a current snapshot; they are not represented as historical rule snapshots.
@@ -38,9 +40,9 @@ The workflow accepts optional GitHub Actions repository secrets. Configure them 
 
 A market's fee model is used only when both of its values are present and valid. If either is missing, costs for that market remain unavailable; the runner does not substitute a guessed rate. The report records the cost-model source.
 
-For BTC spot, the report can calculate net PnL under the configured fee and slippage assumptions. For XAU perpetual, historical funding payments are modeled from settled historical funding records retrieved from Toobit and 1-minute historical mark-price candles. Each settlement is applied only when its timestamp matches a 1-minute mark candle; that candle's open is used as a minute-level proxy, not a tick-level settlement quote. Position exposure at the settlement must also be unambiguous. Positive funding rates are a payment by longs and a receipt by shorts; negative rates reverse the cash flow. Partial TP exits reduce the remaining funding exposure after the target candle has fully elapsed.
+For BTC spot, the report can calculate net PnL under the configured fee and slippage assumptions. For XAU perpetual, historical funding payments are modeled from settled historical funding records retrieved from Toobit and 1-minute historical mark-price candles. Each settlement is applied only when its timestamp matches a 1-minute mark candle; that candle's open is used as a minute-level proxy, not a tick-level settlement quote. Position exposure at the settlement must also be unambiguous. Positive funding rates are a payment by longs and a receipt for shorts; negative rates reverse the cash flow. Partial TP exits reduce the remaining funding exposure after the target candle has fully elapsed.
 
-The report **withholds final net PnL for perpetual trades** if funding history pagination is incomplete, the settlement-minute mark candle is missing, or a settlement falls inside an entry, partial-exit, or exit candle whose intrabar ordering cannot be established from the 1-hour simulation. In those cases, gross PnL and PnL after fees/slippage but before funding remain separately available.
+The report **withholds final net PnL for perpetual trades** if funding history pagination is incomplete, the settlement-minute mark candle is missing, or a settlement falls inside an entry, partial-exit, or exit candle whose intrabar ordering cannot be established from the signal-timeframe simulation. In those cases, gross PnL and PnL after fees/slippage but before funding remain separately available.
 
 ## Interpreting results
 
