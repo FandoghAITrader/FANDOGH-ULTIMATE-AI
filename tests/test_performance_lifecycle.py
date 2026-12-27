@@ -239,7 +239,7 @@ class PerformanceLifecycleTests(unittest.TestCase):
         self.assertEqual(saved["status"], "REVIEW_REQUIRED")
         self.assertEqual(saved["evaluation_status"], "INSTRUMENT_SOURCE_MISMATCH")
         self.assertEqual(saved["position_size"]["risk_budget"], 10.0)
-        self.assertNotIn("exit_price", saved)
+        self.assertIsNone(saved["exit_price"])
         self.assertEqual(events[0]["event"], "REVIEW_REQUIRED")
 
     def test_legacy_position_without_instrument_metadata_is_quarantined(self):
