@@ -73,6 +73,58 @@ class DecisionEngineTests(unittest.TestCase):
             "CONFIRMATION_SCORE_NOT_PROBABILITY",
         )
 
+    def test_opposing_trend_regime_reduces_strategy_quality(self):
+        baseline = self.analyze()
+        opposed = self.analyze(
+            market_regime={
+                "status": "OK",
+                "regime": "TRENDING",
+                "direction": "BEARISH",
+            }
+        )
+        self.assertEqual(baseline["direction"], "LONG")
+        self.assertEqual(opposed["direction"], "LONG")
+        self.assertLess(
+            opposed["score_breakdown"]["strategy"]["factor"],
+            baseline["score_breakdown"]["strategy"]["factor"],
+        )
+        self.assertEqual(
+            opposed["score_breakdown"]["market_regime"]["factor"],
+            0.70,
+        )
+
+    def test_high_volatility_regime_reduces_strategy_quality(self):
+        baseline = self.analyze()
+        volatile = self.analyze(
+            market_regime={
+                "status": "OK",
+                "regime": "HIGH_VOLATILITY",
+                "direction": "UNKNOWN",
+            }
+        )
+        self.assertLess(
+            volatile["confidence"],
+            baseline["confidence"],
+        )
+        self.assertEqual(
+            volatile["score_breakdown"]["market_regime"]["factor"],
+            0.75,
+        )
+
+    def test_missing_regime_context_preserves_existing_score(self):
+        baseline = self.analyze()
+        explicit_unknown = self.analyze(
+            market_regime={
+                "status": "INSUFFICIENT_DATA",
+                "regime": "UNKNOWN",
+                "direction": "UNKNOWN",
+            }
+        )
+        self.assertEqual(
+            explicit_unknown["confidence"],
+            baseline["confidence"],
+        )
+
     def test_very_weak_adx_is_blocked(self):
         indicators = dict(self.indicators, adx=8.64)
         result = self.analyze(indicators=indicators)

@@ -1,0 +1,204 @@
+import math
+
+import pandas as pd
+
+
+class MarketRegimeEngine:
+    """
+    Deterministic market-regime classifier for Toobit Futures candle data.
+
+    The output is analytical context only; it does not estimate a win
+    probability or place orders.
+    """
+
+    MIN_CANDLES = 34
+
+    def __init__(
+        self,
+        trend_adx=25.0,
+        range_adx=16.0,
+        high_volatility_ratio=1.8,
+        minimum_trend_efficiency=0.35,
+        maximum_range_efficiency=0.35,
+        maximum_range_ema_spread_atr=0.50,
+    ):
+        self.trend_adx = float(trend_adx)
+        self.range_adx = float(range_adx)
+        self.high_volatility_ratio = float(high_volatility_ratio)
+        self.minimum_trend_efficiency = float(minimum_trend_efficiency)
+        self.maximum_range_efficiency = float(maximum_range_efficiency)
+        self.maximum_range_ema_spread_atr = float(
+            maximum_range_ema_spread_atr
+        )
+
+        values = (
+            self.trend_adx,
+            self.range_adx,
+            self.high_volatility_ratio,
+            self.minimum_trend_efficiency,
+            self.maximum_range_efficiency,
+            self.maximum_range_ema_spread_atr,
+        )
+        if (
+            any(not math.isfinite(value) for value in values)
+            or not 0 <= self.range_adx < self.trend_adx <= 100
+            or self.high_volatility_ratio <= 1
+            or not 0 <= self.minimum_trend_efficiency <= 1
+            or not 0 <= self.maximum_range_efficiency <= 1
+            or self.maximum_range_ema_spread_atr < 0
+        ):
+            raise ValueError("Invalid market regime configuration")
+
+    @staticmethod
+    def _number(data, key):
+        if not isinstance(data, dict):
+            return None
+        value = data.get(key)
+        if isinstance(value, bool) or value is None:
+            return None
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        return number if math.isfinite(number) else None
+
+    @staticmethod
+    def _unknown(reason):
+        return {
+            "status": "INSUFFICIENT_DATA",
+            "regime": "UNKNOWN",
+            "direction": "UNKNOWN",
+            "atr_ratio": None,
+            "trend_efficiency": None,
+            "ema_spread_atr": None,
+            "reasons": [reason],
+        }
+
+    def analyze(self, candles, indicators):
+        if not isinstance(candles, pd.DataFrame):
+            return self._unknown("CANDLE_DATA_UNAVAILABLE")
+
+        required_columns = ("high", "low", "close")
+        if any(column not in candles.columns for column in required_columns):
+            return self._unknown("REQUIRED_CANDLE_COLUMNS_MISSING")
+
+        if len(candles) < self.MIN_CANDLES:
+            return self._unknown("INSUFFICIENT_CANDLES")
+
+        data = candles.loc[:, required_columns].copy()
+        for column in required_columns:
+            data[column] = pd.to_numeric(data[column], errors="coerce")
+
+        if data.isna().any().any():
+            return self._unknown("INVALID_CANDLE_VALUES")
+
+        values = data.to_numpy(dtype=float).flatten()
+        if not all(math.isfinite(float(value)) for value in values):
+            return self._unknown("NON_FINITE_CANDLE_VALUES")
+
+        if (
+            (data["low"] <= 0).any()
+            or (data["high"] < data["low"]).any()
+        ):
+            return self._unknown("INVALID_OHLC_VALUES")
+
+        previous_close = data["close"].shift(1)
+        true_range = pd.concat(
+            [
+                data["high"] - data["low"],
+                (data["high"] - previous_close).abs(),
+                (data["low"] - previous_close).abs(),
+            ],
+            axis=1,
+        ).max(axis=1)
+        atr_series = true_range.rolling(14).mean().dropna()
+
+        if len(atr_series) < 21:
+            return self._unknown("INSUFFICIENT_ATR_HISTORY")
+
+        current_atr = float(atr_series.iloc[-1])
+        baseline_atr = float(atr_series.iloc[-21:-1].median())
+        if (
+            not math.isfinite(current_atr)
+            or not math.isfinite(baseline_atr)
+            or current_atr <= 0
+            or baseline_atr <= 0
+        ):
+            return self._unknown("INVALID_ATR_BASELINE")
+
+        atr_ratio = current_atr / baseline_atr
+        recent_close = data["close"].tail(21).to_numpy(dtype=float)
+        path_length = float(abs(pd.Series(recent_close).diff().dropna()).sum())
+        net_move = abs(float(recent_close[-1] - recent_close[0]))
+        trend_efficiency = (
+            net_move / path_length if path_length > 0 else 0.0
+        )
+
+        adx = self._number(indicators, "adx")
+        ema20 = self._number(indicators, "ema20")
+        ema50 = self._number(indicators, "ema50")
+        ema200 = self._number(indicators, "ema200")
+        plus_di = self._number(indicators, "plus_di")
+        minus_di = self._number(indicators, "minus_di")
+
+        if any(
+            value is None
+            for value in (adx, ema20, ema50, ema200, plus_di, minus_di)
+        ):
+            return self._unknown("REQUIRED_REGIME_INDICATORS_MISSING")
+
+        if (
+            not 0 <= adx <= 100
+            or not 0 <= plus_di <= 100
+            or not 0 <= minus_di <= 100
+            or min(ema20, ema50, ema200) <= 0
+        ):
+            return self._unknown("INVALID_REGIME_INDICATORS")
+
+        ema_spread_atr = abs(ema20 - ema50) / current_atr
+        bullish = ema20 > ema50 > ema200 and plus_di > minus_di
+        bearish = ema20 < ema50 < ema200 and minus_di > plus_di
+        direction = (
+            "BULLISH" if bullish
+            else "BEARISH" if bearish
+            else "UNKNOWN"
+        )
+
+        reasons = [
+            f"ADX={adx:.2f}",
+            f"ATR expansion={atr_ratio:.2f}x baseline",
+            f"Trend efficiency={trend_efficiency:.2f}",
+            f"EMA spread={ema_spread_atr:.2f} ATR",
+        ]
+
+        if atr_ratio >= self.high_volatility_ratio:
+            regime = "HIGH_VOLATILITY"
+            reasons.append("Current ATR is elevated versus its recent baseline")
+        elif (
+            adx >= self.trend_adx
+            and direction in ("BULLISH", "BEARISH")
+            and trend_efficiency >= self.minimum_trend_efficiency
+        ):
+            regime = "TRENDING"
+            reasons.append("ADX, EMA ordering, DI and price efficiency align")
+        elif (
+            adx < self.range_adx
+            and ema_spread_atr <= self.maximum_range_ema_spread_atr
+            and trend_efficiency <= self.maximum_range_efficiency
+        ):
+            regime = "RANGING"
+            direction = "UNKNOWN"
+            reasons.append("Weak ADX, compressed EMAs and low trend efficiency")
+        else:
+            regime = "TRANSITIONAL"
+            reasons.append("Trend and range evidence is mixed")
+
+        return {
+            "status": "OK",
+            "regime": regime,
+            "direction": direction,
+            "atr_ratio": round(atr_ratio, 4),
+            "trend_efficiency": round(trend_efficiency, 4),
+            "ema_spread_atr": round(ema_spread_atr, 4),
+            "reasons": reasons,
+        }
