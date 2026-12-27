@@ -105,7 +105,11 @@ class TelegramSignalValidationTests(unittest.TestCase):
             "حد ضرر: ۱۰۲.۰۰۰۰\n"
             "TP1: ۹۸.۰۰۰۰\n"
             "TP2: ۹۶.۰۰۰۰\n"
-            "TP3: ۹۴.۰۰۰۰",
+            "TP3: ۹۴.۰۰۰۰\n"
+            "قیمت مارک: ناموجود\n"
+            "فاصله آخرین قیمت تا مارک: ناموجود\n"
+            "فاندینگ فعلی (تخمینی): ناموجود\n"
+            "تسویه بعدی: ناموجود",
         )
 
     def test_missing_optional_context_does_not_block_signal(self):
