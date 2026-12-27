@@ -84,6 +84,10 @@ def evaluate_opportunity_outcomes(opportunities: Iterable[dict], candles_by_key:
             "regime": item.get("regime", "UNKNOWN"),
             "strategy_votes": item.get("strategy_votes", []),
         }
+        if item.get("signal_candle_available") is False:
+            results.append({**base, "evaluation_status": "NOT_EVALUABLE",
+                            "reason": "SIGNAL_CANDLE_NOT_IN_ARCHIVE"})
+            continue
         if (signal_time is None or not _finite(entry) or float(entry) <= 0
                 or not _finite(risk) or float(risk) <= 0
                 or direction not in ("LONG", "SHORT")):
