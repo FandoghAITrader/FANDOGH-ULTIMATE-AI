@@ -114,7 +114,7 @@ class ResearchPipelineTests(unittest.TestCase):
                 price = 100 + index * 0.1
                 rows.append(f"{start + index * 900000},{price},{price+1},{price-1},{price+0.5},1")
             (folder / "2026-01-01.csv").write_text("\\n".join(rows) + "\\n", encoding="utf-8")
-            signal_time = start + 30 * 900000
+            signal_time = start + 28 * 900000
             opportunity = {
                 "opportunity_id": "BTC/USD|1h|LONG|1767225600000",
                 "market": "BTC/USD", "timeframe": "1h", "direction": "LONG",
