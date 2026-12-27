@@ -11,13 +11,13 @@ def candle(t, o, h, low, c):
 
 class ResearchOptimizationEngineTests(unittest.TestCase):
     def test_outcome_uses_only_post_signal_candles_for_long_and_short(self):
-        rows = [candle(1000000000000, 100, 101, 99, 100),
+        rows = [candle(1000, 100, 101, 99, 100),
                 candle(2000, 100, 104, 98, 102),
                 candle(3000, 102, 103, 99, 101)]
         items = [
-            {"market": "BTC/USD", "timeframe": "1h", "signal_candle_time": 1000000000000,
+            {"market": "BTC/USD", "timeframe": "1h", "signal_candle_time": 1000,
              "direction": "LONG", "reference_price": 100, "risk_distance": 2, "status": "REJECTED"},
-            {"market": "BTC/USD", "timeframe": "1h", "signal_candle_time": 1000000000000,
+            {"market": "BTC/USD", "timeframe": "1h", "signal_candle_time": 1000,
              "direction": "SHORT", "reference_price": 100, "risk_distance": 2, "status": "ACCEPTED"},
         ]
         result = evaluate_opportunity_outcomes(items, {("BTC/USD", "1h"): rows}, (1,))
@@ -30,7 +30,7 @@ class ResearchOptimizationEngineTests(unittest.TestCase):
         rows = [candle(2000, 100, 101, 99, 100), candle(3000, 100, 101, 99, 100)]
         opportunity = {
             "market": "BTC/USD", "timeframe": "1h", "direction": "LONG",
-            "signal_candle_time": 1000000000000, "expected_first_candle_time": 1500,
+            "signal_candle_time": 1000, "expected_first_candle_time": 1500,
             "reference_price": 100, "risk_distance": 1,
         }
         result = evaluate_opportunity_outcomes(
@@ -42,7 +42,7 @@ class ResearchOptimizationEngineTests(unittest.TestCase):
     def test_missing_archived_signal_candle_is_not_evaluated(self):
         result = evaluate_opportunity_outcomes(
             [{"market": "BTC/USD", "timeframe": "1h", "direction": "LONG",
-              "signal_candle_time": 1000000000000, "reference_price": 100,
+              "signal_candle_time": 1000, "reference_price": 100,
               "risk_distance": 2, "signal_candle_available": False}],
             {("BTC/USD", "1h"): [candle(2000, 100, 101, 99, 100)]}, (1,))
         self.assertEqual(result[0]["evaluation_status"], "NOT_EVALUABLE")
@@ -107,33 +107,39 @@ class ResearchOptimizationEngineTests(unittest.TestCase):
         self.assertFalse(blocked["eligible_for_human_review"])
 
 
+
     def test_paper_trade_path_marks_same_candle_stop_target_ambiguous(self):
         from research_optimization_engine import evaluate_paper_trade_paths
+        signal = 1_000_000_000_000
+        exit_time = signal + 3_600_000
         trade = {
-            "id": 7, "status": "CLOSED", "evaluation_status": "AMBIGUOUS_SAME_CANDLE",
+            "id": 7, "status": "REVIEW_REQUIRED", "evaluation_status": "AMBIGUOUS_SAME_CANDLE",
             "market": "BTC/USD", "timeframe": "1h", "direction": "LONG",
-            "signal_candle_time": 1000000000000000000000, "last_evaluated_candle_time": 1000003600000,
+            "signal_candle_time": signal, "last_evaluated_candle_time": exit_time,
             "entry": 100, "stop_loss": 98, "take_profits": [102, 104, 106],
             "highest_target_hit": 0,
         }
-        rows = [candle(1000000000000, 100, 101, 99, 100),
-                candle(1000003600000, 100, 103, 97, 101)]
+        rows = [candle(signal, 100, 101, 99, 100),
+                candle(exit_time, 100, 103, 97, 101)]
         result = evaluate_paper_trade_paths([trade], {("BTC/USD", "1h"): rows})
         self.assertEqual(result[0]["evaluation_status"], "AMBIGUOUS_SAME_CANDLE")
         self.assertFalse(result[0]["pnl_simulated"])
 
     def test_paper_trade_path_replays_tp_then_stop_without_claiming_pnl(self):
         from research_optimization_engine import evaluate_paper_trade_paths
+        signal = 1_000_000_000_000
+        first = signal + 3_600_000
+        second = signal + 7_200_000
         trade = {
             "id": 8, "status": "CLOSED", "evaluation_status": "STOP_LOSS_TOUCHED",
             "market": "BTC/USD", "timeframe": "1h", "direction": "LONG",
-            "signal_candle_time": 1000000000000000000000, "last_evaluated_candle_time": 1000007200000,
+            "signal_candle_time": signal, "last_evaluated_candle_time": second,
             "entry": 100, "stop_loss": 98, "take_profits": [102, 104, 106],
             "highest_target_hit": 1,
         }
-        rows = [candle(1000000000000, 100, 101, 99, 100),
-                candle(1000003600000, 100, 103, 99, 102),
-                candle(1000007200000, 100, 101, 97, 99)]
+        rows = [candle(signal, 100, 101, 99, 100),
+                candle(first, 100, 103, 99, 102),
+                candle(second, 100, 101, 97, 99)]
         result = evaluate_paper_trade_paths([trade], {("BTC/USD", "1h"): rows})
         self.assertEqual(result[0]["evaluation_status"], "STOP_LOSS_AFTER_TARGET")
         self.assertEqual(result[0]["highest_target_hit_replayed"], 1)
@@ -141,12 +147,14 @@ class ResearchOptimizationEngineTests(unittest.TestCase):
 
     def test_paper_trade_path_requires_exit_candle_boundary_for_closed_trade(self):
         from research_optimization_engine import evaluate_paper_trade_paths
+        signal = 1_000_000_000_000
         trade = {
             "status": "CLOSED", "market": "BTC/USD", "timeframe": "1h",
-            "direction": "LONG", "signal_candle_time": 1000000000000,
+            "direction": "LONG", "signal_candle_time": signal,
             "entry": 100, "stop_loss": 98, "take_profits": [102, 104, 106],
         }
-        rows = [candle(1000000000000, 100, 101, 99, 100), candle(1000003600000, 100, 101, 99, 100)]
+        rows = [candle(signal, 100, 101, 99, 100),
+                candle(signal + 3_600_000, 100, 101, 99, 100)]
         result = evaluate_paper_trade_paths([trade], {("BTC/USD", "1h"): rows})
         self.assertEqual(result[0]["evaluation_status"], "NOT_EVALUABLE")
         self.assertEqual(result[0]["reason"], "MISSING_RECORDED_EXIT_CANDLE_BOUNDARY")
