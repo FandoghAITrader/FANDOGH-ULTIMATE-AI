@@ -8,6 +8,7 @@ from run_paper_backtest import (
     LOW_TIMEFRAME_CONTEXT_CANDLES,
     selected_signal_timeframes,
     all_requested_backtests_succeeded,
+    validate_toobit_perpetual_rules,
 )
 from market_data import INTERVALS
 
@@ -30,6 +31,68 @@ class PaperBacktestWorkflowTests(unittest.TestCase):
                 for timeframe in SIGNAL_TIMEFRAMES
             },
         }
+
+
+    @staticmethod
+    def futures_rules(market="BTC/USD"):
+        symbol = "BTC-SWAP-USDT" if market == "BTC/USD" else "XAU-SWAP-USDT"
+        return {
+            "market": market,
+            "symbol": symbol,
+            "instrument_type": "USDT_PERPETUAL",
+            "quantity_unit": "CONTRACTS",
+            "lot_size_unit": "BASE_ASSET",
+            "tick_size": "0.1",
+            "contract_multiplier": "0.001" if market == "BTC/USD" else "0.01",
+            "min_qty": "0.001",
+            "max_qty": "1000",
+            "step_size": "0.001",
+            "underlying_step_size": "0.001",
+            "min_trade_precision": "0.001",
+        }
+
+    def test_exact_toobit_perpetual_contract_rules_are_accepted(self):
+        validated = validate_toobit_perpetual_rules(
+            "BTC/USD", self.futures_rules("BTC/USD")
+        )
+        self.assertEqual(validated["validated_instrument"], "TOOBIT_USDT_PERPETUAL")
+        self.assertEqual(validated["validated_contract_symbol"], "BTC-SWAP-USDT")
+
+    def test_xau_requires_its_exact_perpetual_contract(self):
+        validated = validate_toobit_perpetual_rules(
+            "XAU/USD", self.futures_rules("XAU/USD")
+        )
+        self.assertEqual(validated["symbol"], "XAU-SWAP-USDT")
+
+    def test_spot_metadata_is_rejected(self):
+        rules = self.futures_rules()
+        rules.update({
+            "symbol": "BTCUSDT",
+            "instrument_type": "SPOT",
+            "quantity_unit": "BASE_ASSET",
+        })
+        with self.assertRaisesRegex(ValueError, "do not match"):
+            validate_toobit_perpetual_rules("BTC/USD", rules)
+
+    def test_wrong_contract_symbol_is_rejected(self):
+        rules = self.futures_rules()
+        rules["symbol"] = "BTCUSDT"
+        with self.assertRaisesRegex(ValueError, "do not match"):
+            validate_toobit_perpetual_rules("BTC/USD", rules)
+
+    def test_invalid_or_missing_contract_multiplier_is_rejected(self):
+        for value in (None, 0, -1, float("nan"), True, "bad"):
+            rules = self.futures_rules()
+            rules["contract_multiplier"] = value
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "contract_multiplier"):
+                    validate_toobit_perpetual_rules("BTC/USD", rules)
+
+    def test_incomplete_exchange_rules_are_rejected(self):
+        rules = self.futures_rules()
+        del rules["underlying_step_size"]
+        with self.assertRaisesRegex(ValueError, "underlying_step_size"):
+            validate_toobit_perpetual_rules("BTC/USD", rules)
 
     def test_all_requested_markets_and_timeframes_must_succeed(self):
         reports = {"BTC/USD": self.successful_market(), "XAU/USD": self.successful_market()}
