@@ -50,11 +50,11 @@ class TelegramSignalValidationTests(unittest.TestCase):
         self.assertTrue(self.telegram.send_signal(signal))
         self.assertEqual(
             self.telegram.send_message.call_args.args[0],
-            "BTC/USDT | 1H | LONG\\n"
-            "ورود: 100.0000\\n"
-            "حد ضرر: 98.0000\\n"
-            "TP1: 102.0000\\n"
-            "TP2: 104.0000\\n"
+            "BTC/USDT | 1H | LONG\n"
+            "ورود: 100.0000\n"
+            "حد ضرر: 98.0000\n"
+            "TP1: 102.0000\n"
+            "TP2: 104.0000\n"
             "TP3: 106.0000",
         )
 
@@ -65,11 +65,11 @@ class TelegramSignalValidationTests(unittest.TestCase):
         self.assertTrue(self.telegram.send_signal(signal))
         self.assertEqual(
             self.telegram.send_message.call_args.args[0],
-            "BTC-SWAP-USDT | 4H | SHORT\\n"
-            "ورود: 100.0000\\n"
-            "حد ضرر: 102.0000\\n"
-            "TP1: 98.0000\\n"
-            "TP2: 96.0000\\n"
+            "BTC-SWAP-USDT | 4H | SHORT\n"
+            "ورود: 100.0000\n"
+            "حد ضرر: 102.0000\n"
+            "TP1: 98.0000\n"
+            "TP2: 96.0000\n"
             "TP3: 94.0000",
         )
 
