@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 
 from performance_engine import PerformanceEngine
 
@@ -89,6 +90,69 @@ class PerformanceTimeframeLifecycleTests(unittest.TestCase):
             len(self.engine.pending_event_notifications()),
             1,
         )
+
+    def test_futures_exit_quote_observation_is_persisted_once(self):
+        position = self.engine.register_signal({
+            "market": "BTC/USD",
+            "direction": "LONG",
+            "timeframe": "1h",
+            "entry": 100,
+            "stop_loss": 95,
+            "take_profits": [105, 110, 115],
+            "confidence": 85,
+            "risk": {
+                "entry": 100,
+                "stop_loss": 95,
+                "take_profits": [105, 110, 115],
+                "position_size": {
+                    "quantity": 10.0,
+                    "quantity_unit": "CONTRACTS",
+                    "underlying_quantity": 0.01,
+                    "contract_multiplier": 0.001,
+                    "symbol": "BTC-SWAP-USDT",
+                    "instrument_type": "USDT_PERPETUAL",
+                },
+            },
+            "market_context": {
+                "data_source": "TOOBIT_PERPETUAL",
+                "contract_symbol": "BTC-SWAP-USDT",
+            },
+            "cost_model": {"fee_rate": 0.0008, "source": "TEST_SNAPSHOT"},
+        })
+        position["created_at"] = (
+            datetime.now(timezone.utc) - timedelta(minutes=2)
+        ).isoformat()
+        candle = self.future_candle(position, offset_ms=60_000, high=106, low=99)
+        candle_close = candle["time"] + 60_000
+        quote_time = candle_close + 2_000
+        context = {
+            "data_source": "TOOBIT_PERPETUAL",
+            "instrument_type": "USDT_PERPETUAL",
+            "contract_symbol": "BTC-SWAP-USDT",
+            "contract_multiplier": 0.001,
+            "best_bid": 104.9,
+            "best_ask": 105.1,
+            "book_mid_price": 105.0,
+            "book_time": quote_time,
+        }
+        events = self.engine.evaluate_open_signals(
+            "BTC/USD", [candle], interval_ms=60_000,
+            timeframe="1h", instrument_context=context,
+        )
+        self.assertEqual([event["level"] for event in events], ["TP1"])
+        observations = position.get("exit_quote_observations")
+        self.assertEqual(len(observations), 1)
+        self.assertEqual(observations[0]["status"], "QUOTE_OBSERVED")
+        self.assertEqual(observations[0]["level"], "TP1")
+        self.assertEqual(observations[0]["quote_side"], "BID")
+        self.assertEqual(observations[0]["observation_type"], "POST_CANDLE_TOP_OF_BOOK_OBSERVATION_NOT_EXECUTION")
+        self.assertAlmostEqual(observations[0]["fee_estimate_usdt"], (0.01 / 3.0) * 104.9 * 0.0008)
+        replay = self.engine.evaluate_open_signals(
+            "BTC/USD", [candle], interval_ms=60_000,
+            timeframe="1h", instrument_context=context,
+        )
+        self.assertEqual(replay, [])
+        self.assertEqual(len(position["exit_quote_observations"]), 1)
 
     def test_newer_candle_advances_progress_once(self):
         position = self.register_position("4h")
