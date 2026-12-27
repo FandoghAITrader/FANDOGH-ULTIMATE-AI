@@ -40,9 +40,11 @@ jobs:
         run: python -m pip install "requests>=2.33,<3"
 
       - name: Collect and validate completed Toobit candles
+        id: collect
         run: python scripts/archive_toobit_history.py
 
-      - name: Commit new archive rows
+      - name: Commit successful feed rows, even if another feed failed
+        if: always()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
