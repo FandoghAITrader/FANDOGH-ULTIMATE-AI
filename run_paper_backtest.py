@@ -1,4 +1,4 @@
-"""Run an offline PAPER walk-forward backtest against Toobit historical klines."""
+"""Run 1h and 4h offline PAPER walk-forward backtests on Toobit candles."""
 import argparse
 import json
 import logging
@@ -20,16 +20,18 @@ from funding_engine import apply_historical_funding
 
 logger = logging.getLogger("FANDOGH_BACKTEST")
 
-# Auxiliary timeframe indicators need history before the first OOS 1h candle.
-# 200 bars stabilizes EMA50 and satisfies the MTF analyzer's minimum history.
+SIGNAL_TIMEFRAMES = ("4h", "1h")
+ALL_TIMEFRAMES = ("1d", "4h", "1h", "15m", "5m")
 AUXILIARY_CONTEXT_CANDLES = 200
 
 
-def auxiliary_history_start(start_ms, timeframe):
-    if timeframe not in INTERVALS or timeframe == "1h":
+def auxiliary_history_start(start_ms, timeframe, main_timeframe="1h"):
+    if timeframe not in INTERVALS or timeframe == main_timeframe:
         raise ValueError("Unsupported auxiliary timeframe")
     if isinstance(start_ms, bool) or not isinstance(start_ms, int) or start_ms <= 0:
         raise ValueError("start_ms must be a positive integer")
+    if main_timeframe not in SIGNAL_TIMEFRAMES:
+        raise ValueError("main_timeframe must be 1h or 4h")
     return max(
         1,
         start_ms - INTERVALS[timeframe] * AUXILIARY_CONTEXT_CANDLES,
@@ -55,169 +57,222 @@ def parse_args():
     return parser.parse_args()
 
 
-def run_market(market, args, start_ms, end_ms):
-    logger.info("Starting PAPER backtest for %s", market)
-    main = fetch_historical_toobit(
-        market, "1h", start_ms, end_ms, limit=1000
-    )
-    auxiliary = {}
-    for timeframe in ("1d", "4h", "15m", "5m"):
-        auxiliary[timeframe] = fetch_historical_toobit(
-            market, timeframe,
-            auxiliary_history_start(start_ms, timeframe),
-            end_ms, limit=1000
+def _load_funding_history(market, rules, start_ms, end_ms):
+    if rules.get("instrument_type") != "USDT_PERPETUAL":
+        return None, None, None
+    try:
+        funding = fetch_historical_funding_rates(
+            market, start_ms, end_ms, limit=1000
         )
+        marks = fetch_historical_mark_prices(
+            market, start_ms, end_ms, interval="1m", limit=2000
+        )
+        return funding, marks, None
+    except Exception as error:
+        logger.exception("%s historical funding data unavailable", market)
+        funding = {
+            "records": [],
+            "pagination_complete": False,
+            "source": "TOOBIT_HISTORICAL_FUNDING_RATE_UNAVAILABLE",
+        }
+        marks = {
+            "candles": [],
+            "source": "TOOBIT_HISTORICAL_MARK_PRICE_UNAVAILABLE",
+        }
+        return funding, marks, f"{type(error).__name__}: {error}"
 
-    # Quantity/tick rules are a current public exchange snapshot, not a
-    # claim that historical exchange rules were identical.
+
+def run_market(market, args, start_ms, end_ms):
+    logger.info("Starting PAPER backtests for %s", market)
     rules = fetch_market_rules(market)
     tick_size = float(rules["tick_size"])
     cost_model = PaperMetrics.configured_cost_model(market)
-    provider = ProductionSignalProvider(
-        market=market,
-        timeframe_candles=auxiliary,
-        tick_size=tick_size,
-        trading_rules=rules,
-        data_source="TOOBIT_HISTORICAL_KLINES",
+    funding_history, mark_history, funding_error = _load_funding_history(
+        market, rules, start_ms, end_ms
     )
 
-    try:
-        result = WalkForwardBacktester().run(
-            candles=main,
-            signal_provider=provider,
-            market=market,
-            timeframe="1h",
-            warmup=args.warmup,
-            test_window=args.test_window,
-            step=args.step,
-            account_balance=args.balance,
-            risk_percent=args.risk_percent,
-            tick_size=tick_size,
-            data_source="TOOBIT_HISTORICAL_KLINES",
-            trading_rules=rules,
-            cost_model=cost_model,
-        )
-    finally:
-        provider.close()
-
-    if rules.get("instrument_type") == "USDT_PERPETUAL":
-        # Historical settlement rates and 1-minute mark candles are fetched
-        # independently. Funding is never inferred from the current rate.
-        funding_error = None
+    reports = {}
+    for signal_timeframe in SIGNAL_TIMEFRAMES:
         try:
-            funding_history = fetch_historical_funding_rates(
-                market, start_ms, end_ms, limit=1000
+            main = fetch_historical_toobit(
+                market, signal_timeframe, start_ms, end_ms, limit=1000
             )
-            mark_history = fetch_historical_mark_prices(
-                market, start_ms, end_ms, interval="1m", limit=2000
+            auxiliary = {}
+            for timeframe in ALL_TIMEFRAMES:
+                if timeframe == signal_timeframe:
+                    continue
+                auxiliary[timeframe] = fetch_historical_toobit(
+                    market,
+                    timeframe,
+                    auxiliary_history_start(
+                        start_ms, timeframe, signal_timeframe
+                    ),
+                    end_ms,
+                    limit=1000,
+                )
+
+            provider = ProductionSignalProvider(
+                market=market,
+                timeframe_candles=auxiliary,
+                tick_size=tick_size,
+                trading_rules=rules,
+                data_source="TOOBIT_HISTORICAL_KLINES",
+                signal_timeframe=signal_timeframe,
+            )
+            try:
+                result = WalkForwardBacktester().run(
+                    candles=main,
+                    signal_provider=provider,
+                    market=market,
+                    timeframe=signal_timeframe,
+                    warmup=args.warmup,
+                    test_window=args.test_window,
+                    step=args.step,
+                    account_balance=args.balance,
+                    risk_percent=args.risk_percent,
+                    tick_size=tick_size,
+                    data_source="TOOBIT_HISTORICAL_KLINES",
+                    trading_rules=rules,
+                    cost_model=cost_model,
+                )
+            finally:
+                provider.close()
+
+            if rules.get("instrument_type") == "USDT_PERPETUAL":
+                for trade in result["trades"]:
+                    if trade.get("status") != "CLOSED":
+                        continue
+                    funding = apply_historical_funding(
+                        trade=trade,
+                        funding_records=funding_history["records"],
+                        mark_price_candles=mark_history["candles"],
+                        history_complete=funding_history["pagination_complete"],
+                        candle_interval_ms=INTERVALS[signal_timeframe],
+                    )
+                    trade["funding"] = funding
+                    if isinstance(trade.get("costs"), dict):
+                        trade["costs"]["funding_included"] = funding["funding_included"]
+                        trade["costs"]["funding_pnl"] = funding["funding_pnl"]
+                        trade["costs"]["funding_status"] = funding["funding_status"]
+                        if funding["funding_included"]:
+                            trade["costs"]["net_pnl"] = funding["net_pnl"]
+                            trade["costs"]["net_pnl_status"] = "FUNDING_APPLIED"
+                        else:
+                            trade["costs"]["net_pnl"] = None
+                            trade["costs"]["net_pnl_status"] = funding["funding_status"]
+
+                result["summary"] = WalkForwardBacktester._summarize(
+                    result["trades"]
+                )
+                result["summary_by_strategy"] = (
+                    WalkForwardBacktester._summarize_by_strategy(
+                        result["trades"]
+                    )
+                )
+                for fold in result["folds"]:
+                    fold_trades = [
+                        trade for trade in result["trades"]
+                        if trade.get("fold") == fold["fold"]
+                    ]
+                    fold["trades"] = WalkForwardBacktester._summarize(
+                        fold_trades
+                    )
+                result["net_pnl"] = result["summary"]["net_pnl"]
+                result["net_pnl_before_funding"] = (
+                    result["summary"]["net_pnl_before_funding"]
+                )
+                result["funding_data"] = {
+                    "funding_source": funding_history["source"],
+                    "funding_records": len(funding_history["records"]),
+                    "funding_history_complete": funding_history["pagination_complete"],
+                    "funding_history_start_covered": funding_history.get("reached_start", False),
+                    "funding_history_end_covered": funding_history.get("end_coverage_complete", False),
+                    "newest_settlement_time": funding_history.get("newest_settlement_time"),
+                    "latest_settlement_period_ms": funding_history.get("latest_period_ms"),
+                    "mark_price_source": mark_history["source"],
+                    "mark_price_interval": "1m",
+                    "mark_price_method": "CANDLE_OPEN_MINUTE_LEVEL_PROXY_NOT_TICK_EXACT",
+                    "mark_price_candles": len(mark_history["candles"]),
+                    "error": funding_error,
+                    "policy": "SETTLEMENT_MINUTE_MARK_OPEN_PROXY_FAIL_CLOSED_ON_AMBIGUITY",
+                }
+
+            result["auxiliary_history_context"] = {
+                "signal_timeframe": signal_timeframe,
+                "requested_warmup_candles_per_timeframe": AUXILIARY_CONTEXT_CANDLES,
+                "timeframes": {
+                    timeframe: {
+                        "candles_downloaded": len(frame),
+                        "requested_start_time": auxiliary_history_start(
+                            start_ms, timeframe, signal_timeframe
+                        ),
+                        "first_candle_time": (
+                            int(frame["time"].iloc[0])
+                            if hasattr(frame, "iloc") and len(frame)
+                            else int(frame[0]["time"]) if len(frame) else None
+                        ),
+                        "last_candle_time": (
+                            int(frame["time"].iloc[-1])
+                            if hasattr(frame, "iloc") and len(frame)
+                            else int(frame[-1]["time"]) if len(frame) else None
+                        ),
+                    }
+                    for timeframe, frame in auxiliary.items()
+                },
+                "purpose": "PRE_TEST_CONTEXT_FOR_COMPLETED_MULTI_TIMEFRAME_INDICATORS",
+            }
+            result["strategy_attribution_scope"] = (
+                "MODEL_LEVEL_ONLY; COMPONENT_STRATEGIES_ARE_NOT_ISOLATED_COUNTERFACTUALS"
+            )
+            result["exchange_rules"] = {
+                "source": "TOOBIT_CURRENT_EXCHANGE_INFO_SNAPSHOT",
+                "symbol": rules.get("symbol"),
+                "instrument_type": rules.get("instrument_type"),
+                "tick_size": tick_size,
+            }
+            result["historical_rules_limitation"] = (
+                "Current exchange rules are used for historical simulation; "
+                "historical rule snapshots are not available in this report."
+            )
+            result["fees_and_slippage_limitation"] = (
+                "Explicit configured fee and slippage assumptions are applied when "
+                "available. Perpetual net PnL is reported only when historical "
+                "settlement records and settlement-minute mark-price proxy coverage "
+                "is complete and funding exposure is unambiguous."
+            )
+            result["cost_model"] = cost_model
+            reports[signal_timeframe] = result
+            summary = result["summary"]
+            logger.info(
+                "%s %s complete: trades=%s expectancy_R=%s win_rate=%s "
+                "profit_factor=%s ambiguous=%s unresolved=%s",
+                market,
+                signal_timeframe,
+                summary["closed_trades"],
+                summary["expectancy_gross_r"],
+                summary["win_rate_percent"],
+                summary["profit_factor"],
+                summary["ambiguous_trades"],
+                summary["unresolved_trades"],
             )
         except Exception as error:
-            # Keep gross and pre-funding results if the supplemental history
-            # service is unavailable; final perpetual net PnL stays withheld.
-            funding_error = f"{type(error).__name__}: {error}"
-            funding_history = {
-                "records": [],
-                "pagination_complete": False,
-                "source": "TOOBIT_HISTORICAL_FUNDING_RATE_UNAVAILABLE",
-            }
-            mark_history = {
-                "candles": [],
-                "source": "TOOBIT_HISTORICAL_MARK_PRICE_UNAVAILABLE",
-            }
-        for trade in result["trades"]:
-            if trade.get("status") != "CLOSED":
-                continue
-            funding = apply_historical_funding(
-                trade=trade,
-                funding_records=funding_history["records"],
-                mark_price_candles=mark_history["candles"],
-                history_complete=funding_history["pagination_complete"],
-                candle_interval_ms=INTERVALS["1h"],
+            logger.exception(
+                "%s %s PAPER backtest failed", market, signal_timeframe
             )
-            trade["funding"] = funding
-            if isinstance(trade.get("costs"), dict):
-                trade["costs"]["funding_included"] = funding["funding_included"]
-                trade["costs"]["funding_pnl"] = funding["funding_pnl"]
-                trade["costs"]["funding_status"] = funding["funding_status"]
-                if funding["funding_included"]:
-                    trade["costs"]["net_pnl"] = funding["net_pnl"]
-                    trade["costs"]["net_pnl_status"] = "FUNDING_APPLIED"
-                else:
-                    trade["costs"]["net_pnl"] = None
-                    trade["costs"]["net_pnl_status"] = funding["funding_status"]
-
-        # Funding changes net PnL, so refresh both aggregate and fold summaries.
-        result["summary"] = WalkForwardBacktester._summarize(result["trades"])
-        result["summary_by_strategy"] = (
-            WalkForwardBacktester._summarize_by_strategy(result["trades"])
-        )
-        for fold in result["folds"]:
-            fold_trades = [
-                trade for trade in result["trades"]
-                if trade.get("fold") == fold["fold"]
-            ]
-            fold["trades"] = WalkForwardBacktester._summarize(fold_trades)
-        result["net_pnl"] = result["summary"]["net_pnl"]
-        result["net_pnl_before_funding"] = result["summary"]["net_pnl_before_funding"]
-        result["funding_data"] = {
-            "funding_source": funding_history["source"],
-            "funding_records": len(funding_history["records"]),
-            "funding_history_complete": funding_history["pagination_complete"],
-            "funding_history_start_covered": funding_history.get("reached_start", False),
-            "funding_history_end_covered": funding_history.get("end_coverage_complete", False),
-            "newest_settlement_time": funding_history.get("newest_settlement_time"),
-            "latest_settlement_period_ms": funding_history.get("latest_period_ms"),
-            "mark_price_source": mark_history["source"],
-            "mark_price_interval": "1m",
-            "mark_price_method": "CANDLE_OPEN_MINUTE_LEVEL_PROXY_NOT_TICK_EXACT",
-            "mark_price_candles": len(mark_history["candles"]),
-            "error": funding_error,
-            "policy": "SETTLEMENT_MINUTE_MARK_OPEN_PROXY_FAIL_CLOSED_ON_AMBIGUITY",
-        }
-
-    result["auxiliary_history_context"] = {
-        "requested_warmup_candles_per_timeframe": AUXILIARY_CONTEXT_CANDLES,
-        "timeframes": {
-            timeframe: {
-                "candles_downloaded": len(frame),
-                "requested_start_time": auxiliary_history_start(start_ms, timeframe),
-                "first_candle_time": (
-                    int(frame["time"].iloc[0])
-                    if hasattr(frame, "iloc") and len(frame)
-                    else int(frame[0]["time"]) if len(frame) else None
-                ),
-                "last_candle_time": (
-                    int(frame["time"].iloc[-1])
-                    if hasattr(frame, "iloc") and len(frame)
-                    else int(frame[-1]["time"]) if len(frame) else None
-                ),
+            reports[signal_timeframe] = {
+                "mode": "PAPER_BACKTEST_ONLY",
+                "status": "ERROR",
+                "market": market,
+                "timeframe": signal_timeframe,
+                "error": f"{type(error).__name__}: {error}",
             }
-            for timeframe, frame in auxiliary.items()
-        },
-        "purpose": "PRE_TEST_CONTEXT_FOR_COMPLETED_MULTI_TIMEFRAME_INDICATORS",
-    }
-    result["strategy_attribution_scope"] = (
-        "MODEL_LEVEL_ONLY; COMPONENT_STRATEGIES_ARE_NOT_ISOLATED_COUNTERFACTUALS"
-    )
 
-    result["exchange_rules"] = {
-        "source": "TOOBIT_CURRENT_EXCHANGE_INFO_SNAPSHOT",
-        "symbol": rules.get("symbol"),
-        "instrument_type": rules.get("instrument_type"),
-        "tick_size": tick_size,
+    return {
+        "mode": "PAPER_BACKTEST_ONLY",
+        "market": market,
+        "signal_timeframes": list(SIGNAL_TIMEFRAMES),
+        "timeframes": reports,
     }
-    result["historical_rules_limitation"] = (
-        "Current exchange rules are used for historical simulation; "
-        "historical rule snapshots are not available in this report."
-    )
-    result["fees_and_slippage_limitation"] = (
-        "Explicit configured fee and slippage assumptions are applied when "
-        "available. Perpetual net PnL is reported only when historical "
-        "settlement records and settlement-minute mark-price proxy coverage is complete "
-        "and funding exposure is unambiguous."
-    )
-    result["cost_model"] = cost_model
-    return result
 
 
 def main():
@@ -249,23 +304,9 @@ def main():
     reports = {}
     for market in markets:
         try:
-            reports[market] = run_market(
-                market, args, start_ms, end_ms
-            )
-            summary = reports[market]["summary"]
-            logger.info(
-                "%s complete: trades=%s expectancy_R=%s win_rate=%s "
-                "profit_factor=%s ambiguous=%s unresolved=%s",
-                market,
-                summary["closed_trades"],
-                summary["expectancy_gross_r"],
-                summary["win_rate_percent"],
-                summary["profit_factor"],
-                summary["ambiguous_trades"],
-                summary["unresolved_trades"],
-            )
+            reports[market] = run_market(market, args, start_ms, end_ms)
         except Exception as error:
-            logger.exception("%s backtest failed", market)
+            logger.exception("%s market backtest failed", market)
             reports[market] = {
                 "mode": "PAPER_BACKTEST_ONLY",
                 "status": "ERROR",
@@ -281,15 +322,24 @@ def main():
     with open(output_path, "w", encoding="utf-8") as output:
         json.dump(reports, output, ensure_ascii=False, indent=2)
 
+    summary_output = {}
+    successful = False
+    for market, market_report in reports.items():
+        timeframes = market_report.get("timeframes", {})
+        summary_output[market] = {}
+        for timeframe, report in timeframes.items():
+            summary_output[market][timeframe] = report.get(
+                "summary", report
+            )
+            if "summary" in report:
+                successful = True
+
     print(json.dumps({
         "output": output_path,
-        "markets": {
-            market: report.get("summary", report)
-            for market, report in reports.items()
-        },
+        "markets": summary_output,
     }, ensure_ascii=False, indent=2))
 
-    if not any("summary" in report for report in reports.values()):
+    if not successful:
         raise SystemExit(1)
 
 

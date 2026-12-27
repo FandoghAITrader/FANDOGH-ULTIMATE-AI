@@ -6,13 +6,18 @@ from production_signal_provider import ProductionSignalProvider
 
 
 class FakeUltimateAI:
-    def __init__(self):
+    def __init__(self, response=None):
         self.last_market = None
         self.last_item = None
+        self.last_timeframe = None
+        self.response = response
 
-    def analyze_market(self, market, item):
+    def analyze_market(self, market, item, timeframe=None):
         self.last_market = market
         self.last_item = item
+        self.last_timeframe = timeframe
+        if self.response is not None:
+            return self.response
         return {
             "signal": "LONG",
             "quality_score": 78.5,
@@ -35,55 +40,98 @@ def frame(times):
 
 
 class ProductionSignalProviderTests(unittest.TestCase):
-    def test_only_completed_auxiliary_timeframes_reach_production_ai(self):
-        last_1h_open = 1_700_000_000_000
-        cutoff = last_1h_open + 3_600_000
+    def test_1h_signal_uses_1h_logic_and_only_completed_auxiliary_candles(self):
+        last_open = 1_700_000_000_000
+        cutoff = last_open + 3_600_000
         ai = FakeUltimateAI()
         provider = ProductionSignalProvider(
             market="BTC/USD",
             timeframe_candles={
-                "15m": frame([
-                    cutoff - 30 * 60_000,
-                    cutoff - 15 * 60_000,
-                    cutoff,
-                ]),
-                "4h": frame([
-                    cutoff - 4 * 3_600_000,
-                    cutoff - 3 * 3_600_000,
-                ]),
-                "5m": frame([
-                    cutoff - 5 * 60_000,
-                    cutoff,
-                ]),
+                "15m": frame([cutoff - 30 * 60_000, cutoff - 15 * 60_000, cutoff]),
+                "4h": frame([cutoff - 4 * 3_600_000, cutoff - 3 * 3_600_000]),
+                "5m": frame([cutoff - 5 * 60_000, cutoff]),
                 "1d": frame([cutoff - 86_400_000, cutoff]),
             },
             tick_size=0.1,
             trading_rules={"symbol": "BTCUSDT", "status": "TRADING"},
             data_source="TEST_FIXTURE",
+            signal_timeframe="1h",
             ai=ai,
         )
 
-        history = frame([
-            last_1h_open - 2 * 3_600_000,
-            last_1h_open - 3_600_000,
-            last_1h_open,
-        ])
-        result = provider(history)
+        result = provider(frame([
+            last_open - 2 * 3_600_000,
+            last_open - 3_600_000,
+            last_open,
+        ]))
 
         self.assertEqual(result["signal"], "LONG")
         self.assertEqual(result["atr"], 12.5)
         self.assertEqual(result["quality_score"], 78.5)
         self.assertEqual(ai.last_market, "BTC/USD")
+        self.assertEqual(ai.last_timeframe, "1h")
+        self.assertEqual(ai.last_item["signal_timeframe"], "1h")
         self.assertEqual(len(ai.last_item["timeframes"]["15m"]), 2)
         self.assertEqual(len(ai.last_item["timeframes"]["5m"]), 1)
         self.assertEqual(len(ai.last_item["timeframes"]["4h"]), 1)
         self.assertEqual(len(ai.last_item["timeframes"]["1d"]), 1)
-        self.assertEqual(
-            ai.last_item["timeframes"]["1h"][-1]["time"],
-            last_1h_open,
-        )
+        self.assertEqual(ai.last_item["timeframes"]["1h"][-1]["time"], last_open)
         self.assertEqual(ai.last_item["data_source"], "TEST_FIXTURE")
         self.assertEqual(ai.last_item["age_minutes"], 0.0)
+        self.assertFalse(
+            provider.ai.is_in_cooldown("BTC/USD", last_open, timeframe="1h")
+        )
+        provider.close()
+
+    def test_4h_signal_uses_4h_logic_and_completed_1h_auxiliary_candles(self):
+        last_open = 1_700_000_000_000
+        cutoff = last_open + 4 * 3_600_000
+        ai = FakeUltimateAI()
+        provider = ProductionSignalProvider(
+            market="XAU/USD",
+            timeframe_candles={
+                "1h": frame([cutoff - 2 * 3_600_000, cutoff - 3_600_000, cutoff]),
+                "15m": frame([cutoff - 15 * 60_000, cutoff]),
+                "5m": frame([cutoff - 5 * 60_000, cutoff]),
+                "1d": frame([cutoff - 86_400_000, cutoff]),
+            },
+            tick_size=0.01,
+            trading_rules={"symbol": "XAU-SWAP-USDT"},
+            data_source="TEST_FIXTURE",
+            signal_timeframe="4h",
+            ai=ai,
+        )
+
+        result = provider(frame([
+            last_open - 8 * 3_600_000,
+            last_open - 4 * 3_600_000,
+            last_open,
+        ]))
+
+        self.assertEqual(result["signal"], "LONG")
+        self.assertEqual(ai.last_timeframe, "4h")
+        self.assertEqual(ai.last_item["signal_timeframe"], "4h")
+        self.assertEqual(ai.last_item["timeframes"]["4h"][-1]["time"], last_open)
+        self.assertEqual(len(ai.last_item["timeframes"]["1h"]), 2)
+        self.assertEqual(len(ai.last_item["timeframes"]["15m"]), 1)
+        self.assertEqual(len(ai.last_item["timeframes"]["5m"]), 1)
+        self.assertEqual(len(ai.last_item["timeframes"]["1d"]), 1)
+        self.assertFalse(
+            provider.ai.is_in_cooldown("XAU/USD", last_open, timeframe="4h")
+        )
+        provider.close()
+
+    def test_auxiliary_feed_cannot_duplicate_signal_timeframe(self):
+        with self.assertRaises(ValueError):
+            ProductionSignalProvider(
+                market="BTC/USD",
+                timeframe_candles={"4h": frame([1_700_000_000_000])},
+                tick_size=0.1,
+                trading_rules={"symbol": "BTCUSDT"},
+                data_source="TEST",
+                signal_timeframe="4h",
+                ai=FakeUltimateAI(),
+            )
 
     def test_missing_exchange_rules_are_rejected(self):
         with self.assertRaises(ValueError):
@@ -97,25 +145,28 @@ class ProductionSignalProviderTests(unittest.TestCase):
             )
 
     def test_invalid_signal_is_returned_as_wait(self):
+        ai = FakeUltimateAI(response=None)
+
         class WaitingAI(FakeUltimateAI):
-            def analyze_market(self, market, item):
+            def analyze_market(self, market, item, timeframe=None):
                 return None
 
-        last_open = 1_700_000_000_000
         provider = ProductionSignalProvider(
             market="XAU/USD",
             timeframe_candles={},
             tick_size=0.01,
             trading_rules={"symbol": "XAU-SWAP-USDT"},
             data_source="TEST",
+            signal_timeframe="1h",
             ai=WaitingAI(),
         )
         result = provider(frame([
-            last_open - 2 * 3_600_000,
-            last_open - 3_600_000,
-            last_open,
+            1_700_000_000_000 - 2 * 3_600_000,
+            1_700_000_000_000 - 3_600_000,
+            1_700_000_000_000,
         ]))
         self.assertEqual(result, {"signal": "WAIT"})
+        provider.close()
 
 
 if __name__ == "__main__":

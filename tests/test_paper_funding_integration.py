@@ -1,5 +1,6 @@
 import unittest
 from contextlib import ExitStack
+from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -52,7 +53,10 @@ class PaperFundingIntegrationTests(unittest.TestCase):
                 "fee_rate": 0.001, "slippage_bps": 2, "source": "TEST"
             }),
             patch("run_paper_backtest.ProductionSignalProvider", return_value=MagicMock()),
-            patch("run_paper_backtest.WalkForwardBacktester.run", return_value=self.result),
+            patch(
+                "run_paper_backtest.WalkForwardBacktester.run",
+                side_effect=lambda **kwargs: deepcopy(self.result),
+            ),
             patch("run_paper_backtest.fetch_historical_funding_rates", return_value={
                 "records": [{
                     "id": 9,
@@ -73,38 +77,50 @@ class PaperFundingIntegrationTests(unittest.TestCase):
             }),
         ]
 
-    def test_complete_historical_funding_updates_trade_and_fold_summary(self):
+    def test_complete_historical_funding_updates_both_timeframe_summaries(self):
         with ExitStack() as stack:
             for patcher in self._patches():
                 stack.enter_context(patcher)
-            result = run_market("XAU/USD", self.args, self.start, self.start + 3 * self.hour)
-        trade = result["trades"][0]
-        self.assertTrue(trade["costs"]["funding_included"])
-        self.assertAlmostEqual(trade["costs"]["funding_pnl"], -5.0)
-        self.assertAlmostEqual(trade["costs"]["net_pnl"], 5.0)
-        self.assertAlmostEqual(result["summary"]["net_pnl"], 5.0)
-        self.assertEqual(
-            result["summary"]["net_pnl_status"],
-            "COMPLETE_WITH_HISTORICAL_FUNDING",
-        )
-        self.assertEqual(
-            result["funding_data"]["mark_price_method"],
-            "CANDLE_OPEN_MINUTE_LEVEL_PROXY_NOT_TICK_EXACT",
-        )
+            result = run_market(
+                "XAU/USD", self.args, self.start, self.start + 3 * self.hour
+            )
 
-    def test_incomplete_funding_history_keeps_gross_results_but_withholds_net(self):
+        self.assertEqual(set(result["timeframes"]), {"4h", "1h"})
+        for timeframe in ("4h", "1h"):
+            report = result["timeframes"][timeframe]
+            trade = report["trades"][0]
+            self.assertTrue(trade["costs"]["funding_included"])
+            self.assertAlmostEqual(trade["costs"]["funding_pnl"], -5.0)
+            self.assertAlmostEqual(trade["costs"]["net_pnl"], 5.0)
+            self.assertAlmostEqual(report["summary"]["net_pnl"], 5.0)
+            self.assertEqual(
+                report["summary"]["net_pnl_status"],
+                "COMPLETE_WITH_HISTORICAL_FUNDING",
+            )
+            self.assertEqual(
+                report["funding_data"]["mark_price_method"],
+                "CANDLE_OPEN_MINUTE_LEVEL_PROXY_NOT_TICK_EXACT",
+            )
+
+    def test_incomplete_funding_withholds_net_for_both_timeframes(self):
         with ExitStack() as stack:
             for patcher in self._patches(funding_complete=False):
                 stack.enter_context(patcher)
-            result = run_market("XAU/USD", self.args, self.start, self.start + 3 * self.hour)
-        trade = result["trades"][0]
-        self.assertFalse(trade["costs"]["funding_included"])
-        self.assertIsNone(trade["costs"]["net_pnl"])
-        self.assertEqual(
-            trade["costs"]["funding_status"], "FUNDING_HISTORY_INCOMPLETE"
-        )
-        self.assertIsNone(result["summary"]["net_pnl"])
-        self.assertEqual(result["summary"]["funding_excluded_trades"], 1)
+            result = run_market(
+                "XAU/USD", self.args, self.start, self.start + 3 * self.hour
+            )
+
+        for timeframe in ("4h", "1h"):
+            report = result["timeframes"][timeframe]
+            trade = report["trades"][0]
+            self.assertFalse(trade["costs"]["funding_included"])
+            self.assertIsNone(trade["costs"]["net_pnl"])
+            self.assertEqual(
+                trade["costs"]["funding_status"],
+                "FUNDING_HISTORY_INCOMPLETE",
+            )
+            self.assertIsNone(report["summary"]["net_pnl"])
+            self.assertEqual(report["summary"]["funding_excluded_trades"], 1)
 
 
 if __name__ == "__main__":
