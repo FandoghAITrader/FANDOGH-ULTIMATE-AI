@@ -45,7 +45,25 @@ class ResearchOptimizationEngineTests(unittest.TestCase):
         self.assertAlmostEqual(result["mean_entry_slippage_bps"], 10.0)
         self.assertFalse(result["net_performance_eligible"])
 
-    def test_strategy_comparison_flags_small_samples_and_missing_net_data(self):
+    def test_strategy_comparison_reports_gross_but_withholds_incomplete_net(self):
+        result = compare_strategies([
+            {"status": "CLOSED", "market": "BTC/USD", "timeframe": "1h",
+             "strategy": "BREAKOUT", "regime": "TRENDING", "gross_r": 1.0, "net_r": 0.7},
+            {"status": "CLOSED", "market": "BTC/USD", "timeframe": "1h",
+             "strategy": "BREAKOUT", "regime": "TRENDING", "gross_r": -0.5, "net_r": None},
+            {"status": "CLOSED", "market": "XAU/USD", "timeframe": "4h",
+             "strategy": "BREAKOUT", "regime": "TRENDING", "gross_r": 0.4, "net_r": None},
+        ], minimum_sample=2)
+        btc = next(group for group in result["groups"] if group["market"] == "BTC/USD")
+        xau = next(group for group in result["groups"] if group["market"] == "XAU/USD")
+        self.assertEqual(btc["evidence_status"], "INCOMPLETE_NET_COST_DATA")
+        self.assertEqual(btc["gross_r_samples"], 2)
+        self.assertAlmostEqual(btc["expectancy_gross_r"], 0.25)
+        self.assertIsNone(btc["expectancy_net_r"])
+        self.assertEqual(xau["timeframe"], "4h")
+        self.assertEqual(len(result["groups"]), 2)
+
+    def test_strategy_comparison_flags_small_samples(self):
         result = compare_strategies([
             {"status": "CLOSED", "strategy": "BREAKOUT", "regime": "TRENDING", "net_r": 1.0},
             {"status": "CLOSED", "strategy": "BREAKOUT", "regime": "TRENDING", "net_r": None},
