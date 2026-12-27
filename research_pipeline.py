@@ -1,0 +1,303 @@
+"""Read-only research pipeline over encrypted PAPER state and Toobit archives.
+
+No Telegram, exchange credentials, account access, or order execution.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import math
+from collections import defaultdict
+from pathlib import Path
+
+from paper_metrics import PaperMetrics
+from research_optimization_engine import (
+    classify_market_regime,
+    compare_strategies,
+    evaluate_opportunity_outcomes,
+    execution_diagnostics,
+    promotion_gate,
+)
+
+INTERVAL_MS = {"15m": 900_000, "1h": 3_600_000, "4h": 14_400_000}
+MARKET_DIR = {
+    "BTC/USD": "BTC_USDT_SPOT",
+    "XAU/USD": "XAU_USDT_PERPETUAL",
+}
+REQUIRED = ("time", "open", "high", "low", "close", "volume")
+
+
+def _number(value):
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        result = float(value)
+        return result if math.isfinite(result) else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _stamp(value):
+    if value is None:
+        return None
+    try:
+        number = float(value)
+        if not math.isfinite(number):
+            return None
+        return int(number * 1000 if abs(number) < 100_000_000_000 else number)
+    except (TypeError, ValueError, OverflowError):
+        from datetime import datetime, timezone
+        try:
+            parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            return int(parsed.timestamp() * 1000)
+        except (TypeError, ValueError, OverflowError, OSError):
+            return None
+
+
+def load_15m_archive(root: Path, market: str) -> list[dict]:
+    directory = root / MARKET_DIR[market] / "15m"
+    files = sorted(directory.glob("*.csv"))
+    if not files:
+        return []
+    by_time = {}
+    for path in files:
+        with path.open("r", newline="", encoding="utf-8") as handle:
+            reader = csv.DictReader(handle)
+            if tuple(reader.fieldnames or ()) != REQUIRED:
+                raise ValueError(f"ARCHIVE_SCHEMA_INVALID: {path}")
+            for row in reader:
+                timestamp = _stamp(row["time"])
+                values = {key: _number(row[key]) for key in REQUIRED[1:]}
+                if timestamp is None or any(value is None for value in values.values()):
+                    raise ValueError(f"ARCHIVE_ROW_INVALID: {path}")
+                candle = {"time": timestamp, **values}
+                if (timestamp <= 0 or timestamp % INTERVAL_MS["15m"] != 0
+                        or min(values["open"], values["high"], values["low"], values["close"]) <= 0
+                        or values["volume"] < 0
+                        or values["high"] < max(values["open"], values["close"], values["low"])
+                        or values["low"] > min(values["open"], values["close"])):
+                    raise ValueError(f"ARCHIVE_OHLC_INVALID: {path}")
+                if timestamp in by_time and by_time[timestamp] != candle:
+                    raise ValueError(f"ARCHIVE_CONFLICTING_DUPLICATE: {timestamp}")
+                by_time[timestamp] = candle
+    rows = [by_time[key] for key in sorted(by_time)]
+    if any(b["time"] - a["time"] != INTERVAL_MS["15m"] for a, b in zip(rows, rows[1:])):
+        raise ValueError(f"ARCHIVE_COVERAGE_GAP: {market} 15m")
+    return rows
+
+
+def aggregate_timeframe(rows: list[dict], timeframe: str) -> list[dict]:
+    if timeframe == "15m":
+        return list(rows)
+    interval = INTERVAL_MS[timeframe]
+    base = INTERVAL_MS["15m"]
+    count = interval // base
+    groups = defaultdict(list)
+    for row in rows:
+        groups[(row["time"] // interval) * interval].append(row)
+    result = []
+    for start, group in sorted(groups.items()):
+        group.sort(key=lambda item: item["time"])
+        expected = [start + index * base for index in range(count)]
+        if [item["time"] for item in group] != expected:
+            continue
+        result.append({
+            "time": start,
+            "open": group[0]["open"],
+            "high": max(item["high"] for item in group),
+            "low": min(item["low"] for item in group),
+            "close": group[-1]["close"],
+            "volume": sum(item["volume"] for item in group),
+        })
+    return result
+
+
+def _latest_context(item):
+    context = item.get("latest_context")
+    if not isinstance(context, dict):
+        context = item.get("context")
+    return context if isinstance(context, dict) else {}
+
+
+def _match_trade(opportunity, trades):
+    signal_time = _stamp(opportunity.get("signal_candle_time"))
+    for trade in trades:
+        if (trade.get("market") == opportunity.get("market")
+                and str(trade.get("timeframe") or "").lower() == str(opportunity.get("timeframe") or "").lower()
+                and trade.get("direction") == opportunity.get("direction")
+                and _stamp(trade.get("signal_candle_time")) == signal_time):
+            return trade
+    return None
+
+
+def build_research_report(opportunities, trades, archive_root: Path, folds=None):
+    if not isinstance(opportunities, list) or not isinstance(trades, list):
+        raise ValueError("PAPER_STATE_INVALID")
+    candles_by_key = {}
+    archive_status = {}
+    for market in MARKET_DIR:
+        try:
+            base = load_15m_archive(archive_root, market)
+            for timeframe in ("1h", "4h"):
+                candles_by_key[(market, timeframe)] = aggregate_timeframe(base, timeframe)
+            archive_status[market] = {
+                "status": "OK" if base else "EMPTY",
+                "15m_candles": len(base),
+                "1h_candles": len(candles_by_key[(market, "1h")]),
+                "4h_candles": len(candles_by_key[(market, "4h")]),
+                "first_15m_ms": base[0]["time"] if base else None,
+                "last_15m_ms": base[-1]["time"] if base else None,
+            }
+        except ValueError as error:
+            archive_status[market] = {"status": "INVALID", "reason": str(error)}
+            for timeframe in ("1h", "4h"):
+                candles_by_key[(market, timeframe)] = []
+
+    enriched = []
+    for item in opportunities:
+        if not isinstance(item, dict):
+            continue
+        market, timeframe = item.get("market"), str(item.get("timeframe") or "").lower()
+        if market not in MARKET_DIR or timeframe not in ("1h", "4h"):
+            continue
+        context = _latest_context(item)
+        record = dict(item)
+        record["status"] = item.get("latest_status", item.get("status"))
+        record["reason"] = item.get("latest_reason", item.get("reason"))
+        record["reference_price"] = context.get("price")
+        record["risk_distance"] = None
+        record["risk_basis"] = None
+        matched = _match_trade(item, trades)
+        if matched and _number(matched.get("entry")) and _number(matched.get("stop_loss")):
+            record["reference_price"] = matched["entry"]
+            record["risk_distance"] = abs(float(matched["entry"]) - float(matched["stop_loss"]))
+            record["risk_basis"] = "ACTUAL_PAPER_SIGNAL_STOP"
+        else:
+            atr = _number(context.get("atr"))
+            if atr is not None and atr > 0:
+                record["risk_distance"] = atr * 1.5
+                record["risk_basis"] = "ATR_PROXY_1_5X"
+        signal_time = _stamp(item.get("signal_candle_time"))
+        history = [
+            row for row in candles_by_key.get((market, timeframe), [])
+            if signal_time is not None and row["time"] <= signal_time
+        ]
+        regime = classify_market_regime(history, lookback=20)
+        record["regime"] = regime.get("regime", "UNKNOWN")
+        record["regime_valid"] = regime.get("valid", False)
+        record["strategy"] = matched.get("strategy", "FANDOGH_MULTI_FACTOR") if matched else "UNCLASSIFIED_CANDIDATE"
+        enriched.append(record)
+
+    evaluable = [
+        item for item in enriched
+        if archive_status.get(item.get("market"), {}).get("status") == "OK"
+    ]
+    outcomes = evaluate_opportunity_outcomes(
+        evaluable, candles_by_key, horizons=(24, 48, 96)
+    )
+
+    closed = []
+    for trade in trades:
+        if not isinstance(trade, dict) or trade.get("status") != "CLOSED":
+            continue
+        row = dict(trade)
+        gross_r = PaperMetrics.trade_r_multiple(trade)
+        net = PaperMetrics.trade_net_metrics(trade)
+        position = trade.get("position_size")
+        instrument_type = position.get("instrument_type") if isinstance(position, dict) else None
+        # The current cost calculator does not include perpetual funding.
+        # Keep fee/slippage observations, but withhold net R for derivatives.
+        net_is_complete = bool(net) and instrument_type == "SPOT"
+        row["gross_r"] = gross_r
+        row["net_r"] = net.get("net_r") if net_is_complete else None
+        row["fees"] = net.get("fees") if net else None
+        row["slippage_cost"] = net.get("slippage_cost") if net else None
+        market = row.get("market")
+        timeframe = str(row.get("timeframe") or "").lower()
+        signal_time = _stamp(row.get("signal_candle_time"))
+        history = [
+            candle for candle in candles_by_key.get((market, timeframe), [])
+            if signal_time is not None and candle["time"] <= signal_time
+        ]
+        regime = classify_market_regime(history, lookback=20)
+        row["regime"] = regime.get("regime", "UNKNOWN")
+        row["expected_entry"] = None
+        row["actual_entry"] = row.get("entry")
+        closed.append(row)
+
+    execution = execution_diagnostics(closed)
+    strategy = compare_strategies(closed, minimum_sample=30)
+    gate = promotion_gate(folds or [])
+    status_counts = defaultdict(int)
+    outcome_counts = defaultdict(int)
+    for item in enriched:
+        status_counts[str(item.get("latest_status", item.get("status", "UNKNOWN")))] += 1
+    for item in outcomes:
+        outcome_counts[item.get("evaluation_status", "UNKNOWN")] += 1
+
+    return {
+        "schema_version": 1,
+        "mode": "READ_ONLY_PAPER_RESEARCH",
+        "production_policy_changed": False,
+        "automatic_promotion": False,
+        "archive": archive_status,
+        "counts": {
+            "opportunities": len(enriched),
+            "closed_paper_trades": len(closed),
+            "opportunity_statuses": dict(sorted(status_counts.items())),
+            "outcome_statuses": dict(sorted(outcome_counts.items())),
+        },
+        "opportunity_outcomes": outcomes,
+        "execution_diagnostics": execution,
+        "strategy_comparison": strategy,
+        "promotion_gate": gate,
+        "limitations": [
+            "ATR_PROXY_1_5X is a normalization proxy, not a recorded historical stop.",
+            "Legacy opportunities without a stored price and ATR remain NOT_EVALUABLE.",
+            "Entry slippage cannot be measured until expected and actual fill prices are both recorded.",
+            "Perpetual funding is excluded unless complete funding evidence is available.",
+            "Promotion remains blocked until genuine out-of-sample fold summaries are supplied.",
+        ],
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Build a read-only FANDOGH research report")
+    parser.add_argument("--archive-dir", default="data/market_history")
+    parser.add_argument("--opportunities", default="opportunities.json")
+    parser.add_argument("--performance", default="performance.json")
+    parser.add_argument("--folds", default="research_folds.json")
+    parser.add_argument("--output", default="research_report.json")
+    args = parser.parse_args()
+
+    def load_json(path, expected):
+        with open(path, "r", encoding="utf-8") as handle:
+            value = json.load(handle)
+        if not isinstance(value, expected):
+            raise ValueError(f"INVALID_JSON_STRUCTURE: {path}")
+        return value
+
+    opportunities = load_json(args.opportunities, list)
+    trades = load_json(args.performance, list)
+    folds = load_json(args.folds, list) if Path(args.folds).is_file() else []
+    report = build_research_report(opportunities, trades, Path(args.archive_dir), folds)
+    output = Path(args.output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    temporary = output.with_suffix(output.suffix + ".tmp")
+    temporary.write_text(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
+    temporary.replace(output)
+    print(json.dumps({
+        "mode": report["mode"],
+        "opportunities": report["counts"]["opportunities"],
+        "closed_paper_trades": report["counts"]["closed_paper_trades"],
+        "outcomes": report["counts"]["outcome_statuses"],
+        "promotion_eligible": report["promotion_gate"]["eligible_for_human_review"],
+        "output": str(output),
+    }, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

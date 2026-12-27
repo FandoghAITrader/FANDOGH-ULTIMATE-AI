@@ -15,3 +15,10 @@ The research engine is offline and side-effect free. It does not submit orders, 
 The verified Toobit archive currently covers 5m/15m and has not yet accumulated 90 days. Reports must state actual coverage and must not claim a 90-day backtest before sufficient verified history exists. For perpetual instruments, net performance is ineligible unless fees, slippage, funding, and sizing are represented.
 
 Run tests: python -m unittest tests.test_research_optimization_engine
+
+
+## Connected read-only research pipeline
+
+`research_pipeline.py` restores no state itself; its scheduled/manual workflow first restores the encrypted `paper-state` branch, then reads `opportunities.json`, `performance.json`, and the verified Toobit 15m archive. It aggregates only complete 15m buckets into 1h/4h candles, rejects archive gaps, labels market regime using candles at or before each signal, and evaluates outcomes using strictly later candles. Approved opportunities are normalized by their actual registered PAPER stop distance. Rejected/legacy candidates may use an explicitly labelled 1.5x ATR proxy only when ATR was recorded; older records without price/ATR remain not evaluable. The pipeline emits a JSON artifact and does not send Telegram messages or change production signal policy.
+
+Net strategy comparisons remain unavailable where explicit cost inputs are missing; perpetual positions are excluded from net-R claims until funding is included. Entry slippage is not claimed without both expected and actual entry prices. Promotion remains blocked until genuine out-of-sample fold summaries are supplied; the gate never auto-promotes.
