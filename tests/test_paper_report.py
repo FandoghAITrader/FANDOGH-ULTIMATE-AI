@@ -56,7 +56,11 @@ class PaperPerformanceReporterTests(unittest.TestCase):
     def test_report_shows_net_metrics_only_with_explicit_costs_and_size(self):
         record = self.sample_record()
         record["position_size"] = {
+            "quantity": 3000.0,
+            "quantity_unit": "CONTRACTS",
             "underlying_quantity": 3.0,
+            "contract_multiplier": 0.001,
+            "symbol": "BTC-SWAP-USDT",
             "estimated_stop_loss": 15.0,
             "instrument_type": "USDT_PERPETUAL",
         }
