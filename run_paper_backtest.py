@@ -425,8 +425,11 @@ def run_market(market, args, start_ms, end_ms):
                 "timeframes": {
                     timeframe: {
                         "candles_downloaded": len(frame),
-                        "requested_start_time": auxiliary_history_start(
-                            start_ms, timeframe, signal_timeframe, args.warmup
+                        "requested_start_time": (
+                            None if timeframe == "5m" and signal_timeframe == "4h"
+                            else auxiliary_history_start(
+                                start_ms, timeframe, signal_timeframe, args.warmup
+                            )
                         ),
                         "first_candle_time": (
                             int(frame["time"].iloc[0])
