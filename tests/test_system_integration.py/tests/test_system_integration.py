@@ -25,6 +25,7 @@ class SystemIntegrationTests(unittest.TestCase):
         self.bot.risk_engine = RiskEngine()
         self.bot.performance = Mock()
         self.bot.performance.records = []
+        self.bot.performance.records_snapshot.return_value = []
 
         self.bot.existing_active_signal = Mock(return_value=False)
         self.bot.is_in_cooldown = Mock(return_value=False)
@@ -67,6 +68,7 @@ class SystemIntegrationTests(unittest.TestCase):
         self.bot.multi_timeframe.analyze.return_value = {
             "status": "OK",
             "valid_timeframes": 4,
+            "directional_valid_timeframes": 2,
             "timeframes": {
                 "15m": {
                     "trend": "BULLISH",
@@ -79,9 +81,15 @@ class SystemIntegrationTests(unittest.TestCase):
                 },
                 "1h": {
                     "trend": "BULLISH",
+                    "price_position": "ABOVE_EMA20",
+                    "is_pullback": False,
+                    "price": 100.0,
                 },
                 "4h": {
                     "trend": "BULLISH",
+                    "price_position": "ABOVE_EMA20",
+                    "is_pullback": False,
+                    "price": 100.0,
                 },
             },
         }
@@ -129,6 +137,24 @@ class SystemIntegrationTests(unittest.TestCase):
             "candles": self.candles(),
             "age_minutes": 1.0,
             "data_source": "TEST_SOURCE",
+            "tick_size": 0.01,
+            "trading_rules": {
+                "market": "BTC/USD",
+                "symbol": "BTCUSDT",
+                "instrument_type": "SPOT",
+                "tick_size": "0.01",
+                "min_qty": "0.0001",
+                "max_qty": "10",
+                "step_size": "0.0001",
+                "quantity_unit": "BASE_ASSET",
+                "lot_size_unit": "BASE_ASSET",
+                "underlying_step_size": "0.0001",
+                "contract_multiplier": "1",
+                "min_notional": "5",
+                "min_trade_amount": "10",
+                "max_trade_amount": "1000000",
+                "quantity_precision": 8,
+            },
             "timeframes": {
                 "15m": self.candles(),
                 "5m": self.candles(),
@@ -150,6 +176,7 @@ class SystemIntegrationTests(unittest.TestCase):
         payload = self.bot.analyze_market(
             "BTC/USD",
             self.market_item(),
+            timeframe="4h",
         )
 
         self.assertIsInstance(payload, dict)
@@ -157,6 +184,7 @@ class SystemIntegrationTests(unittest.TestCase):
         self.assertEqual(payload["signal"], "LONG")
         self.assertEqual(payload["strategy"], "FANDOGH_MULTI_FACTOR")
         self.assertEqual(payload["quality_score"], 85.0)
+        self.assertEqual(payload["timeframe"], "4h")
 
         risk = payload["risk"]
 
@@ -221,6 +249,7 @@ class SystemIntegrationTests(unittest.TestCase):
         payload = self.bot.analyze_market(
             "BTC/USD",
             self.market_item(),
+            timeframe="4h",
         )
 
         self.assertIsNone(payload)
