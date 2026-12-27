@@ -231,3 +231,130 @@ def promotion_gate(folds: Iterable[dict], *, minimum_closed_trades: int = 100,
         "positive_fold_ratio": round(ratio, 4), "reasons": reasons,
         "production_policy_changed": False,
     }
+
+
+def evaluate_paper_trade_paths(trades: Iterable[dict], candles_by_key: dict) -> list[dict]:
+    """Replay recorded PAPER entry/SL/TP levels against post-signal candles.
+
+    This is path evidence only, not a PnL simulation: no partial-size allocation,
+    fees, slippage, or funding are inferred. Same-candle stop/target collisions
+    are marked ambiguous, matching the live PAPER evaluator's conservative rule.
+    Closed records are bounded by last_evaluated_candle_time to avoid post-exit data.
+    """
+    intervals = {"15m": 900_000, "1h": 3_600_000, "4h": 14_400_000}
+    results = []
+    for trade in trades:
+        if not isinstance(trade, dict):
+            continue
+        status = str(trade.get("status") or "").upper()
+        evaluation = str(trade.get("evaluation_status") or "").upper()
+        if status not in {"OPEN", "CLOSED", "REVIEW_REQUIRED"}:
+            continue
+        base = {
+            "trade_id": trade.get("id"),
+            "market": trade.get("market"),
+            "timeframe": trade.get("timeframe"),
+            "direction": trade.get("direction"),
+            "recorded_status": status,
+            "recorded_evaluation_status": evaluation,
+            "highest_target_hit_recorded": trade.get("highest_target_hit", 0),
+            "path_basis": "RECORDED_PAPER_LEVELS_AND_ARCHIVED_OHLC",
+            "pnl_simulated": False,
+        }
+        timeframe = str(trade.get("timeframe") or "").lower()
+        interval = intervals.get(timeframe)
+        signal_time = _timestamp(trade.get("signal_candle_time"))
+        entry, stop = trade.get("entry"), trade.get("stop_loss")
+        targets = trade.get("take_profits")
+        direction = trade.get("direction")
+        if (interval is None or signal_time is None or not _finite(entry)
+                or not _finite(stop) or not isinstance(targets, (list, tuple))
+                or len(targets) != 3 or not all(_finite(v) for v in targets)
+                or direction not in {"LONG", "SHORT"}):
+            results.append({**base, "evaluation_status": "NOT_EVALUABLE",
+                            "reason": "MISSING_OR_INVALID_RECORDED_LEVELS"})
+            continue
+        entry, stop = float(entry), float(stop)
+        targets = [float(v) for v in targets]
+        if entry <= 0 or stop <= 0 or any(v <= 0 for v in targets):
+            results.append({**base, "evaluation_status": "NOT_EVALUABLE",
+                            "reason": "NON_POSITIVE_RECORDED_LEVEL"})
+            continue
+        if direction == "LONG":
+            geometry_ok = stop < entry < targets[0] < targets[1] < targets[2]
+        else:
+            geometry_ok = stop > entry > targets[0] > targets[1] > targets[2]
+        if not geometry_ok:
+            results.append({**base, "evaluation_status": "NOT_EVALUABLE",
+                            "reason": "INVALID_DIRECTIONAL_LEVEL_GEOMETRY"})
+            continue
+        if evaluation == "MANUALLY_CLOSED":
+            results.append({**base, "evaluation_status": "NOT_EVALUABLE",
+                            "reason": "MANUAL_CLOSE_HAS_NO_MARKET_EXIT_PATH"})
+            continue
+
+        rows = [row for row in candles_by_key.get((trade.get("market"), timeframe), [])
+                if isinstance(row, dict) and _valid_candle(row)]
+        rows.sort(key=lambda row: _timestamp(row["time"]) or -1)
+        future = [row for row in rows if (_timestamp(row["time"]) or 0) > signal_time]
+        expected_first = signal_time + interval
+        if not future:
+            results.append({**base, "evaluation_status": "PENDING",
+                            "reason": "NO_POST_SIGNAL_CLOSED_CANDLES"})
+            continue
+        actual_first = _timestamp(future[0]["time"])
+        if actual_first != expected_first:
+            results.append({**base, "evaluation_status": "NOT_EVALUABLE",
+                            "reason": "POST_SIGNAL_ARCHIVE_COVERAGE_GAP",
+                            "expected_first_candle_time": expected_first,
+                            "actual_first_candle_time": actual_first})
+            continue
+
+        cutoff_raw = trade.get("last_evaluated_candle_time")
+        if status in {"CLOSED", "REVIEW_REQUIRED"}:
+            cutoff = _timestamp(cutoff_raw)
+            if cutoff is None:
+                results.append({**base, "evaluation_status": "NOT_EVALUABLE",
+                                "reason": "MISSING_RECORDED_EXIT_CANDLE_BOUNDARY"})
+                continue
+            future = [row for row in future if (_timestamp(row["time"]) or 0) <= cutoff]
+            if not future or _timestamp(future[-1]["time"]) != cutoff:
+                results.append({**base, "evaluation_status": "NOT_EVALUABLE",
+                                "reason": "RECORDED_EXIT_CANDLE_NOT_IN_ARCHIVE"})
+                continue
+
+        highest = 0
+        terminal = None
+        terminal_time = None
+        for row in future:
+            stamp = _timestamp(row["time"])
+            high, low = float(row["high"]), float(row["low"])
+            stop_hit = low <= stop if direction == "LONG" else high >= stop
+            hit_targets = [
+                i + 1 for i, target in enumerate(targets)
+                if (high >= target if direction == "LONG" else low <= target)
+            ]
+            if stop_hit and hit_targets:
+                terminal, terminal_time = "AMBIGUOUS_SAME_CANDLE", stamp
+                break
+            if stop_hit:
+                terminal = "STOP_LOSS_AFTER_TARGET" if highest else "STOP_LOSS_FIRST"
+                terminal_time = stamp
+                break
+            if hit_targets:
+                highest = max(highest, max(hit_targets))
+                if highest == 3:
+                    terminal, terminal_time = "TP3_FIRST", stamp
+                    break
+        if terminal:
+            results.append({**base, "evaluation_status": terminal,
+                            "highest_target_hit_replayed": highest,
+                            "terminal_candle_time": terminal_time,
+                            "observed_candles": len(future)})
+        else:
+            results.append({**base,
+                            "evaluation_status": "TARGETS_PARTIALLY_TOUCHED" if highest else "NO_LEVEL_TOUCHED",
+                            "highest_target_hit_replayed": highest,
+                            "last_observed_candle_time": _timestamp(future[-1]["time"]),
+                            "observed_candles": len(future)})
+    return results
