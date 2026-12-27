@@ -82,6 +82,46 @@ class EdgeEvaluatorTests(unittest.TestCase):
         self.assertEqual(report["measured_signals"], 0)
         self.assertEqual(report["excluded_signals"], 1)
 
+
+    def test_cost_coverage_explains_missing_net_inputs(self):
+        complete = closed_trade(1)
+        complete["position_size"] = {
+            "underlying_quantity": 3.0,
+            "estimated_stop_loss": 15.0,
+        }
+        complete["cost_model"] = {
+            "fee_rate": 0.001,
+            "slippage_bps": 10,
+            "source": "TEST_EXPLICIT_CONFIG",
+        }
+
+        missing_both = closed_trade(2)
+        missing_size = closed_trade(3)
+        missing_size["cost_model"] = {
+            "fee_rate": 0.001,
+            "slippage_bps": 10,
+            "source": "TEST_EXPLICIT_CONFIG",
+        }
+
+        report = evaluate_edge([complete, missing_both, missing_size])
+        coverage = report["cost_coverage"]
+        self.assertEqual(coverage["measured_closed_signals"], 3)
+        self.assertEqual(coverage["complete_net_cost_signals"], 1)
+        self.assertEqual(coverage["missing_cost_model"], 1)
+        self.assertEqual(coverage["missing_position_size"], 2)
+        self.assertEqual(coverage["invalid_cost_or_quantity_inputs"], 0)
+        self.assertAlmostEqual(coverage["coverage_percent"], 33.33)
+
+    def test_cost_coverage_excludes_unmeasurable_and_live_records(self):
+        invalid = closed_trade(1)
+        invalid["take_profits"] = [101.0]
+        live = closed_trade(2)
+        live["mode"] = "LIVE"
+
+        report = evaluate_edge([invalid, live])
+        self.assertEqual(report["cost_coverage"]["measured_closed_signals"], 0)
+        self.assertIsNone(report["cost_coverage"]["coverage_percent"])
+
     def test_invalid_input_is_rejected(self):
         with self.assertRaises(ValueError):
             evaluate_edge({"not": "a list"})
