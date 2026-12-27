@@ -4,12 +4,11 @@ from pathlib import Path
 
 class WorkflowPermissionBoundaryTests(unittest.TestCase):
     def setUp(self):
-        self.workflow = (
-            Path(__file__).resolve().parents[1]
-            / ".github"
-            / "workflows"
-            / "run.yml"
-        ).read_text(encoding="utf-8")
+        root = Path(__file__).resolve().parents[1]
+        workflows = root / ".github" / "workflows"
+        self.workflow = (workflows / "run.yml").read_text(encoding="utf-8")
+        self.regression = (workflows / "regression.yml").read_text(encoding="utf-8")
+        self.full_suite = (workflows / "full_project_tests.yml").read_text(encoding="utf-8")
         self.analysis, self.publisher = self.workflow.split(
             "  publish-paper-state:", 1
         )
@@ -26,16 +25,22 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
 
     def test_only_encrypted_state_is_passed_between_jobs(self):
         self.assertIn("name: encrypted-paper-state", self.analysis)
-        self.assertIn(".paper-state/performance.json.enc", self.analysis)
-        self.assertIn(".paper-state/report_state.json.enc", self.analysis)
-        self.assertIn(".paper-state/opportunities.json.enc", self.analysis)
+        for filename in (
+            "performance.json.enc",
+            "report_state.json.enc",
+            "opportunities.json.enc",
+        ):
+            self.assertIn(f".paper-state/{filename}", self.analysis)
         self.assertIn("retention-days: 1", self.analysis)
         artifact_step = self.analysis.split(
             "name: Upload encrypted state artifact", 1
         )[1]
-        self.assertNotIn(".paper-state/performance.json\n", artifact_step)
-        self.assertNotIn(".paper-state/report_state.json\n", artifact_step)
-        self.assertNotIn(".paper-state/opportunities.json\n", artifact_step)
+        for filename in (
+            "performance.json",
+            "report_state.json",
+            "opportunities.json",
+        ):
+            self.assertNotIn(f".paper-state/{filename}\n", artifact_step)
 
     def test_obsolete_cache_restore_is_not_used(self):
         self.assertNotIn("actions/cache/restore", self.workflow)
@@ -61,26 +66,26 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
         self.assertIn("exit 1", publisher_step)
         self.assertIn('[ -n "$STATE_REF" ]', publisher_step)
 
-    def test_regression_tests_are_separate_from_live_paper_cycle(self):
-        test_workflow = (
-            Path(__file__).resolve().parents[1]
-            / ".github"
-            / "workflows"
-            / "full_project_tests.yml"
-        ).read_text(encoding="utf-8")
-
-        self.assertNotIn("name: Run root regression tests", self.workflow)
-        self.assertIn("name: Run root test suite", test_workflow)
-        self.assertIn(
+    def test_scheduled_analysis_runs_all_preflight_tests_before_state_restore(self):
+        commands = (
             'python -m unittest discover -s tests -v',
-            test_workflow,
+            'python -m unittest discover -s tests/tests -p "test*.py" -v',
+            'python -m unittest discover -s tests/test_system_integration.py/tests -p "test*.py" -v',
+            'python -m unittest discover -s tests -p "system_integration_test.py" -v',
         )
-        self.assertLess(
-            test_workflow.index("name: Run root test suite"),
-            test_workflow.index(
-                "name: Run PAPER funding and strategy integration tests explicitly"
-            ),
-        )
+        restore_index = self.workflow.index("name: Restore encrypted state")
+        cycle_index = self.workflow.index("name: Run FANDOGH paper analysis cycle")
+        for command in commands:
+            self.assertIn(command, self.analysis)
+            self.assertLess(self.analysis.index(command), restore_index)
+            self.assertLess(self.analysis.index(command), cycle_index)
+
+    def test_regression_and_full_suite_discover_both_integration_test_sets(self):
+        nested = 'python -m unittest discover -s tests/test_system_integration.py/tests -p "test*.py" -v'
+        legacy = 'python -m unittest discover -s tests -p "system_integration_test.py" -v'
+        for workflow in (self.regression, self.full_suite):
+            self.assertIn(nested, workflow)
+            self.assertIn(legacy, workflow)
 
     def test_checkout_precedes_artifact_download_in_publisher(self):
         checkout = self.publisher.index(
