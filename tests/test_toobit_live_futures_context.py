@@ -245,8 +245,17 @@ class ToobitLiveFuturesContextTests(unittest.TestCase):
                                     "source": "TOOBIT_PERPETUAL_BEST_BID_ASK",
                                     "symbol": self.symbol,
                                 }):
-                                    with patch("market_data.fetch_current_funding_rate", return_value=funding):
-                                        result = fetch_market_data()
+                                    with patch("market_data.fetch_live_order_book_depth", return_value={
+                                        "bid_quantity_5": 10.0, "ask_quantity_5": 5.0,
+                                        "imbalance_5": 1.0 / 3.0, "bid_quantity_20": 40.0,
+                                        "ask_quantity_20": 20.0, "imbalance_20": 1.0 / 3.0,
+                                        "levels_received": 20, "time": self.now,
+                                        "age_seconds": 0.0,
+                                        "source": "TOOBIT_USDT_PERPETUAL_ORDER_BOOK_DEPTH",
+                                        "symbol": self.symbol,
+                                    }):
+                                        with patch("market_data.fetch_current_funding_rate", return_value=funding):
+                                            result = fetch_market_data()
 
         for market in ("BTC/USD", "XAU/USD"):
             self.assertEqual(result[market]["status"], "OK")
@@ -282,8 +291,9 @@ class ToobitLiveFuturesContextTests(unittest.TestCase):
                         with patch("market_data.fetch_live_contract_price", return_value=live):
                             with patch("market_data.fetch_live_mark_price", side_effect=ValueError("offline")):
                                 with patch("market_data.fetch_live_best_bid_ask", side_effect=ValueError("offline")):
-                                    with patch("market_data.fetch_current_funding_rate", side_effect=ValueError("offline")):
-                                        result = fetch_market_data()
+                                    with patch("market_data.fetch_live_order_book_depth", side_effect=ValueError("offline")):
+                                        with patch("market_data.fetch_current_funding_rate", side_effect=ValueError("offline")):
+                                            result = fetch_market_data()
 
         for market in ("BTC/USD", "XAU/USD"):
             self.assertEqual(result[market]["status"], "OK")
@@ -293,6 +303,7 @@ class ToobitLiveFuturesContextTests(unittest.TestCase):
             self.assertIsNone(result[market]["depth_imbalance_5"])
             self.assertIsNone(result[market]["depth_imbalance_20"])
             self.assertIn("book_error", result[market])
+            self.assertIn("depth_error", result[market])
             self.assertIn("mark_price_error", result[market])
             self.assertIn("funding_error", result[market])
 
