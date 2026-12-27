@@ -26,7 +26,7 @@ Default settings are 90 days of history, 250 warm-up candles, 250-candle test fo
 - Test folds do not overlap; the strategy is not optimized on the test data.
 - All non-signal 1d/4h/1h/15m/5m feeds include 200 completed candles of pre-test context so higher-timeframe EMA calculations are not starved by a short requested test window.
 - Strategy attribution is at the production signal-model label. The current production pipeline combines five component strategies into one multi-factor decision; this report does **not** claim isolated counterfactual performance for each component strategy.
-- BTC SHORT candidates from the configured spot feed are evaluated only as explicitly synthetic PAPER positions. This is not a claim that spot supports borrowing/short execution and it is never sent as an order. Synthetic-short sizing uses the risk budget, not spot order rules.
+- Spot instruments cannot be shorted in reality. BTC SHORT candidates from the configured spot feed are evaluated only as explicitly synthetic PAPER positions. This is not a claim that spot supports borrowing/short execution and it is never sent as an order. Synthetic-short sizing uses the risk budget, not spot order rules.
 - Final net PnL for synthetic BTC shorts is withheld because borrow/financing costs are not modeled; the report marks `SYNTHETIC_SHORT_BORROW_COST_EXCLUDED`.
 - Historical candle pagination continues after short pages and fails closed if the requested start/end coverage or candle continuity is incomplete. Partial history must never be reported as a complete 90-day test.
 - The current exchange tick/quantity rules are recorded as a current snapshot; they are not represented as historical rule snapshots.
