@@ -11,6 +11,7 @@ from indicators import TechnicalIndicators
 from opportunity_engine import OpportunityEngine
 from paper_report import PaperPerformanceReporter
 from signal_policy import DAILY_TIMEFRAME_MINIMUM_SCORES
+from paper_funding_reconciler import reconcile_closed_futures
 
 
 logger = logging.getLogger("FANDOGH_CYCLE")
@@ -999,6 +1000,28 @@ def log_portfolio_risk_snapshot(bot):
     return budget
 
 
+
+def reconcile_closed_paper_funding(bot):
+    """Run read-only Toobit funding reconciliation for closed PAPER futures."""
+    performance = getattr(bot, "performance", None)
+    if performance is None:
+        logger.warning("PAPER funding reconciliation skipped: performance store unavailable")
+        return {"eligible": 0, "updated": 0, "failed": 0}
+
+    try:
+        result = reconcile_closed_futures(performance)
+        logger.info(
+            "PAPER funding reconciliation | eligible=%s updated=%s failed=%s",
+            result.get("eligible", 0),
+            result.get("updated", 0),
+            result.get("failed", 0),
+        )
+        return result
+    except Exception:
+        # Funding diagnostics must never interrupt live PAPER market analysis.
+        logger.exception("Closed PAPER futures funding reconciliation failed")
+        return {"eligible": 0, "updated": 0, "failed": 1}
+
 def run_cycle():
     bot = UltimateAI()
     performance_saved_before_report = False
@@ -1007,6 +1030,9 @@ def run_cycle():
         # Read-only risk audit runs even when no signal candidate is produced.
         log_portfolio_risk_snapshot(bot)
         bot.deliver_pending_notifications()
+
+        # Reconcile closed PAPER futures before this cycle's market scan.
+        reconcile_closed_paper_funding(bot)
 
         try:
             market_results = fetch_market_data()
