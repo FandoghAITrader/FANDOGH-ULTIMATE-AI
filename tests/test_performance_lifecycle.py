@@ -137,6 +137,72 @@ class PerformanceLifecycleTests(unittest.TestCase):
         saved = self.engine.records[0]["pending_events"][0]
         self.assertEqual(saved["notification_status"], "DELIVERY_UNKNOWN")
 
+    def test_perpetual_close_records_exact_candle_timing_for_funding(self):
+        self.record["position_size"] = {
+            "quantity": 1.0,
+            "quantity_unit": "CONTRACTS",
+            "underlying_quantity": 1.0,
+            "contract_multiplier": 1.0,
+            "notional_value": 100.0,
+            "estimated_stop_loss": 5.0,
+            "risk_budget": 10.0,
+            "instrument_type": "USDT_PERPETUAL",
+        }
+        self.record["funding_timing_version"] = 1
+        self.record["funding_status"] = "PENDING"
+        self.record["funding_included"] = False
+        self.engine.save()
+        candle_time = (
+            PerformanceEngine.timestamp_ms(self.record["created_at"]) + 300_000
+        )
+
+        self.engine.evaluate_open_signals(
+            market="BTC/USD",
+            candles=[{"time": candle_time, "high": 116, "low": 99}],
+            interval_ms=300_000,
+        )
+
+        saved = next(
+            item for item in self.engine.records
+            if item["id"] == self.signal_id
+        )
+        self.assertEqual(saved["status"], "CLOSED")
+        self.assertEqual(saved["entry_candle_time"], candle_time)
+        self.assertEqual(saved["exit_candle_time"], candle_time)
+        self.assertEqual(saved["candle_interval_ms"], 300_000)
+        self.assertEqual(
+            saved["target_hit_candle_times"],
+            [candle_time, candle_time, candle_time],
+        )
+
+    def test_funding_reconciliation_is_durable_and_idempotent(self):
+        self.record.update({
+            "status": "CLOSED",
+            "funding_timing_version": 1,
+            "funding_included": False,
+        })
+        self.engine.save()
+        result = {
+            "funding_included": True,
+            "funding_pnl": -1.25,
+            "funding_payments": [{"record_id": "9", "funding_pnl": -1.25}],
+            "funding_status": "FUNDING_APPLIED",
+            "funding_source": "TEST",
+            "funding_base_costs_available": True,
+            "net_pnl_after_funding": 3.75,
+        }
+        self.assertTrue(
+            self.engine.update_funding_reconciliation(self.signal_id, result)
+        )
+        self.assertFalse(
+            self.engine.update_funding_reconciliation(self.signal_id, result)
+        )
+        restored = PerformanceEngine(self.filename)
+        saved = restored.records[0]
+        self.assertTrue(saved["funding_included"])
+        self.assertEqual(saved["funding_pnl"], -1.25)
+        self.assertEqual(saved["net_pnl_after_funding"], 3.75)
+
     def test_same_candle_stop_and_target_requires_review(self):
         candle_time = (
             PerformanceEngine.timestamp_ms(
