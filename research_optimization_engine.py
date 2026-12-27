@@ -1,0 +1,188 @@
+"""Offline research tools for improving PAPER signals without changing production rules."""
+from __future__ import annotations
+import math
+from collections import defaultdict
+from statistics import mean, median
+from typing import Any, Iterable
+
+
+def _finite(value: Any) -> bool:
+    try:
+        return value is not None and math.isfinite(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def _timestamp(value: Any) -> int | None:
+    if not _finite(value):
+        return None
+    result = int(float(value))
+    return result * 1000 if abs(result) < 100_000_000_000 else result
+
+
+def _valid_candle(candle: dict) -> bool:
+    if not isinstance(candle, dict):
+        return False
+    values = [candle.get(key) for key in ("time", "open", "high", "low", "close")]
+    if not all(_finite(value) for value in values):
+        return False
+    o, h, low, close = map(float, values[1:])
+    return min(o, h, low, close) > 0 and h >= max(o, close, low) and low <= min(o, close, high)
+
+
+def classify_market_regime(candles: Iterable[dict], lookback: int = 20) -> dict:
+    """Classify completed candles using path efficiency and realized volatility."""
+    rows = [row for row in candles if _valid_candle(row)]
+    if lookback < 5 or len(rows) < lookback + 1:
+        return {"regime": "UNKNOWN", "valid": False, "reason": "INSUFFICIENT_CANDLES"}
+    closes = [float(row["close"]) for row in rows[-lookback - 1:]]
+    returns = [abs(b / a - 1.0) for a, b in zip(closes, closes[1:]) if a > 0]
+    path = sum(abs(b - a) for a, b in zip(closes, closes[1:]))
+    efficiency = abs(closes[-1] - closes[0]) / path if path else 0.0
+    volatility = mean(returns) if returns else 0.0
+    if not _finite(efficiency) or not _finite(volatility):
+        return {"regime": "UNKNOWN", "valid": False, "reason": "NON_FINITE_FEATURE"}
+    return {
+        "regime": "TRENDING" if efficiency >= 0.35 else "RANGING",
+        "volatility": "HIGH" if volatility >= 0.01 else "NORMAL",
+        "valid": True,
+        "efficiency_ratio": round(efficiency, 6),
+        "mean_absolute_return": round(volatility, 8),
+        "lookback": lookback,
+    }
+
+
+def evaluate_opportunity_outcomes(opportunities: Iterable[dict], candles_by_key: dict,
+                                  horizons: tuple[int, ...] = (24, 48, 96)) -> list[dict]:
+    """Label accepted/rejected candidates using only candles after their signal candle.
+
+    candles_by_key uses (market, timeframe) keys. MFE/MAE are expressed in R;
+    a reference price and positive risk_distance are required. No future candle
+    is used as an entry price, and incomplete horizons are labelled PARTIAL.
+    """
+    if not horizons or any(not isinstance(h, int) or h <= 0 for h in horizons):
+        raise ValueError("horizons must contain positive candle counts")
+    results = []
+    for item in opportunities:
+        if not isinstance(item, dict):
+            continue
+        key = (item.get("market"), item.get("timeframe"))
+        rows = [row for row in candles_by_key.get(key, []) if _valid_candle(row)]
+        rows.sort(key=lambda row: _timestamp(row["time"]) or -1)
+        signal_time = _timestamp(item.get("signal_candle_time"))
+        entry = item.get("reference_price", item.get("entry"))
+        risk = item.get("risk_distance")
+        direction = item.get("direction")
+        base = {
+            "opportunity_id": item.get("opportunity_id"), "market": key[0],
+            "timeframe": key[1], "direction": direction,
+            "source_status": item.get("status", item.get("latest_status")),
+            "strategy": item.get("strategy", "UNKNOWN"),
+        }
+        if (signal_time is None or not _finite(entry) or float(entry) <= 0
+                or not _finite(risk) or float(risk) <= 0
+                or direction not in ("LONG", "SHORT")):
+            results.append({**base, "evaluation_status": "NOT_EVALUABLE",
+                            "reason": "MISSING_PRICE_TIME_DIRECTION_OR_RISK"})
+            continue
+        future = [row for row in rows if (_timestamp(row["time"]) or 0) > signal_time]
+        if not future:
+            results.append({**base, "evaluation_status": "PENDING",
+                            "reason": "NO_POST_SIGNAL_CLOSED_CANDLES"})
+            continue
+        entry, risk = float(entry), float(risk)
+        for horizon in horizons:
+            window = future[:horizon]
+            if direction == "LONG":
+                mfe = max(float(row["high"]) for row in window) - entry
+                mae = entry - min(float(row["low"]) for row in window)
+            else:
+                mfe = entry - min(float(row["low"]) for row in window)
+                mae = max(float(row["high"]) for row in window) - entry
+            results.append({
+                **base, "horizon_candles": horizon, "observed_candles": len(window),
+                "mfe_r": round(mfe / risk, 6), "mae_r": round(mae / risk, 6),
+                "evaluation_status": "COMPLETE" if len(window) == horizon else "PARTIAL",
+            })
+    return results
+
+
+def execution_diagnostics(trades: Iterable[dict]) -> dict:
+    """Measure entry slippage and explicit transaction-cost coverage."""
+    rows = [trade for trade in trades if isinstance(trade, dict)]
+    valid = []
+    missing_costs = 0
+    for trade in rows:
+        expected, actual = trade.get("expected_entry"), trade.get("actual_entry")
+        if _finite(expected) and _finite(actual) and float(expected) > 0:
+            valid.append((float(actual) - float(expected)) / float(expected) * 10_000)
+        if not _finite(trade.get("fees")) or not _finite(trade.get("slippage_cost")):
+            missing_costs += 1
+    return {
+        "trade_count": len(rows), "entry_samples": len(valid),
+        "mean_entry_slippage_bps": round(mean(valid), 4) if valid else None,
+        "median_entry_slippage_bps": round(median(valid), 4) if valid else None,
+        "max_abs_entry_slippage_bps": round(max(map(abs, valid)), 4) if valid else None,
+        "trades_missing_explicit_fee_or_slippage": missing_costs,
+        "net_performance_eligible": bool(rows) and missing_costs == 0
+            and all(_finite(t.get("net_r")) for t in rows),
+    }
+
+
+def compare_strategies(trades: Iterable[dict], minimum_sample: int = 30) -> dict:
+    """Compare closed trades by strategy/regime; small samples are not proof."""
+    if minimum_sample < 1:
+        raise ValueError("minimum_sample must be positive")
+    groups = defaultdict(list)
+    for trade in trades:
+        if not isinstance(trade, dict) or trade.get("status") != "CLOSED":
+            continue
+        groups[(str(trade.get("strategy") or "UNKNOWN"),
+                str(trade.get("regime") or "UNKNOWN"))].append(trade)
+    output = []
+    for (strategy, regime), items in sorted(groups.items()):
+        values = [float(t["net_r"]) for t in items if _finite(t.get("net_r"))]
+        complete = len(values) == len(items)
+        wins = sum(value > 0 for value in values)
+        gross_profit = sum(value for value in values if value > 0)
+        gross_loss = abs(sum(value for value in values if value < 0))
+        output.append({
+            "strategy": strategy, "regime": regime, "closed_trades": len(items),
+            "net_r_samples": len(values), "cost_coverage_complete": complete,
+            "win_rate": round(wins / len(values), 4) if values else None,
+            "expectancy_net_r": round(mean(values), 6) if values and complete else None,
+            "profit_factor": round(gross_profit / gross_loss, 4)
+                if complete and gross_loss > 0 else None,
+            "evidence_status": "SAMPLE_TOO_SMALL" if len(items) < minimum_sample
+                else "INCOMPLETE_COST_DATA" if not complete else "MEASURABLE",
+        })
+    return {"minimum_sample": minimum_sample, "groups": output}
+
+
+def promotion_gate(folds: Iterable[dict], *, minimum_closed_trades: int = 100,
+                   minimum_folds: int = 3,
+                   minimum_positive_fold_ratio: float = 0.67) -> dict:
+    """Require robust OOS evidence; eligible means human review only, never auto-promote."""
+    rows = [fold for fold in folds if isinstance(fold, dict)]
+    reasons = []
+    if len(rows) < minimum_folds:
+        reasons.append("INSUFFICIENT_OUT_OF_SAMPLE_FOLDS")
+    trades = sum(int(row.get("closed_trades", 0) or 0) for row in rows)
+    if trades < minimum_closed_trades:
+        reasons.append("INSUFFICIENT_CLOSED_TRADES")
+    complete = all(row.get("costs_complete") is True and _finite(row.get("net_r"))
+                   for row in rows)
+    if not complete:
+        reasons.append("INCOMPLETE_NET_COST_EVIDENCE")
+    positive = sum(float(row["net_r"]) > 0 for row in rows if _finite(row.get("net_r")))
+    ratio = positive / len(rows) if rows else 0.0
+    if ratio < minimum_positive_fold_ratio:
+        reasons.append("OUT_OF_SAMPLE_FOLD_CONSISTENCY_FAILED")
+    if any(row.get("lookahead_detected") is True for row in rows):
+        reasons.append("LOOKAHEAD_BIAS_DETECTED")
+    return {
+        "eligible_for_human_review": not reasons, "automatic_promotion": False,
+        "fold_count": len(rows), "closed_trades": trades,
+        "positive_fold_ratio": round(ratio, 4), "reasons": reasons,
+        "production_policy_changed": False,
+    }
