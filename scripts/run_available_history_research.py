@@ -185,6 +185,22 @@ def summarize_trades(trades):
         regime: _closed_metrics([trade for trade in closed if trade.get("regime") == regime])
         for regime in ("TREND", "RANGE", "TRANSITION", "UNKNOWN")
     }
+    regime_direction_breakdown = {}
+    for regime in ("TREND", "RANGE", "TRANSITION", "UNKNOWN"):
+        for direction in ("LONG", "SHORT"):
+            key = f"{regime}:{direction}"
+            group = [trade for trade in closed
+                     if trade.get("regime") == regime and trade["direction"] == direction]
+            count = len(group)
+            evidence = ("INSUFFICIENT_SAMPLE" if count < 10
+                        else "EXPLORATORY_ONLY" if count < 30
+                        else "ACTIONABLE_SAMPLE")
+            regime_direction_breakdown[key] = {
+                **_closed_metrics(group),
+                "evidence_level": evidence,
+                "minimum_sample_for_exploratory": 10,
+                "minimum_sample_for_actionable": 30,
+            }
     cost_sensitivity = []
     for cost_r in COST_SENSITIVITY_R:
         net_total = sum(trade["gross_r"]-cost_r for trade in closed)
@@ -198,6 +214,7 @@ def summarize_trades(trades):
         "closed_trade_metrics": gross,
         "direction_breakdown": by_direction,
         "regime_breakdown": by_regime,
+        "regime_direction_breakdown": regime_direction_breakdown,
         "cost_sensitivity_only_not_actual_costs": cost_sensitivity,
         "open_at_archive_end": sum(1 for trade in trades if trade["exit_reason"]=="END_OF_ARCHIVE"),
         "all_trade_gross_r_including_open_mark": round(sum(t["gross_r"] for t in trades), 6),
