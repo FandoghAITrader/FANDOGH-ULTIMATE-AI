@@ -8,6 +8,7 @@ import argparse
 import csv
 import json
 import math
+import pandas as pd
 from collections import defaultdict
 from pathlib import Path
 
@@ -115,6 +116,24 @@ def aggregate_timeframe(rows: list[dict], timeframe: str) -> list[dict]:
     return result
 
 
+def reconstruct_atr14(candles: list[dict], signal_time: int):
+    """Rebuild ATR14 from completed candles up to and including the signal candle."""
+    history = [row for row in candles if row["time"] <= signal_time]
+    signal_candle = next((row for row in history if row["time"] == signal_time), None)
+    if signal_candle is None or len(history) < 14:
+        return None, signal_candle
+    frame = pd.DataFrame(history)
+    previous_close = frame["close"].shift(1)
+    true_range = pd.concat([
+        frame["high"] - frame["low"],
+        (frame["high"] - previous_close).abs(),
+        (frame["low"] - previous_close).abs(),
+    ], axis=1).max(axis=1)
+    atr = true_range.ewm(alpha=1 / 14, adjust=False, min_periods=14).mean().iloc[-1]
+    value = _number(atr)
+    return (value if value is not None and value > 0 else None), signal_candle
+
+
 def _latest_context(item):
     context = item.get("latest_context")
     if not isinstance(context, dict):
@@ -167,21 +186,32 @@ def build_research_report(opportunities, trades, archive_root: Path, folds=None)
         record = dict(item)
         record["status"] = item.get("latest_status", item.get("status"))
         record["reason"] = item.get("latest_reason", item.get("reason"))
-        record["reference_price"] = context.get("price")
+        record["reference_price"] = _number(context.get("price"))
+        record["reference_price_basis"] = "RECORDED_SIGNAL_PRICE" if record["reference_price"] is not None else None
         record["strategy_votes"] = context.get("strategy_votes", [])
         record["risk_distance"] = None
         record["risk_basis"] = None
         matched = _match_trade(item, trades)
+        signal_time = _stamp(item.get("signal_candle_time"))
+        history = candles_by_key.get((market, timeframe), [])
         if matched and _number(matched.get("entry")) and _number(matched.get("stop_loss")):
-            record["reference_price"] = matched["entry"]
+            record["reference_price"] = float(matched["entry"])
+            record["reference_price_basis"] = "ACTUAL_PAPER_ENTRY"
             record["risk_distance"] = abs(float(matched["entry"]) - float(matched["stop_loss"]))
             record["risk_basis"] = "ACTUAL_PAPER_SIGNAL_STOP"
         else:
             atr = _number(context.get("atr"))
+            if atr is None or atr <= 0:
+                atr, signal_candle = reconstruct_atr14(history, signal_time) if signal_time is not None else (None, None)
+                if record["reference_price"] is None and signal_candle is not None:
+                    record["reference_price"] = float(signal_candle["close"])
+                    record["reference_price_basis"] = "SIGNAL_CANDLE_CLOSE_PROXY"
+                if atr is not None:
+                    record["risk_basis"] = "ARCHIVE_RECONSTRUCTED_ATR14_1_5X"
+            else:
+                record["risk_basis"] = "RECORDED_ATR14_1_5X"
             if atr is not None and atr > 0:
                 record["risk_distance"] = atr * 1.5
-                record["risk_basis"] = "ATR_PROXY_1_5X"
-        signal_time = _stamp(item.get("signal_candle_time"))
         record["expected_first_candle_time"] = (
             signal_time + INTERVAL_MS[timeframe] if signal_time is not None else None
         )
