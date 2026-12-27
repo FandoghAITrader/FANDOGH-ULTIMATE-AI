@@ -5,8 +5,8 @@ class PaperPerformanceReporter:
     MARKET_NAMES = {
         "BTC/USD": "بیت‌کوین",
         "BTC/USDT": "بیت‌کوین",
-        "XAU/USD": "طلای جهانی",
-        "XAUUSD": "طلای جهانی",
+        "XAU/USD": "قرارداد دائمی طلا (XAU-SWAP-USDT)",
+        "XAUUSD": "قرارداد دائمی طلا (XAU-SWAP-USDT)",
     }
 
     @staticmethod
@@ -45,6 +45,29 @@ class PaperPerformanceReporter:
         average = summary.get("average_gross_r")
         factor = summary.get("profit_factor")
 
+        if summary.get("costs_included"):
+            net_section = (
+                f"🧾 عملکرد خالص برآوردی: "
+                f"{cls.format_number(summary.get('total_net_r'), 'R')}\n"
+                f"💵 سود/زیان خالص برآوردی: "
+                f"{cls.format_number(summary.get('total_net_pnl'), ' USDT')}\n"
+                f"📉 میانگین خالص هر معامله: "
+                f"{cls.format_number(summary.get('average_net_r'), 'R')}\n"
+                f"💳 کارمزد برآوردی: "
+                f"{cls.format_number(summary.get('total_fees'), ' USDT')}\n"
+                f"↔️ هزینه لغزش برآوردی: "
+                f"{cls.format_number(summary.get('total_estimated_slippage_cost'), ' USDT')}\n"
+                f"معاملات دارای مدل هزینه: "
+                f"{cls.format_count(summary.get('net_measured_signals', 0))}\n"
+                f"معاملات فاقد مدل هزینه: "
+                f"{cls.format_count(summary.get('net_excluded_signals', 0))}\n"
+            )
+        else:
+            net_section = (
+                "🧾 عملکرد خالص: محاسبه نشده؛ "
+                "مدل هزینه صریح و حجم معتبر برای معاملات در دسترس نیست.\n"
+            )
+
         return (
             f"📊 {title}\n"
             f"━━━━━━━━━━━━━━━━━━\n"
@@ -54,12 +77,13 @@ class PaperPerformanceReporter:
             f"{cls.format_count(summary.get('measured_signals', 0))}\n"
             f"⚪ معاملات خارج از محاسبه: "
             f"{cls.format_count(summary.get('excluded_signals', 0))}\n"
-            f"📈 مجموع عملکرد: "
+            f"📈 مجموع عملکرد ناخالص: "
             f"{cls.format_number(total, 'R')}\n"
-            f"📉 میانگین هر معامله: "
+            f"📉 میانگین عملکرد ناخالص: "
             f"{cls.format_number(average, 'R')}\n"
-            f"💹 ضریب سود به زیان: "
+            f"💹 ضریب سود به زیان ناخالص: "
             f"{cls.format_number(factor)}\n"
+            f"{net_section}"
         )
 
     @classmethod
@@ -91,9 +115,11 @@ class PaperPerformanceReporter:
         sections.extend([
             "",
             "━━━━━━━━━━━━━━━━━━",
-            "ℹ️ مدل محاسبه فرض می‌کند حجم معامله "
+            "ℹ️ مدل محاسبه ناخالص فرض می‌کند حجم معامله "
             "در سه بخش مساوی در TP1، TP2 و TP3 بسته می‌شود.",
-            "هزینه کارمزد و لغزش قیمت در محاسبات لحاظ نشده است.",
+            "خالص فقط برای معاملاتی محاسبه می‌شود که مدل کارمزد، "
+            "لغزش قیمت و اندازه پوزیشن صریح و معتبر دارند.",
+            "اعداد خالص برآوردی‌اند و قیمت اجرای واقعی یا تضمین سود نیستند.",
             "این گزارش فقط شبیه‌سازی تاریخی است و تضمین عملکرد آینده نیست.",
         ])
 
