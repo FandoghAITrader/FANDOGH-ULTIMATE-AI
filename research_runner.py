@@ -104,6 +104,32 @@ def opportunity_status_counts(opportunities):
     return dict(sorted(counts.items()))
 
 
+def _strategy_vote_observations(opportunities):
+    counts = Counter()
+    directions = Counter()
+    for item in opportunities:
+        context = item.get("latest_context") if isinstance(item, dict) else None
+        votes = context.get("strategy_votes", []) if isinstance(context, dict) else []
+        if not isinstance(votes, list):
+            continue
+        for vote in votes:
+            if not isinstance(vote, dict):
+                continue
+            name = str(vote.get("name") or "UNKNOWN")
+            direction = str(vote.get("direction") or "UNKNOWN")
+            counts[name] += 1
+            directions[(name, direction)] += 1
+    return {
+        "total_vote_observations": sum(counts.values()),
+        "by_strategy": dict(sorted(counts.items())),
+        "by_strategy_direction": [
+            {"strategy": name, "direction": direction, "observations": count}
+            for (name, direction), count in sorted(directions.items())
+        ],
+        "interpretation": "Vote frequencies are descriptive only; they do not attribute realized P&L to individual strategy components.",
+    }
+
+
 def build_research_report(opportunities, trades, candles_by_market, observed_at=None):
     candle_map = {}
     normalized_opportunities = []
@@ -153,6 +179,8 @@ def build_research_report(opportunities, trades, candles_by_market, observed_at=
             "reference_price": reference,
             "risk_distance": risk_distance,
             "status": item.get("latest_status"),
+            "latest_reason": item.get("latest_reason"),
+            "reason": item.get("latest_reason"),
             "strategy": matching_trade.get("strategy") if matching_trade else "FANDOGH_MULTI_FACTOR",
             "risk_source": risk_source,
         }
@@ -166,6 +194,7 @@ def build_research_report(opportunities, trades, candles_by_market, observed_at=
             prior = [row for row in rows if row["time"] + INTERVAL_MS["15m"] <= close_boundary]
             regime = classify_market_regime(prior[-40:])
             regime_name = regime.get("regime", "UNKNOWN")
+            normalized["regime"] = regime_name
             regimes[regime_name] += 1
 
     candles_by_key = {}
@@ -204,9 +233,18 @@ def build_research_report(opportunities, trades, candles_by_market, observed_at=
                 "gross_r_from_final_exit": round(signed / risk, 6),
                 "closed_at": trade.get("closed_at"),
             })
+            trade_context = trade.get("market_context") if isinstance(trade.get("market_context"), dict) else {}
+            trade_signal_open = to_ms(trade.get("signal_candle_time"))
+            trade_timeframe = str(trade.get("timeframe") or "").lower()
+            trade_duration = SIGNAL_TIMEFRAME_MS.get(trade_timeframe)
+            trade_regime = "UNKNOWN"
+            if trade_signal_open is not None and trade_duration:
+                prior_trade_candles = [row for row in candles_by_market.get(trade.get("market"), [])
+                                       if row["time"] + INTERVAL_MS["15m"] <= trade_signal_open + trade_duration]
+                trade_regime = classify_market_regime(prior_trade_candles[-40:]).get("regime", "UNKNOWN")
             comparison_rows.append({
                 "status": "CLOSED", "strategy": trade.get("strategy"),
-                "regime": "UNKNOWN", "net_r": trade.get("net_r"),
+                "regime": trade_regime, "net_r": trade.get("net_r"),
             })
             market_context = trade.get("market_context") if isinstance(trade.get("market_context"), dict) else {}
             execution_rows.append({
@@ -247,6 +285,7 @@ def build_research_report(opportunities, trades, candles_by_market, observed_at=
             "risk_unit_note": "Actual paper stop distance when matched; otherwise ATR proxy. ATR-proxy rows are not realized trade R.",
         },
         "strategy_comparison": compare_strategies(comparison_rows),
+        "strategy_vote_observations": _strategy_vote_observations(opportunities),
         "execution_diagnostics": {
             **execution_diagnostics(execution_rows),
             "entry_slippage_interpretation": "Reference candle close versus registered paper entry; not verified exchange fill slippage.",
