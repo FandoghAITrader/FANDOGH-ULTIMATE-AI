@@ -4,6 +4,9 @@ import json
 import logging
 import os
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pandas as pd
 
 from market_data import (
     INTERVALS,
@@ -47,6 +50,131 @@ def auxiliary_history_start(start_ms, timeframe, main_timeframe="1h"):
         1,
         start_ms - INTERVALS[timeframe] * context_candles,
     )
+
+
+ARCHIVE_MARKET_KEYS = {
+    "BTC/USD": "BTC_USDT_SPOT",
+    "XAU/USD": "XAU_USDT_PERPETUAL",
+}
+LOW_TIMEFRAME_ARCHIVE_ROOT = Path("data/market_history")
+OHLCV_COLUMNS = ["time", "open", "high", "low", "close", "volume"]
+
+
+def load_archived_low_timeframe_candles(
+    market, interval, start_ms, end_ms, archive_root=None
+):
+    """Load Toobit candles committed by the read-only hourly archive."""
+    if market not in ARCHIVE_MARKET_KEYS:
+        raise ValueError(f"Unsupported market for local archive: {market}")
+    if interval not in ("5m", "15m"):
+        raise ValueError("Local archive supports only 5m and 15m candles")
+    if end_ms < start_ms:
+        raise ValueError("Archive query end must not precede start")
+
+    root = Path(archive_root) if archive_root is not None else LOW_TIMEFRAME_ARCHIVE_ROOT
+    folder = root / ARCHIVE_MARKET_KEYS[market] / interval
+    if not folder.exists():
+        return pd.DataFrame(columns=OHLCV_COLUMNS)
+
+    first_day = datetime.fromtimestamp(start_ms / 1000, timezone.utc).date()
+    last_day = datetime.fromtimestamp(end_ms / 1000, timezone.utc).date()
+    frames = []
+    for path in sorted(folder.glob("*.csv")):
+        try:
+            file_day = datetime.strptime(path.stem, "%Y-%m-%d").date()
+        except ValueError as error:
+            raise ValueError(f"Invalid archive partition name: {path.name}") from error
+        if first_day <= file_day <= last_day:
+            frame = pd.read_csv(path)
+            missing = [column for column in OHLCV_COLUMNS if column not in frame]
+            if missing:
+                raise ValueError(
+                    f"Archive file {path} is missing columns: {', '.join(missing)}"
+                )
+            frames.append(frame[OHLCV_COLUMNS])
+
+    if not frames:
+        return pd.DataFrame(columns=OHLCV_COLUMNS)
+
+    combined = pd.concat(frames, ignore_index=True)
+    for column in OHLCV_COLUMNS:
+        combined[column] = pd.to_numeric(combined[column], errors="coerce")
+    if combined[OHLCV_COLUMNS].isna().any().any():
+        raise ValueError(f"{market} {interval}: malformed local archive values")
+    combined["time"] = combined["time"].astype("int64")
+    combined = combined[
+        (combined["time"] >= start_ms) & (combined["time"] <= end_ms)
+    ]
+    return (
+        combined.sort_values("time", kind="stable")
+        .drop_duplicates("time", keep="last")
+        .reset_index(drop=True)
+    )
+
+
+def merge_low_timeframe_history(
+    market, interval, start_ms, end_ms, api_candles, archived_candles
+):
+    """Merge same-venue API/archive rows and fail closed on any coverage gap."""
+    if interval not in ("5m", "15m"):
+        raise ValueError("Coverage merge supports only 5m and 15m candles")
+    interval_ms = INTERVALS[interval]
+    expected_start = ((start_ms + interval_ms - 1) // interval_ms) * interval_ms
+    expected_end = (end_ms // interval_ms) * interval_ms - interval_ms
+    if expected_end < expected_start:
+        raise ValueError(f"{market} {interval}: requested range has no completed candles")
+
+    frames = []
+    for frame in (archived_candles, api_candles):
+        if frame is None or len(frame) == 0:
+            continue
+        missing = [column for column in OHLCV_COLUMNS if column not in frame]
+        if missing:
+            raise ValueError(
+                f"{market} {interval}: candle source missing columns: {', '.join(missing)}"
+            )
+        selected = frame[OHLCV_COLUMNS].copy()
+        for column in OHLCV_COLUMNS:
+            selected[column] = pd.to_numeric(selected[column], errors="coerce")
+        if selected[OHLCV_COLUMNS].isna().any().any():
+            raise ValueError(f"{market} {interval}: malformed candle source values")
+        selected["time"] = selected["time"].astype("int64")
+        selected = selected[
+            (selected["time"] >= expected_start)
+            & (selected["time"] <= expected_end)
+        ]
+        frames.append(selected)
+
+    if frames:
+        combined = pd.concat(frames, ignore_index=True)
+        combined = (
+            combined.sort_values("time")
+            .drop_duplicates("time", keep="last")
+            .reset_index(drop=True)
+        )
+    else:
+        combined = pd.DataFrame(columns=OHLCV_COLUMNS)
+
+    actual_times = set(combined["time"].astype("int64").tolist())
+    expected_count = ((expected_end - expected_start) // interval_ms) + 1
+    missing_times = [
+        timestamp for timestamp in range(
+            expected_start, expected_end + interval_ms, interval_ms
+        )
+        if timestamp not in actual_times
+    ]
+    if missing_times:
+        first_missing = datetime.fromtimestamp(
+            missing_times[0] / 1000, timezone.utc
+        ).isoformat()
+        raise ValueError(
+            f"{market} {interval}: ARCHIVE_COVERAGE_INCOMPLETE; "
+            f"missing {len(missing_times)} of {expected_count} completed candles; "
+            f"first_missing_utc={first_missing}. "
+            "A complete same-venue 5m/15m history is required; no synthetic "
+            "or cross-exchange candles are permitted."
+        )
+    return combined.reset_index(drop=True)
 
 
 def parse_args():
@@ -138,15 +266,38 @@ def run_market(market, args, start_ms, end_ms):
             for timeframe in ALL_TIMEFRAMES:
                 if timeframe == signal_timeframe:
                     continue
-                auxiliary[timeframe] = fetch_historical_toobit(
-                    market,
-                    timeframe,
-                    auxiliary_history_start(
-                        start_ms, timeframe, signal_timeframe
-                    ),
-                    end_ms,
-                    limit=1000,
+                history_start = auxiliary_history_start(
+                    start_ms, timeframe, signal_timeframe
                 )
+                if timeframe in ("15m", "5m"):
+                    api_candles = pd.DataFrame(columns=OHLCV_COLUMNS)
+                    try:
+                        api_candles = fetch_historical_toobit(
+                            market, timeframe, history_start, end_ms, limit=1000
+                        )
+                    except Exception as error:
+                        logger.warning(
+                            "%s %s API history unavailable; checking committed "
+                            "Toobit archive: %s: %s",
+                            market, timeframe, type(error).__name__, error,
+                        )
+                    archived_candles = load_archived_low_timeframe_candles(
+                        market, timeframe, history_start, end_ms
+                    )
+                    auxiliary[timeframe] = merge_low_timeframe_history(
+                        market, timeframe, history_start, end_ms,
+                        api_candles, archived_candles,
+                    )
+                    logger.info(
+                        "%s %s lower-timeframe coverage complete: api=%s "
+                        "archive=%s merged=%s",
+                        market, timeframe, len(api_candles),
+                        len(archived_candles), len(auxiliary[timeframe]),
+                    )
+                else:
+                    auxiliary[timeframe] = fetch_historical_toobit(
+                        market, timeframe, history_start, end_ms, limit=1000
+                    )
 
             provider = ProductionSignalProvider(
                 market=market,
