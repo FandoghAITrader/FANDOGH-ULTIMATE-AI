@@ -37,6 +37,32 @@ class ResearchPipelineTests(unittest.TestCase):
         self.assertFalse(report["automatic_promotion"])
         self.assertEqual(report["mode"], "READ_ONLY_PAPER_RESEARCH")
 
+    def test_old_opportunity_is_not_scored_from_late_archive_start(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            folder = root / "BTC_USDT_SPOT" / "15m"
+            folder.mkdir(parents=True)
+            rows = ["time,open,high,low,close,volume"]
+            start = 1_767_225_600_000
+            for index in range(4 * 30):
+                price = 100 + index * 0.1
+                rows.append(f"{start + index * 900000},{price},{price+1},{price-1},{price+0.5},1")
+            (folder / "2026-01-01.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+            signal_open = start - 2 * 3_600_000
+            opportunities = [{
+                "opportunity_id": "BTC/USD|1h|LONG|old",
+                "market": "BTC/USD", "timeframe": "1h", "direction": "LONG",
+                "signal_candle_time": str(signal_open),
+                "latest_status": "REJECTED_ENTRY_CONFIRMATION",
+                "latest_context": {"price": 100.0, "atr": 2.0},
+            }]
+            report = build_research_report(opportunities, [], root, [])
+        self.assertEqual(report["counts"]["outcome_statuses"].get("NOT_EVALUABLE"), 1)
+        self.assertEqual(
+            report["opportunity_outcomes"][0]["reason"],
+            "POST_SIGNAL_ARCHIVE_COVERAGE_GAP",
+        )
+
     def test_report_uses_actual_stop_for_matched_signal(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -51,17 +77,19 @@ class ResearchPipelineTests(unittest.TestCase):
             opportunities = [{
                 "opportunity_id": "BTC/USD|1h|LONG|1767225600000",
                 "market": "BTC/USD", "timeframe": "1h", "direction": "LONG",
-                "signal_candle_time": str(start + 3 * 900000),
+                "signal_candle_time": str(start),
                 "latest_status": "APPROVED_PAPER_SIGNAL",
-                "latest_context": {"price": 100.5, "atr": 2.0},
+                "latest_context": {"price": 100.5, "atr": 2.0, "strategy_votes": [{"name": "MOMENTUM", "direction": "LONG"}]},
             }]
             trades = [{
                 "market": "BTC/USD", "timeframe": "1h", "direction": "LONG",
-                "signal_candle_time": str(start + 3 * 900000),
+                "signal_candle_time": str(start),
                 "entry": 101, "stop_loss": 99, "strategy": "FANDOGH_MULTI_FACTOR",
             }]
             report = build_research_report(opportunities, trades, root, [])
         self.assertEqual(report["opportunity_outcomes"][0]["risk_basis"], "ACTUAL_PAPER_SIGNAL_STOP")
+        self.assertEqual(report["opportunity_outcomes"][0]["strategy_votes"][0]["name"], "MOMENTUM")
+        self.assertTrue(report["strategy_vote_outcomes"]["groups"])
 
 
 if __name__ == "__main__":
