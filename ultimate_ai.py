@@ -1890,6 +1890,12 @@ class UltimateAI:
                         "contract_symbol": item.get("source_symbol"),
                         "instrument_type": rules.get("instrument_type"),
                         "contract_multiplier": rules.get("contract_multiplier"),
+                        "best_bid": item.get("best_bid"),
+                        "best_ask": item.get("best_ask"),
+                        "book_mid_price": item.get("book_mid_price"),
+                        "book_time": item.get("book_time"),
+                        "book_age_seconds": item.get("book_age_seconds"),
+                        "book_source": item.get("book_source"),
                     }
 
                     # Continue managing compatible 15m PAPER positions, but
