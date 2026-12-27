@@ -1,8 +1,8 @@
 """Build and send a concise monthly PAPER performance summary.
 
 Only trades closed inside the previous UTC calendar month are included.
-Open positions are excluded. Net PnL is shown only when every measured trade
-has an explicit, valid cost model and position size.
+Open positions are excluded. Net PnL is shown only when every selected
+closed trade has a valid R measurement, explicit cost model, and position size.
 """
 import json
 import logging
@@ -60,7 +60,15 @@ def build_monthly_report(records, now=None):
         PaperMetrics.trade_net_metrics(record)
         for record, _ in measured
     ]
-    net_complete = bool(measured) and all(value is not None for value in net_values)
+    # Never present a partial net result as the month's overall net result.
+    # Every closed trade in the reporting window must have valid R data and
+    # complete explicit cost/position inputs before a net total is published.
+    net_complete = (
+        bool(selected)
+        and len(measured) == len(selected)
+        and len(net_values) == len(selected)
+        and all(value is not None for value in net_values)
+    )
     net_r = sum(value["net_r"] for value in net_values) if net_complete else None
 
     month_label = start.strftime("%Y-%m")
