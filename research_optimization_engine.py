@@ -44,7 +44,7 @@ def classify_market_regime(candles: Iterable[dict], lookback: int = 20) -> dict:
         return {"regime": "UNKNOWN", "valid": False, "reason": "NON_FINITE_FEATURE"}
     return {
         "regime": "TRENDING" if efficiency >= 0.35 else "RANGING",
-        "volatility": "HIGH" if volatility >= 0.01 else "NORMAL",
+        "volatility": "HIGH" if median(returns) > 0 and volatility >= median(returns) * 1.5 else "NORMAL",
         "valid": True,
         "efficiency_ratio": round(efficiency, 6),
         "mean_absolute_return": round(volatility, 8),
@@ -161,7 +161,7 @@ def compare_strategies(trades: Iterable[dict], minimum_sample: int = 30) -> dict
 
 def promotion_gate(folds: Iterable[dict], *, minimum_closed_trades: int = 100,
                    minimum_folds: int = 3,
-                   minimum_positive_fold_ratio: float = 0.67) -> dict:
+                   minimum_positive_fold_ratio: float = 2 / 3) -> dict:
     """Require robust OOS evidence; eligible means human review only, never auto-promote."""
     rows = [fold for fold in folds if isinstance(fold, dict)]
     reasons = []
