@@ -50,6 +50,8 @@ class PaperPerformanceReporterTests(unittest.TestCase):
         self.assertIn("۲٫۰۰R", report)
         self.assertIn("-۱٫۰۰R", report)
         self.assertIn("مجموع عملکرد ناخالص", report)
+        self.assertIn("حداکثر افت سرمایه", report)
+        self.assertIn("نرخ برد", report)
 
     def test_report_shows_net_metrics_only_with_explicit_costs_and_size(self):
         record = self.sample_record()
