@@ -68,8 +68,8 @@ def load_archived_low_timeframe_candles(
         raise ValueError(f"Unsupported market for local archive: {market}")
     if interval not in ("5m", "15m"):
         raise ValueError("Local archive supports only 5m and 15m candles")
-    if end_ms <= start_ms:
-        raise ValueError("Archive query end must be after start")
+    if end_ms < start_ms:
+        raise ValueError("Archive query end must not precede start")
 
     root = Path(archive_root) if archive_root is not None else LOW_TIMEFRAME_ARCHIVE_ROOT
     folder = root / ARCHIVE_MARKET_KEYS[market] / interval
