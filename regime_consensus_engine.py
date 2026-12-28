@@ -14,7 +14,9 @@ class RegimeConsensusEngine:
     def _unknown(reason, regimes=None):
         return {
             "status": "UNKNOWN",
-            "risk_multiplier": 1.0,
+            # Missing/invalid higher-timeframe context is not evidence of
+            # normal conditions. Apply a conservative PAPER-only haircut.
+            "risk_multiplier": 0.75,
             "reasons": [reason],
             "timeframe_regimes": dict(regimes or {}),
             "required_timeframes": ["4h", "1h"],
