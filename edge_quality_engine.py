@@ -1,0 +1,137 @@
+"""Evidence-first diagnostics for PAPER trading edge.
+
+This module evaluates closed PAPER trades by market/strategy/regime/timeframe.
+It never changes signal approval, risk, sizing, or strategy weights.
+"""
+from collections import defaultdict
+import math
+from datetime import datetime, timezone
+
+from profitability_evidence import evaluate_profitability_evidence
+
+
+GROUP_FIELDS = ("market", "strategy", "regime", "timeframe")
+
+
+def _finite(value):
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _utc_day(value):
+    if isinstance(value, bool):
+        return None
+    try:
+        stamp = int(value)
+        if stamp <= 0:
+            return None
+        # Accept milliseconds or seconds, but do not guess other formats.
+        if stamp >= 100_000_000_000:
+            stamp //= 1000
+        return datetime.fromtimestamp(stamp, tz=timezone.utc).date().isoformat()
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def _trade_net_r(trade):
+    costs = trade.get("costs")
+    risk = _finite(trade.get("risk_budget"))
+    if not isinstance(costs, dict) or risk is None or risk <= 0:
+        return None, "COST_OR_RISK_BUDGET_MISSING"
+    if costs.get("funding_included") is not True:
+        return None, "FUNDING_INCOMPLETE"
+    net_pnl = _finite(costs.get("net_pnl"))
+    if net_pnl is None:
+        return None, "NET_PNL_MISSING"
+    return net_pnl / risk, None
+
+
+def _summarize(rows):
+    values = [row["net_r"] for row in rows]
+    wins = [v for v in values if v > 0]
+    losses = [v for v in values if v < 0]
+    gross_win = sum(wins)
+    gross_loss = abs(sum(losses))
+    equity = peak = drawdown = 0.0
+    for value in values:
+        equity += value
+        peak = max(peak, equity)
+        drawdown = max(drawdown, peak - equity)
+    days = sorted({row["utc_day"] for row in rows if row["utc_day"]})
+    return {
+        "closed_trades": len(values),
+        "independent_utc_days": len(days),
+        "net_expectancy_r": round(sum(values) / len(values), 6) if values else None,
+        "net_profit_factor": round(gross_win / gross_loss, 6) if gross_loss else (None if not gross_win else "INFINITE_NO_LOSSES"),
+        "win_rate_percent": round(100 * len(wins) / len(values), 3) if values else None,
+        "net_max_drawdown_r": round(drawdown, 6),
+        "positive_trade_count": len(wins),
+        "negative_trade_count": len(losses),
+    }
+
+
+def evaluate_edge_quality(trades, minimum_group_trades=10):
+    """Build conservative aggregate and segmented diagnostics for closed trades."""
+    if not isinstance(trades, (list, tuple)):
+        raise TypeError("trades must be a list or tuple")
+    if isinstance(minimum_group_trades, bool) or not isinstance(minimum_group_trades, int) or minimum_group_trades < 2:
+        raise ValueError("minimum_group_trades must be an integer >= 2")
+
+    closed = [t for t in trades if isinstance(t, dict) and t.get("status") == "CLOSED"]
+    eligible, excluded = [], defaultdict(int)
+    for trade in closed:
+        net_r, reason = _trade_net_r(trade)
+        day = _utc_day(trade.get("entry_candle_time"))
+        if reason:
+            excluded[reason] += 1
+            continue
+        if day is None:
+            excluded["ENTRY_TIMESTAMP_INVALID"] += 1
+            continue
+        eligible.append({
+            "net_r": net_r,
+            "utc_day": day,
+            **{field: str(trade.get(field) or "UNKNOWN").upper() for field in GROUP_FIELDS},
+        })
+
+    grouped = defaultdict(list)
+    for row in eligible:
+        grouped[tuple(row[field] for field in GROUP_FIELDS)].append(row)
+
+    segments = []
+    for key in sorted(grouped):
+        rows = grouped[key]
+        summary = _summarize(rows)
+        segments.append({
+            "market": key[0], "strategy": key[1], "regime": key[2],
+            "timeframe": key[3], **summary,
+            "status": "DESCRIPTIVE_ONLY" if len(rows) < minimum_group_trades else "SEGMENT_SAMPLE_AVAILABLE",
+            "minimum_group_trades": minimum_group_trades,
+        })
+
+    evidence = evaluate_profitability_evidence(closed)
+    return {
+        "engine": "PAPER_EDGE_QUALITY_V1",
+        "scope": "CLOSED_PAPER_TRADES_ONLY",
+        "no_live_orders": True,
+        "does_not_change_strategy_or_signal_policy": True,
+        "closed_trade_count": len(closed),
+        "eligible_net_trade_count": len(eligible),
+        "excluded_trade_count": len(closed) - len(eligible),
+        "exclusion_reasons": dict(sorted(excluded.items())),
+        "overall_net_metrics": _summarize(eligible),
+        "profitability_evidence": evidence,
+        "segmentation_fields": list(GROUP_FIELDS),
+        "segments": segments,
+        "interpretation": (
+            "Segment metrics are descriptive, not proof of predictive edge. "
+            "Do not disable, promote, or retune strategies from small samples. "
+            "Only the independent profitability evidence gate can label positive "
+            "edge evidence, and that is not a guarantee of future performance."
+        ),
+    }
