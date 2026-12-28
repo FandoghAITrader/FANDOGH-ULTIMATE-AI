@@ -368,6 +368,13 @@ class UltimateAI:
 
         return False
 
+    @staticmethod
+    def exchange_rules_available_for_candidate(trading_rules, watch_only=False):
+        """WATCH ONLY has no order quantity, so exchange lot rules are not required."""
+        if watch_only:
+            return True
+        return isinstance(trading_rules, dict)
+
     def portfolio_risk_budget(self):
         """Return a fail-closed risk budget using all unresolved paper positions."""
         self._last_portfolio_budget_block_reason = "PORTFOLIO_RISK_STATE_UNAVAILABLE"
@@ -1736,7 +1743,9 @@ class UltimateAI:
             return None
 
         trading_rules = item.get("trading_rules")
-        if not isinstance(trading_rules, dict):
+        if not self.exchange_rules_available_for_candidate(
+            trading_rules, watch_only=watch_only_budget_blocked
+        ):
             logger.error(
                 "%s: exchange quantity rules are unavailable; paper sizing rejected",
                 market,

@@ -100,6 +100,23 @@ class AggregateRiskReservationTests(unittest.TestCase):
 
 
 class PortfolioRiskBudgetTests(unittest.TestCase):
+    def test_watch_only_does_not_require_exchange_quantity_rules(self):
+        self.assertTrue(
+            UltimateAI.exchange_rules_available_for_candidate(
+                None, watch_only=True
+            )
+        )
+        self.assertTrue(
+            UltimateAI.exchange_rules_available_for_candidate(
+                {"min_quantity": 1}, watch_only=False
+            )
+        )
+        self.assertFalse(
+            UltimateAI.exchange_rules_available_for_candidate(
+                None, watch_only=False
+            )
+        )
+
     def setUp(self):
         self.bot = UltimateAI.__new__(UltimateAI)
         self.bot.PAPER_BALANCE = 1000.0
