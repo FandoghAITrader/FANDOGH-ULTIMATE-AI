@@ -14,6 +14,7 @@ from market_data import (
     fetch_historical_toobit,
     fetch_historical_funding_rates,
     fetch_historical_mark_prices,
+    load_archived_mark_price_history,
     fetch_market_rules,
 )
 from production_signal_provider import ProductionSignalProvider
@@ -238,55 +239,104 @@ def _load_funding_history(market, rules, start_ms, end_ms):
                     f"{type(mark_error).__name__}: {mark_error}"
                 )
 
-        if not interval_histories:
+        archive_history = load_archived_mark_price_history(
+            market, start_ms, end_ms
+        )
+        if not interval_histories and not archive_history["candles"]:
             raise RuntimeError(
-                "No Toobit historical mark-price interval is available: "
+                "No Toobit mark-price history is available from API or archive: "
                 + "; ".join(
                     f"{key}={value}" for key, value in interval_errors.items()
                 )
             )
 
-        # Merge by exact candle timestamp. The 15m open is eligible only when
-        # its timestamp exactly equals the funding settlement time; 1m data
-        # takes precedence wherever both intervals contain that timestamp.
+        # Merge archived 15m, API 15m, then API 1m. Every candidate is keyed
+        # by its exact candle-open timestamp. API 1m has highest priority;
+        # 15m is usable only when its timestamp exactly equals settlement.
+        source_priority = {
+            "archive_15m": 2,
+            "15m": 1,
+            "1m": 0,
+        }
         marks_by_time = {}
+        conflicting_times = set()
         interval_probes = {}
-        for mark_interval in ("15m", "1m"):
-            history = interval_histories.get(mark_interval)
+        histories = [
+            ("archive_15m", archive_history),
+            ("15m", interval_histories.get("15m")),
+            ("1m", interval_histories.get("1m")),
+        ]
+        for source_interval, history in histories:
             candles = history["candles"] if history else []
-            interval_probes[mark_interval] = {
-                "candles": len(candles),
-                "empty_pages": (
-                    history.get("empty_page_count", 0) if history else None
-                ),
-                "coverage_start_time": candles[0]["time"] if candles else None,
-                "coverage_end_time": candles[-1]["time"] if candles else None,
-                "error": interval_errors.get(mark_interval),
-            }
+            if source_interval == "archive_15m":
+                interval_probes[source_interval] = {
+                    "candles": len(candles),
+                    "empty_pages": None,
+                    "coverage_start_time": archive_history.get("coverage_start_time"),
+                    "coverage_end_time": archive_history.get("coverage_end_time"),
+                    "gap_count": archive_history.get("gap_count", 0),
+                    "error": None,
+                }
+            else:
+                interval_probes[source_interval] = {
+                    "candles": len(candles),
+                    "empty_pages": (
+                        history.get("empty_page_count", 0) if history else None
+                    ),
+                    "coverage_start_time": (
+                        candles[0]["time"] if candles else None
+                    ),
+                    "coverage_end_time": (
+                        candles[-1]["time"] if candles else None
+                    ),
+                    "error": interval_errors.get(source_interval),
+                }
+
             for candle in candles:
                 timestamp = candle["time"]
-                marks_by_time[timestamp] = {
+                if timestamp in conflicting_times:
+                    continue
+                candidate = {
                     **candle,
-                    "interval": mark_interval,
+                    "interval": "15m" if source_interval == "archive_15m"
+                    else source_interval,
+                    "source": source_interval,
                 }
+                existing = marks_by_time.get(timestamp)
+                if existing is not None and not math.isclose(
+                    float(existing["open"]), float(candidate["open"]),
+                    rel_tol=1e-12, abs_tol=1e-12,
+                ):
+                    # Conflicting providers for the same mark candle are not
+                    # silently resolved. Withhold this timestamp from funding.
+                    del marks_by_time[timestamp]
+                    conflicting_times.add(timestamp)
+                    continue
+                if (
+                    existing is None
+                    or source_priority[source_interval]
+                    < source_priority[existing["source"]]
+                ):
+                    marks_by_time[timestamp] = candidate
 
         merged_candles = [
             marks_by_time[timestamp] for timestamp in sorted(marks_by_time)
         ]
         if not merged_candles:
-            raise RuntimeError("Toobit returned no historical mark-price candles")
+            raise RuntimeError("No conflict-free Toobit mark-price candles available")
 
+        api_empty_ranges = {
+            key: history.get("empty_page_ranges", [])
+            for key, history in interval_histories.items()
+        }
         marks = {
             "candles": merged_candles,
-            "source": "TOOBIT_HISTORICAL_MARK_PRICE_KLINES",
+            "source": "TOOBIT_PERPETUAL_MARK_PRICE_API_AND_ARCHIVE",
             "empty_page_count": sum(
-                value["empty_pages"] or 0
-                for value in interval_probes.values()
+                history.get("empty_page_count", 0)
+                for history in interval_histories.values()
             ),
-            "empty_page_ranges": {
-                key: history.get("empty_page_ranges", [])
-                for key, history in interval_histories.items()
-            },
+            "empty_page_ranges": api_empty_ranges,
             "coverage_start_time": merged_candles[0]["time"],
             "coverage_end_time": merged_candles[-1]["time"],
             "interval_probes": interval_probes,
@@ -295,13 +345,24 @@ def _load_funding_history(market, rules, start_ms, end_ms):
                 for key, value in interval_probes.items()
             },
             "interval_errors": interval_errors,
+            "archive_coverage_start_time": archive_history.get(
+                "coverage_start_time"
+            ),
+            "archive_coverage_end_time": archive_history.get(
+                "coverage_end_time"
+            ),
+            "archive_gap_count": archive_history.get("gap_count", 0),
+            "archive_conflict_count": len(conflicting_times),
         }
         logger.info(
-            "%s mark-price coverage: 1m=%s 15m=%s merged=%s errors=%s",
+            "%s mark-price coverage: API_1m=%s API_15m=%s "
+            "ARCHIVE_15m=%s merged=%s conflicts=%s errors=%s",
             market,
             interval_probes["1m"]["candles"],
             interval_probes["15m"]["candles"],
+            interval_probes["archive_15m"]["candles"],
             len(merged_candles),
+            len(conflicting_times),
             interval_errors,
         )
         return funding, marks, None
@@ -310,14 +371,26 @@ def _load_funding_history(market, rules, start_ms, end_ms):
         funding = {
             "records": [],
             "pagination_complete": False,
-            "source": "TOOBIT_HISTORICAL_FUNDING_RATE_UNAVAILABLE",
+            "reached_start": False,
+            "end_coverage_complete": False,
+            "source": None,
         }
         marks = {
             "candles": [],
-            "source": "TOOBIT_HISTORICAL_MARK_PRICE_UNAVAILABLE",
+            "source": None,
+            "empty_page_count": 0,
+            "empty_page_ranges": {},
+            "coverage_start_time": None,
+            "coverage_end_time": None,
+            "interval_probes": {},
+            "interval_counts": {},
+            "interval_errors": {},
+            "archive_coverage_start_time": None,
+            "archive_coverage_end_time": None,
+            "archive_gap_count": 0,
+            "archive_conflict_count": 0,
         }
         return funding, marks, f"{type(error).__name__}: {error}"
-
 
 def _cost_configuration(market, cost_model, environ=None):
     source = os.environ if environ is None else environ
@@ -533,7 +606,7 @@ def run_market(market, args, start_ms, end_ms):
                     "newest_settlement_time": funding_history.get("newest_settlement_time"),
                     "latest_settlement_period_ms": funding_history.get("latest_period_ms"),
                     "mark_price_source": mark_history["source"],
-                    "mark_price_interval": "1m_PREFERRED_15m_EXACT_BOUNDARY_FALLBACK",
+                    "mark_price_interval": "1m_PREFERRED_15m_API_OR_ARCHIVE_EXACT_BOUNDARY_FALLBACK",
                     "mark_price_method": (
                         "PREFER_1M_OPEN_FALLBACK_15M_OPEN_ONLY_AT_EXACT_"
                         "SETTLEMENT_TIMESTAMP_NOT_TICK_EXACT"
@@ -546,6 +619,10 @@ def run_market(market, args, start_ms, end_ms):
                     "mark_price_coverage_end_time": mark_history.get("coverage_end_time"),
                     "mark_price_interval_probes": mark_history.get("interval_probes", {}),
                     "mark_price_interval_errors": mark_history.get("interval_errors", {}),
+                    "mark_price_archive_coverage_start_time": mark_history.get("archive_coverage_start_time"),
+                    "mark_price_archive_coverage_end_time": mark_history.get("archive_coverage_end_time"),
+                    "mark_price_archive_gap_count": mark_history.get("archive_gap_count", 0),
+                    "mark_price_archive_conflict_count": mark_history.get("archive_conflict_count", 0),
                     "error": funding_error,
                     "policy": "SETTLEMENT_MINUTE_MARK_OPEN_PROXY_FAIL_CLOSED_ON_AMBIGUITY",
                 }
