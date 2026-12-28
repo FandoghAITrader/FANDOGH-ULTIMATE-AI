@@ -2399,7 +2399,10 @@ class UltimateAI:
                 logger.exception("Cross-market stress monitor failed")
                 cross_market_context = {
                     "status": "UNKNOWN",
-                    "risk_multiplier": 1.0,
+                    # Monitor failure is not evidence of normal conditions.
+                    # Apply the same conservative PAPER haircut as other UNKNOWN
+                    # cross-market data states.
+                    "risk_multiplier": 0.75,
                     "reasons": ["CROSS_MARKET_MONITOR_EXCEPTION"],
                     "metrics": {},
                     "mode": "PAPER_ONLY",
