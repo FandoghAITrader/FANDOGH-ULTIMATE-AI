@@ -109,8 +109,16 @@ def evaluate_event(event_name, event_payload, scheduled_runs, now=None):
     created = parse_timestamp(latest.get("created_at"))
     age = now - created if created else None
     conclusion = latest.get("conclusion") or latest.get("status") or "unknown"
-    if latest.get("status") == "completed" and conclusion != "success":
+    status = latest.get("status")
+    if status == "completed" and conclusion != "success":
         detail, kind = "آخرین اجرای زمان‌بندی‌شده ناموفق بوده است.", "failed_run"
+    elif status in {"queued", "in_progress"}:
+        if age is not None and age <= STALE_AFTER:
+            return None
+        detail, kind = (
+            "اجرای زمان‌بندی‌شده بیش از ۲۰ دقیقه در صف یا حالت اجرا مانده است؛ احتمال گیرکردن اجرا وجود دارد.",
+            "stalled_run",
+        )
     elif age is None or age > STALE_AFTER:
         detail, kind = "از آخرین اجرای زمان‌بندی‌شده بیش از ۲۰ دقیقه گذشته است.", "stale_schedule"
     else:
