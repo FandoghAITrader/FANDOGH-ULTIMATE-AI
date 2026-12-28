@@ -5,6 +5,7 @@ on:
   workflow_run:
     workflows:
       - Toobit Low-Timeframe Candle Archive
+      - Toobit Perpetual Order Book Archive
     types:
       - completed
   schedule:
@@ -36,11 +37,16 @@ jobs:
       - name: Audit all four market feeds
         run: python scripts/audit_market_history_archive.py --output archive_integrity_report.json
 
-      - name: Upload integrity report
+      - name: Audit order-book archive freshness and cadence
+        run: python scripts/audit_orderbook_archive.py --output orderbook_archive_quality_report.json
+
+      - name: Upload integrity reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: toobit-archive-integrity-report
-          path: archive_integrity_report.json
+          path: |
+            archive_integrity_report.json
+            orderbook_archive_quality_report.json
           if-no-files-found: warn
           retention-days: 30
