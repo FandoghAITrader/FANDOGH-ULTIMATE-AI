@@ -264,15 +264,16 @@ def issue_body(incident, incidents=None, risk=None):
         lines.extend([
             "## Operational risk (6-hour window)",
             f"- Level: {risk['level']} | heuristic score: {risk['score']}/100",
+            f"- Failure trend: {risk['failure_trend']} (recent 3h: {risk['recent_3h_failures']}, prior 3h: {risk['prior_3h_failures']})",
             f"- Runs observed: {risk['runs_observed']} | completed: {risk['completed_runs']} | failures: {risk['failed_runs']}",
             f"- Repeated workflows: {risk['repeated_workflows'] or 'none'}",
             f"- Note: {risk['description']}",
             "",
         ])
     lines.append(
-        "Safety: read-only diagnosis and reporting. Recovery dispatch is restricted "
-        "to the allowlisted read-only Toobit order-book archive workflow. No trading "
-        "workflow is dispatched, no PAPER records are changed, and no exchange orders are placed."
+        "Read-only monitor: it does not dispatch the trading workflow, change PAPER records, or place exchange orders. "
+        "Safe recovery dispatch is restricted to the allowlisted read-only Toobit order-book archive workflow. "
+        "Source-code repairs remain test-gated and are prepared for review rather than silently merged."
     )
     return "\n".join(lines)
 
