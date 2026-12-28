@@ -79,6 +79,52 @@ class MarketStressEngineTests(unittest.TestCase):
         self.assertEqual(result["status"], "WATCH")
         self.assertIn("EXTREME_ORDER_BOOK_IMBALANCE", result["reasons"])
 
+    def test_multi_candle_volatility_expansion_is_detected(self):
+        data = self.calm_candles()
+        for idx, move in zip(data.index[-3:], (1.2, 1.8, 2.4)):
+            base = 100.0 + (idx - (len(data) - 3)) * 0.0
+            data.loc[idx, ["open", "high", "low", "close"]] = [
+                base, base + move, base - 0.1, base + move * 0.5,
+            ]
+        result = self.engine.analyze(data, {})
+        self.assertIn("three_bar_range_ratio", result["metrics"])
+        self.assertIn(
+            "MULTI_CANDLE_VOLATILITY_EXPANSION",
+            result["reasons"],
+        )
+        self.assertEqual(result["status"], "WATCH")
+
+    def test_extreme_volume_with_price_shock_halts_entries(self):
+        data = self.calm_candles()
+        data.loc[data.index[-1], ["open", "high", "low", "close"]] = [
+            100.0, 102.0, 99.8, 101.5,
+        ]
+        data.loc[data.index[-1], "volume"] = 100.0
+        result = self.engine.analyze(data, {})
+        self.assertEqual(result["status"], "HALT")
+        self.assertIn(
+            "EXTREME_VOLUME_CONFIRMED_PRICE_SHOCK",
+            result["reasons"],
+        )
+
+    def test_volume_spike_without_price_shock_is_watch_not_halt(self):
+        data = self.calm_candles()
+        data.loc[data.index[-1], "volume"] = 50.0
+        result = self.engine.analyze(data, {})
+        self.assertEqual(result["status"], "WATCH")
+        self.assertIn("ABNORMAL_FUTURES_VOLUME_SPIKE", result["reasons"])
+
+    def test_expanded_rejection_wick_is_flagged(self):
+        data = self.calm_candles()
+        data.loc[data.index[-1], ["open", "high", "low", "close"]] = [
+            100.0, 102.0, 99.8, 100.1,
+        ]
+        result = self.engine.analyze(data, {})
+        self.assertIn(
+            "EXPANDED_CANDLE_WITH_EXTREME_REJECTION_WICK",
+            result["reasons"],
+        )
+
     def test_invalid_configuration_rejected(self):
         with self.assertRaises(ValueError):
             MarketStressEngine(watch_shock_atr=5, halt_shock_atr=4)
