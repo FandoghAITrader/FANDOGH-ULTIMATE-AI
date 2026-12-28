@@ -213,5 +213,22 @@ class MarketDataValidationTests(unittest.TestCase):
         self.assertFalse(result["depth_impact_eligible"])
 
 
+
+    def test_collapses_identical_duplicate_candles(self):
+        now = 2_000_000_000_000
+        frame = self.make_frame("5m", now)
+        frame = pd.concat([frame, frame.iloc[[-1]]], ignore_index=True)
+        result = validate_data(frame, "BTC/USD", "5m", now_ms=now)
+        self.assertEqual(len(result), TIMEFRAME_MIN_CANDLES["5m"])
+
+    def test_rejects_conflicting_duplicate_candles(self):
+        now = 2_000_000_000_000
+        frame = self.make_frame("5m", now)
+        duplicate = frame.iloc[[-1]].copy()
+        duplicate.loc[duplicate.index[0], "close"] = 100.5
+        frame = pd.concat([frame, duplicate], ignore_index=True)
+        with self.assertRaisesRegex(ValueError, "conflicting duplicate candle timestamp"):
+            validate_data(frame, "BTC/USD", "5m", now_ms=now)
+
 if __name__ == "__main__":
     unittest.main()
