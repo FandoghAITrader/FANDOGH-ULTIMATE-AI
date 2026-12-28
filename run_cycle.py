@@ -2,6 +2,7 @@ import json
 import logging
 import math
 import os
+import sys
 import tempfile
 from datetime import datetime, timezone
 
@@ -1440,17 +1441,91 @@ def reconcile_closed_paper_funding(bot):
         logger.exception("Closed PAPER futures funding reconciliation failed")
         return {"eligible": 0, "updated": 0, "failed": 1}
 
+def save_performance_state_or_fail(performance, exception_active=False):
+    """Never let an unsaved PAPER ledger produce a green workflow."""
+    try:
+        performance.save()
+    except Exception as error:
+        logger.exception("Performance save failed")
+        if not exception_active:
+            raise RuntimeError(
+                "PAPER performance state could not be saved; refusing a successful cycle."
+            ) from error
+
+
+def build_cycle_health_summary(
+    market_results, markets, analyzed_timeframes,
+    risk_budget_available=None, funding_reconciliation=None,
+):
+    """Render a truthful per-market PAPER cycle health summary for GitHub Actions."""
+    market_results = market_results if isinstance(market_results, dict) else {}
+    available = [
+        market for market in markets
+        if isinstance(market_results.get(market), dict)
+        and market_results[market].get("status") == "OK"
+    ]
+    unavailable = [market for market in markets if market not in available]
+    expected_timeframes = len(markets) * 2
+    if not available or analyzed_timeframes <= 0:
+        status = "FAILED"
+    elif (
+        unavailable
+        or analyzed_timeframes < expected_timeframes
+        or risk_budget_available is False
+        or (
+            isinstance(funding_reconciliation, dict)
+            and int(funding_reconciliation.get("failed", 0) or 0) > 0
+        )
+    ):
+        status = "DEGRADED"
+    else:
+        status = "HEALTHY"
+
+    lines = [
+        "## FANDOGH PAPER cycle health",
+        "",
+        f"- Overall status: **{status}**",
+        f"- Successfully analyzed market/timeframes: **{analyzed_timeframes}**",
+        f"- Markets with valid source data: **{len(available)}/{len(markets)}**",
+        f"- Portfolio risk budget: **{'AVAILABLE' if risk_budget_available is True else 'UNAVAILABLE / NOT VERIFIED' if risk_budget_available is False else 'NOT REPORTED'}**",
+        f"- Funding reconciliation failures: **{int(funding_reconciliation.get('failed', 0) or 0) if isinstance(funding_reconciliation, dict) else 'NOT REPORTED'}**",
+        "",
+        "| Market | Data status | Detail |",
+        "|---|---|---|",
+    ]
+    for market in markets:
+        item = market_results.get(market)
+        if isinstance(item, dict) and item.get("status") == "OK":
+            detail = "Valid market data received"
+            market_status = "OK"
+        else:
+            error = item.get("error") if isinstance(item, dict) else None
+            detail = str(error or "Market data unavailable").replace("|", "/")
+            market_status = "ERROR"
+        lines.append(f"| {market} | {market_status} | {detail} |")
+    return "\n".join(lines)
+
+
+def append_github_step_summary(summary):
+    """Append cycle health to the Actions summary when running on GitHub."""
+    summary_path = os.getenv("GITHUB_STEP_SUMMARY")
+    if not summary_path:
+        return
+    with open(summary_path, "a", encoding="utf-8") as summary_file:
+        summary_file.write(summary + "\n")
+
+
 def run_cycle():
     bot = UltimateAI()
     performance_saved_before_report = False
 
     try:
         # Read-only risk audit runs even when no signal candidate is produced.
-        log_portfolio_risk_snapshot(bot)
+        risk_budget = log_portfolio_risk_snapshot(bot)
         bot.deliver_pending_notifications()
 
         # Reconcile closed PAPER futures before this cycle's market scan.
-        reconcile_closed_paper_funding(bot)
+        funding_reconciliation = reconcile_closed_paper_funding(bot)
 
         try:
             market_results = fetch_market_data()
@@ -1480,6 +1555,7 @@ def run_cycle():
 
         candidates = []
         market_status = []
+        analyzed_timeframes = 0
 
         now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
 
@@ -1602,6 +1678,7 @@ def run_cycle():
                             signal_item,
                             timeframe=signal_timeframe,
                         )
+                        analyzed_timeframes += 1
 
                         if payload is not None:
                             candidates.append(payload)
@@ -1629,6 +1706,21 @@ def run_cycle():
                     f"⚠️ {market}: خطا در آماده‌سازی داده "
                     f"({type(error).__name__})."
                 )
+
+        cycle_summary = build_cycle_health_summary(
+            market_results,
+            bot.MARKETS,
+            analyzed_timeframes,
+            risk_budget_available=risk_budget is not None,
+            funding_reconciliation=funding_reconciliation,
+        )
+        append_github_step_summary(cycle_summary)
+        logger.info("%s", cycle_summary)
+        if analyzed_timeframes <= 0:
+            raise RuntimeError(
+                "PAPER cycle produced no successful market/timeframe analysis; "
+                "marking the workflow failed instead of reporting a false green run."
+            )
 
         # Each market is independent: deliver every approved candidate.
         if candidates:
@@ -1687,10 +1779,10 @@ def run_cycle():
 
     finally:
         if not performance_saved_before_report:
-            try:
-                bot.performance.save()
-            except Exception:
-                logger.exception("Performance save failed")
+            save_performance_state_or_fail(
+                bot.performance,
+                exception_active=sys.exc_info()[0] is not None,
+            )
 
         try:
             bot.telegram.close()

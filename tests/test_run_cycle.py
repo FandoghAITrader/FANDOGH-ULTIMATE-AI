@@ -2,7 +2,89 @@ import unittest
 from datetime import datetime, timezone
 from unittest.mock import Mock
 
-from run_cycle import log_portfolio_risk_snapshot, register_approved_candidates
+from run_cycle import (
+    build_cycle_health_summary,
+    log_portfolio_risk_snapshot,
+    register_approved_candidates,
+    save_performance_state_or_fail,
+)
+
+
+class PerformancePersistenceSafetyTests(unittest.TestCase):
+    def test_save_failure_fails_the_cycle_when_no_other_error_is_active(self):
+        performance = Mock()
+        performance.save.side_effect = OSError("disk unavailable")
+        with self.assertRaisesRegex(RuntimeError, "refusing a successful cycle"):
+            save_performance_state_or_fail(performance)
+        performance.save.assert_called_once_with()
+
+    def test_save_failure_does_not_mask_an_existing_cycle_error(self):
+        performance = Mock()
+        performance.save.side_effect = OSError("disk unavailable")
+        save_performance_state_or_fail(performance, exception_active=True)
+        performance.save.assert_called_once_with()
+
+
+class CycleHealthSummaryTests(unittest.TestCase):
+    def test_all_markets_unavailable_is_failed_not_green(self):
+        summary = build_cycle_health_summary(
+            {"BTC/USD": {"status": "ERROR", "error": "timeout"},
+             "XAU/USD": {"status": "ERROR", "error": "stale"}},
+            ["BTC/USD", "XAU/USD"],
+            analyzed_timeframes=0,
+        )
+        self.assertIn("Overall status: **FAILED**", summary)
+        self.assertIn("BTC/USD | ERROR | timeout", summary)
+        self.assertIn("XAU/USD | ERROR | stale", summary)
+
+    def test_partial_market_availability_is_degraded(self):
+        summary = build_cycle_health_summary(
+            {"BTC/USD": {"status": "OK"},
+             "XAU/USD": {"status": "ERROR", "error": "market closed"}},
+            ["BTC/USD", "XAU/USD"],
+            analyzed_timeframes=2,
+        )
+        self.assertIn("Overall status: **DEGRADED**", summary)
+        self.assertIn("1/2", summary)
+
+    def test_incomplete_timeframe_analysis_is_degraded(self):
+        summary = build_cycle_health_summary(
+            {"BTC/USD": {"status": "OK"}, "XAU/USD": {"status": "OK"}},
+            ["BTC/USD", "XAU/USD"],
+            analyzed_timeframes=1,
+        )
+        self.assertIn("Overall status: **DEGRADED**", summary)
+
+    def test_unavailable_risk_budget_is_reported_as_degraded(self):
+        summary = build_cycle_health_summary(
+            {"BTC/USD": {"status": "OK"}, "XAU/USD": {"status": "OK"}},
+            ["BTC/USD", "XAU/USD"],
+            analyzed_timeframes=4,
+            risk_budget_available=False,
+            funding_reconciliation={"eligible": 0, "updated": 0, "failed": 0},
+        )
+        self.assertIn("Overall status: **DEGRADED**", summary)
+        self.assertIn("UNAVAILABLE / NOT VERIFIED", summary)
+
+    def test_funding_reconciliation_failure_is_reported_as_degraded(self):
+        summary = build_cycle_health_summary(
+            {"BTC/USD": {"status": "OK"}, "XAU/USD": {"status": "OK"}},
+            ["BTC/USD", "XAU/USD"],
+            analyzed_timeframes=4,
+            risk_budget_available=True,
+            funding_reconciliation={"eligible": 2, "updated": 1, "failed": 1},
+        )
+        self.assertIn("Overall status: **DEGRADED**", summary)
+        self.assertIn("Funding reconciliation failures: **1**", summary)
+
+    def test_both_markets_with_successful_analysis_are_healthy(self):
+        summary = build_cycle_health_summary(
+            {"BTC/USD": {"status": "OK"}, "XAU/USD": {"status": "OK"}},
+            ["BTC/USD", "XAU/USD"],
+            analyzed_timeframes=4,
+        )
+        self.assertIn("Overall status: **HEALTHY**", summary)
+        self.assertIn("2/2", summary)
 
 
 class RegisterApprovedCandidatesTests(unittest.TestCase):

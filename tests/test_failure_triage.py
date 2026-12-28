@@ -59,14 +59,32 @@ class FailureTriageTests(unittest.TestCase):
         self.assertIn("never enable live orders", body)
         self.assertIn("does not edit source files", body)
 
-    def test_failure_triage_watches_watchdog_and_archive_audit(self):
+    def test_failure_triage_is_decoupled_from_workflow_completion_events(self):
         workflow_path = os.path.join(
             os.path.dirname(__file__), "..", ".github", "workflows", "failure-triage.yml"
         )
         with open(workflow_path, encoding="utf-8") as workflow_file:
             workflow = workflow_file.read()
-        self.assertIn('"FANDOGH Execution Watchdog"', workflow)
-        self.assertIn('"Toobit Archive Integrity Audit"', workflow)
+        triggers = workflow.split("on:", 1)[1].split("permissions:", 1)[0]
+        self.assertNotIn("workflow_run:", triggers)
+        self.assertIn("schedule:", triggers)
+        self.assertIn("workflow_dispatch:", triggers)
+        self.assertIn('cron: "7,22,37,52 * * * *"', triggers)
+
+    def test_failure_triage_does_not_subscribe_to_monitor_completion_events(self):
+        workflow_path = os.path.join(
+            os.path.dirname(__file__), "..", ".github", "workflows", "failure-triage.yml"
+        )
+        with open(workflow_path, encoding="utf-8") as workflow_file:
+            workflow = workflow_file.read()
+        triggers = workflow.split("on:", 1)[1].split("permissions:", 1)[0]
+        for workflow_name in (
+            "FANDOGH Failure Triage",
+            "FANDOGH Execution Watchdog",
+            "FANDOGH ULTIMATE AI",
+            "Toobit Perpetual Order Book Archive",
+        ):
+            self.assertNotIn(workflow_name, triggers)
 
     @patch.object(failure_triage, "api_request")
     def test_triage_creates_one_issue_and_deduplicates(self, api):
