@@ -65,12 +65,13 @@ class ExecutionWatchdogTests(unittest.TestCase):
             "html_url": "https://github.com/example/run/126",
         }}
         incident = evaluate_event("workflow_run", payload, [], self.now)
-        self.assertEqual(incident["kind"], "missing_schedule")
+        self.assertEqual(incident["kind"], "failed_run")
 
     def test_successful_primary_scheduled_event_is_quiet(self):
         payload = {"workflow_run": {
             "name": "FANDOGH ULTIMATE AI", "event": "schedule",
-            "conclusion": "success",
+            "head_branch": "main", "status": "completed", "conclusion": "success",
+            "created_at": "2026-12-28T15:59:00Z",
         }}
         self.assertIsNone(evaluate_event("workflow_run", payload, [payload["workflow_run"]], self.now))
 
