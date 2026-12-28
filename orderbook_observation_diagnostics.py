@@ -28,6 +28,8 @@ def summarize_orderbook_observations(trades):
     for row in rows:
         age = row.get("book_age_seconds")
         spread = row.get("spread_bps")
+        if spread is None:
+            spread = row.get("entry_quote_spread_bps")
         if isinstance(age, (int, float)) and not isinstance(age, bool) and math.isfinite(age) and age >= 0:
             ages.append(float(age))
         if isinstance(spread, (int, float)) and not isinstance(spread, bool) and math.isfinite(spread) and spread > 0:
