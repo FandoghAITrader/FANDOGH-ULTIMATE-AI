@@ -253,10 +253,10 @@ def eligible_archive_retry(run, now=None):
     if run.get("conclusion") not in {"failure", "timed_out"}:
         return False
     try:
-        attempt = int(run.get("run_attempt", 1))
+        attempt = int(run.get("run_attempt", 0))
     except (TypeError, ValueError):
         return False
-    if attempt >= SAFE_RETRY_MAX_ATTEMPTS:
+    if attempt != 1 or attempt >= SAFE_RETRY_MAX_ATTEMPTS:
         return False
     created = parse_timestamp(run.get("created_at"))
     if created is None:
