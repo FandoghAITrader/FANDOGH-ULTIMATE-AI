@@ -26,7 +26,8 @@ class FakeUltimateAI:
             "strategy": "FANDOGH_MULTI_FACTOR",
             "signal_candle_time": item["candles"][-1]["time"],
             "risk": {"entry": 100.5},
-            "market_context": {"atr": 12.5},
+            "market_context": {"atr": 12.5, "market_regime": "TREND"},
+            "reasons": ["closed-candle trend confirmation"],
         }
 
 
@@ -70,6 +71,8 @@ class ProductionSignalProviderTests(unittest.TestCase):
         self.assertEqual(result["signal"], "LONG")
         self.assertEqual(result["atr"], 12.5)
         self.assertEqual(result["quality_score"], 78.5)
+        self.assertEqual(result["signal_context"]["market_regime"], "TREND")
+        self.assertEqual(result["signal_reasons"], ["closed-candle trend confirmation"])
         self.assertEqual(ai.last_market, "BTC/USD")
         self.assertEqual(ai.last_timeframe, "1h")
         self.assertEqual(ai.last_item["signal_timeframe"], "1h")

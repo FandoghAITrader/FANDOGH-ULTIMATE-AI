@@ -62,6 +62,8 @@ class WalkForwardBacktesterTests(unittest.TestCase):
                     "signal": "LONG",
                     "atr": 1.0,
                     "strategy": "TREND_FOLLOWING",
+                    "signal_context": {"market_regime": "TREND", "rsi": 58.0},
+                    "signal_reasons": ["trend aligned"],
                 }
             return {"signal": "WAIT"}
 
@@ -76,6 +78,9 @@ class WalkForwardBacktesterTests(unittest.TestCase):
         self.assertEqual(trade["entry_candle_time"], int(frame.iloc[3]["time"]))
         self.assertEqual(trade["status"], "CLOSED")
         self.assertEqual(trade["reason"], "TP3")
+        self.assertEqual(trade["signal_context"]["market_regime"], "TREND")
+        self.assertEqual(trade["signal_context"]["rsi"], 58.0)
+        self.assertEqual(trade["signal_reasons"], ["trend aligned"])
         self.assertIsInstance(trade["exit_candle_time"], int)
         self.assertEqual(len(trade["target_hit_candle_times"]), 3)
         self.assertTrue(all(
