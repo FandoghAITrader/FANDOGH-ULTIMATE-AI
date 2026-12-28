@@ -11,6 +11,7 @@ from scripts.archive_toobit_mark_prices_1m import (
     collect_feed,
     fetch_history,
     latest_archived_timestamp,
+    earliest_archived_timestamp,
     normalize_rows,
 )
 
@@ -123,6 +124,39 @@ class ToobitMarkPriceArchiveTests(unittest.TestCase):
                         "BTC_USDT_PERPETUAL", self.symbol, now_ms,
                     )
             self.assertFalse(list(Path(directory).rglob("*.csv")))
+
+    def test_existing_short_archive_is_backfilled_to_full_bootstrap_horizon(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            now_ms = self.base + 5 * INTERVAL_MS
+            start_ms = self.base + 2 * INTERVAL_MS
+            end_ms = self.base + 4 * INTERVAL_MS
+            append_archive(root, "BTC_USDT_PERPETUAL", [{
+                "time": end_ms,
+                "open": "100", "high": "102", "low": "99", "close": "101",
+            }])
+            candles = [
+                {
+                    "time": timestamp,
+                    "open": "100", "high": "102", "low": "99", "close": "101",
+                }
+                for timestamp in range(start_ms, end_ms + INTERVAL_MS, INTERVAL_MS)
+            ]
+            with patch("scripts.archive_toobit_mark_prices_1m.DAY_MS", 3 * INTERVAL_MS), patch(
+                "scripts.archive_toobit_mark_prices_1m.BOOTSTRAP_DAYS", 1
+            ), patch(
+                "scripts.archive_toobit_mark_prices_1m.fetch_history",
+                return_value=(candles, []),
+            ) as fetch:
+                result = collect_feed(
+                    FakeSession([]), root, "BTC_USDT_PERPETUAL",
+                    self.symbol, now_ms,
+                )
+            self.assertEqual(result["mode"], "backfill")
+            self.assertEqual(result["downloaded"], 3)
+            self.assertEqual(fetch.call_args.args[2], start_ms)
+            self.assertEqual(earliest_archived_timestamp(root, "BTC_USDT_PERPETUAL"), start_ms)
+            self.assertEqual(latest_archived_timestamp(root, "BTC_USDT_PERPETUAL"), end_ms)
 
     def test_archive_is_idempotent_and_latest_timestamp_is_readable(self):
         candles = [
