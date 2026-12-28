@@ -3,6 +3,7 @@ import csv
 import json
 import math
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -139,29 +140,52 @@ def append_snapshot(root, snapshot):
     return {"status": "ARCHIVED", "path": str(path), "added": 1}
 
 
+
+def collect_snapshots(
+    session, root=ROOT, sample_count=3, interval_seconds=60,
+    sleep_fn=time.sleep, clock_fn=None,
+):
+    """Collect multiple fresh read-only depth snapshots per scheduled run."""
+    if isinstance(sample_count, bool) or int(sample_count) < 1:
+        raise ValueError("sample_count must be a positive integer")
+    if isinstance(interval_seconds, bool) or float(interval_seconds) < 0:
+        raise ValueError("interval_seconds must be non-negative")
+    results, errors = [], []
+    for sample_index in range(int(sample_count)):
+        for market, symbol in MARKETS.values():
+            try:
+                now_ms = int(clock_fn() if clock_fn is not None else
+                             datetime.now(tz=timezone.utc).timestamp() * 1000)
+                snapshot = fetch_snapshot(session, market, symbol, now_ms)
+                result = append_snapshot(root, snapshot)
+                result.update({
+                    "market": market, "symbol": symbol,
+                    "timestamp_utc": snapshot["timestamp_utc"],
+                    "spread_bps": round(snapshot["spread_bps"], 6),
+                    "quantity_unit": QUANTITY_UNIT,
+                    "sample_index": sample_index + 1,
+                })
+                results.append(result)
+                print(json.dumps(result, sort_keys=True))
+            except Exception as error:
+                message = {"market": market, "symbol": symbol,
+                           "sample_index": sample_index + 1,
+                           "status": "ERROR", "error": str(error)}
+                errors.append(message)
+                print(json.dumps(message, sort_keys=True), file=sys.stderr)
+        if sample_index < int(sample_count) - 1:
+            sleep_fn(float(interval_seconds))
+    return results, errors
+
+
 def main():
     session = requests.Session()
-    session.headers.update({"User-Agent": "FANDOGH-ULTIMATE-AI/2.0"})
-    now_ms = int(datetime.now(tz=timezone.utc).timestamp() * 1000)
-    errors = []
-    for _, (market, symbol) in MARKETS.items():
-        try:
-            snapshot = fetch_snapshot(session, market, symbol, now_ms)
-            result = append_snapshot(ROOT, snapshot)
-            result.update({
-                "market": market, "symbol": symbol,
-                "timestamp_utc": snapshot["timestamp_utc"],
-                "spread_bps": round(snapshot["spread_bps"], 6),
-                "quantity_unit": QUANTITY_UNIT,
-            })
-            print(json.dumps(result, sort_keys=True))
-        except Exception as error:
-            message = {"market": market, "symbol": symbol, "status": "ERROR", "error": str(error)}
-            errors.append(message)
-            print(json.dumps(message, sort_keys=True), file=sys.stderr)
+    session.headers.update({"User-Agent": "FANDOGH-ULTIMATE-AI/2.1"})
+    results, errors = collect_snapshots(session, sample_count=3, interval_seconds=60)
     print(json.dumps({
         "archive": "TOOBIT_USDT_PERPETUAL_ORDER_BOOK",
-        "read_only": True, "snapshot_interval_target": "5m",
+        "read_only": True, "samples_per_market_target": 3,
+        "sample_interval_seconds": 60, "snapshots_archived": len(results),
         "feeds_failed": len(errors), "quantity_unit": QUANTITY_UNIT,
     }, sort_keys=True))
     if errors:
