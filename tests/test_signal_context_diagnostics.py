@@ -124,6 +124,18 @@ class SignalContextDiagnosticsTests(unittest.TestCase):
         self.assertEqual(momentum["ALIGNED"]["expectancy_gross_r"], -1.0)
         breakout = attribution["by_strategy_and_alignment"]["BREAKOUT"]
         self.assertEqual(breakout["NEUTRAL"]["vote_observations"], 1)
+        self.assertEqual(
+            breakout["NEUTRAL"]["raw_direction_counts"],
+            {"LONG": 1},
+        )
+        self.assertEqual(
+            breakout["NEUTRAL"]["effective_direction_counts"],
+            {"WAIT": 1},
+        )
+        self.assertEqual(
+            breakout["NEUTRAL"]["breakout_validation_status_counts"],
+            {"REJECTED": 1},
+        )
         self.assertIsNone(breakout["NEUTRAL"]["funding_adjusted_net_pnl"])
 
     def test_empty_input_is_safe(self):
