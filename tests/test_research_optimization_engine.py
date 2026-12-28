@@ -209,6 +209,11 @@ class ResearchOptimizationEngineTests(unittest.TestCase):
         self.assertEqual(result[0]["evaluation_status"], "RECORDED_EXIT_PATH_MISMATCH")
         self.assertEqual(result[0]["recorded_exit_status"], "STOP_LOSS_TOUCHED")
         self.assertEqual(result[0]["replayed_path_status"], "NO_LEVEL_TOUCHED")
+        self.assertEqual(
+            result[0]["recorded_levels"],
+            {"entry": 100.0, "stop_loss": 98.0, "take_profits": [102.0, 104.0, 106.0]},
+        )
+        self.assertEqual(result[0]["recorded_exit_candle_time"], exit_time)
 
 if __name__ == "__main__":
     unittest.main()
