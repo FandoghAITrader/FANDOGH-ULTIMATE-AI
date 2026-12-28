@@ -46,6 +46,8 @@ TOOBIT_CONTRACT_TICKER_24HR_URL = (
 TOOBIT_MARK_PRICE_URL = "https://api.toobit.com/quote/v1/markPrice"
 TOOBIT_CONTRACT_BOOK_TICKER_URL = "https://api.toobit.com/quote/v1/contract/ticker/bookTicker"
 TOOBIT_CONTRACT_DEPTH_URL = "https://api.toobit.com/quote/v1/depth"
+# Toobit documents depth level quantities but does not define their unit for this endpoint.
+ORDER_BOOK_DEPTH_QUANTITY_UNIT = "UNVERIFIED_BY_PUBLIC_SPEC"
 TOOBIT_FUNDING_RATE_URL = "https://api.toobit.com/api/v1/futures/fundingRate"
 TOOBIT_EXCHANGE_INFO_URL = "https://api.toobit.com/api/v1/exchangeInfo"
 
@@ -511,7 +513,7 @@ def fetch_live_mark_price(market, now_ms=None):
 
 
 def fetch_live_order_book_depth(market, now_ms=None, limit=20):
-    """Fetch a fresh USDT-M perpetual depth snapshot and compute quantity imbalance."""
+    """Fetch a fresh USDT-M perpetual book; imbalance is dimensionless, depth units are not."""
     require_perpetual_market_config(market)
     if market not in MARKET_SYMBOLS or MARKET_SYMBOLS[market]["source"] != "TOOBIT_PERPETUAL":
         raise ValueError(f"Order-book depth is not configured for {market}")
@@ -578,6 +580,12 @@ def fetch_live_order_book_depth(market, now_ms=None, limit=20):
         "levels_received": min(len(bids), len(asks)), "time": timestamp,
         "age_seconds": max(0.0, age_seconds),
         "source": "TOOBIT_USDT_PERPETUAL_ORDER_BOOK_DEPTH", "symbol": symbol,
+        # Bid/ask ratios are dimensionless when both sides share the same feed.
+        # Absolute depth-to-notional impact remains disabled until Toobit
+        # explicitly documents this endpoint's quantity unit.
+        "depth_quantity_unit": ORDER_BOOK_DEPTH_QUANTITY_UNIT,
+        "depth_quantity_unit_verified": False,
+        "depth_impact_eligible": False,
     }
 
 
