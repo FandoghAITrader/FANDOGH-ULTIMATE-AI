@@ -65,7 +65,7 @@ class FailureTriageTests(unittest.TestCase):
         )
         with open(workflow_path, encoding="utf-8") as workflow_file:
             workflow = workflow_file.read()
-        triggers = workflow.split("permissions:", 1)[0]
+        triggers = workflow.split("on:", 1)[1].split("permissions:", 1)[0]
         self.assertNotIn("workflow_run:", triggers)
         self.assertIn("schedule:", triggers)
         self.assertIn("workflow_dispatch:", triggers)
