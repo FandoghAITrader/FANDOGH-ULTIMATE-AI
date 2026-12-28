@@ -67,6 +67,40 @@ class OpportunityReportTests(unittest.TestCase):
         )
         self.assertEqual(report["most_recent_opportunities"][0]["market"], "XAU/USD")
 
+    def test_includes_sanitized_replay_outcomes_without_price_levels(self):
+        report = build_report(
+            [{
+                "market": "BTC/USD",
+                "timeframe": "4h",
+                "direction": "LONG",
+                "latest_status": "REJECTED_MARKET_STRESS",
+                "replay_status": "COMPLETED",
+                "replay_plan": {
+                    "entry": 100.0,
+                    "stop_loss": 95.0,
+                    "take_profits": [105.0, 110.0, 115.0],
+                },
+                "replay_candles": [{"timestamp": 1}],
+                "replay_result": {
+                    "outcome": "TP3",
+                    "candles_examined": 3,
+                    "entry": 100.0,
+                    "stop_loss": 95.0,
+                },
+                "events": [],
+            }],
+            generated_at="fixed",
+        )
+        replay = report["summary"]["rejected_opportunity_replay"]
+        self.assertEqual(replay["plans_recorded"], 1)
+        self.assertEqual(replay["finalized_replays"], 1)
+        self.assertEqual(replay["outcomes"], {"TP3": 1})
+        sample = report["most_recent_opportunities"][0]
+        self.assertEqual(sample["replay_outcome"], "TP3")
+        self.assertEqual(sample["replay_candles_examined"], 3)
+        self.assertNotIn("entry", sample)
+        self.assertNotIn("stop_loss", sample)
+
     def test_empty_audit_is_a_valid_empty_report(self):
         report = build_report([], generated_at="fixed")
         self.assertEqual(report["summary"]["unique_opportunities"], 0)
