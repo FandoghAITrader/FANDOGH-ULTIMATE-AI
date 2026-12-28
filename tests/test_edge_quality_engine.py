@@ -38,11 +38,12 @@ class EdgeQualityEngineTests(unittest.TestCase):
         self.assertEqual(result["segments"][0]["status"], "DESCRIPTIVE_ONLY")
 
     def test_segment_learning_requires_complete_costs_sample_and_independent_days(self):
-        rows = [
+        rows = [trade(-0.5, 19000, market="BTC/USD", strategy="TREND")]
+        rows.extend(
             trade(2.0, 19000 + day, market="BTC/USD", strategy="TREND")
             for day in range(10)
             for _ in range(3)
-        ]
+        )
         result = evaluate_edge_quality(rows, minimum_group_trades=10)
         segment = result["segments"][0]
 
