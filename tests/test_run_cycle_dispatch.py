@@ -308,7 +308,7 @@ class RunCycleDispatchTests(unittest.TestCase):
         self.bot.register_and_send.assert_called_once_with(one_hour)
         statuses = [call.args[3] for call in audit_record.call_args_list]
         self.assertIn("SKIPPED_TIMEFRAME_SLOT", statuses)
-        self.assertIn("SELECTED_DAILY_CANDIDATE", statuses)
+        self.assertIn("SELECTED_TIMEFRAME_CANDIDATE", statuses)
 
     def test_invalid_candidate_scores_are_audited_without_blocking_valid_candidate(self):
         audit_record = Mock()
@@ -339,7 +339,7 @@ class RunCycleDispatchTests(unittest.TestCase):
         self.bot.register_and_send.assert_called_once_with(valid)
         statuses = [call.args[3] for call in audit_record.call_args_list]
         self.assertEqual(statuses.count("REJECTED_SELECTOR_VALIDATION"), 2)
-        self.assertIn("SELECTED_DAILY_CANDIDATE", statuses)
+        self.assertIn("SELECTED_TIMEFRAME_CANDIDATE", statuses)
 
     def test_existing_trade_blocks_the_global_timeframe_slot(self):
         from datetime import datetime, timezone
