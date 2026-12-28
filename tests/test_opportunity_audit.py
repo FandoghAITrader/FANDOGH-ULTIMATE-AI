@@ -7,6 +7,27 @@ from opportunity_audit import OpportunityAudit
 
 
 class OpportunityAuditTests(unittest.TestCase):
+    def test_detects_watch_only_delivery_for_exact_utc_timeframe_slot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "opportunities.json"
+            audit = OpportunityAudit(str(path))
+            candle_time = 1700000000000
+            slot = int((candle_time / 1000) // 3600)
+            audit.record(
+                "BTC/USD", "LONG", candle_time, "WATCH_ONLY_SENT",
+                "Budget unavailable", timeframe="1h",
+            )
+
+            self.assertTrue(
+                audit.has_timeframe_slot_status("1h", slot, "WATCH_ONLY_SENT")
+            )
+            self.assertFalse(
+                audit.has_timeframe_slot_status("1h", slot + 1, "WATCH_ONLY_SENT")
+            )
+            self.assertFalse(
+                audit.has_timeframe_slot_status("4h", slot, "WATCH_ONLY_SENT")
+            )
+
     def test_records_lifecycle_updates_for_same_market_candle(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "opportunities.json"

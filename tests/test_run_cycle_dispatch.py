@@ -357,6 +357,66 @@ class RunCycleDispatchTests(unittest.TestCase):
         self.assertEqual(registered, [])
         self.bot.register_and_send.assert_not_called()
 
+    def test_budget_blocked_best_candidate_is_sent_as_watch_only_without_registration(self):
+        audit_record = Mock()
+        slot_check = Mock(return_value=False)
+        self.bot.opportunity_audit = SimpleNamespace(
+            record=audit_record,
+            has_timeframe_slot_status=slot_check,
+        )
+        candidate = {
+            "market": "BTC/USD",
+            "signal": "LONG",
+            "quality_score": 91.5,
+            "timeframe": "4h",
+            "signal_candle_time": int(time.time() * 1000),
+            "watch_only": True,
+            "risk": {
+                "entry": 50000.0,
+                "stop_loss": 49000.0,
+                "take_profits": [51500.0, 52000.0, 53000.0],
+            },
+        }
+
+        registered = run_cycle.register_approved_candidates(self.bot, [candidate])
+
+        self.assertEqual(registered, [])
+        self.bot.register_and_send.assert_not_called()
+        self.bot.telegram.send_status.assert_called_once()
+        message = self.bot.telegram.send_status.call_args.args[0]
+        self.assertIn("WATCH ONLY", message)
+        self.assertIn("50,000.0000", message)
+        self.assertIn("49,000.0000", message)
+        self.assertIn("51,500.0000", message)
+        statuses = [call.args[3] for call in audit_record.call_args_list]
+        self.assertIn("WATCH_ONLY_SENT", statuses)
+        slot_check.assert_called_once()
+
+    def test_watch_only_alert_is_suppressed_when_slot_was_already_notified(self):
+        self.bot.opportunity_audit = SimpleNamespace(
+            record=Mock(),
+            has_timeframe_slot_status=Mock(return_value=True),
+        )
+        candidate = {
+            "market": "XAU/USD",
+            "signal": "SHORT",
+            "quality_score": 88.0,
+            "timeframe": "1h",
+            "signal_candle_time": int(time.time() * 1000),
+            "watch_only": True,
+            "risk": {
+                "entry": 2000.0,
+                "stop_loss": 2020.0,
+                "take_profits": [1970.0, 1960.0, 1940.0],
+            },
+        }
+
+        registered = run_cycle.register_approved_candidates(self.bot, [candidate])
+
+        self.assertEqual(registered, [])
+        self.bot.register_and_send.assert_not_called()
+        self.bot.telegram.send_status.assert_not_called()
+
     def test_only_one_best_candidate_is_registered_across_both_markets_per_slot(self):
         btc = {"market": "BTC/USD", "signal": "LONG", "quality_score": 82, "timeframe": "1h"}
         gold = {"market": "XAU/USD", "signal": "SHORT", "quality_score": 88, "timeframe": "1h"}

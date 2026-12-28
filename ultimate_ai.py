@@ -81,7 +81,8 @@ class UltimateAI:
 
     PAPER_BALANCE = 1000.0
     # Total reserved stop-loss risk across OPEN and REVIEW_REQUIRED paper positions.
-    MAX_AGGREGATE_RISK_PERCENT = 2.0
+    # Increased to 5% for PAPER capacity only; per-trade risk remains capped separately.
+    MAX_AGGREGATE_RISK_PERCENT = 5.0
     # Stop creating new PAPER entries after realized UTC-day losses reach 2%.
     DAILY_LOSS_LIMIT_PERCENT = 2.0
 
@@ -1556,18 +1557,28 @@ class UltimateAI:
             return None
 
         portfolio_budget = self.portfolio_risk_budget()
-        if portfolio_budget is None:
-            logger.info("%s: no safe aggregate paper risk budget remains", market)
-            self.record_opportunity(
-                market, proposed_direction, item, "REJECTED_RISK_BUDGET",
-                "No safe aggregate paper risk budget remains",
-                indicators=indicators, strategy=strategy,
-                timeframe_results=timeframe_results, decision=decision,
+        watch_only_budget_blocked = portfolio_budget is None
+        if watch_only_budget_blocked:
+            # Build transparent WATCH ONLY levels using the unchanged per-trade
+            # PAPER risk ceiling. This amount is never reserved or registered.
+            per_trade_risk_cap = (
+                self.PAPER_BALANCE
+                * float(self.risk_engine.max_risk_percent)
+                / 100.0
             )
-            return None
+            if not self.valid_number(per_trade_risk_cap) or per_trade_risk_cap <= 0:
+                logger.error("%s: cannot calculate WATCH ONLY reference risk", market)
+                return None
+            base_risk_amount = per_trade_risk_cap
+            logger.info(
+                "%s: aggregate PAPER budget unavailable; evaluating WATCH ONLY candidate",
+                market,
+            )
+        else:
+            base_risk_amount = portfolio_budget["available"]
 
         adaptive_budget = AdaptiveRiskBudget().calculate(
-            base_risk_amount=portfolio_budget["available"],
+            base_risk_amount=base_risk_amount,
             market_regime=market_regime,
             daily_loss=daily_loss,
         )
@@ -2023,7 +2034,16 @@ class UltimateAI:
             "timeframe": signal_timeframe,
             "signal_candle_time": candle_time,
             "market_context": market_context,
-            "aggregate_risk_cap": portfolio_budget["aggregate_cap"],
+            "aggregate_risk_cap": (
+                portfolio_budget["aggregate_cap"]
+                if isinstance(portfolio_budget, dict)
+                else self.PAPER_BALANCE * self.MAX_AGGREGATE_RISK_PERCENT / 100.0
+            ),
+            "watch_only": bool(watch_only_budget_blocked),
+            "watch_only_reason": (
+                "AGGREGATE_PAPER_RISK_BUDGET_UNAVAILABLE"
+                if watch_only_budget_blocked else None
+            ),
         }
 
     def record_signal_registration(self, payload, status, reason, signal_id=None):
