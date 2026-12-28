@@ -1,0 +1,85 @@
+name: FANDOGH PAPER EDGE EVIDENCE
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 1"
+  push:
+    branches:
+      - main
+    paths:
+      - "walk_forward_backtest.py"
+      - "profitability_evidence.py"
+      - "run_paper_backtest.py"
+      - "production_signal_provider.py"
+      - "market_data.py"
+      - "execution_cost_engine.py"
+      - "funding_engine.py"
+      - "risk_engine.py"
+      - "strategy_engine.py"
+      - "decision_engine.py"
+      - "indicators.py"
+      - "multi_timeframe.py"
+      - "tests/test_profitability_evidence.py"
+      - ".github/workflows/paper-edge-evidence.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fandogh-paper-edge-evidence
+  cancel-in-progress: false
+
+jobs:
+  paper-edge-evidence:
+    name: 16-day 1h production PAPER walk-forward
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout current main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: requirements.txt
+
+      - name: Install project dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Test profitability evidence gate
+        run: |
+          python -m unittest tests.test_profitability_evidence -v
+          python -m unittest tests.test_walk_forward_backtest -v
+
+      - name: Run production-signal PAPER walk-forward for both markets
+        env:
+          PAPER_BTC_FEE_RATE: ${{ vars.PAPER_BTC_FEE_RATE }}
+          PAPER_BTC_SLIPPAGE_BPS: ${{ vars.PAPER_BTC_SLIPPAGE_BPS }}
+          PAPER_XAU_FEE_RATE: ${{ vars.PAPER_XAU_FEE_RATE }}
+          PAPER_XAU_SLIPPAGE_BPS: ${{ vars.PAPER_XAU_SLIPPAGE_BPS }}
+        run: |
+          python run_paper_backtest.py \
+            --market ALL \
+            --days 16 \
+            --timeframe 1h \
+            --warmup 250 \
+            --test-window 250 \
+            --step 250 \
+            --balance 1000 \
+            --risk-percent 1
+
+      - name: Upload full evidence report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fandogh-paper-edge-evidence-${{ github.run_id }}
+          path: backtest_results/*.json
+          if-no-files-found: warn
+          retention-days: 30
