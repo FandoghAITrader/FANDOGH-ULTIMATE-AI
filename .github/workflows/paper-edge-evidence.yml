@@ -33,7 +33,7 @@ concurrency:
 
 jobs:
   paper-edge-evidence:
-    name: 90-day 1h production PAPER walk-forward
+    name: 16-day 1h verified-history PAPER walk-forward
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -68,7 +68,7 @@ jobs:
         run: |
           python run_paper_backtest.py \
             --market ALL \
-            --days 90 \
+            --days 16 \
             --timeframe 1h \
             --warmup 250 \
             --test-window 250 \
