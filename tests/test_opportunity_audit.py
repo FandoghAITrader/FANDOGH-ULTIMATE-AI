@@ -281,6 +281,50 @@ class OpportunityAuditTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 OpportunityAudit(str(Path(directory) / "opportunities.json"), max_records=0)
 
+    def test_epoch_seconds_and_milliseconds_share_one_opportunity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "opportunities.json"
+            audit = OpportunityAudit(str(path))
+            audit.record(
+                "BTC/USD", "LONG", 1700000000, "ANALYTICAL_SETUP",
+                "Directional setup", timeframe="1h",
+            )
+            audit.record(
+                "BTC/USD", "LONG", 1700000000000, "REJECTED_ENTRY_CONFIRMATION",
+                "Entry not confirmed", timeframe="1h",
+            )
+
+            records = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(len(records), 1)
+            self.assertEqual(
+                records[0]["opportunity_id"],
+                "BTC/USD|1h|LONG|1700000000000",
+            )
+            self.assertEqual(records[0]["signal_candle_time"], "1700000000000")
+            self.assertEqual(records[0]["latest_status"], "REJECTED_ENTRY_CONFIRMATION")
+            self.assertEqual(len(records[0]["events"]), 2)
+
+    def test_equivalent_timezone_iso_timestamps_share_one_opportunity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "opportunities.json"
+            audit = OpportunityAudit(str(path))
+            audit.record(
+                "XAU/USD", "SHORT", "2026-12-28T12:00:00+00:00",
+                "ANALYTICAL_SETUP", "Setup", timeframe="4h",
+            )
+            audit.record(
+                "XAU/USD", "SHORT", "2026-12-28T13:00:00+01:00",
+                "WATCH_ONLY_SENT", "Risk budget full", timeframe="4h",
+            )
+
+            records = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(len(records), 1)
+            self.assertEqual(
+                records[0]["opportunity_id"],
+                "XAU/USD|4h|SHORT|1798459200000",
+            )
+            self.assertEqual(records[0]["signal_candle_time"], "1798459200000")
+
     def test_same_candle_time_is_separate_between_timeframes(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "opportunities.json"
