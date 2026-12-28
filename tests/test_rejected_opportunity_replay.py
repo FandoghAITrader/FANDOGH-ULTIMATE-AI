@@ -13,7 +13,9 @@ def setup(direction="LONG"):
         "market": "BTC/USD",
         "direction": direction,
         "data_source": "TOOBIT_PERPETUAL",
-        "instrument_type": "PERPETUAL",
+        "instrument_type": "USDT_PERPETUAL",
+        "contract_symbol": "BTC-SWAP-USDT",
+        "mode": "PAPER_ONLY",
         "decision_time": 1000,
         "entry": entry,
         "stop_loss": stop,
@@ -46,6 +48,24 @@ class RejectedOpportunityReplayTests(unittest.TestCase):
     def test_rejects_non_perpetual_provenance(self):
         data = setup()
         data["data_source"] = "TOOBIT_SPOT"
+        with self.assertRaises(ValueError):
+            replay_rejected_opportunity(data, [candle(2000, 100, 101, 99, 100)])
+
+    def test_rejects_generic_perpetual_type(self):
+        data = setup()
+        data["instrument_type"] = "PERPETUAL"
+        with self.assertRaises(ValueError):
+            replay_rejected_opportunity(data, [candle(2000, 100, 101, 99, 100)])
+
+    def test_rejects_wrong_contract_symbol(self):
+        data = setup()
+        data["contract_symbol"] = "BTC-USDT"
+        with self.assertRaises(ValueError):
+            replay_rejected_opportunity(data, [candle(2000, 100, 101, 99, 100)])
+
+    def test_rejects_non_paper_mode(self):
+        data = setup()
+        data["mode"] = "LIVE"
         with self.assertRaises(ValueError):
             replay_rejected_opportunity(data, [candle(2000, 100, 101, 99, 100)])
 
