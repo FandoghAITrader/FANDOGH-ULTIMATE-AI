@@ -515,9 +515,9 @@ class PerformanceEngineTests(unittest.TestCase):
         # The same market/timeframe remains capped even after closure.
         self.assertIsNone(self.engine.register_signal(report("BTC/USD", "1h")))
 
-        # A different market has its own independent daily slot.
+        # A different market has its own independent daily slot, but only once.
         self.assertEqual(self.engine.register_signal(report("XAU/USD", "1h")), 2)
-        self.assertEqual(self.engine.register_signal(report("XAU/USD", "1h")), 3)
+        self.assertIsNone(self.engine.register_signal(report("XAU/USD", "1h")))
 
     def test_daily_limit_fails_closed_on_invalid_existing_creation_timestamp(self):
         report = {
