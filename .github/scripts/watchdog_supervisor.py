@@ -65,9 +65,14 @@ def evaluate_component(check: dict, now: datetime | None = None) -> dict:
     observed_at = _parse_time(check.get("observed_at"))
     age_seconds = None
     stale = False
+    future_timestamp = False
     if observed_at is not None:
-        age_seconds = max(0, int((now - observed_at).total_seconds()))
-        if isinstance(max_age, (int, float)) and max_age >= 0:
+        raw_age = (now - observed_at).total_seconds()
+        future_timestamp = raw_age < -60
+        age_seconds = int(raw_age) if not future_timestamp else None
+        if future_timestamp:
+            stale = True
+        elif isinstance(max_age, (int, float)) and max_age >= 0:
             stale = age_seconds > max_age
     elif max_age is not None:
         stale = True
@@ -80,6 +85,7 @@ def evaluate_component(check: dict, now: datetime | None = None) -> dict:
         "status": state,
         "severity": severity,
         "stale": stale,
+        "future_timestamp": future_timestamp,
         "age_seconds": age_seconds,
         "detail": str(check.get("detail") or ""),
         "evidence_ref": str(check.get("evidence_ref") or ""),
@@ -102,8 +108,8 @@ def aggregate_health(checks: Iterable[dict], now: datetime | None = None) -> dic
     worst = max(
         normalized,
         key=lambda item: (
+            {"failed": 4, "degraded": 3, "unknown": 2, "healthy": 1}[item["status"]],
             SEVERITY_ORDER[item["severity"]],
-            {"failed": 3, "degraded": 2, "unknown": 1, "healthy": 0}[item["status"]],
         ),
         default=None,
     )
@@ -170,7 +176,7 @@ def build_supervisor_report(checks: Iterable[dict], incidents: Iterable[dict],
         unique[key] = {
             "fingerprint": key,
             "component": str(incident.get("component") or incident.get("kind") or "unknown"),
-            "severity": str(incident.get("severity") or "medium"),
+            "severity": str(incident.get("severity") or "medium").lower(),
             "detail": str(incident.get("detail") or ""),
             "run_id": incident.get("run_id"),
             "evidence_ref": str(incident.get("evidence_ref") or ""),
