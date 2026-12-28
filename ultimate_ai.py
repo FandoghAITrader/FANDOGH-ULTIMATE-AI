@@ -18,6 +18,7 @@ from signal_validator import SignalValidator
 from market_intelligence import MarketIntelligence
 from market_regime_engine import MarketRegimeEngine
 from market_stress_engine import MarketStressEngine
+from global_macro_event_monitor import GlobalMacroEventMonitor
 from strategy_regime_engine import (
     FakeBreakoutFilter,
     StrategyRegimeAdapter,
@@ -102,6 +103,7 @@ class UltimateAI:
 
         self.market_intelligence = MarketIntelligence()
         self.market_stress_engine = MarketStressEngine(require_live_context=True)
+        self.global_macro_monitor = GlobalMacroEventMonitor()
         self.liquidity_engine = LiquidityEngine()
         self.order_block_engine = OrderBlockEngine()
 
@@ -1469,16 +1471,29 @@ class UltimateAI:
             candidate_multiplier = market_stress.get("risk_multiplier", 1.0)
             if self.valid_number(candidate_multiplier):
                 stress_multiplier = min(1.0, max(0.0, float(candidate_multiplier)))
-        if stress_multiplier <= 0:
-            logger.warning("%s: market stress risk multiplier blocks new signal", market)
+
+        global_macro = item.get("global_macro", {})
+        macro_multiplier = 0.75
+        if isinstance(global_macro, dict):
+            candidate_macro_multiplier = global_macro.get("risk_multiplier", 0.75)
+            if self.valid_number(candidate_macro_multiplier):
+                macro_multiplier = min(1.0, max(0.0, float(candidate_macro_multiplier)))
+
+        combined_environment_multiplier = stress_multiplier * macro_multiplier
+        if combined_environment_multiplier <= 0:
+            logger.warning("%s: environment risk multiplier blocks new signal", market)
             return None
-        adaptive_budget["pre_stress_risk_amount"] = adaptive_budget["risk_amount"]
+        adaptive_budget["pre_environment_risk_amount"] = adaptive_budget["risk_amount"]
         adaptive_budget["market_stress_multiplier"] = stress_multiplier
+        adaptive_budget["global_macro_multiplier"] = macro_multiplier
+        adaptive_budget["environment_risk_multiplier"] = round(
+            combined_environment_multiplier, 6
+        )
         adaptive_budget["risk_amount"] = round(
-            float(adaptive_budget["risk_amount"]) * stress_multiplier, 8
+            float(adaptive_budget["risk_amount"]) * combined_environment_multiplier, 8
         )
         adaptive_budget["risk_multiplier"] = round(
-            float(adaptive_budget["risk_multiplier"]) * stress_multiplier, 6
+            float(adaptive_budget["risk_multiplier"]) * combined_environment_multiplier, 6
         )
         if adaptive_budget["risk_amount"] <= 0:
             return None
@@ -1578,6 +1593,23 @@ class UltimateAI:
             "market_stress_metrics": (
                 market_stress.get("metrics", {})
                 if isinstance(market_stress, dict) else {}
+            ),
+            "global_macro_status": (
+                global_macro.get("status")
+                if isinstance(global_macro, dict) else "UNKNOWN"
+            ),
+            "global_macro_risk_multiplier": macro_multiplier,
+            "global_macro_events": (
+                global_macro.get("events", [])[:5]
+                if isinstance(global_macro, dict) else []
+            ),
+            "global_macro_successful_sources": (
+                global_macro.get("successful_sources", [])
+                if isinstance(global_macro, dict) else []
+            ),
+            "global_macro_failed_sources": (
+                global_macro.get("failed_sources", [])
+                if isinstance(global_macro, dict) else []
             ),
 
             "trend": structure.get("trend"),
@@ -2037,6 +2069,31 @@ class UltimateAI:
         try:
             self.deliver_pending_notifications()
 
+            # Read official macro-policy headlines once per scan cycle. Feed
+            # failures are explicit UNKNOWN/DEGRADED states, never NORMAL.
+            try:
+                macro_context = self.global_macro_monitor.assess()
+            except Exception:
+                logger.exception("Global macro event monitor failed")
+                macro_context = {
+                    "status": "UNKNOWN",
+                    "risk_multiplier": 0.75,
+                    "events": [],
+                    "successful_sources": [],
+                    "failed_sources": ["MONITOR_EXCEPTION"],
+                    "mode": "PAPER_ONLY",
+                }
+            logger.info(
+                "GLOBAL MACRO RADAR | status=%s risk_multiplier=%s "
+                "high=%s medium=%s successful=%s failed=%s",
+                macro_context.get("status"),
+                macro_context.get("risk_multiplier"),
+                macro_context.get("high_impact_count"),
+                macro_context.get("medium_impact_count"),
+                macro_context.get("successful_sources"),
+                macro_context.get("failed_sources"),
+            )
+
             # Reconcile already-closed futures PAPER positions independently
             # of the live candle feed. Public historical data only; no orders.
             try:
@@ -2136,6 +2193,7 @@ class UltimateAI:
                     continue
 
                 try:
+                    item["global_macro"] = macro_context
                     rules = item.get("trading_rules")
                     rules = rules if isinstance(rules, dict) else {}
                     instrument_context = {
