@@ -79,29 +79,35 @@ class WalkForwardBacktester:
 
     @staticmethod
     def _trade_costs(direction, entry, exit_prices, position_size, cost_model, instrument_type):
-        if not isinstance(cost_model, dict) or not isinstance(position_size, dict):
+        """Estimate perpetual fees/slippage; net PnL remains withheld until funding."""
+        if (
+            instrument_type != "USDT_PERPETUAL"
+            or not isinstance(cost_model, dict)
+            or not isinstance(position_size, dict)
+        ):
             return None
         try:
             fee_rate = float(cost_model["fee_rate"])
             slippage_bps = float(cost_model["slippage_bps"])
             quantity = float(position_size["underlying_quantity"])
+            entry = float(entry)
+            exits = [float(value) for value in exit_prices]
         except (KeyError, TypeError, ValueError, OverflowError):
             return None
         if (
             not math.isfinite(fee_rate) or not 0 <= fee_rate < 0.05
             or not math.isfinite(slippage_bps) or not 0 <= slippage_bps <= 1000
             or not math.isfinite(quantity) or quantity <= 0
-            or not exit_prices
+            or not exits or not all(math.isfinite(value) and value > 0 for value in exits)
             or direction not in ("LONG", "SHORT")
-            or instrument_type not in ("SPOT", "USDT_PERPETUAL", "PAPER_SYNTHETIC_SHORT")
-            or not math.isfinite(float(entry)) or float(entry) <= 0
+            or not math.isfinite(entry) or entry <= 0
         ):
             return None
         slip = slippage_bps / 10000.0
         entry_fill = entry * (1 + slip if direction == "LONG" else 1 - slip)
         gross_pnl = pnl_after_slippage = exit_notional = 0.0
-        for index, raw_exit in enumerate(exit_prices):
-            units = quantity / 3.0 if index < len(exit_prices) - 1 else quantity - quantity / 3.0 * (len(exit_prices) - 1)
+        for index, raw_exit in enumerate(exits):
+            units = quantity / 3.0 if index < len(exits) - 1 else quantity - quantity / 3.0 * (len(exits) - 1)
             exit_fill = raw_exit * (1 - slip if direction == "LONG" else 1 + slip)
             if direction == "LONG":
                 gross_pnl += units * (raw_exit - entry)
@@ -113,33 +119,36 @@ class WalkForwardBacktester:
         fees = fee_rate * (quantity * entry_fill + exit_notional)
         slippage_cost = gross_pnl - pnl_after_slippage
         before_funding = pnl_after_slippage - fees
-        perpetual = instrument_type == "USDT_PERPETUAL"
-        synthetic_short = instrument_type == "PAPER_SYNTHETIC_SHORT"
         return {
             "gross_pnl": round(gross_pnl, 8),
             "fees": round(fees, 8),
             "slippage_bps": slippage_bps,
             "slippage_cost": round(slippage_cost, 8),
             "net_pnl_before_funding": round(before_funding, 8),
-            "net_pnl": (
-                None if perpetual or synthetic_short else round(before_funding, 8)
-            ),
+            "net_pnl": None,
             "funding_included": False,
-            "net_pnl_status": (
-                "FUNDING_NOT_INCLUDED" if perpetual
-                else "SYNTHETIC_SHORT_BORROW_COST_EXCLUDED" if synthetic_short
-                else "SPOT_COSTS_APPLIED"
-            ),
+            "net_pnl_status": "FUNDING_NOT_INCLUDED",
             "fee_rate": fee_rate,
             "cost_model_source": str(cost_model.get("source", "EXPLICIT_CONFIGURATION")),
         }
 
+
     def _simulate_trade(self, frame, entry_index, direction, atr, balance, risk_percent, tick_size, trading_rules=None, cost_model=None):
-        synthetic_short = (
-            isinstance(trading_rules, dict)
-            and trading_rules.get("instrument_type") == "SPOT"
-            and direction == "SHORT"
-        )
+        if isinstance(trading_rules, dict) and trading_rules.get("instrument_type") != "USDT_PERPETUAL":
+            return {
+                "status": "REJECTED",
+                "entry_index": entry_index,
+                "exit_index": None,
+                "direction": direction,
+                "entry": float(frame.iloc[entry_index]["open"]),
+                "stop_loss": None,
+                "take_profits": [],
+                "risk_budget": None,
+                "highest_target_hit": 0,
+                "gross_r": None,
+                "position_size": None,
+                "reason": "NON_PERPETUAL_INSTRUMENT_REJECTED",
+            }
         entry_bar = frame.iloc[entry_index]
         entry = float(entry_bar["open"])
         engine_risk_percent = float(
@@ -158,25 +167,7 @@ class WalkForwardBacktester:
         stop = float(risk["stop_loss"])
         targets = [float(value) for value in risk["take_profits"]]
         position_size = None
-        if synthetic_short:
-            # This is a virtual short for strategy evaluation only. Size it
-            # from the risk budget; do not pretend that spot exchange rules
-            # permit borrowing or short execution.
-            risk_distance = abs(entry - stop)
-            quantity = float(risk["risk_amount"]) / risk_distance
-            position_size = {
-                "quantity": quantity,
-                "quantity_unit": "BASE_ASSET",
-                "underlying_quantity": quantity,
-                "contract_multiplier": 1.0,
-                "notional_value": quantity * entry,
-                "estimated_stop_loss": float(risk["risk_amount"]),
-                "risk_budget": float(risk["risk_amount"]),
-                "risk_utilization_percent": 100.0,
-                "symbol": (trading_rules or {}).get("symbol"),
-                "instrument_type": "PAPER_SYNTHETIC_SHORT",
-                "sizing_mode": "PAPER_ONLY_SYNTHETIC_SHORT",
-            }
+        if trading_rules is not None:
         elif trading_rules is not None:
             try:
                 position_size = calculate_position_size({
@@ -335,27 +326,19 @@ class WalkForwardBacktester:
             and item["costs"].get("net_pnl_before_funding") is not None
         ]
         complete_cost_coverage = bool(closed) and len(cost_records) == len(closed)
-        has_synthetic_short = any(
-            item.get("net_pnl_status") == "SYNTHETIC_SHORT_BORROW_COST_EXCLUDED"
-            for item in cost_records
-        )
-        # Preserve compatibility with older/per-test perpetual cost records
-        # that carry net_pnl=None but predate the explicit status field.
         has_perpetual = any(
             item.get("net_pnl") is None
-            and item.get("net_pnl_status") != "SYNTHETIC_SHORT_BORROW_COST_EXCLUDED"
+            or not item.get("funding_included")
             for item in cost_records
         )
         if not complete_cost_coverage:
             net_status = "INCOMPLETE_COST_COVERAGE" if closed else "NO_CLOSED_TRADES"
         elif has_perpetual:
             net_status = "FUNDING_NOT_INCLUDED"
-        elif has_synthetic_short:
-            net_status = "SYNTHETIC_SHORT_BORROW_COST_EXCLUDED"
         elif all(item.get("funding_included") for item in cost_records):
             net_status = "COMPLETE_WITH_HISTORICAL_FUNDING"
         else:
-            net_status = "COMPLETE_FOR_SPOT_ASSUMPTIONS"
+            net_status = "FUNDING_NOT_INCLUDED"
 
         return {
             "closed_trades": len(measured),
@@ -375,7 +358,7 @@ class WalkForwardBacktester:
             "net_pnl_status": net_status,
             "net_pnl": (
                 round(sum(item["net_pnl"] for item in cost_records), 8)
-                if complete_cost_coverage and not has_perpetual and not has_synthetic_short else None
+                if complete_cost_coverage and not has_perpetual else None
             ),
             "net_pnl_before_funding": (
                 round(sum(item["net_pnl_before_funding"] for item in cost_records), 8)
@@ -384,27 +367,19 @@ class WalkForwardBacktester:
             "statistical_evaluation": evaluate_trade_sample(measured, measured_timestamps),
             "funding_excluded_trades": sum(
                 item.get("net_pnl") is None
-                and item.get("net_pnl_status") != "SYNTHETIC_SHORT_BORROW_COST_EXCLUDED"
-                for item in cost_records
-            ),
-            "synthetic_short_borrow_cost_excluded_trades": sum(
-                item.get("net_pnl_status") == "SYNTHETIC_SHORT_BORROW_COST_EXCLUDED"
                 for item in cost_records
             ),
         }
 
     @classmethod
     def _summarize_by_execution_class(cls, trades):
-        """Separate executable spot longs from synthetic shorts and perpetual PAPER."""
+        """Separate validated perpetual PAPER trades from unclassified research rows."""
         grouped = {}
         for trade in trades:
             if not isinstance(trade, dict):
                 continue
             execution_class = trade.get("execution_class")
-            if execution_class not in (
-                "SPOT_EXECUTABLE", "SYNTHETIC_RESEARCH",
-                "PERPETUAL_PAPER", "UNCLASSIFIED",
-            ):
+            if execution_class not in ("PERPETUAL_PAPER", "UNCLASSIFIED", "INVALID_INSTRUMENT_REJECTED"):
                 execution_class = "UNCLASSIFIED"
             grouped.setdefault(execution_class, []).append(trade)
         return {
@@ -548,24 +523,14 @@ class WalkForwardBacktester:
                         trading_rules=trading_rules,
                         cost_model=cost_model,
                     )
-                if (
-                    isinstance(trading_rules, dict)
-                    and trading_rules.get("instrument_type") == "SPOT"
-                    and direction == "SHORT"
-                ):
-                    trade["paper_execution_mode"] = "SYNTHETIC_SHORT_PAPER_ONLY"
                 instrument_type = (
                     trading_rules.get("instrument_type")
                     if isinstance(trading_rules, dict) else None
                 )
-                if (
-                    instrument_type == "SPOT" and direction == "SHORT"
-                ):
-                    trade["execution_class"] = "SYNTHETIC_RESEARCH"
-                elif instrument_type == "SPOT":
-                    trade["execution_class"] = "SPOT_EXECUTABLE"
-                elif instrument_type == "USDT_PERPETUAL":
+                if instrument_type == "USDT_PERPETUAL":
                     trade["execution_class"] = "PERPETUAL_PAPER"
+                elif isinstance(trading_rules, dict):
+                    trade["execution_class"] = "INVALID_INSTRUMENT_REJECTED"
                 else:
                     trade["execution_class"] = "UNCLASSIFIED"
                 trade.update({
@@ -627,6 +592,8 @@ class WalkForwardBacktester:
                 if trading_rules is not None else "NOT_APPLIED"
             ),
             "exchange_rules_snapshot": trading_rules,
+            "instrument_policy": "TOOBIT_USDT_PERPETUAL_ONLY",
+            "spot_execution_supported": False,
             "summary": summary,
             "summary_by_strategy": self._summarize_by_strategy(all_trades),
             "summary_by_execution_class": self._summarize_by_execution_class(all_trades),
