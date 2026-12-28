@@ -119,7 +119,7 @@ class RejectedOpportunityReplayTests(unittest.TestCase):
         data["decision_time"] = 1_767_000_000
         result = replay_rejected_opportunity(
             data,
-            [candle(1_767_000_001, 100, 101, 99, 100)],
+            [candle(1_767_000_001, 100, 106, 99, 105)],
         )
         self.assertEqual(result["outcome"], "AMBIGUOUS")
         self.assertEqual(result["entry_trigger_candle_time"], 1_767_000_001_000)
