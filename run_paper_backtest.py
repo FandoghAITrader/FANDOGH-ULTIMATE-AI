@@ -21,6 +21,10 @@ from production_signal_provider import ProductionSignalProvider
 from walk_forward_backtest import WalkForwardBacktester
 from paper_metrics import PaperMetrics
 from funding_engine import apply_historical_funding
+from historical_orderbook_telemetry import (
+    observe_historical_entry_quote,
+    summarize_historical_entry_quotes,
+)
 
 
 logger = logging.getLogger("FANDOGH_BACKTEST")
@@ -561,6 +565,22 @@ def run_market(market, args, start_ms, end_ms):
                 )
             finally:
                 provider.close()
+
+            # Attach only a contemporaneous archived quote at or before the
+            # simulated entry-candle timestamp. These are observations, never
+            # fills; they do not alter entry prices, PnL, or signal approval.
+            for trade in result["trades"]:
+                trade["entry_quote_observation"] = observe_historical_entry_quote(
+                    trade=trade,
+                    market=market,
+                    trading_rules=rules,
+                    cost_model=cost_model,
+                    archive_root="data/order_book_history",
+                    max_age_seconds=120.0,
+                )
+            result["orderbook_entry_telemetry"] = (
+                summarize_historical_entry_quotes(result["trades"])
+            )
 
             if rules.get("instrument_type") == "USDT_PERPETUAL":
                 for trade in result["trades"]:
