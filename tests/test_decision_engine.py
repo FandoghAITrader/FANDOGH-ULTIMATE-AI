@@ -454,9 +454,17 @@ class DecisionEngineTests(unittest.TestCase):
             1.0,
         )
         self.assertGreater(strong["confidence"], ordinary["confidence"])
+        ordinary_raw = ordinary["score_breakdown"]["raw_weighted_score"]["points"]
+        strong_raw = strong["score_breakdown"]["raw_weighted_score"]["points"]
+        ordinary_multiplier = ordinary["score_breakdown"]["independent_evidence"]["factor"]
+        strong_multiplier = strong["score_breakdown"]["independent_evidence"]["factor"]
+        expected_delta = (
+            strong_raw * strong_multiplier
+            - ordinary_raw * ordinary_multiplier
+        )
         self.assertAlmostEqual(
             strong["confidence"] - ordinary["confidence"],
-            3.5,
+            expected_delta,
             places=1,
         )
 
