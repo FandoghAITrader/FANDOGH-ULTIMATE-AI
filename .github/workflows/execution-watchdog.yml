@@ -2,7 +2,7 @@ name: FANDOGH Execution Watchdog
 
 on:
   workflow_run:
-    workflows: ["FANDOGH ULTIMATE AI"]
+    workflows: ["FANDOGH ULTIMATE AI", "Toobit Low-Timeframe Candle Archive", "Toobit Perpetual Order Book Archive"]
     types: [completed]
   schedule:
     - cron: "*/15 * * * *"
