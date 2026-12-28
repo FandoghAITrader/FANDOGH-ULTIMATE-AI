@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 ROOT = "https://api.github.com"
 WATCHED = {
     "FANDOGH ULTIMATE AI": 15 * 60,
+    "FANDOGH SENTINEL X": 20 * 60,
     "FANDOGH Execution Watchdog": 30 * 60,
     "FANDOGH Failure Triage": 30 * 60,
     "Toobit Perpetual Order Book Archive": 15 * 60,
