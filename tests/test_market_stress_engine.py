@@ -56,6 +56,29 @@ class MarketStressEngineTests(unittest.TestCase):
         self.assertEqual(result["status"], "WATCH")
         self.assertLess(result["risk_multiplier"], 1.0)
 
+
+    def test_production_mode_does_not_treat_missing_live_context_as_normal(self):
+        engine = MarketStressEngine(require_live_context=True)
+        result = engine.analyze(self.calm_candles(), {})
+        self.assertEqual(result["status"], "WATCH")
+        self.assertLess(result["risk_multiplier"], 1.0)
+        self.assertIn("LIVE_ORDER_BOOK_CONTEXT_UNAVAILABLE", result["reasons"])
+        self.assertIn("LIVE_FUNDING_CONTEXT_UNAVAILABLE", result["reasons"])
+
+    def test_mark_price_basis_stress_reduces_risk(self):
+        result = self.engine.analyze(
+            self.calm_candles(), {"mark_basis_bps": 32.0},
+        )
+        self.assertEqual(result["status"], "WATCH")
+        self.assertIn("ABNORMAL_MARK_PRICE_BASIS", result["reasons"])
+
+    def test_extreme_depth_imbalance_reduces_risk(self):
+        result = self.engine.analyze(
+            self.calm_candles(), {"depth_imbalance_5": -0.91},
+        )
+        self.assertEqual(result["status"], "WATCH")
+        self.assertIn("EXTREME_ORDER_BOOK_IMBALANCE", result["reasons"])
+
     def test_invalid_configuration_rejected(self):
         with self.assertRaises(ValueError):
             MarketStressEngine(watch_shock_atr=5, halt_shock_atr=4)
