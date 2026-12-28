@@ -56,7 +56,7 @@ class ProductionSignalProviderTests(unittest.TestCase):
                 "1d": frame([cutoff - 86_400_000, cutoff]),
             },
             tick_size=0.1,
-            trading_rules={"symbol": "BTCUSDT", "status": "TRADING"},
+            trading_rules={"symbol": "BTC-SWAP-USDT", "instrument_type": "USDT_PERPETUAL", "status": "TRADING"},
             data_source="TEST_FIXTURE",
             signal_timeframe="1h",
             ai=ai,
@@ -81,7 +81,12 @@ class ProductionSignalProviderTests(unittest.TestCase):
         self.assertEqual(len(ai.last_item["timeframes"]["4h"]), 1)
         self.assertEqual(len(ai.last_item["timeframes"]["1d"]), 1)
         self.assertEqual(ai.last_item["timeframes"]["1h"][-1]["time"], last_open)
-        self.assertEqual(ai.last_item["data_source"], "TEST_FIXTURE")
+        self.assertEqual(ai.last_item["data_source"], "TOOBIT_PERPETUAL")
+        self.assertEqual(ai.last_item["historical_data_source"], "TEST_FIXTURE")
+        self.assertEqual(ai.last_item["source_symbol"], "BTC-SWAP-USDT")
+        self.assertEqual(result["signal_context"]["data_source"], "TOOBIT_PERPETUAL")
+        self.assertEqual(result["signal_context"]["historical_data_source"], "TEST_FIXTURE")
+        self.assertEqual(result["signal_context"]["contract_symbol"], "BTC-SWAP-USDT")
         self.assertEqual(ai.last_item["age_minutes"], 0.0)
         self.assertFalse(
             provider.ai.is_in_cooldown("BTC/USD", last_open, timeframe="1h")
@@ -101,7 +106,7 @@ class ProductionSignalProviderTests(unittest.TestCase):
                 "1d": frame([cutoff - 86_400_000, cutoff]),
             },
             tick_size=0.01,
-            trading_rules={"symbol": "XAU-SWAP-USDT"},
+            trading_rules={"symbol": "XAU-SWAP-USDT", "instrument_type": "USDT_PERPETUAL"},
             data_source="TEST_FIXTURE",
             signal_timeframe="4h",
             ai=ai,
@@ -132,10 +137,18 @@ class ProductionSignalProviderTests(unittest.TestCase):
                 market="BTC/USD",
                 timeframe_candles={"4h": frame([1_700_000_000_000])},
                 tick_size=0.1,
-                trading_rules={"symbol": "BTCUSDT"},
+                trading_rules={"symbol": "BTC-SWAP-USDT", "instrument_type": "USDT_PERPETUAL"},
                 data_source="TEST",
                 signal_timeframe="4h",
                 ai=FakeUltimateAI(),
+            )
+
+    def test_mismatched_historical_contract_rules_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, "exact Toobit USDT perpetual contract"):
+            ProductionSignalProvider(
+                market="BTC/USD", timeframe_candles={}, tick_size=0.1,
+                trading_rules={"symbol": "BTCUSDT", "instrument_type": "SPOT"},
+                data_source="TEST", ai=FakeUltimateAI(),
             )
 
     def test_missing_exchange_rules_are_rejected(self):
@@ -156,7 +169,7 @@ class ProductionSignalProviderTests(unittest.TestCase):
                 market="BTC/USD",
                 timeframe_candles={},
                 tick_size=0.1,
-                trading_rules={"symbol": "BTCUSDT"},
+                trading_rules={"symbol": "BTC-SWAP-USDT", "instrument_type": "USDT_PERPETUAL"},
                 data_source="TEST_FIXTURE",
                 signal_timeframe="1h",
             )
@@ -178,7 +191,7 @@ class ProductionSignalProviderTests(unittest.TestCase):
             market="XAU/USD",
             timeframe_candles={},
             tick_size=0.01,
-            trading_rules={"symbol": "XAU-SWAP-USDT"},
+            trading_rules={"symbol": "XAU-SWAP-USDT", "instrument_type": "USDT_PERPETUAL"},
             data_source="TEST",
             signal_timeframe="1h",
             ai=WaitingAI(),

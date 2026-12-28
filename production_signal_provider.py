@@ -12,6 +12,11 @@ import pandas as pd
 from ultimate_ai import UltimateAI
 
 
+MARKET_CONTRACTS = {
+    "BTC/USD": "BTC-SWAP-USDT",
+    "XAU/USD": "XAU-SWAP-USDT",
+}
+
 TIMEFRAME_MS = {
     "5m": 300_000,
     "15m": 900_000,
@@ -66,6 +71,12 @@ class ProductionSignalProvider:
             raise ValueError("Invalid tick_size")
         if not isinstance(trading_rules, dict) or not trading_rules:
             raise ValueError("Current exchange trading_rules are required")
+        expected_symbol = MARKET_CONTRACTS[market]
+        if (
+            trading_rules.get("symbol") != expected_symbol
+            or trading_rules.get("instrument_type") != "USDT_PERPETUAL"
+        ):
+            raise ValueError("Historical PAPER rules must identify the exact Toobit USDT perpetual contract")
 
         self.market = market
         self.signal_timeframe = signal_timeframe
@@ -147,7 +158,11 @@ class ProductionSignalProvider:
             "timeframes": timeframes,
             "tick_size": self.tick_size,
             "trading_rules": self.trading_rules,
-            "data_source": self.data_source,
+            # Keep historical candle provenance separate from the instrument
+            # identity consumed by read-only execution telemetry.
+            "data_source": "TOOBIT_PERPETUAL",
+            "source_symbol": self.trading_rules["symbol"],
+            "historical_data_source": self.data_source,
         }
         payload = self.ai.analyze_market(
             self.market, item, timeframe=self.signal_timeframe
@@ -188,9 +203,13 @@ class ProductionSignalProvider:
             "signal_candle_time": payload.get("signal_candle_time"),
             # Preserve the production analysis context for post-trade diagnostics.
             # This is metadata only; it does not change signal approval or sizing.
-            "signal_context": (
-                dict(context) if isinstance(context, dict) else {}
-            ),
+            "signal_context": {
+                **(dict(context) if isinstance(context, dict) else {}),
+                "data_source": "TOOBIT_PERPETUAL",
+                "historical_data_source": self.data_source,
+                "contract_symbol": self.trading_rules["symbol"],
+                "instrument_type": self.trading_rules["instrument_type"],
+            },
             "signal_reasons": (
                 list(payload.get("reasons", []))
                 if isinstance(payload.get("reasons"), (list, tuple))
