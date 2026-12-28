@@ -10,6 +10,7 @@ from execution_watchdog import (
     evaluate_event,
     evaluate_archive_health,
     evaluate_orderbook_archive_health,
+    should_dispatch_orderbook_archive,
     issue_body,
     scheduled_runs_with_event,
     telegram_alert_delivered,
@@ -240,6 +241,52 @@ class ExecutionWatchdogTests(unittest.TestCase):
             evaluate_orderbook_archive_health(runs, self.now)["kind"],
             "orderbook_missing_schedule",
         )
+
+    def test_recent_manual_orderbook_recovery_run_is_healthy(self):
+        runs = [{
+            "name": "Toobit Perpetual Order Book Archive",
+            "event": "workflow_dispatch", "head_branch": "main",
+            "status": "completed", "conclusion": "success",
+            "created_at": (self.now - timedelta(minutes=3)).isoformat(), "id": 410,
+        }]
+        self.assertIsNone(evaluate_orderbook_archive_health(runs, self.now))
+
+    def test_stale_orderbook_schedule_requests_safe_dispatch(self):
+        runs = [{
+            "name": "Toobit Perpetual Order Book Archive",
+            "event": "schedule", "head_branch": "main",
+            "status": "completed", "conclusion": "success",
+            "created_at": (self.now - timedelta(minutes=15)).isoformat(), "id": 411,
+        }]
+        self.assertTrue(should_dispatch_orderbook_archive(runs, self.now))
+
+    def test_recent_successful_orderbook_run_does_not_dispatch(self):
+        runs = [{
+            "name": "Toobit Perpetual Order Book Archive",
+            "event": "schedule", "head_branch": "main",
+            "status": "completed", "conclusion": "success",
+            "created_at": (self.now - timedelta(minutes=5)).isoformat(), "id": 412,
+        }]
+        self.assertFalse(should_dispatch_orderbook_archive(runs, self.now))
+
+    def test_active_orderbook_run_prevents_duplicate_dispatch(self):
+        runs = [{
+            "name": "Toobit Perpetual Order Book Archive",
+            "event": "workflow_dispatch", "head_branch": "main",
+            "status": "in_progress", "created_at": (self.now - timedelta(minutes=1)).isoformat(), "id": 413,
+        }]
+        self.assertFalse(should_dispatch_orderbook_archive(runs, self.now))
+
+    def test_recent_dispatch_cooldown_prevents_retry_storm(self):
+        runs = [
+            {"name": "Toobit Perpetual Order Book Archive", "event": "schedule",
+             "head_branch": "main", "status": "completed", "conclusion": "failure",
+             "created_at": (self.now - timedelta(minutes=25)).isoformat(), "id": 414},
+            {"name": "Toobit Perpetual Order Book Archive", "event": "workflow_dispatch",
+             "head_branch": "main", "status": "completed", "conclusion": "failure",
+             "created_at": (self.now - timedelta(minutes=4)).isoformat(), "id": 415},
+        ]
+        self.assertFalse(should_dispatch_orderbook_archive(runs, self.now))
 
 if __name__ == "__main__":
     unittest.main()
