@@ -10,6 +10,8 @@ from position_sizing import parse_market_rules
 
 logger = logging.getLogger("FANDOGH_MARKET_DATA")
 
+# Historical PAPER settlement marks are sourced only from exact Toobit perpetual mark candles.
+
 TIMEOUT = 25
 MAX_DATA_AGE_MINUTES = 80
 MAX_LIVE_PRICE_AGE_SECONDS = 120.0
