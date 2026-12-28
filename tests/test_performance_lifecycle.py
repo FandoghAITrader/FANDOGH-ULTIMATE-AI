@@ -497,7 +497,9 @@ class PerformanceLifecycleTests(unittest.TestCase):
         self.assertEqual(saved["exit_candle_time"], second_candle)
 
     def test_tp1_then_later_stop_closes_short_as_mixed(self):
-        created_at = self.engine.now()
+        # Isolate this SHORT fixture from the default LONG fixture in setUp.
+        self.record["status"] = "CLOSED"
+        self.engine.save()
         signal_id = self.engine.register_signal({
             "market": "BTC/USD",
             "direction": "SHORT",
