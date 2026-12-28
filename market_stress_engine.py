@@ -128,14 +128,73 @@ class MarketStressEngine:
         shock_atr = abs(last_close - previous_close) / baseline
         range_ratio = current_range / baseline
         gap_atr = abs(last_open - previous_close) / baseline
+
+        # Multi-candle expansion catches volatility that builds over several
+        # bars even when no single candle crosses the one-bar shock threshold.
+        recent_three_range = float(true_range.iloc[-3:].sum())
+        three_bar_range_ratio = recent_three_range / (3.0 * baseline)
+
         metrics = {
             "shock_atr": round(shock_atr, 3),
             "range_ratio": round(range_ratio, 3),
             "gap_atr": round(gap_atr, 3),
+            "three_bar_range_ratio": round(three_bar_range_ratio, 3),
         }
         reasons = []
         halt = False
         watch = False
+
+        if three_bar_range_ratio >= 4.0:
+            halt = True
+            reasons.append("EXTREME_MULTI_CANDLE_VOLATILITY_EXPANSION")
+        elif three_bar_range_ratio >= 2.5:
+            watch = True
+            reasons.append("MULTI_CANDLE_VOLATILITY_EXPANSION")
+
+        # Futures volume is normalized against the same contract's recent
+        # median, not compared across BTC and XAU. Missing volume is unknown,
+        # not fabricated as a zero or treated as a market anomaly.
+        if "volume" in candles.columns:
+            volume = pd.to_numeric(candles["volume"], errors="coerce")
+            if volume.isna().any() or (volume < 0).any():
+                return self._result(
+                    "WATCH", ["STRESS_INVALID_VOLUME_DATA"], metrics,
+                    multiplier=0.5,
+                )
+            if len(volume) >= self.lookback + 1:
+                volume_baseline = float(
+                    volume.iloc[-self.lookback-1:-1].median()
+                )
+                current_volume = float(volume.iloc[-1])
+                if math.isfinite(volume_baseline) and volume_baseline > 0:
+                    volume_ratio = current_volume / volume_baseline
+                    metrics["volume_ratio"] = round(volume_ratio, 3)
+                    if volume_ratio >= 8.0 and shock_atr >= self.watch_shock_atr:
+                        halt = True
+                        reasons.append("EXTREME_VOLUME_CONFIRMED_PRICE_SHOCK")
+                    elif volume_ratio >= 4.0:
+                        watch = True
+                        reasons.append("ABNORMAL_FUTURES_VOLUME_SPIKE")
+
+        # Large rejection wicks in an already-expanded candle are a warning
+        # of unstable auction/stop-run conditions, not directional evidence.
+        candle_span = float(data["high"].iloc[-1] - data["low"].iloc[-1])
+        if candle_span > 0:
+            upper_wick = float(
+                data["high"].iloc[-1]
+                - max(data["open"].iloc[-1], data["close"].iloc[-1])
+            )
+            lower_wick = float(
+                min(data["open"].iloc[-1], data["close"].iloc[-1])
+                - data["low"].iloc[-1]
+            )
+            rejection_wick_ratio = max(upper_wick, lower_wick) / candle_span
+            metrics["rejection_wick_ratio"] = round(
+                rejection_wick_ratio, 3
+            )
+            if range_ratio >= 2.5 and rejection_wick_ratio >= 0.75:
+                watch = True
+                reasons.append("EXPANDED_CANDLE_WITH_EXTREME_REJECTION_WICK")
 
         if shock_atr >= self.halt_shock_atr:
             halt = True
