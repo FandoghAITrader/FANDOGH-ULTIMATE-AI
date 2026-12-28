@@ -11,7 +11,7 @@ class ProfitabilityEvidenceWorkflowTests(unittest.TestCase):
     def test_workflow_runs_production_paper_backtest_for_both_markets(self):
         self.assertIn("run_paper_backtest.py", self.workflow)
         self.assertIn("--market ALL", self.workflow)
-        self.assertIn("--days 16", self.workflow)
+        self.assertIn("--days 90", self.workflow)
         self.assertIn("--timeframe 1h", self.workflow)
         self.assertIn("PAPER_BTC_FEE_RATE", self.workflow)
         self.assertIn("PAPER_XAU_FEE_RATE", self.workflow)
