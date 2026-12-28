@@ -66,25 +66,36 @@ def _parse_base_asset_precision(value):
 
 
 def parse_market_rules(exchange_info, market, config):
-    """Parse current Toobit spot/USDT-M instrument rules; never guess."""
-    if not isinstance(exchange_info, dict):
-        raise ValueError("Invalid exchange information")
-    symbol = config["symbol"]
-    source = config["source"]
-    is_spot = source == "TOOBIT_SPOT"
-    collection = "symbols" if is_spot else "contracts"
-    instruments = exchange_info.get(collection)
+    """Parse only the configured Toobit USDT perpetual contract; reject Spot."""
+    expected_symbols = {
+        "BTC/USD": "BTC-SWAP-USDT",
+        "XAU/USD": "XAU-SWAP-USDT",
+    }
+    expected_symbol = expected_symbols.get(market)
+    if expected_symbol is None:
+        raise ValueError(f"Unsupported market for Toobit perpetual rules: {market}")
+    if not isinstance(exchange_info, dict) or not isinstance(config, dict):
+        raise ValueError("Invalid exchange information or market configuration")
+    if (
+        config.get("source") != "TOOBIT_PERPETUAL"
+        or config.get("symbol") != expected_symbol
+    ):
+        raise ValueError(
+            f"{market}: only the exact Toobit USDT perpetual contract "
+            f"{expected_symbol} is supported"
+        )
+    instruments = exchange_info.get("contracts")
     if not isinstance(instruments, list):
-        raise ValueError(f"Missing Toobit {collection}")
+        raise ValueError("Missing Toobit contracts")
     matches = [
         row for row in instruments
-        if isinstance(row, dict) and row.get("symbol") == symbol
+        if isinstance(row, dict) and row.get("symbol") == expected_symbol
     ]
     if len(matches) != 1:
-        raise ValueError(f"Symbol metadata missing or ambiguous: {symbol}")
+        raise ValueError(f"Symbol metadata missing or ambiguous: {expected_symbol}")
     instrument = matches[0]
     if instrument.get("status") != "TRADING":
-        raise ValueError(f"Symbol is not trading: {symbol}")
+        raise ValueError(f"Symbol is not trading: {expected_symbol}")
 
     price_filter = _filter(instrument, "PRICE_FILTER")
     lot_filter = _filter(instrument, "LOT_SIZE")
@@ -92,69 +103,97 @@ def parse_market_rules(exchange_info, market, config):
     min_qty = _decimal(lot_filter.get("minQty"), "minQty")
     step_size = _decimal(lot_filter.get("stepSize"), "stepSize")
     max_qty = _decimal(lot_filter.get("maxQty"), "maxQty")
+    multiplier = _decimal(instrument.get("contractMultiplier"), "contractMultiplier")
+    precision = _decimal(instrument.get("minTradePrecision"), "minTradePrecision")
+    if precision > 1 or precision.as_tuple().exponent > 0:
+        raise ValueError("Invalid minTradePrecision")
 
-    rules = {
+    return {
         "market": market,
-        "symbol": symbol,
-        "instrument_type": "SPOT" if is_spot else "USDT_PERPETUAL",
+        "symbol": expected_symbol,
+        "instrument_type": "USDT_PERPETUAL",
         "tick_size": str(tick_size),
         "min_qty": str(min_qty),
         "max_qty": str(max_qty),
         "step_size": str(step_size),
-        # Order quantity is contracts for perpetuals, while Toobit LOT_SIZE
-        # filters for both markets are denominated in base/underlying units.
-        "quantity_unit": "BASE_ASSET" if is_spot else "CONTRACTS",
+        "quantity_unit": "CONTRACTS",
         "lot_size_unit": "BASE_ASSET",
         "underlying_step_size": str(step_size),
+        "contract_multiplier": str(multiplier),
+        "min_trade_precision": str(precision),
+        "quantity_precision": max(0, -precision.as_tuple().exponent),
+        "min_notional": "0",
     }
-
-    if is_spot:
-        rules["contract_multiplier"] = "1"
-        notional_filters = [
-            row for row in instrument.get("filters", [])
-            if isinstance(row, dict) and row.get("filterType") == "MIN_NOTIONAL"
-        ]
-        if len(notional_filters) != 1:
-            raise ValueError("Missing or ambiguous MIN_NOTIONAL")
-        min_notional_value = Decimal(str(
-            notional_filters[0].get("minNotional", "0")
-        ))
-        if not min_notional_value.is_finite() or min_notional_value < 0:
-            raise ValueError("Invalid minNotional")
-        rules["min_notional"] = str(min_notional_value)
-
-        trade_amount = _filter(instrument, "TRADE_AMOUNT")
-        min_amount = Decimal(str(trade_amount.get("minAmount", "0")))
-        max_amount = Decimal(str(trade_amount.get("maxAmount", "0")))
-        if (
-            not min_amount.is_finite()
-            or not max_amount.is_finite()
-            or min_amount < 0
-            or max_amount < 0
-            or (max_amount > 0 and min_amount > max_amount)
-        ):
-            raise ValueError("Invalid TRADE_AMOUNT limits")
-        rules["min_trade_amount"] = str(min_amount)
-        rules["max_trade_amount"] = str(max_amount)
-
-        raw_precision = instrument.get("baseAssetPrecision")
-        rules["quantity_precision"] = _parse_base_asset_precision(
-            raw_precision
-        )
-    else:
-        multiplier = _decimal(instrument.get("contractMultiplier"), "contractMultiplier")
-        precision = _decimal(instrument.get("minTradePrecision"), "minTradePrecision")
-        if precision > 1 or precision.as_tuple().exponent > 0:
-            raise ValueError("Invalid minTradePrecision")
-        rules["contract_multiplier"] = str(multiplier)
-        rules["min_trade_precision"] = str(precision)
-        rules["quantity_precision"] = max(0, -precision.as_tuple().exponent)
-        rules["min_notional"] = "0"
-
-    return rules
 
 
 def calculate_position_size(risk, rules):
+    """Size a PAPER position only from validated Toobit USDT perpetual rules."""
+    if not isinstance(risk, dict) or not isinstance(rules, dict):
+        raise ValueError("Invalid risk or instrument rules")
+    expected_symbols = {
+        "BTC/USD": "BTC-SWAP-USDT",
+        "XAU/USD": "XAU-SWAP-USDT",
+    }
+    market = rules.get("market")
+    expected_symbol = expected_symbols.get(market)
+    if (
+        expected_symbol is None
+        or rules.get("symbol") != expected_symbol
+        or rules.get("instrument_type") != "USDT_PERPETUAL"
+        or rules.get("quantity_unit") != "CONTRACTS"
+        or rules.get("lot_size_unit") != "BASE_ASSET"
+    ):
+        raise ValueError("Only exact Toobit USDT_PERPETUAL contract sizing is supported")
+
+    entry = _decimal(risk.get("entry"), "entry")
+    stop = _decimal(risk.get("stop_loss"), "stop_loss")
+    risk_amount = _decimal(risk.get("risk_amount"), "risk_amount")
+    distance = abs(entry - stop)
+    if distance <= 0:
+        raise ValueError("Invalid stop distance")
+
+    multiplier = _decimal(rules.get("contract_multiplier"), "contract_multiplier")
+    min_qty = _decimal(rules.get("min_qty"), "min_qty")
+    max_qty = _decimal(rules.get("max_qty"), "max_qty")
+    underlying_step = _decimal(rules.get("underlying_step_size"), "underlying_step_size")
+    precision = _decimal(rules.get("min_trade_precision"), "min_trade_precision")
+    unit_step = _common_step(precision, underlying_step / multiplier)
+
+    raw_underlying = risk_amount / distance
+    raw_units = raw_underlying / multiplier
+    quantity = (raw_units / unit_step).to_integral_value(rounding=ROUND_FLOOR) * unit_step
+    underlying_quantity = quantity * multiplier
+
+    if quantity <= 0 or underlying_quantity < min_qty:
+        raise ValueError("Risk budget is below the exchange minimum quantity")
+    if underlying_quantity > max_qty:
+        quantity = (max_qty / multiplier / unit_step).to_integral_value(rounding=ROUND_FLOOR) * unit_step
+        underlying_quantity = quantity * multiplier
+    if quantity <= 0 or underlying_quantity < min_qty or underlying_quantity > max_qty:
+        raise ValueError("No valid quantity within exchange limits")
+    if underlying_quantity % underlying_step != 0:
+        raise ValueError("Calculated quantity violates LOT_SIZE stepSize")
+
+    estimated_loss = distance * underlying_quantity
+    if estimated_loss > risk_amount:
+        raise ValueError("Calculated stop loss exceeds risk budget")
+
+    notional = entry * underlying_quantity
+    return {
+        "quantity": float(quantity),
+        "quantity_unit": "CONTRACTS",
+        "underlying_quantity": float(underlying_quantity),
+        "contract_multiplier": float(multiplier),
+        "notional_value": float(notional),
+        "estimated_stop_loss": float(estimated_loss),
+        "risk_budget": float(risk_amount),
+        "risk_utilization_percent": float(estimated_loss / risk_amount * 100),
+        "symbol": expected_symbol,
+        "instrument_type": "USDT_PERPETUAL",
+        "sizing_mode": "PAPER_ONLY_EXCHANGE_RULES",
+    }
+
+
     """Size a PAPER position so stop-loss loss does not exceed risk budget."""
     if not isinstance(risk, dict) or not isinstance(rules, dict):
         raise ValueError("Invalid risk or instrument rules")
