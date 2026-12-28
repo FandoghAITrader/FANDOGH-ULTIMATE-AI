@@ -700,6 +700,7 @@ class WalkForwardBacktester:
                             book_context["contract_multiplier"] = float(
                                 trading_rules["contract_multiplier"]
                             )
+                            book_context["atr"] = float(atr)
                             fee_rate = (
                                 cost_model.get("fee_rate")
                                 if isinstance(cost_model, dict) else None
