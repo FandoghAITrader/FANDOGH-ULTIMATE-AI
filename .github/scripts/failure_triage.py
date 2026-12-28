@@ -1,0 +1,184 @@
+"""Read-only failure triage: turn recent failed main-branch Actions runs into repair-ready issues."""
+import json
+import os
+import sys
+from datetime import datetime, timedelta, timezone
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+API_ROOT = "https://api.github.com"
+LOOKBACK = timedelta(hours=24)
+FAILED_CONCLUSIONS = {"failure", "timed_out", "action_required"}
+MAX_RUNS = 50
+
+
+def api_request(method, path, token, payload=None):
+    body = json.dumps(payload).encode("utf-8") if payload is not None else None
+    request = Request(
+        API_ROOT + path,
+        data=body,
+        method=method,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "Authorization": "Bearer " + token,
+            "X-GitHub-Api-Version": "2022-11-28",
+            "Content-Type": "application/json",
+            "User-Agent": "FANDOGH-failure-triage",
+        },
+    )
+    with urlopen(request, timeout=20) as response:
+        raw = response.read()
+    return json.loads(raw.decode("utf-8")) if raw else {}
+
+
+def parse_timestamp(value):
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+
+
+def select_failed_runs(runs, now=None):
+    """Select recent completed failures on main; ignore PR/manual/feature runs."""
+    now = now or datetime.now(timezone.utc)
+    selected = []
+    for run in runs or []:
+        if run.get("head_branch") != "main":
+            continue
+        if run.get("status") != "completed":
+            continue
+        if run.get("conclusion") not in FAILED_CONCLUSIONS:
+            continue
+        created = parse_timestamp(run.get("created_at"))
+        if created is None or created > now or now - created > LOOKBACK:
+            continue
+        selected.append(run)
+    selected.sort(key=lambda item: parse_timestamp(item.get("created_at")), reverse=True)
+    return selected
+
+
+def failed_job_summary(jobs_payload):
+    """Keep only failed jobs and failed steps; do not infer a root cause."""
+    summaries = []
+    for job in jobs_payload.get("jobs", []):
+        if job.get("conclusion") not in FAILED_CONCLUSIONS:
+            continue
+        failed_steps = [
+            step.get("name", "Unnamed step")
+            for step in job.get("steps", [])
+            if step.get("conclusion") in FAILED_CONCLUSIONS
+        ]
+        summaries.append({
+            "name": job.get("name", "Unnamed job"),
+            "url": job.get("html_url", ""),
+            "conclusion": job.get("conclusion", "unknown"),
+            "failed_steps": failed_steps,
+        })
+    return summaries
+
+
+def issue_title(run):
+    name = run.get("name") or run.get("path") or "GitHub Actions workflow"
+    return f"[AUTO-TRIAGE] {name} failed (run {run.get('id', 'unknown')})"
+
+
+def issue_body(run, jobs):
+    lines = [
+        "## FANDOGH automated failure triage",
+        "",
+        "A completed GitHub Actions run on the protected default branch failed.",
+        "This report is diagnostic only: it does not edit source files, alter PAPER state,",
+        "dispatch trading workflows, or place exchange orders.",
+        "",
+        "### Run evidence",
+        f"- Workflow: {run.get('name', 'unknown')}",
+        f"- Run ID: {run.get('id', 'unknown')}",
+        f"- Event: {run.get('event', 'unknown')}",
+        f"- Branch: {run.get('head_branch', 'unknown')}",
+        f"- Commit: {run.get('head_sha', 'unknown')}",
+        f"- Conclusion: {run.get('conclusion', 'unknown')}",
+        f"- Created: {run.get('created_at', 'unknown')}",
+        f"- Run logs: {run.get('html_url', 'not available')}",
+        "",
+        "### Failed jobs and steps",
+    ]
+    if not jobs:
+        lines.append("- GitHub did not return failed job details; inspect the run logs above.")
+    for job in jobs:
+        lines.append(f"- **{job['name']}** — {job['conclusion']}")
+        if job["url"]:
+            lines.append(f"  - Job details: {job['url']}")
+        if job["failed_steps"]:
+            for step in job["failed_steps"]:
+                lines.append(f"  - Failed step: {step}")
+        else:
+            lines.append("  - No failed step metadata was provided.")
+    lines.extend([
+        "",
+        "### Repair preparation checklist",
+        "- [ ] Open the failed job logs and capture the first actionable exception.",
+        "- [ ] Identify the smallest source/test/workflow change that addresses the evidence.",
+        "- [ ] Add a regression test that fails before the fix and passes after it.",
+        "- [ ] Run the focused test, full regression suite, and full project suite.",
+        "- [ ] Confirm Toobit USDT Perpetual-only data boundaries and PAPER-only execution remain intact.",
+        "- [ ] Submit a Pull Request; do not merge a repair that fails required checks.",
+        "",
+        "### Safety gate",
+        "No automatic source-code patch or merge was attempted. Any repair must remain PAPER-only",
+        "and must never enable live orders or Spot market data.",
+    ])
+    return "\n".join(lines)
+
+
+def triage_failures(repo, token, now=None):
+    query = urlencode({"branch": "main", "per_page": MAX_RUNS})
+    payload = api_request(
+        "GET", f"/repos/{repo}/actions/runs?{query}", token
+    )
+    failed = select_failed_runs(payload.get("workflow_runs", []), now=now)
+    existing_payload = api_request(
+        "GET", f"/repos/{repo}/issues?state=all&per_page=100", token
+    )
+    existing_titles = {
+        item.get("title") for item in existing_payload
+        if not item.get("pull_request")
+    }
+    created = []
+    skipped = []
+    for run in failed:
+        title = issue_title(run)
+        if title in existing_titles:
+            skipped.append(run.get("id"))
+            continue
+        jobs_payload = api_request(
+            "GET", f"/repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100", token
+        )
+        jobs = failed_job_summary(jobs_payload)
+        issue = api_request(
+            "POST", f"/repos/{repo}/issues", token,
+            {"title": title, "body": issue_body(run, jobs)},
+        )
+        created.append({
+            "run_id": run.get("id"),
+            "issue_url": issue.get("html_url", ""),
+        })
+        existing_titles.add(title)
+    return {"selected": len(failed), "created": created, "already_reported": skipped}
+
+
+def main():
+    result = triage_failures(
+        os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_TOKEN"]
+    )
+    print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyError, ValueError, HTTPError, URLError, OSError) as error:
+        print("FANDOGH failure triage failed: " + type(error).__name__, file=sys.stderr)
+        raise

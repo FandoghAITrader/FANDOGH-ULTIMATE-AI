@@ -1,0 +1,51 @@
+name: FANDOGH Failure Triage
+
+on:
+  workflow_run:
+    workflows:
+      - "Full Project Test Suite"
+      - "FANDOGH regression tests"
+      - "FANDOGH ULTIMATE AI"
+      - "FANDOGH PAPER Instrument Audit"
+      - "Toobit Low-Timeframe Candle Archive"
+      - "Toobit Perpetual Order Book Archive"
+    types: [completed]
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/scripts/failure_triage.py"
+      - ".github/workflows/failure-triage.yml"
+      - "tests/test_failure_triage.py"
+
+permissions:
+  actions: read
+  contents: read
+  issues: write
+
+concurrency:
+  group: fandogh-failure-triage
+  cancel-in-progress: false
+
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Run triage regression tests
+        run: python -m unittest discover -s tests -p "test_failure_triage.py" -v
+      - name: Scan recent failed main-branch workflows
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: python .github/scripts/failure_triage.py
