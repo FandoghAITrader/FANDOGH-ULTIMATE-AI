@@ -92,7 +92,9 @@ class GlobalCrisisNewsMonitorTests(unittest.TestCase):
         }
         result = self.monitor(payloads).assess()
         self.assertEqual(result["corroborated_event_count"], 0)
-        self.assertEqual(result["single_source_event_count"], 1)
+        self.assertEqual(result["single_source_event_count"], 0)
+        self.assertEqual(result["unconfirmed_multi_source_event_count"], 1)
+        self.assertEqual(result["events"][0]["confidence"], "UNCONFIRMED_MULTI_SOURCE")
         self.assertEqual(result["risk_multiplier"], 0.9)
 
     def test_stale_crisis_headlines_are_ignored(self):
