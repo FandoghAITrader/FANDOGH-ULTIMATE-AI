@@ -87,7 +87,7 @@ class WalkForwardBacktesterTests(unittest.TestCase):
             result["summary_by_strategy"]["TREND_FOLLOWING"]["closed_trades"], 1
         )
         self.assertFalse(result["costs_included"])
-        self.assertIn("1M_MARK_OPEN_PROXY", result["funding_policy"])
+        self.assertIn("1M_PREFERRED_15M_EXACT_BOUNDARY_MARK_OPEN_PROXY", result["funding_policy"])
         self.assertIsNone(result["net_pnl"])
         self.assertTrue(all(
             int(history.iloc[-1]["time"]) < int(frame.iloc[min(len(history), 7)]["time"])
