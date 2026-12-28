@@ -15,6 +15,7 @@ from watchdog_supervisor import build_supervisor_report
 WORKFLOW_NAME = "FANDOGH ULTIMATE AI"
 HEARTBEAT_WORKFLOW_NAMES = {
     WORKFLOW_NAME,
+    "FANDOGH SENTINEL X",
     "Toobit Low-Timeframe Candle Archive",
     "Toobit Perpetual Order Book Archive",
 }
