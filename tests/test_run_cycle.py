@@ -62,7 +62,7 @@ class CycleHealthSummaryTests(unittest.TestCase):
             analyzed_timeframes=4,
         )
         self.assertIn("Overall status: **HEALTHY**", summary)
-        self.assertIn("4/2", summary)
+        self.assertIn("2/2", summary)
 
 
 class RegisterApprovedCandidatesTests(unittest.TestCase):
