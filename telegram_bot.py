@@ -323,6 +323,21 @@ class TelegramBot:
                 f"وضعیت تنش بازار: {str(stress_status).upper()}"
             )
 
+        regime_transition = context.get("market_regime_transition")
+        if regime_transition:
+            transition_direction = str(
+                context.get("market_regime_transition_direction") or "UNKNOWN"
+            ).upper()
+            transition_strength = str(
+                context.get("market_regime_transition_strength") or "UNKNOWN"
+            ).upper()
+            environment_lines.append(
+                "تغییر رژیم بازار: "
+                f"{str(regime_transition).upper()} | "
+                f"جهت: {transition_direction} | "
+                f"قدرت شواهد: {transition_strength}"
+            )
+
         cross_status = context.get("cross_market_stress_status")
         if cross_status:
             cross_multiplier = context.get("cross_market_stress_multiplier")
