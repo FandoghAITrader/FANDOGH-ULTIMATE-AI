@@ -30,7 +30,11 @@ def diagnose_failure(run, jobs=(), log_excerpt=""):
     text = " ".join([
         str(run.get("name", "")), str(run.get("display_title", "")),
         str(log_excerpt or ""),
-        " ".join(str(job.get("name", "")) + " " + str(job.get("conclusion", "")) for job in jobs),
+        " ".join(
+            str(job.get("name", "")) + " " + str(job.get("conclusion", "")) + " "
+            + " ".join(str(step.get("name", "")) for step in (job.get("steps", []) or []))
+            for job in jobs
+        ),
     ]).lower()
     category = "unknown"
     for candidate, needles in FAILURE_RULES:
@@ -73,6 +77,11 @@ def assess_operational_risk(runs, now=None):
             recent.append(run)
     completed = [r for r in recent if r.get("status") == "completed"]
     failures = [r for r in completed if r.get("conclusion") not in {"success", None}]
+    recent_half = [r for r in recent if (now - datetime.fromisoformat(str(r["created_at"]).replace("Z", "+00:00"))) <= timedelta(hours=3)]
+    prior_half = [r for r in recent if (now - datetime.fromisoformat(str(r["created_at"]).replace("Z", "+00:00"))) > timedelta(hours=3)]
+    recent_failures = sum(1 for r in recent_half if r.get("status") == "completed" and r.get("conclusion") not in {"success", None})
+    prior_failures = sum(1 for r in prior_half if r.get("status") == "completed" and r.get("conclusion") not in {"success", None})
+    trend = "increasing" if recent_failures > prior_failures else ("decreasing" if recent_failures < prior_failures else "stable")
     by_workflow = {}
     for run in failures:
         name = str(run.get("name") or "unknown")
@@ -91,6 +100,9 @@ def assess_operational_risk(runs, now=None):
         "runs_observed": len(recent),
         "completed_runs": len(completed),
         "failed_runs": len(failures),
+        "failure_trend": trend,
+        "recent_3h_failures": recent_failures,
+        "prior_3h_failures": prior_failures,
         "repeated_workflows": {name: count for name, count in by_workflow.items() if count > 1},
         "is_prediction": False,
         "description": "Operational risk indicator based on recent workflow failures; not a forecast or probability.",
