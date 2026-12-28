@@ -13,6 +13,7 @@ from execution_watchdog import (
     issue_body,
     scheduled_runs_with_event,
     telegram_alert_delivered,
+    should_dispatch_orderbook_recovery,
     TELEGRAM_DELIVERY_MARKER,
 )
 
@@ -228,6 +229,42 @@ class ExecutionWatchdogTests(unittest.TestCase):
     def test_missing_orderbook_archive_schedule_creates_incident(self):
         incident = evaluate_orderbook_archive_health([], self.now)
         self.assertEqual(incident["kind"], "orderbook_missing_schedule")
+
+    def test_recent_successful_manual_orderbook_recovery_is_healthy(self):
+        runs = [{
+            "name": "Toobit Perpetual Order Book Archive",
+            "event": "workflow_dispatch", "head_branch": "main",
+            "status": "completed", "conclusion": "success",
+            "created_at": (self.now - timedelta(minutes=3)).isoformat(),
+        }]
+        self.assertIsNone(evaluate_orderbook_archive_health(runs, self.now))
+        self.assertFalse(should_dispatch_orderbook_recovery(runs, self.now))
+
+    def test_orderbook_recovery_dispatches_when_archive_is_stale(self):
+        runs = [{
+            "name": "Toobit Perpetual Order Book Archive",
+            "event": "schedule", "head_branch": "main",
+            "status": "completed", "conclusion": "success",
+            "created_at": (self.now - timedelta(minutes=25)).isoformat(),
+        }]
+        self.assertTrue(should_dispatch_orderbook_recovery(runs, self.now))
+
+    def test_orderbook_recovery_does_not_overlap_active_run(self):
+        runs = [{
+            "name": "Toobit Perpetual Order Book Archive",
+            "event": "workflow_dispatch", "head_branch": "main",
+            "status": "in_progress", "created_at": (self.now - timedelta(minutes=1)).isoformat(),
+        }]
+        self.assertFalse(should_dispatch_orderbook_recovery(runs, self.now))
+
+    def test_orderbook_recovery_respects_failure_cooldown(self):
+        runs = [{
+            "name": "Toobit Perpetual Order Book Archive",
+            "event": "workflow_dispatch", "head_branch": "main",
+            "status": "completed", "conclusion": "failure",
+            "created_at": (self.now - timedelta(minutes=2)).isoformat(),
+        }]
+        self.assertFalse(should_dispatch_orderbook_recovery(runs, self.now))
 
     def test_manual_or_non_main_orderbook_runs_do_not_count(self):
         runs = [
