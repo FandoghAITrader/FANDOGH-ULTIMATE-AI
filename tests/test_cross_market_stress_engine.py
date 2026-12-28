@@ -74,9 +74,16 @@ class CrossMarketStressEngineTests(unittest.TestCase):
         )
 
     def test_unsynchronized_latest_candles_are_unknown(self):
+        btc = self.payload("BTC/USD")
+        xau = self.payload("XAU/USD")
+        extra = btc["candles"].iloc[[-1]].copy()
+        extra["time"] += 900_000
+        btc["candles"] = pd.concat(
+            [btc["candles"], extra], ignore_index=True
+        )
         result = self.engine.analyze({
-            "BTC/USD": self.payload("BTC/USD"),
-            "XAU/USD": self.payload("XAU/USD", offset=1),
+            "BTC/USD": btc,
+            "XAU/USD": xau,
         })
         self.assertEqual(result["status"], "UNKNOWN")
         self.assertIn(
