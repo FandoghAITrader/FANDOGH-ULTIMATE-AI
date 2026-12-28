@@ -115,6 +115,43 @@ class ExecutionWatchdogTests(unittest.TestCase):
         self.assertIsNone(evaluate_event("schedule", {}, merged, self.now))
 
 
+    def test_scheduled_archive_heartbeat_detects_stale_primary_scan(self):
+        payload = {"workflow_run": {
+            "name": "Toobit Low-Timeframe Candle Archive",
+            "event": "schedule",
+            "head_branch": "main",
+            "id": 222,
+            "status": "completed",
+            "conclusion": "success",
+            "created_at": "2026-12-28T15:59:00Z",
+        }}
+        primary_runs = [{
+            "name": "FANDOGH ULTIMATE AI", "event": "schedule",
+            "head_branch": "main", "status": "completed", "conclusion": "success",
+            "created_at": "2026-12-28T15:20:00Z", "id": 223,
+        }]
+        incident = evaluate_event("workflow_run", payload, primary_runs, self.now)
+        self.assertEqual(incident["kind"], "stale_schedule")
+        self.assertEqual(incident["run_id"], 223)
+
+    def test_manual_archive_heartbeat_is_ignored(self):
+        payload = {"workflow_run": {
+            "name": "Toobit Perpetual Order Book Archive",
+            "event": "workflow_dispatch",
+            "head_branch": "main",
+            "conclusion": "failure",
+        }}
+        self.assertIsNone(evaluate_event("workflow_run", payload, [], self.now))
+
+    def test_unrelated_scheduled_workflow_is_ignored(self):
+        payload = {"workflow_run": {
+            "name": "Unrelated Workflow",
+            "event": "schedule",
+            "head_branch": "main",
+            "conclusion": "failure",
+        }}
+        self.assertIsNone(evaluate_event("workflow_run", payload, [], self.now))
+
     def test_failed_telegram_delivery_remains_retryable(self):
         self.assertFalse(telegram_alert_delivered("incident created"))
         self.assertTrue(
