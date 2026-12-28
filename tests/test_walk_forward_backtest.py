@@ -498,5 +498,99 @@ class WalkForwardBacktesterTests(unittest.TestCase):
             for item in result
         ))
 
+
+    def test_quote_crossing_scenario_requires_complete_quotes_and_fee_provenance(self):
+        trade = {
+            "status": "CLOSED",
+            "reason": "TP3",
+            "highest_target_hit": 3,
+            "position_size": {"underlying_quantity": 0.3},
+            "costs": {"gross_pnl": 30.0},
+            "entry_execution_observation": {
+                "entry_quote_status": "OK",
+                "observation_type": "ENTRY_TOP_OF_BOOK_OBSERVATION_NOT_EXECUTION",
+                "entry_quote_adverse_cost_usdt": 1.0,
+                "entry_fee_status": "ESTIMATED_FROM_EXPLICIT_RATE",
+                "entry_fee_rate": 0.0008,
+                "entry_fee_estimate_usdt": 0.01,
+            },
+            "exit_execution_observations": [
+                {
+                    "level": f"TP{i}",
+                    "status": "QUOTE_OBSERVED",
+                    "observation_type": "POST_CANDLE_TOP_OF_BOOK_OBSERVATION_NOT_EXECUTION",
+                    "adverse_vs_theoretical_exit_usdt_estimate": 0.5,
+                    "quantity_underlying": 0.1,
+                    "fee_status": "ESTIMATED_FROM_SNAPSHOTTED_RATE",
+                    "fee_rate": 0.0008,
+                    "fee_estimate_usdt": 0.02,
+                }
+                for i in range(1, 4)
+            ],
+        }
+        result = self.engine._quote_crossing_cost_scenario(
+            trade, {"fee_rate": 0.0008}
+        )
+        self.assertEqual(
+            result["status"], "COMPLETE_QUOTE_CROSSING_ESTIMATE_BEFORE_FUNDING"
+        )
+        self.assertEqual(result["gross_pnl_theoretical_usdt"], 30.0)
+        self.assertEqual(result["total_quote_adverse_cost_usdt"], 2.5)
+        self.assertEqual(result["fees_estimate_usdt"], 0.07)
+        self.assertEqual(result["pnl_before_funding_usdt"], 27.43)
+        self.assertIsNone(result["net_pnl_usdt"])
+        self.assertEqual(result["funding_status"], "NOT_INCLUDED")
+        self.assertTrue(result["diagnostic_only"])
+
+    def test_quote_crossing_scenario_withholds_pnl_when_exit_quote_is_missing(self):
+        trade = {
+            "status": "CLOSED", "reason": "TP3", "highest_target_hit": 3,
+            "position_size": {"underlying_quantity": 0.3},
+            "costs": {"gross_pnl": 30.0},
+            "entry_execution_observation": {
+                "entry_quote_status": "OK",
+                "observation_type": "ENTRY_TOP_OF_BOOK_OBSERVATION_NOT_EXECUTION",
+                "entry_quote_adverse_cost_usdt": 1.0,
+            },
+            "exit_execution_observations": [],
+        }
+        result = self.engine._quote_crossing_cost_scenario(trade, None)
+        self.assertEqual(result["status"], "INCOMPLETE_EXIT_QUOTE_COVERAGE")
+        self.assertIsNone(result["pnl_before_funding_usdt"])
+        self.assertIsNone(result["net_pnl_usdt"])
+
+    def test_quote_crossing_scenario_never_reports_net_without_funding(self):
+        trade = {
+            "status": "CLOSED", "reason": "STOP_LOSS", "highest_target_hit": 0,
+            "position_size": {"underlying_quantity": 0.3},
+            "costs": {"gross_pnl": -15.0},
+            "entry_execution_observation": {
+                "entry_quote_status": "OK",
+                "observation_type": "ENTRY_TOP_OF_BOOK_OBSERVATION_NOT_EXECUTION",
+                "entry_quote_adverse_cost_usdt": 0.5,
+                "entry_fee_status": "ESTIMATED_FROM_EXPLICIT_RATE",
+                "entry_fee_rate": 0.001,
+                "entry_fee_estimate_usdt": 0.03,
+            },
+            "exit_execution_observations": [{
+                "level": "STOP_LOSS",
+                "status": "QUOTE_OBSERVED",
+                "observation_type": "POST_CANDLE_TOP_OF_BOOK_OBSERVATION_NOT_EXECUTION",
+                "adverse_vs_theoretical_exit_usdt_estimate": 0.5,
+                "quantity_underlying": 0.3,
+                "fee_status": "ESTIMATED_FROM_SNAPSHOTTED_RATE",
+                "fee_rate": 0.001,
+                "fee_estimate_usdt": 0.03,
+            }],
+        }
+        result = self.engine._quote_crossing_cost_scenario(
+            trade, {"fee_rate": 0.001}
+        )
+        self.assertEqual(
+            result["status"], "COMPLETE_QUOTE_CROSSING_ESTIMATE_BEFORE_FUNDING"
+        )
+        self.assertEqual(result["pnl_before_funding_usdt"], -16.06)
+        self.assertIsNone(result["net_pnl_usdt"])
+
 if __name__ == "__main__":
     unittest.main()
