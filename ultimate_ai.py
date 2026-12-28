@@ -447,6 +447,9 @@ class UltimateAI:
             else:
                 review_required_reserved += reserved
                 review_required_count += 1
+            market_context = record.get("market_context")
+            if not isinstance(market_context, dict):
+                market_context = {}
             active_positions.append({
                 "id": record.get("id"),
                 "market": record.get("market", "UNKNOWN"),
@@ -457,6 +460,15 @@ class UltimateAI:
                 "estimated_stop_loss": round(float(estimated_loss), 4),
                 "created_at": record.get("created_at"),
                 "evaluation_status": record.get("evaluation_status"),
+                "review_reason": record.get("review_reason"),
+                "context_data_source": market_context.get("data_source"),
+                "context_contract_symbol": market_context.get("contract_symbol"),
+                "context_instrument_type": market_context.get("instrument_type"),
+                "position_symbol": position_size.get("symbol"),
+                "position_instrument_type": position_size.get("instrument_type"),
+                "position_quantity_unit": position_size.get("quantity_unit"),
+                "position_sizing_mode": position_size.get("sizing_mode"),
+                "position_contract_multiplier": position_size.get("contract_multiplier"),
                 "entry": record.get("entry"),
                 "stop_loss": record.get("stop_loss"),
                 "take_profits": list(record.get("take_profits", []))
@@ -484,8 +496,12 @@ class UltimateAI:
             logger.info(
                 "PORTFOLIO RISK POSITION | id=%s market=%s timeframe=%s "
                 "direction=%s status=%s reserved=%.4f stop_risk=%.4f "
-                "created_at=%s evaluation=%s entry=%s stop=%s targets=%s "
-                "highest_tp=%s last_eval_candle=%s ambiguous_candle=%s",
+                "created_at=%s evaluation=%s review_reason=%s "
+                "context_source=%s context_symbol=%s context_type=%s "
+                "position_symbol=%s position_type=%s quantity_unit=%s "
+                "sizing_mode=%s contract_multiplier=%s "
+                "entry=%s stop=%s targets=%s highest_tp=%s "
+                "last_eval_candle=%s ambiguous_candle=%s",
                 position["id"],
                 position["market"],
                 position["timeframe"],
@@ -495,6 +511,15 @@ class UltimateAI:
                 position["estimated_stop_loss"],
                 position["created_at"],
                 position["evaluation_status"],
+                position["review_reason"],
+                position["context_data_source"],
+                position["context_contract_symbol"],
+                position["context_instrument_type"],
+                position["position_symbol"],
+                position["position_instrument_type"],
+                position["position_quantity_unit"],
+                position["position_sizing_mode"],
+                position["position_contract_multiplier"],
                 position["entry"],
                 position["stop_loss"],
                 position["take_profits"],
