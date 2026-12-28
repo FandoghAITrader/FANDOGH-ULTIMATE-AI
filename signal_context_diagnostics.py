@@ -107,6 +107,20 @@ def _strategy_vote_attribution(trades):
                 item["regime_weight"] for item in observations
                 if item["regime_weight"] is not None
             ]
+            raw_directions = {}
+            effective_directions = {}
+            breakout_statuses = {}
+            for item in observations:
+                raw = item["raw_direction"]
+                effective = item["effective_direction"]
+                breakout_status = item["breakout_validation_status"]
+                raw_directions[raw] = raw_directions.get(raw, 0) + 1
+                effective_directions[effective] = (
+                    effective_directions.get(effective, 0) + 1
+                )
+                breakout_statuses[breakout_status] = (
+                    breakout_statuses.get(breakout_status, 0) + 1
+                )
             summaries[name][alignment] = {
                 "vote_observations": len(observations),
                 "closed_trade_observations": len(closed),
@@ -124,6 +138,11 @@ def _strategy_vote_attribution(trades):
                 ),
                 "average_regime_weight": (
                     round(sum(weights) / len(weights), 4) if weights else None
+                ),
+                "raw_direction_counts": dict(sorted(raw_directions.items())),
+                "effective_direction_counts": dict(sorted(effective_directions.items())),
+                "breakout_validation_status_counts": dict(
+                    sorted(breakout_statuses.items())
                 ),
                 "funding_adjusted_net_pnl": None,
             }
