@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from scripts.run_available_history_research import (
-    adx_regimes, evaluate, load_feed, resolve_bar_exit, summarize_trades,
+    FEEDS, adx_regimes, evaluate, load_feed, resolve_bar_exit, summarize_trades,
 )
 
 
@@ -127,9 +127,15 @@ class AvailableHistoryResearchTests(unittest.TestCase):
             for trade in result["trades"]
         ))
 
+
+    def test_configured_research_feeds_are_only_toobit_perpetual_contracts(self):
+        markets = {market for market, _interval in FEEDS}
+        self.assertEqual(markets, {"BTC_USDT_PERPETUAL", "XAU_USDT_PERPETUAL"})
+        self.assertTrue(all(market.endswith("_PERPETUAL") for market, _ in FEEDS))
+
     def test_archive_gap_fails_closed(self):
         with tempfile.TemporaryDirectory() as temp:
-            folder = Path(temp) / "BTC_USDT_SPOT" / "5m"
+            folder = Path(temp) / "BTC_USDT_PERPETUAL" / "5m"
             folder.mkdir(parents=True)
             path = folder / "2026-01-01.csv"
             path.write_text(
@@ -139,7 +145,7 @@ class AvailableHistoryResearchTests(unittest.TestCase):
                 encoding="utf-8",
             )
             with self.assertRaisesRegex(ValueError, "gap"):
-                load_feed(temp, "BTC_USDT_SPOT", "5m", 300_000)
+                load_feed(temp, "BTC_USDT_PERPETUAL", "5m", 300_000)
 
 
 if __name__ == "__main__":
