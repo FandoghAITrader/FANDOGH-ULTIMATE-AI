@@ -7,6 +7,7 @@ on:
     paths:
       - "scripts/archive_toobit_history.py"
       - "scripts/archive_toobit_mark_prices.py"
+      - "scripts/archive_toobit_mark_prices_1m.py"
       - "market_data.py"
       - ".github/workflows/archive-toobit-history.yml"
       - "data/market_history/README.md"
@@ -24,7 +25,7 @@ concurrency:
 
 jobs:
   archive:
-    name: Archive 5m/15m contract candles and 15m mark prices
+    name: Archive 5m/15m contract candles and 1m/15m mark prices
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -49,6 +50,11 @@ jobs:
       - name: Archive closed Toobit 15m perpetual mark prices for funding
         id: collect-mark
         run: python scripts/archive_toobit_mark_prices.py
+
+      - name: Archive closed Toobit 1m perpetual mark prices for funding
+        if: always()
+        id: collect-mark-1m
+        run: python scripts/archive_toobit_mark_prices_1m.py
 
       - name: Commit successful feed rows, even if another feed failed
         if: always()
