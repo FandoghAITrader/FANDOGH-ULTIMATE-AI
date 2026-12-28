@@ -338,6 +338,23 @@ class TelegramBot:
                 f"قدرت شواهد: {transition_strength}"
             )
 
+        transition_consensus = context.get(
+            "regime_transition_consensus_status"
+        )
+        transition_alerts = context.get(
+            "regime_transition_consensus_alerts", []
+        )
+        if transition_consensus:
+            alert_text = ", ".join(
+                str(alert).replace("_", " ")
+                for alert in transition_alerts[:3]
+                if isinstance(alert, str)
+            ) or "بدون هشدار تأییدشده"
+            environment_lines.append(
+                "جمع‌بندی تغییر رژیم 4h/1h/15m: "
+                f"{str(transition_consensus).upper()} | {alert_text}"
+            )
+
         cross_status = context.get("cross_market_stress_status")
         if cross_status:
             cross_multiplier = context.get("cross_market_stress_multiplier")

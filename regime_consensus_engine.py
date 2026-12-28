@@ -34,7 +34,26 @@ class RegimeConsensusEngine:
             return None
         if direction not in {"BULLISH", "BEARISH", "UNKNOWN"}:
             return None
-        return {"regime": regime, "direction": direction}
+        transition_state = str(
+            value.get("transition_state", "UNKNOWN")
+        ).upper()
+        transition_direction = str(
+            value.get("transition_direction", "UNKNOWN")
+        ).upper()
+        transition_strength = str(
+            value.get("transition_strength", "UNKNOWN")
+        ).upper()
+        if transition_direction not in {"BULLISH", "BEARISH", "UNKNOWN"}:
+            transition_direction = "UNKNOWN"
+        if transition_strength not in {"LOW", "MODERATE", "HIGH", "UNKNOWN"}:
+            transition_strength = "UNKNOWN"
+        return {
+            "regime": regime,
+            "direction": direction,
+            "transition_state": transition_state,
+            "transition_direction": transition_direction,
+            "transition_strength": transition_strength,
+        }
 
     def analyze(self, timeframe_regimes):
         if not isinstance(timeframe_regimes, dict):
@@ -116,8 +135,71 @@ class RegimeConsensusEngine:
 
         if not reasons:
             reasons.append("HIGHER_TIMEFRAME_REGIMES_ALIGNED")
+
+        directional_transitions = {
+            "DIRECTIONAL_CROSSOVER_CANDIDATE",
+            "RANGE_TO_TREND_EARLY",
+            "TREND_STRENGTHENING",
+        }
+        weakening_transitions = {
+            "TREND_WEAKENING", "TREND_EXHAUSTION_WARNING",
+        }
+        high_frames = (four_hour, one_hour)
+        transition_alerts = []
+        high_frame_states = [
+            snapshot["transition_state"] for snapshot in high_frames
+        ]
+        if any(state in weakening_transitions for state in high_frame_states):
+            transition_alerts.append("HIGHER_TIMEFRAME_TREND_WEAKENING_OR_EXHAUSTION")
+        high_frame_directions = [
+            snapshot["transition_direction"]
+            for snapshot in high_frames
+            if snapshot["transition_state"] in directional_transitions
+            and snapshot["transition_direction"] in {"BULLISH", "BEARISH"}
+        ]
+        if (
+            len(high_frame_directions) == 2
+            and high_frame_directions[0] != high_frame_directions[1]
+        ):
+            transition_alerts.append("HIGHER_TIMEFRAME_TRANSITION_DIRECTION_CONFLICT")
+        if all(
+            snapshot["transition_state"] == "COMPRESSION_RELEASE"
+            for snapshot in high_frames
+        ):
+            transition_alerts.append("MULTI_TIMEFRAME_COMPRESSION_RELEASE")
+        elif any(
+            snapshot["transition_state"] == "COMPRESSION_RELEASE"
+            for snapshot in high_frames
+        ):
+            transition_alerts.append("SINGLE_HIGHER_TIMEFRAME_COMPRESSION_RELEASE")
+        if all(
+            snapshot["transition_state"] == "TREND_STRENGTHENING"
+            for snapshot in high_frames
+        ):
+            transition_alerts.append("MULTI_TIMEFRAME_TREND_STRENGTHENING")
+
+        fifteen_transition = snapshots.get("15m", {}).get("transition_state")
+        if fifteen_transition in weakening_transitions:
+            transition_alerts.append("LOWER_TIMEFRAME_TREND_WEAKENING_OR_EXHAUSTION")
+        elif fifteen_transition == "COMPRESSION_RELEASE":
+            transition_alerts.append("LOWER_TIMEFRAME_COMPRESSION_RELEASE")
+
+        transition_consensus_status = (
+            "WATCH" if transition_alerts else "NO_CONFIRMED_ALERT"
+        )
+        timeframe_transitions = {
+            timeframe: {
+                "state": snapshot["transition_state"],
+                "direction": snapshot["transition_direction"],
+                "strength": snapshot["transition_strength"],
+            }
+            for timeframe, snapshot in snapshots.items()
+        }
         return {
             "status": "ALIGNED" if multiplier == 1.0 else "WATCH",
+            "transition_consensus_status": transition_consensus_status,
+            "transition_alerts": transition_alerts,
+            "timeframe_transitions": timeframe_transitions,
             "risk_multiplier": round(multiplier, 4),
             "reasons": reasons,
             "timeframe_regimes": snapshots,

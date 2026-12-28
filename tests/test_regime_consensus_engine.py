@@ -90,6 +90,76 @@ class RegimeConsensusEngineTests(unittest.TestCase):
         })
         self.assertEqual(result["status"], "UNKNOWN")
 
+    def test_detects_higher_timeframe_trend_weakening_without_changing_risk(self):
+        four_hour = self.regime()
+        one_hour = self.regime()
+        four_hour.update({
+            "transition_state": "TREND_WEAKENING",
+            "transition_direction": "UNKNOWN",
+            "transition_strength": "MODERATE",
+        })
+        result = self.engine.analyze({
+            "4h": four_hour,
+            "1h": one_hour,
+        })
+        self.assertEqual(result["transition_consensus_status"], "WATCH")
+        self.assertIn(
+            "HIGHER_TIMEFRAME_TREND_WEAKENING_OR_EXHAUSTION",
+            result["transition_alerts"],
+        )
+        self.assertEqual(result["risk_multiplier"], 1.0)
+
+    def test_detects_conflicting_transition_directions(self):
+        four_hour = self.regime()
+        one_hour = self.regime()
+        four_hour.update({
+            "transition_state": "RANGE_TO_TREND_EARLY",
+            "transition_direction": "BULLISH",
+            "transition_strength": "HIGH",
+        })
+        one_hour.update({
+            "transition_state": "TREND_STRENGTHENING",
+            "transition_direction": "BEARISH",
+            "transition_strength": "MODERATE",
+        })
+        result = self.engine.analyze({"4h": four_hour, "1h": one_hour})
+        self.assertIn(
+            "HIGHER_TIMEFRAME_TRANSITION_DIRECTION_CONFLICT",
+            result["transition_alerts"],
+        )
+        self.assertEqual(result["risk_multiplier"], 1.0)
+
+    def test_transition_snapshot_is_reported_for_each_available_timeframe(self):
+        four_hour = self.regime()
+        one_hour = self.regime()
+        fifteen = self.regime("TRENDING", "BULLISH")
+        four_hour.update({
+            "transition_state": "COMPRESSION_RELEASE",
+            "transition_direction": "UNKNOWN",
+            "transition_strength": "HIGH",
+        })
+        one_hour.update({
+            "transition_state": "COMPRESSION_RELEASE",
+            "transition_direction": "UNKNOWN",
+            "transition_strength": "HIGH",
+        })
+        fifteen.update({
+            "transition_state": "STABLE",
+            "transition_direction": "UNKNOWN",
+            "transition_strength": "LOW",
+        })
+        result = self.engine.analyze({
+            "4h": four_hour, "1h": one_hour, "15m": fifteen,
+        })
+        self.assertIn(
+            "MULTI_TIMEFRAME_COMPRESSION_RELEASE",
+            result["transition_alerts"],
+        )
+        self.assertEqual(
+            result["timeframe_transitions"]["4h"]["state"],
+            "COMPRESSION_RELEASE",
+        )
+
     def test_lower_timeframe_compression_reduces_risk_slightly(self):
         result = self.engine.analyze({
             "4h": self.regime(),

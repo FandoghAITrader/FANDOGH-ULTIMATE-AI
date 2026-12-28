@@ -224,7 +224,7 @@ class SystemIntegrationTests(unittest.TestCase):
         lines = message.splitlines()
 
         # Signal includes verified futures identity, trade levels, and live contract context.
-        self.assertEqual(len(lines), 18)
+        self.assertEqual(len(lines), 19)
         self.assertEqual(lines[0], "BTC-SWAP-USDT | 4H | LONG")
         self.assertTrue(lines[1].startswith("امتیاز کیفیت: "))
         self.assertTrue(lines[2].startswith("ورود: "))
