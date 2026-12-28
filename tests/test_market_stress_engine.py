@@ -81,11 +81,13 @@ class MarketStressEngineTests(unittest.TestCase):
 
     def test_multi_candle_volatility_expansion_is_detected(self):
         data = self.calm_candles()
-        for idx, move in zip(data.index[-3:], (1.2, 1.8, 2.4)):
-            base = 100.0 + (idx - (len(data) - 3)) * 0.0
-            data.loc[idx, ["open", "high", "low", "close"]] = [
-                base, base + move, base - 0.1, base + move * 0.5,
-            ]
+        rows = [
+            [100.0, 101.0, 99.9, 100.5],
+            [100.5, 101.5, 100.4, 101.0],
+            [101.0, 102.0, 100.9, 101.5],
+        ]
+        for idx, row in zip(data.index[-3:], rows):
+            data.loc[idx, ["open", "high", "low", "close"]] = row
         result = self.engine.analyze(data, {})
         self.assertIn("three_bar_range_ratio", result["metrics"])
         self.assertIn(
