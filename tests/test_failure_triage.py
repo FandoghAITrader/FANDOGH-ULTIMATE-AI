@@ -37,6 +37,9 @@ class FailureTriageTests(unittest.TestCase):
         summary = failure_triage.failed_job_summary(payload)
         self.assertEqual(len(summary), 1)
         self.assertEqual(summary[0]["failed_steps"], ["Run tests"])
+        self.assertEqual(summary[0]["steps"][-1], {
+            "name": "Run tests", "conclusion": "failure"
+        })
 
     def test_issue_title_is_unique_per_workflow_run(self):
         run = {"id": 9001, "name": "Full Project Test Suite"}
@@ -58,6 +61,43 @@ class FailureTriageTests(unittest.TestCase):
         self.assertIn("PAPER-only", body)
         self.assertIn("never enable live orders", body)
         self.assertIn("does not edit source files", body)
+
+    def test_diagnosis_is_evidence_based_and_explicitly_heuristic(self):
+        run = {"name": "FANDOGH regression tests"}
+        jobs = [{
+            "name": "regression", "conclusion": "failure",
+            "steps": [{"name": "Run root test suite", "conclusion": "failure"}],
+        }]
+        diagnosis = failure_triage.diagnose_failure(run, jobs)
+        self.assertEqual(diagnosis["category"], "test_regression")
+        self.assertEqual(diagnosis["confidence"], "medium")
+        self.assertTrue(diagnosis["is_heuristic"])
+        self.assertIn("run root test suite", diagnosis["evidence"])
+
+    def test_unclassified_failed_step_does_not_inflate_diagnostic_confidence(self):
+        diagnosis = failure_triage.diagnose_failure(
+            {"name": "Unfamiliar workflow"},
+            [{"name": "job", "conclusion": "failure",
+              "steps": [{"name": "Run opaque command", "conclusion": "failure"}]}],
+        )
+        self.assertEqual(diagnosis["category"], "unknown")
+        self.assertEqual(diagnosis["confidence"], "low")
+        self.assertTrue(diagnosis["evidence"])
+
+    def test_issue_body_includes_diagnostic_hypothesis_and_safety_boundary(self):
+        run = {"id": 9030, "name": "Regression", "event": "push",
+               "head_branch": "main", "head_sha": "abc", "conclusion": "failure"}
+        diagnosis = {
+            "category": "test_regression", "confidence": "medium",
+            "evidence": ["assertionerror"],
+            "recommended_action": "Reproduce the failing test.",
+            "is_heuristic": True,
+        }
+        body = failure_triage.issue_body(run, [], diagnosis)
+        self.assertIn("Evidence-based diagnostic hypothesis", body)
+        self.assertIn("not a probability", body)
+        self.assertIn("not a confirmed root cause", body)
+        self.assertIn("No automatic source-code patch or merge", body)
 
     def test_failure_triage_is_decoupled_from_workflow_completion_events(self):
         workflow_path = os.path.join(

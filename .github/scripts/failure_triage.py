@@ -7,6 +7,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from watchdog_intelligence import diagnose_failure
+
 API_ROOT = "https://api.github.com"
 LOOKBACK = timedelta(hours=24)
 FAILED_CONCLUSIONS = {"failure", "timed_out", "action_required"}
@@ -76,6 +78,11 @@ def failed_job_summary(jobs_payload):
             "url": job.get("html_url", ""),
             "conclusion": job.get("conclusion", "unknown"),
             "failed_steps": failed_steps,
+            "steps": [
+                {"name": step.get("name", "Unnamed step"),
+                 "conclusion": step.get("conclusion", "unknown")}
+                for step in job.get("steps", [])
+            ],
         })
     return summaries
 
@@ -85,7 +92,7 @@ def issue_title(run):
     return f"[AUTO-TRIAGE] {name} failed (run {run.get('id', 'unknown')})"
 
 
-def issue_body(run, jobs):
+def issue_body(run, jobs, diagnosis=None):
     lines = [
         "## FANDOGH automated failure triage",
         "",
@@ -116,7 +123,15 @@ def issue_body(run, jobs):
                 lines.append(f"  - Failed step: {step}")
         else:
             lines.append("  - No failed step metadata was provided.")
+    diagnosis = diagnosis or diagnose_failure(run, jobs)
     lines.extend([
+        "",
+        "### Evidence-based diagnostic hypothesis",
+        f"- Category: **{diagnosis['category']}**",
+        f"- Heuristic confidence: **{diagnosis['confidence']}** (not a probability)",
+        f"- Evidence: {', '.join(diagnosis['evidence']) if diagnosis['evidence'] else 'No specific signature found; manual log review required.'}",
+        f"- Recommended next step: {diagnosis['recommended_action']}",
+        "- This is a diagnostic hypothesis, not a confirmed root cause.",
         "",
         "### Repair preparation checklist",
         "- [ ] Open the failed job logs and capture the first actionable exception.",
@@ -157,13 +172,19 @@ def triage_failures(repo, token, now=None):
             "GET", f"/repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100", token
         )
         jobs = failed_job_summary(jobs_payload)
+        diagnosis = diagnose_failure(run, jobs)
         issue = api_request(
             "POST", f"/repos/{repo}/issues", token,
-            {"title": title, "body": issue_body(run, jobs)},
+            {"title": title, "body": issue_body(run, jobs, diagnosis)},
         )
         created.append({
             "run_id": run.get("id"),
+            "workflow": run.get("name", "unknown"),
+            "commit": run.get("head_sha", ""),
             "issue_url": issue.get("html_url", ""),
+            "diagnosis": diagnosis,
+            "failed_jobs": jobs,
+            "repair_status": "PROPOSAL_ONLY",
         })
         existing_titles.add(title)
     return {"selected": len(failed), "created": created, "already_reported": skipped}
@@ -173,7 +194,39 @@ def main():
     result = triage_failures(
         os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_TOKEN"]
     )
-    print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+    report = {
+        "project": "FANDOGH ULTIMATE AI",
+        "mode": "READ_ONLY_REPAIR_PREPARATION",
+        "selected_failures": result["selected"],
+        "prepared": result["created"],
+        "already_reported_run_ids": result["already_reported"],
+        "source_changes_created": False,
+        "pull_requests_created": False,
+        "merges_performed": False,
+        "paper_state_mutated": False,
+        "exchange_orders_accessed": False,
+    }
+    with open("repair-preparation-report.json", "w", encoding="utf-8") as report_file:
+        json.dump(report, report_file, ensure_ascii=False, indent=2, sort_keys=True)
+    summary_path = os.getenv("GITHUB_STEP_SUMMARY")
+    if summary_path:
+        with open(summary_path, "a", encoding="utf-8") as summary_file:
+            summary_file.write("# FANDOGH repair preparation\n\n")
+            summary_file.write(
+                f"- Recent main-branch failures selected: {result['selected']}\n"
+            )
+            summary_file.write(
+                f"- New diagnostic issues prepared: {len(result['created'])}\n"
+            )
+            summary_file.write(
+                "- Mode: read-only diagnosis; no source patch, PR, merge, PAPER mutation, or exchange order.\n"
+            )
+            for item in result["created"]:
+                summary_file.write(
+                    f"- Run {item['run_id']}: **{item['diagnosis']['category']}** "
+                    f"({item['diagnosis']['confidence']} heuristic) — {item['issue_url']}\n"
+                )
+    print(json.dumps(report, ensure_ascii=False, sort_keys=True))
 
 
 if __name__ == "__main__":

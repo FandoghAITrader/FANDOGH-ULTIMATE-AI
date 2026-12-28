@@ -10,6 +10,7 @@ on:
       - ".github/scripts/failure_triage.py"
       - ".github/workflows/failure-triage.yml"
       - "tests/test_failure_triage.py"
+      - ".github/scripts/watchdog_intelligence.py"
 
 permissions:
   actions: read
@@ -35,8 +36,16 @@ jobs:
           python-version: "3.11"
       - name: Run triage regression tests
         run: python -m unittest discover -s tests -p "test_failure_triage.py" -v
-      - name: Scan recent failed main-branch workflows
+      - name: Scan failures and prepare diagnostic repair reports
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: python .github/scripts/failure_triage.py
+      - name: Upload read-only repair preparation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fandogh-repair-preparation-report
+          path: repair-preparation-report.json
+          if-no-files-found: ignore
+          retention-days: 30

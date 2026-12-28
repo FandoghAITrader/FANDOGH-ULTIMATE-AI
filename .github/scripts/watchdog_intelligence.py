@@ -29,6 +29,7 @@ REMEDIATION = {
 def diagnose_failure(run, jobs=(), log_excerpt=""):
     """Classify a failed run using explicit evidence; confidence is a heuristic."""
     evidence = []
+    matched_rule_evidence = []
     text = " ".join([
         str(run.get("name", "")), str(run.get("display_title", "")),
         str(log_excerpt or ""),
@@ -43,6 +44,7 @@ def diagnose_failure(run, jobs=(), log_excerpt=""):
         matched = [needle for needle in needles if needle in text]
         if matched:
             category = candidate
+            matched_rule_evidence.extend(matched[:3])
             evidence.extend(matched[:3])
             break
     failed_steps = []
@@ -52,7 +54,9 @@ def diagnose_failure(run, jobs=(), log_excerpt=""):
                 failed_steps.append(str(step.get("name", "unnamed step")))
     if failed_steps:
         evidence.extend("failed step: " + name for name in failed_steps[:5])
-    confidence = "medium" if evidence else "low"
+    # Failed-step names prove where execution stopped, not why it failed.
+    # Only a matched diagnostic signature can raise confidence above low.
+    confidence = "medium" if matched_rule_evidence else "low"
     return {
         "category": category,
         "confidence": confidence,
