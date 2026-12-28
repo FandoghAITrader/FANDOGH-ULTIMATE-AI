@@ -246,6 +246,33 @@ class HistoricalFundingDataTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 fetch_historical_funding_rates("XAU/USD", self.start, self.end)
 
+    def test_archived_one_minute_mark_price_history_loads_exact_perpetual_partition(self):
+        day = datetime.fromtimestamp(
+            self.start / 1000, timezone.utc
+        ).strftime("%Y-%m-%d")
+        with tempfile.TemporaryDirectory() as directory:
+            archive = (
+                Path(directory) / "BTC_USDT_PERPETUAL" / "1m" / f"{day}.csv"
+            )
+            archive.parent.mkdir(parents=True)
+            with archive.open("w", newline="", encoding="utf-8") as handle:
+                writer = csv.DictWriter(
+                    handle, fieldnames=("time", "open", "high", "low", "close")
+                )
+                writer.writeheader()
+                writer.writerow({
+                    "time": self.start, "open": "50000", "high": "50100",
+                    "low": "49900", "close": "50050",
+                })
+            result = load_archived_mark_price_history(
+                "BTC/USD", self.start, self.end, root=directory, interval="1m"
+            )
+        self.assertEqual(result["symbol"], "BTC-SWAP-USDT")
+        self.assertEqual(result["interval"], "1m")
+        self.assertEqual(len(result["candles"]), 1)
+        self.assertEqual(result["candles"][0]["interval"], "1m")
+        self.assertEqual(result["candles"][0]["open"], 50000.0)
+
 
 if __name__ == "__main__":
     unittest.main()
