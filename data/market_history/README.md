@@ -11,6 +11,15 @@ for BTC-SWAP-USDT and XAU-SWAP-USDT perpetual contracts in UTC-day CSV partition
 Both feeds are USDT-settled Toobit perpetual instruments. No spot symbols or
 spot candles are used by the live analysis or this archive.
 
+The same scheduled workflow also runs the read-only
+`scripts/archive_toobit_mark_prices.py` collector. It stores 15-minute mark
+price OHLC separately from traded-contract OHLCV under
+`data/mark_price_history/{BTC_USDT_PERPETUAL,XAU_USDT_PERPETUAL}/15m/`.
+The mark-price archive bootstraps a conservative 15-day window and then
+appends only completed 15-minute candles. It is the settlement-time fallback
+for historical PAPER funding, not a Spot feed and not a substitute for
+contract OHLCV.
+
 The scheduled GitHub Actions workflow runs every 15 minutes and can also be
 started manually. This cadence is intentionally more frequent than the 5m and
 15m candle intervals to reduce the chance that a temporary Actions delay or

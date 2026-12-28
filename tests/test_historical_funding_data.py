@@ -1,9 +1,14 @@
+import csv
+import tempfile
 import unittest
+from datetime import datetime, timezone
+from pathlib import Path
 from unittest.mock import patch
 
 from market_data import (
     fetch_historical_funding_rates,
     fetch_historical_mark_prices,
+    load_archived_mark_price_history,
 )
 
 
@@ -82,6 +87,40 @@ class HistoricalFundingDataTests(unittest.TestCase):
         self.assertEqual(result["candles"][0]["time"], self.start)
         self.assertEqual(result["candles"][0]["open"], 2025.4)
         self.assertEqual(get.call_args_list[0].args[0]["interval"], "1m")
+
+    def test_archived_mark_price_history_loads_only_exact_perpetual_partition(self):
+        day = datetime.fromtimestamp(
+            self.start / 1000, timezone.utc
+        ).strftime("%Y-%m-%d")
+        with tempfile.TemporaryDirectory() as directory:
+            archive = (
+                Path(directory) / "BTC_USDT_PERPETUAL" / "15m" / f"{day}.csv"
+            )
+            archive.parent.mkdir(parents=True)
+            with archive.open("w", newline="", encoding="utf-8") as handle:
+                writer = csv.DictWriter(
+                    handle, fieldnames=("time", "open", "high", "low", "close")
+                )
+                writer.writeheader()
+                writer.writerow({
+                    "time": self.start, "open": "50000", "high": "50100",
+                    "low": "49900", "close": "50050",
+                })
+            result = load_archived_mark_price_history(
+                "BTC/USD", self.start, self.end, root=directory
+            )
+        self.assertEqual(result["symbol"], "BTC-SWAP-USDT")
+        self.assertEqual(result["interval"], "15m")
+        self.assertEqual(len(result["candles"]), 1)
+        self.assertEqual(result["candles"][0]["interval"], "15m")
+        self.assertEqual(result["candles"][0]["open"], 50000.0)
+        self.assertEqual(result["source"], "TOOBIT_PERPETUAL_MARK_PRICE_ARCHIVE")
+
+    def test_archived_mark_price_history_rejects_spot_market_alias(self):
+        with self.assertRaises(ValueError):
+            load_archived_mark_price_history(
+                "BTC/USDT", self.start, self.end, root="missing"
+            )
 
     def test_stale_latest_settlement_does_not_cover_requested_end(self):
         stale_rows = [
