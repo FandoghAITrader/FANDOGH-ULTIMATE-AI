@@ -282,7 +282,7 @@ def evaluate_crisis_effectiveness(records, opportunities=None):
                 "It does not establish causality or represent actual realized PnL."
             ),
         },
-        "opportunity_filtering": _opportunity_summary(opportunities or []),
+        "opportunity_filtering": _opportunity_summary(\n            opportunities if opportunities is not None else []\n        ),
         "limitations": [
             "No live orders; all records must be PAPER_ONLY.",
             "Only closed trades with measurable R are included in outcome statistics.",
