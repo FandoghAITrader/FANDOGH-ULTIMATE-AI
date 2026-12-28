@@ -79,9 +79,6 @@ def fetch_exchange_info(force_refresh=False):
     if not isinstance(payload, dict):
         raise ValueError("Invalid Toobit exchange information response")
 
-    if not isinstance(payload.get("symbols"), list):
-        raise ValueError("Toobit exchange information has no spot symbols list")
-
     if not isinstance(payload.get("contracts"), list):
         raise ValueError("Toobit exchange information has no contracts list")
 
@@ -115,17 +112,17 @@ def fetch_market_rules(market, force_refresh=False):
 def fetch_market_tick_size(market, force_refresh=False):
     """Return the live PRICE_FILTER tickSize for the configured market symbol.
 
-    Spot symbols are read from exchangeInfo.symbols; perpetual contracts are
-    read from exchangeInfo.contracts. Missing, ambiguous, inactive, or malformed
-    metadata is rejected rather than replaced with a guessed precision.
+    Only the configured Toobit USDT perpetual contract is accepted. Missing,
+    ambiguous, inactive, or malformed metadata is rejected.
     """
     if market not in MARKET_SYMBOLS:
         raise ValueError(f"Unsupported market: {market}")
 
     config = MARKET_SYMBOLS[market]
     symbol = config["symbol"]
-    source = config["source"]
-    collection_name = "symbols" if source == "TOOBIT_SPOT" else "contracts"
+    if config.get("source") != "TOOBIT_PERPETUAL":
+        raise ValueError(f"{market}: only Toobit USDT perpetual contracts are supported")
+    collection_name = "contracts"
 
     exchange_info = fetch_exchange_info(force_refresh=force_refresh)
     instruments = exchange_info.get(collection_name)
