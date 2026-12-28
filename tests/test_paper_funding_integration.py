@@ -110,7 +110,7 @@ class PaperFundingIntegrationTests(unittest.TestCase):
             )
             self.assertEqual(
                 report["funding_data"]["mark_price_method"],
-                "CANDLE_OPEN_MINUTE_LEVEL_PROXY_NOT_TICK_EXACT",
+                "PREFER_1M_OPEN_FALLBACK_15M_OPEN_ONLY_AT_EXACT_SETTLEMENT_TIMESTAMP_NOT_TICK_EXACT",
             )
 
     def test_incomplete_funding_withholds_net_for_both_timeframes(self):

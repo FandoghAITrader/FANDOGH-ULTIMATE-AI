@@ -78,6 +78,35 @@ class HistoricalFundingEngineTests(unittest.TestCase):
             result["funding_status"], "AMBIGUOUS_EXIT_CANDLE_SETTLEMENT"
         )
 
+    def test_exact_15m_mark_bar_open_is_accepted_at_settlement_boundary(self):
+        marks = [{
+            "time": self.event_time,
+            "open": 2500.0,
+            "interval": "15m",
+        }]
+        result = apply_historical_funding(
+            self.trade, self.records, marks, True
+        )
+        self.assertTrue(result["funding_included"])
+        self.assertAlmostEqual(result["funding_pnl"], -5.0)
+        self.assertEqual(
+            result["funding_payments"][0]["mark_price_interval"], "15m"
+        )
+
+    def test_15m_mark_bar_is_not_used_for_nearby_settlement_timestamp(self):
+        marks = [{
+            "time": self.event_time - 60_000,
+            "open": 2500.0,
+            "interval": "15m",
+        }]
+        result = apply_historical_funding(
+            self.trade, self.records, marks, True
+        )
+        self.assertFalse(result["funding_included"])
+        self.assertEqual(
+            result["funding_status"], "SETTLEMENT_MARK_PRICE_MISSING"
+        )
+
     def test_exact_mark_price_is_required(self):
         result = apply_historical_funding(
             self.trade, self.records, [], True
