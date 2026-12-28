@@ -423,5 +423,80 @@ class WalkForwardBacktesterTests(unittest.TestCase):
         self.assertEqual(result["status"], "NO_MEASURED_FOLDS")
         self.assertIsNone(result["median_expectancy_gross_r"])
 
+
+    def test_exit_orderbook_observations_are_captured_per_partial_leg(self):
+        from unittest.mock import patch
+
+        trade = {
+            "status": "CLOSED",
+            "reason": "STOP_LOSS",
+            "direction": "LONG",
+            "highest_target_hit": 1,
+            "take_profits": [101.0, 102.0, 103.0],
+            "target_hit_candle_times": [1_700_000_000_000, None, None],
+            "exit_candle_time": 1_700_000_300_000,
+            "exit_price": 99.0,
+            "position_size": {
+                "underlying_quantity": 0.3,
+                "quantity": 300.0,
+                "quantity_unit": "CONTRACTS",
+                "instrument_type": "USDT_PERPETUAL",
+                "symbol": "BTC-SWAP-USDT",
+                "contract_multiplier": 0.001,
+            },
+        }
+        rules = {"instrument_type": "USDT_PERPETUAL", "contract_multiplier": 0.001}
+        cost_model = {"fee_rate": 0.0008, "source": "TEST_EXPLICIT_RATE"}
+
+        def fake_snapshot(root, market, decision_time_ms, max_age_seconds):
+            close_ms = decision_time_ms - int(max_age_seconds * 1000)
+            return {
+                "status": "OK",
+                "data_source": "TOOBIT_PERPETUAL",
+                "instrument_type": "USDT_PERPETUAL",
+                "contract_symbol": "BTC-SWAP-USDT",
+                "best_bid": 100.0,
+                "best_ask": 100.2,
+                "book_mid_price": 100.1,
+                "book_time": close_ms + 60_000,
+                "book_source": "TEST_ARCHIVE",
+                "book_age_seconds": 60.0,
+            }
+
+        with patch("walk_forward_backtest.load_orderbook_snapshot", side_effect=fake_snapshot) as loader:
+            result = self.engine._capture_exit_execution_observations(
+                trade, "/tmp/archive", "BTC/USD", "5m", rules, cost_model, 1.0
+            )
+
+        self.assertEqual(len(result), 2)
+        self.assertEqual([item["level"] for item in result], ["TP1", "STOP_LOSS"])
+        self.assertTrue(all(item["status"] == "QUOTE_OBSERVED" for item in result))
+        self.assertAlmostEqual(result[0]["quantity_underlying"], 0.1)
+        self.assertAlmostEqual(result[1]["quantity_underlying"], 0.2)
+        self.assertTrue(all(
+            item["observation_type"] == "POST_CANDLE_TOP_OF_BOOK_OBSERVATION_NOT_EXECUTION"
+            for item in result
+        ))
+        self.assertEqual(loader.call_count, 2)
+
+    def test_exit_orderbook_observation_fails_closed_for_unsupported_timeframe(self):
+        trade = {
+            "status": "CLOSED", "reason": "TP3", "highest_target_hit": 3,
+            "take_profits": [101.0, 102.0, 103.0],
+            "target_hit_candle_times": [1, 2, 3],
+            "position_size": {"underlying_quantity": 0.3},
+        }
+        result = self.engine._capture_exit_execution_observations(
+            trade, "/tmp/archive", "BTC/USD", "1m",
+            {"instrument_type": "USDT_PERPETUAL", "contract_multiplier": 0.001},
+            None, 1.0,
+        )
+        self.assertEqual(len(result), 3)
+        self.assertTrue(all(item["status"] == "UNAVAILABLE" for item in result))
+        self.assertTrue(all(
+            item["reason"] == "UNSUPPORTED_TIMEFRAME_FOR_EXIT_QUOTE"
+            for item in result
+        ))
+
 if __name__ == "__main__":
     unittest.main()
