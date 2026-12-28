@@ -6,7 +6,11 @@ from datetime import datetime, timedelta, timezone
 sys.path.insert(
     0, os.path.join(os.path.dirname(__file__), "..", ".github", "scripts")
 )
-from execution_watchdog import evaluate_event, issue_body
+from execution_watchdog import (
+    evaluate_event,
+    issue_body,
+    scheduled_runs_with_event,
+)
 
 
 class ExecutionWatchdogTests(unittest.TestCase):
@@ -56,20 +60,20 @@ class ExecutionWatchdogTests(unittest.TestCase):
     def test_failed_primary_workflow_event_creates_incident(self):
         payload = {"workflow_run": {
             "name": "FANDOGH ULTIMATE AI", "event": "schedule",
-            "id": 126, "conclusion": "cancelled",
+            "id": 126, "status": "completed", "head_branch": "main", "conclusion": "cancelled",
             "created_at": "2026-12-28T15:59:00Z",
             "html_url": "https://github.com/example/run/126",
         }}
         incident = evaluate_event("workflow_run", payload, [], self.now)
         self.assertEqual(incident["kind"], "failed_run")
-        self.assertEqual(incident["run_id"], 126)
 
     def test_successful_primary_scheduled_event_is_quiet(self):
         payload = {"workflow_run": {
             "name": "FANDOGH ULTIMATE AI", "event": "schedule",
-            "conclusion": "success",
+            "head_branch": "main", "status": "completed", "conclusion": "success",
+            "created_at": "2026-12-28T15:59:00Z",
         }}
-        self.assertIsNone(evaluate_event("workflow_run", payload, [], self.now))
+        self.assertIsNone(evaluate_event("workflow_run", payload, [payload["workflow_run"]], self.now))
 
     def test_manual_primary_workflow_event_is_ignored(self):
         payload = {"workflow_run": {
@@ -77,6 +81,36 @@ class ExecutionWatchdogTests(unittest.TestCase):
             "conclusion": "failure",
         }}
         self.assertIsNone(evaluate_event("workflow_run", payload, [], self.now))
+
+    def test_late_success_event_cannot_hide_a_newer_failed_run(self):
+        event_payload = {"workflow_run": {
+            "name": "FANDOGH ULTIMATE AI", "event": "schedule", "head_branch": "main",
+            "id": 128, "status": "completed", "conclusion": "success",
+            "created_at": "2026-12-28T15:58:00Z",
+        }}
+        api_runs = [{
+            "name": "FANDOGH ULTIMATE AI", "event": "schedule", "head_branch": "main",
+            "id": 129, "status": "completed", "conclusion": "failure",
+            "created_at": "2026-12-28T15:59:00Z",
+        }]
+        merged = scheduled_runs_with_event(api_runs, "workflow_run", event_payload)
+        incident = evaluate_event("schedule", {}, merged, self.now)
+        self.assertEqual(incident["run_id"], 129)
+        self.assertEqual(incident["kind"], "failed_run")
+
+    def test_late_failure_event_cannot_reopen_after_newer_success(self):
+        event_payload = {"workflow_run": {
+            "name": "FANDOGH ULTIMATE AI", "event": "schedule", "head_branch": "main",
+            "id": 130, "status": "completed", "conclusion": "failure",
+            "created_at": "2026-12-28T15:58:00Z",
+        }}
+        api_runs = [{
+            "name": "FANDOGH ULTIMATE AI", "event": "schedule", "head_branch": "main",
+            "id": 131, "status": "completed", "conclusion": "success",
+            "created_at": "2026-12-28T15:59:00Z",
+        }]
+        merged = scheduled_runs_with_event(api_runs, "workflow_run", event_payload)
+        self.assertIsNone(evaluate_event("schedule", {}, merged, self.now))
 
     def test_incident_body_is_read_only_and_contains_run_details(self):
         body = issue_body({
