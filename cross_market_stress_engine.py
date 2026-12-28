@@ -83,11 +83,6 @@ class CrossMarketStressEngine:
             suffixes=("_btc", "_xau"),
             validate="one_to_one",
         )
-        if len(aligned) < self.MIN_ALIGNED_CANDLES:
-            return self._unknown(
-                "INSUFFICIENT_EXACTLY_ALIGNED_CLOSED_CANDLES",
-                {"aligned_candles": int(len(aligned))},
-            )
         if int(btc["time"].iloc[-1]) != int(xau["time"].iloc[-1]):
             return self._unknown(
                 "LATEST_CLOSED_CANDLE_TIMESTAMPS_NOT_SYNCHRONIZED",
@@ -96,6 +91,11 @@ class CrossMarketStressEngine:
                     "xau_latest_time": int(xau["time"].iloc[-1]),
                     "aligned_candles": int(len(aligned)),
                 },
+            )
+        if len(aligned) < self.MIN_ALIGNED_CANDLES:
+            return self._unknown(
+                "INSUFFICIENT_EXACTLY_ALIGNED_CLOSED_CANDLES",
+                {"aligned_candles": int(len(aligned))},
             )
 
         baseline_btc = float(aligned["range_pct_btc"].iloc[-61:-1].median())
