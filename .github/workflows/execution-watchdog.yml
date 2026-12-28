@@ -2,7 +2,7 @@ name: FANDOGH Execution Watchdog
 
 on:
   workflow_run:
-    workflows: ["FANDOGH ULTIMATE AI", "Toobit Low-Timeframe Candle Archive", "Toobit Perpetual Order Book Archive"]
+    workflows: ["FANDOGH ULTIMATE AI", "FANDOGH SENTINEL X", "Toobit Low-Timeframe Candle Archive", "Toobit Perpetual Order Book Archive"]
     types: [completed]
   schedule:
     - cron: "9,24,39,54 * * * *"
@@ -11,6 +11,8 @@ on:
     branches: [main]
     paths:
       - ".github/scripts/execution_watchdog.py"
+      - ".github/scripts/sentinel_report.py"
+      - ".github/scripts/watchdog_supervisor.py"
       - ".github/workflows/execution-watchdog.yml"
 
 permissions:

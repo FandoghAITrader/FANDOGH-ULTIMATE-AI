@@ -17,6 +17,8 @@ from execution_watchdog import (
     should_dispatch_orderbook_recovery,
     TELEGRAM_DELIVERY_MARKER,
     eligible_archive_retry,
+    build_sentinel_health_report,
+    sentinel_health_markdown,
 )
 
 
@@ -353,6 +355,33 @@ class ExecutionWatchdogTests(unittest.TestCase):
             created_at=(self.now - timedelta(minutes=16)).isoformat()
         ), self.now))
         self.assertFalse(eligible_archive_retry(dict(base, conclusion="action_required", run_attempt=1), self.now))
+
+
+    def test_sentinel_supervisor_is_connected_to_watchdog_health_report(self):
+        runs = [{
+            "name": "FANDOGH ULTIMATE AI", "event": "schedule",
+            "head_branch": "main", "status": "completed", "conclusion": "success",
+            "created_at": self.now.isoformat(), "id": 9001,
+            "html_url": "https://github.com/example/run/9001",
+        }]
+        incidents = [{
+            "kind": "failed_run", "run_id": 9002, "severity": "high",
+            "detail": "synthetic watchdog incident",
+        }]
+        report = build_sentinel_health_report(
+            runs, incidents, token="test-token", repo="example/repo", now=self.now
+        )
+        self.assertEqual(report["product"], "FANDOGH SENTINEL X")
+        self.assertEqual(report["incident_count"], 1)
+        self.assertEqual(report["health"]["counts"]["healthy"], 1)
+        self.assertGreater(report["health"]["counts"]["unknown"], 0)
+        rendered = sentinel_health_markdown(report)
+        self.assertIn("FANDOGH SENTINEL X", rendered)
+        self.assertIn("UNKNOWN", rendered)
+        self.assertIn("Independent incidents: 1", rendered)
+        self.assertFalse(report["autonomous_execution"])
+        self.assertFalse(report["paper_state_mutation"])
+        self.assertFalse(report["exchange_order_access"])
 
 if __name__ == "__main__":
     unittest.main()

@@ -2,16 +2,20 @@
 import json
 import os
 import sys
+import zipfile
 from datetime import datetime, timedelta, timezone
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from watchdog_intelligence import diagnose_failure, assess_operational_risk, collect_independent_incidents
+from sentinel_report import apply_orderbook_quality, build_checks, fetch_orderbook_quality_report
+from watchdog_supervisor import build_supervisor_report
 
 WORKFLOW_NAME = "FANDOGH ULTIMATE AI"
 HEARTBEAT_WORKFLOW_NAMES = {
     WORKFLOW_NAME,
+    "FANDOGH SENTINEL X",
     "Toobit Low-Timeframe Candle Archive",
     "Toobit Perpetual Order Book Archive",
 }
@@ -315,10 +319,57 @@ def telegram_send(message, token, chat_id):
         raise RuntimeError("Telegram rejected watchdog notification")
 
 
-def issue_body(incident, incidents=None, risk=None):
+
+def build_sentinel_health_report(recent_runs, incidents, token, repo, now=None):
+    """Connect SENTINEL X evidence aggregation to the live execution watchdog."""
+    checks = build_checks(recent_runs, now=now)
+    orderbook = next(
+        (item for item in checks
+         if item.get("name") == ORDERBOOK_WORKFLOW_NAME),
+        None,
+    )
+    if orderbook and orderbook.get("run_id"):
+        try:
+            quality = fetch_orderbook_quality_report(
+                repo, orderbook["run_id"], token
+            )
+        except (HTTPError, URLError, OSError, ValueError, KeyError, zipfile.BadZipFile):
+            quality = None
+        apply_orderbook_quality(checks, quality)
+    return build_supervisor_report(checks, incidents, now=now)
+
+
+def sentinel_health_markdown(report):
+    """Compact status section shared by the GitHub incident and Telegram alert."""
+    health = report["health"]
+    lines = [
+        "## FANDOGH SENTINEL X — Supervisory health",
+        f"- Overall: **{health['overall'].upper()}**",
+        (
+            f"- Components: {health['component_count']} | "
+            f"Healthy {health['counts']['healthy']} | "
+            f"Degraded {health['counts']['degraded']} | "
+            f"Failed {health['counts']['failed']} | "
+            f"Unknown {health['counts']['unknown']}"
+        ),
+    ]
+    for item in health["components"]:
+        lines.append(
+            f"- {item['name']}: **{item['status'].upper()}** — "
+            f"{item['detail'] or 'No additional detail'}"
+        )
+    lines.extend([
+        f"- Independent incidents: {report['incident_count']}",
+        "- Sentinel is supervisory/read-only; it does not execute repairs or merge PRs.",
+    ])
+    return "\n".join(lines)
+
+def issue_body(incident, incidents=None, risk=None, sentinel_report=None):
     """Render a complete incident ledger plus evidence-based diagnosis."""
     items = incidents or [incident]
     lines = ["FANDOGH ULTIMATE AI PAPER execution watchdog report.", ""]
+    if sentinel_report:
+        lines.extend([sentinel_health_markdown(sentinel_report), ""])
     for item in items:
         lines.extend([
             f"## {item['kind']}",
@@ -534,7 +585,11 @@ def main():
         print("FANDOGH watchdog: no active incident.")
         return
 
-    body = issue_body(incident, incidents, risk)
+    # Rebuild with the full observed run window after collecting independent failures.
+    sentinel_report = build_sentinel_health_report(
+        recent_runs, incidents, token, repo
+    )
+    body = issue_body(incident, incidents, risk, sentinel_report)
     if existing:
         if not telegram_alert_delivered(existing.get("body"), alert_key):
             # Retry a previously failed Telegram delivery instead of suppressing it.

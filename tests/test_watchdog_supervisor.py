@@ -1,0 +1,246 @@
+import os
+import sys
+import unittest
+from datetime import datetime, timedelta, timezone
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".github", "scripts"))
+from sentinel_report import apply_orderbook_quality, build_checks
+from watchdog_supervisor import (
+    aggregate_health,
+    build_supervisor_report,
+    evaluate_component,
+    incident_fingerprint,
+    remediation_decision,
+)
+
+
+class SentinelSupervisorTests(unittest.TestCase):
+    def setUp(self):
+        self.now = datetime(2026, 12, 29, 0, 0, tzinfo=timezone.utc)
+
+    def test_all_fresh_healthy_checks_are_healthy(self):
+        checks = [
+            {"name": "telegram", "status": "healthy", "observed_at": self.now.isoformat(), "max_age_seconds": 60},
+            {"name": "market_data", "status": "healthy", "observed_at": self.now.isoformat(), "max_age_seconds": 120},
+        ]
+        self.assertEqual(aggregate_health(checks, self.now)["overall"], "healthy")
+
+    def test_unknown_or_missing_checks_never_count_as_healthy(self):
+        self.assertEqual(aggregate_health([], self.now)["overall"], "unknown")
+        self.assertEqual(aggregate_health([{"name": "unknown"}], self.now)["overall"], "unknown")
+        self.assertEqual(aggregate_health([
+            {"name": "good", "status": "healthy"},
+            {"name": "not_measured", "status": "unknown"},
+        ], self.now)["overall"], "degraded")
+
+    def test_stale_healthy_check_is_degraded(self):
+        old = self.now - timedelta(seconds=121)
+        result = evaluate_component({
+            "name": "depth_archive", "status": "healthy",
+            "observed_at": old.isoformat(), "max_age_seconds": 120,
+        }, self.now)
+        self.assertTrue(result["stale"])
+        self.assertEqual(result["status"], "degraded")
+
+    def test_failed_check_makes_overall_failed(self):
+        result = aggregate_health([
+            {"name": "data", "status": "healthy"},
+            {"name": "risk", "status": "failed", "severity": "high"},
+        ], self.now)
+        self.assertEqual(result["overall"], "failed")
+        self.assertEqual(result["worst_component"], "risk")
+
+    def test_invalid_status_is_unknown_not_healthy(self):
+        result = evaluate_component({"name": "module", "status": "greenish"}, self.now)
+        self.assertEqual(result["status"], "unknown")
+
+    def test_archive_retry_policy_is_narrow_and_never_executes(self):
+        decision = remediation_decision(
+            "Toobit Perpetual Order Book Archive", "schedule", "main",
+            "failure", 1, 120, "retry_failed_jobs",
+        )
+        self.assertEqual(decision["decision"], "eligible_for_bounded_retry")
+        self.assertFalse(decision["execute"])
+
+    def test_archive_retry_rejects_repeated_attempt_old_run_and_manual_event(self):
+        base = ("Toobit Low-Timeframe Candle Archive", "schedule", "main", "failure", 1, 120)
+        self.assertEqual(remediation_decision(*base[:-2], 2, 120)["decision"], "diagnose_only")
+        self.assertEqual(remediation_decision(*base[:-1], 901)["decision"], "diagnose_only")
+        self.assertEqual(remediation_decision(base[0], "workflow_dispatch", *base[2:])["decision"], "diagnose_only")
+
+    def test_paper_workflow_never_gets_auto_retry(self):
+        result = remediation_decision(
+            "FANDOGH ULTIMATE AI", "schedule", "main", "failure", 1, 60,
+            "retry_failed_jobs",
+        )
+        self.assertEqual(result["decision"], "diagnose_and_prepare_pr")
+        self.assertFalse(result["execute"])
+
+    def test_forbidden_actions_are_blocked(self):
+        for action in ("place_order", "enable_live_trading", "ingest_spot_data",
+                       "release_quarantined_risk", "force_push"):
+            with self.subTest(action=action):
+                result = remediation_decision("unknown", "schedule", "main",
+                                              "failure", 1, 10, action)
+                self.assertEqual(result["decision"], "blocked")
+
+    def test_incident_fingerprint_is_stable_and_distinguishes_runs(self):
+        incident = {"kind": "failed_run", "run_id": 12, "conclusion": "failure"}
+        self.assertEqual(incident_fingerprint(incident), incident_fingerprint(dict(incident)))
+        self.assertNotEqual(incident_fingerprint(incident),
+                            incident_fingerprint(dict(incident, run_id=13)))
+
+    def test_report_deduplicates_incidents_and_declares_safety_invariants(self):
+        incident = {"kind": "archive_failed", "run_id": 55, "detail": "timeout"}
+        report = build_supervisor_report(
+            [{"name": "archive", "status": "healthy", "observed_at": self.now.isoformat(),
+              "max_age_seconds": 600}],
+            [incident, dict(incident)], self.now,
+        )
+        self.assertEqual(report["product"], "FANDOGH SENTINEL X")
+        self.assertEqual(report["incident_count"], 1)
+        self.assertFalse(report["autonomous_execution"])
+        self.assertFalse(report["paper_state_mutation"])
+        self.assertFalse(report["exchange_order_access"])
+        self.assertFalse(report["spot_data_allowed"])
+        self.assertTrue(report["merge_requires_approval"])
+
+
+
+    def test_collector_selects_latest_scheduled_main_run_only(self):
+        runs = [
+            {"name": "FANDOGH ULTIMATE AI", "event": "schedule", "head_branch": "main",
+             "status": "completed", "conclusion": "failure",
+             "created_at": (self.now - timedelta(minutes=8)).isoformat(), "id": 10},
+            {"name": "FANDOGH ULTIMATE AI", "event": "schedule", "head_branch": "main",
+             "status": "completed", "conclusion": "success",
+             "created_at": (self.now - timedelta(minutes=2)).isoformat(), "id": 11},
+            {"name": "FANDOGH ULTIMATE AI", "event": "workflow_dispatch", "head_branch": "main",
+             "status": "completed", "conclusion": "failure",
+             "created_at": self.now.isoformat(), "id": 12},
+            {"name": "FANDOGH ULTIMATE AI", "event": "schedule", "head_branch": "feature",
+             "status": "completed", "conclusion": "failure",
+             "created_at": self.now.isoformat(), "id": 13},
+        ]
+        checks = build_checks(runs, self.now)
+        paper = next(item for item in checks if item["name"] == "FANDOGH ULTIMATE AI")
+        self.assertEqual(paper["status"], "healthy")
+        self.assertIn("run_id=11", paper["detail"])
+
+    def test_collector_reports_missing_workflow_as_unknown(self):
+        checks = build_checks([], self.now)
+        self.assertTrue(checks)
+        self.assertTrue(all(item["status"] == "unknown" for item in checks))
+
+    def test_collector_reports_failed_latest_scheduled_run(self):
+        runs = [{
+            "name": "Toobit Perpetual Order Book Archive", "event": "schedule",
+            "head_branch": "main", "status": "completed", "conclusion": "failure",
+            "created_at": self.now.isoformat(), "id": 44,
+            "html_url": "https://github.com/example/run/44",
+        }]
+        checks = build_checks(runs, self.now)
+        orderbook = next(item for item in checks
+                         if item["name"] == "Toobit Perpetual Order Book Archive")
+        self.assertEqual(orderbook["status"], "failed")
+        self.assertEqual(orderbook["evidence_ref"], "https://github.com/example/run/44")
+
+    def test_collector_downgrades_queued_workflow_to_degraded(self):
+        runs = [{
+            "name": "FANDOGH Failure Triage", "event": "schedule",
+            "head_branch": "main", "status": "queued", "conclusion": None,
+            "created_at": self.now.isoformat(), "id": 45,
+        }]
+        checks = build_checks(runs, self.now)
+        triage = next(item for item in checks if item["name"] == "FANDOGH Failure Triage")
+        self.assertEqual(triage["status"], "degraded")
+
+
+    def test_future_timestamp_is_degraded_not_fresh(self):
+        future = self.now + timedelta(minutes=5)
+        result = evaluate_component({
+            "name": "clock_skew", "status": "healthy",
+            "observed_at": future.isoformat(), "max_age_seconds": 600,
+        }, self.now)
+        self.assertTrue(result["stale"])
+        self.assertTrue(result["future_timestamp"])
+        self.assertEqual(result["status"], "degraded")
+
+    def test_failed_component_outranks_unknown_even_with_lower_severity(self):
+        result = aggregate_health([
+            {"name": "unknown_critical", "status": "unknown", "severity": "critical"},
+            {"name": "failed_low", "status": "failed", "severity": "low"},
+        ], self.now)
+        self.assertEqual(result["worst_component"], "failed_low")
+
+    def test_collector_includes_workflow_run_triggered_integrity_audit(self):
+        runs = [{
+            "name": "Toobit Archive Integrity Audit", "event": "workflow_run",
+            "head_branch": "main", "status": "completed", "conclusion": "success",
+            "created_at": self.now.isoformat(), "id": 46,
+        }]
+        checks = build_checks(runs, self.now)
+        audit = next(item for item in checks if item["name"] == "Toobit Archive Integrity Audit")
+        self.assertEqual(audit["status"], "healthy")
+        self.assertIn("event=workflow_run", audit["detail"])
+
+
+    def test_orderbook_green_workflow_is_degraded_when_artifact_is_sparse(self):
+        checks = [{
+            "name": "Toobit Perpetual Order Book Archive",
+            "status": "healthy", "severity": "high", "detail": "workflow success",
+        }]
+        report = {
+            "overall_status": "INCOMPLETE_OR_STALE_COVERAGE",
+            "markets": [
+                {"market": "BTC", "status": "SPARSE", "cadence_ok": False,
+                 "freshness_ok": True, "depth_quantity_unit": "UNVERIFIED_BY_PUBLIC_SPEC"},
+                {"market": "XAU", "status": "SPARSE", "cadence_ok": False,
+                 "freshness_ok": True, "depth_quantity_unit": "UNVERIFIED_BY_PUBLIC_SPEC"},
+            ],
+        }
+        apply_orderbook_quality(checks, report)
+        self.assertEqual(checks[0]["status"], "degraded")
+        self.assertIn("btc_xau_regular=False", checks[0]["detail"])
+
+    def test_orderbook_is_healthy_only_when_both_market_artifacts_pass(self):
+        checks = [{
+            "name": "Toobit Perpetual Order Book Archive",
+            "status": "healthy", "severity": "high", "detail": "workflow success",
+        }]
+        report = {
+            "overall_status": "INTEGRITY_OK_FRESH_REGULAR",
+            "markets": [
+                {"market": "BTC", "status": "FRESH_AND_REGULAR", "cadence_ok": True,
+                 "freshness_ok": True, "depth_quantity_unit": "UNVERIFIED_BY_PUBLIC_SPEC"},
+                {"market": "XAU", "status": "FRESH_AND_REGULAR", "cadence_ok": True,
+                 "freshness_ok": True, "depth_quantity_unit": "UNVERIFIED_BY_PUBLIC_SPEC"},
+            ],
+        }
+        apply_orderbook_quality(checks, report)
+        self.assertEqual(checks[0]["status"], "healthy")
+        self.assertIn("btc_xau_regular=True", checks[0]["detail"])
+
+    def test_missing_orderbook_artifact_never_confirms_healthy_coverage(self):
+        checks = [{
+            "name": "Toobit Perpetual Order Book Archive",
+            "status": "healthy", "severity": "high", "detail": "workflow success",
+        }]
+        apply_orderbook_quality(checks, None)
+        self.assertEqual(checks[0]["status"], "degraded")
+        self.assertIn("quality artifact unavailable", checks[0]["detail"])
+
+    def test_orderbook_integrity_error_is_failed(self):
+        checks = [{
+            "name": "Toobit Perpetual Order Book Archive",
+            "status": "healthy", "severity": "high", "detail": "workflow success",
+        }]
+        apply_orderbook_quality(checks, {
+            "overall_status": "INTEGRITY_ERROR",
+            "markets": [],
+        })
+        self.assertEqual(checks[0]["status"], "failed")
+        self.assertEqual(checks[0]["severity"], "critical")
+
+if __name__ == "__main__":
+    unittest.main()
