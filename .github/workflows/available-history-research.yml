@@ -2,6 +2,11 @@ name: FANDOGH AVAILABLE-HISTORY PAPER RESEARCH
 
 on:
   workflow_dispatch:
+  workflow_run:
+    workflows:
+      - Toobit Low-Timeframe Candle Archive
+    types:
+      - completed
   push:
     branches:
       - main
@@ -20,6 +25,10 @@ concurrency:
 
 jobs:
   research:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main')
     name: Exploratory archived-candle evaluation
     runs-on: ubuntu-latest
     timeout-minutes: 10
