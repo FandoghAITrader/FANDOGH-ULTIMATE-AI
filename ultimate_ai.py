@@ -1743,17 +1743,23 @@ class UltimateAI:
             )
             return None
 
-        try:
-            position_size = calculate_position_size(risk, trading_rules)
-        except ValueError as error:
-            logger.info(
-                "%s: paper position sizing rejected: %s",
-                market,
-                error,
-            )
-            return None
+        if watch_only_budget_blocked:
+            # WATCH ONLY carries price levels, not an order quantity. Exchange
+            # minimum-quantity rules must not suppress a valid informational alert.
+            position_size = None
+            risk["position_size"] = None
+        else:
+            try:
+                position_size = calculate_position_size(risk, trading_rules)
+            except ValueError as error:
+                logger.info(
+                    "%s: paper position sizing rejected: %s",
+                    market,
+                    error,
+                )
+                return None
 
-        risk["position_size"] = position_size
+            risk["position_size"] = position_size
 
         reasons = [
             f"تحلیل اصلی بر اساس کندل بسته‌شده {signal_timeframe} انجام شده است.",
@@ -2016,21 +2022,31 @@ class UltimateAI:
             configured_cost_model = PaperMetrics.configured_cost_model(market)
         except (TypeError, ValueError) as cost_error:
             logger.warning("%s: invalid PAPER fee configuration for entry telemetry: %s", market, cost_error)
-        entry_cost = ExecutionCostEngine.estimate_entry(
-            market=market,
-            direction=final_direction,
-            planned_entry=risk.get("entry"),
-            position_size=position_size,
-            market_context=market_context,
-            fee_rate=(
-                configured_cost_model.get("fee_rate")
-                if isinstance(configured_cost_model, dict) else None
-            ),
-            fee_source=(
-                configured_cost_model.get("source")
-                if isinstance(configured_cost_model, dict) else None
-            ),
-        )
+        if watch_only_budget_blocked:
+            entry_cost = {
+                "execution_cost_status": "NOT_ESTIMATED_WATCH_ONLY",
+                "entry_quote_status": "NOT_APPLICABLE_WATCH_ONLY",
+                "entry_fee_status": "NOT_ESTIMATED_WATCH_ONLY",
+                "entry_spread_cost_usdt": None,
+                "entry_fee_estimate_usdt": None,
+                "depth_impact_status": "NOT_ESTIMATED_WATCH_ONLY",
+            }
+        else:
+            entry_cost = ExecutionCostEngine.estimate_entry(
+                market=market,
+                direction=final_direction,
+                planned_entry=risk.get("entry"),
+                position_size=position_size,
+                market_context=market_context,
+                fee_rate=(
+                    configured_cost_model.get("fee_rate")
+                    if isinstance(configured_cost_model, dict) else None
+                ),
+                fee_source=(
+                    configured_cost_model.get("source")
+                    if isinstance(configured_cost_model, dict) else None
+                ),
+            )
         market_context.update(entry_cost)
         logger.info(
             "%s PAPER ENTRY COST | status=%s quote_status=%s "
