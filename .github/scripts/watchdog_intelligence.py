@@ -77,8 +77,13 @@ def assess_operational_risk(runs, now=None):
             recent.append(run)
     completed = [r for r in recent if r.get("status") == "completed"]
     failures = [r for r in completed if r.get("conclusion") not in {"success", None}]
-    recent_half = [r for r in recent if (now - datetime.fromisoformat(str(r["created_at"]).replace("Z", "+00:00"))) <= timedelta(hours=3)]
-    prior_half = [r for r in recent if (now - datetime.fromisoformat(str(r["created_at"]).replace("Z", "+00:00"))) > timedelta(hours=3)]
+    def run_age(run):
+        stamp = datetime.fromisoformat(str(run["created_at"]).replace("Z", "+00:00"))
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        return now - stamp
+    recent_half = [r for r in recent if run_age(r) <= timedelta(hours=3)]
+    prior_half = [r for r in recent if run_age(r) > timedelta(hours=3)]
     recent_failures = sum(1 for r in recent_half if r.get("status") == "completed" and r.get("conclusion") not in {"success", None})
     prior_failures = sum(1 for r in prior_half if r.get("status") == "completed" and r.get("conclusion") not in {"success", None})
     trend = "increasing" if recent_failures > prior_failures else ("decreasing" if recent_failures < prior_failures else "stable")
