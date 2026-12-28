@@ -233,9 +233,15 @@ class OpportunityAudit:
                     for item in existing
                     if isinstance(item, dict) and item.get("timestamp") is not None
                 }
+                # decision_time is the OPEN timestamp of the signal candle.
+                # The setup is only known after that candle closes, so reject
+                # any forward candle that starts before the decision candle's
+                # close. This prevents partial-overlap candles from leaking
+                # pre-decision price action into the counterfactual replay.
+                decision_candle_close_ms = decision_ms + interval_ms
                 for candle in normalized:
                     ts = candle["timestamp"]
-                    if ts <= decision_ms or ts in known:
+                    if ts < decision_candle_close_ms or ts in known:
                         continue
                     existing.append(candle)
                     known.add(ts)
