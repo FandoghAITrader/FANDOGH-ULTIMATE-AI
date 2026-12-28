@@ -60,7 +60,7 @@ class ExecutionWatchdogTests(unittest.TestCase):
     def test_failed_primary_workflow_event_creates_incident(self):
         payload = {"workflow_run": {
             "name": "FANDOGH ULTIMATE AI", "event": "schedule",
-            "id": 126, "conclusion": "cancelled",
+            "id": 126, "status": "completed", "head_branch": "main", "conclusion": "cancelled",
             "created_at": "2026-12-28T15:59:00Z",
             "html_url": "https://github.com/example/run/126",
         }}
