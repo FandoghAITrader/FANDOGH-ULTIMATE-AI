@@ -89,6 +89,13 @@ class WalkForwardBacktesterTests(unittest.TestCase):
         self.assertAlmostEqual(trade["gross_r"], 2.0)
         self.assertEqual(result["summary"]["closed_trades"], 1)
         self.assertEqual(
+            result["signal_context_diagnostics"]["signals_with_context"], 1
+        )
+        self.assertEqual(
+            result["signal_context_diagnostics"]["dimensions"]["market_regime"]["TREND"]["wins"],
+            1,
+        )
+        self.assertEqual(
             result["summary_by_strategy"]["TREND_FOLLOWING"]["closed_trades"], 1
         )
         self.assertFalse(result["costs_included"])
