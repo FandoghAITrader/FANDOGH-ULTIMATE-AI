@@ -467,26 +467,40 @@ class TelegramBot:
                 )
             )
 
-        message = (
-            f"{symbol} | {timeframe} | {direction}\n"
-            f"امتیاز کیفیت: {score_text}\n"
-            f"ورود: {self._format_number(entry)}\n"
-            f"حد ضرر: {self._format_number(stop_loss)}\n"
-            f"TP1: {self._format_number(target_values[0])}\n"
-            f"TP2: {self._format_number(target_values[1])}\n"
-            f"TP3: {self._format_number(target_values[2])}\n"
-            f"قیمت مارک: {mark_text}\n"
-            f"فاصله آخرین قیمت تا مارک: {basis_text}\n"
-            f"بهترین Bid / Ask: {book_text}\n"
-            f"اسپرد دفتر سفارش: {spread_text}\n"
-            f"عدم‌تعادل عمق (۵ / ۲۰ سطح): {depth5_text} / {depth20_text}\n"
-            f"هزینه اسپرد ورود (تخمینی): {entry_spread_cost_text}\n"
-            f"کارمزد ورود با نرخ تنظیم‌شده: {entry_fee_cost_text}\n"
-            f"اثر عمق بازار: {depth_impact_text}\n"
-            f"فاندینگ فعلی (تخمینی): {funding_text}\n"
-            f"تسویه بعدی: {next_text}"
-            + ("\n" + "\n".join(environment_lines) if environment_lines else "")
-        )
+        if timeframe == "4H":
+            # The user's primary four-hour alert is deliberately concise:
+            # direction, quality, entry, stop and all three targets only.
+            message = (
+                f"💎 فندق | {symbol} | 4H | {direction}\n"
+                f"کیفیت: {score_text}\n"
+                f"ورود: {self._format_number(entry)}\n"
+                f"حد ضرر: {self._format_number(stop_loss)}\n"
+                f"TP1: {self._format_number(target_values[0])} | "
+                f"TP2: {self._format_number(target_values[1])} | "
+                f"TP3: {self._format_number(target_values[2])}\n"
+                "حالت: PAPER"
+            )
+        else:
+            message = (
+                f"{symbol} | {timeframe} | {direction}\n"
+                f"امتیاز کیفیت: {score_text}\n"
+                f"ورود: {self._format_number(entry)}\n"
+                f"حد ضرر: {self._format_number(stop_loss)}\n"
+                f"TP1: {self._format_number(target_values[0])}\n"
+                f"TP2: {self._format_number(target_values[1])}\n"
+                f"TP3: {self._format_number(target_values[2])}\n"
+                f"قیمت مارک: {mark_text}\n"
+                f"فاصله آخرین قیمت تا مارک: {basis_text}\n"
+                f"بهترین Bid / Ask: {book_text}\n"
+                f"اسپرد دفتر سفارش: {spread_text}\n"
+                f"عدم‌تعادل عمق (۵ / ۲۰ سطح): {depth5_text} / {depth20_text}\n"
+                f"هزینه اسپرد ورود (تخمینی): {entry_spread_cost_text}\n"
+                f"کارمزد ورود با نرخ تنظیم‌شده: {entry_fee_cost_text}\n"
+                f"اثر عمق بازار: {depth_impact_text}\n"
+                f"فاندینگ فعلی (تخمینی): {funding_text}\n"
+                f"تسویه بعدی: {next_text}"
+                + ("\n" + "\n".join(environment_lines) if environment_lines else "")
+            )
         return self.send_message(message)
 
     def send_status(self, message):
