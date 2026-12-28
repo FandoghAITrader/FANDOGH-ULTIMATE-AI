@@ -1727,7 +1727,8 @@ class UltimateAI:
             "market_context": payload.get("market_context", {}),
             "notification_status": "PENDING",
             "enforce_market_uniqueness": True,
-            "enforce_daily_timeframe_uniqueness": str(payload.get("timeframe") or "").lower() in ("1h", "4h"),
+            "enforce_daily_timeframe_uniqueness": str(payload.get("timeframe") or "").lower() == "1h",
+            "enforce_four_hour_slot_uniqueness": str(payload.get("timeframe") or "").lower() == "4h",
             "cost_model": PaperMetrics.configured_cost_model(payload.get("market")),
             "notification_reasons": list(
                 payload.get("reasons", [])
