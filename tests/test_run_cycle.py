@@ -55,6 +55,28 @@ class CycleHealthSummaryTests(unittest.TestCase):
         )
         self.assertIn("Overall status: **DEGRADED**", summary)
 
+    def test_unavailable_risk_budget_is_reported_as_degraded(self):
+        summary = build_cycle_health_summary(
+            {"BTC/USD": {"status": "OK"}, "XAU/USD": {"status": "OK"}},
+            ["BTC/USD", "XAU/USD"],
+            analyzed_timeframes=4,
+            risk_budget_available=False,
+            funding_reconciliation={"eligible": 0, "updated": 0, "failed": 0},
+        )
+        self.assertIn("Overall status: **DEGRADED**", summary)
+        self.assertIn("UNAVAILABLE / NOT VERIFIED", summary)
+
+    def test_funding_reconciliation_failure_is_reported_as_degraded(self):
+        summary = build_cycle_health_summary(
+            {"BTC/USD": {"status": "OK"}, "XAU/USD": {"status": "OK"}},
+            ["BTC/USD", "XAU/USD"],
+            analyzed_timeframes=4,
+            risk_budget_available=True,
+            funding_reconciliation={"eligible": 2, "updated": 1, "failed": 1},
+        )
+        self.assertIn("Overall status: **DEGRADED**", summary)
+        self.assertIn("Funding reconciliation failures: **1**", summary)
+
     def test_both_markets_with_successful_analysis_are_healthy(self):
         summary = build_cycle_health_summary(
             {"BTC/USD": {"status": "OK"}, "XAU/USD": {"status": "OK"}},
