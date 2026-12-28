@@ -94,6 +94,23 @@ class LivePositionDetailReportTests(unittest.TestCase):
         self.assertIn("Entry contract metadata is missing.", report)
         self.assertNotIn("حد سود و حد ضرر در یک کندل لمس شده‌اند", report)
 
+    def test_instrument_mismatch_report_includes_read_only_field_level_audit(self):
+        bot = self.Bot()
+        bot.performance.records[1].update({
+            "evaluation_status": "INSTRUMENT_SOURCE_MISMATCH",
+            "position_size": {"risk_budget": 10.0},
+        })
+        report = monitoring_report(
+            bot,
+            {"BTC/USD": {"status": "ERROR"}, "XAU/USD": {"status": "ERROR"}},
+        )
+        self.assertIn("جزئیات بررسی قرارداد", report)
+        self.assertIn("منبع داده هنگام ثبت معامله ذخیره نشده", report)
+        self.assertIn("نماد قرارداد زمان ورود قابل تأیید نیست", report)
+        self.assertIn("نوع قرارداد زمان ورود USDT Perpetual نبوده", report)
+        self.assertIn("ضریب قرارداد زمان ورود ثبت نشده یا نامعتبر است", report)
+        self.assertIn("اطلاعات قرارداد فعلی دریافت نشده", report)
+
 
 if __name__ == "__main__":
     unittest.main()
