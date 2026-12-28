@@ -120,6 +120,7 @@ class ComponentPipelineIntegrationTests(unittest.TestCase):
                 "step_size": "0.0001",
                 "underlying_step_size": "0.0001",
                 "quantity_unit": "CONTRACTS",
+                "lot_size_unit": "BASE_ASSET",
                 "contract_multiplier": "0.001",
                 "min_trade_precision": "0.1",
                 "quantity_precision": 1,
