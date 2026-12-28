@@ -9,6 +9,7 @@ sys.path.insert(
 from execution_watchdog import (
     evaluate_event,
     evaluate_archive_health,
+    evaluate_orderbook_archive_health,
     issue_body,
     scheduled_runs_with_event,
     telegram_alert_delivered,
@@ -196,6 +197,49 @@ class ExecutionWatchdogTests(unittest.TestCase):
     def test_archive_run_on_non_main_branch_is_ignored(self):
         runs = [{"name": "Toobit Low-Timeframe Candle Archive", "event": "schedule", "head_branch": "feature/test", "status": "completed", "conclusion": "success", "created_at": self.now.isoformat()}]
         self.assertEqual(evaluate_archive_health(runs, self.now)["kind"], "archive_missing_schedule")
+
+    def test_recent_orderbook_archive_run_is_healthy(self):
+        runs = [{
+            "name": "Toobit Perpetual Order Book Archive", "event": "schedule",
+            "head_branch": "main", "status": "completed", "conclusion": "success",
+            "created_at": (self.now - timedelta(minutes=10)).isoformat(), "id": 401,
+        }]
+        self.assertIsNone(evaluate_orderbook_archive_health(runs, self.now))
+
+    def test_stale_orderbook_archive_run_creates_incident(self):
+        runs = [{
+            "name": "Toobit Perpetual Order Book Archive", "event": "schedule",
+            "head_branch": "main", "status": "completed", "conclusion": "success",
+            "created_at": (self.now - timedelta(minutes=21)).isoformat(), "id": 402,
+        }]
+        incident = evaluate_orderbook_archive_health(runs, self.now)
+        self.assertEqual(incident["kind"], "orderbook_stale_schedule")
+        self.assertEqual(incident["run_id"], 402)
+
+    def test_failed_orderbook_archive_run_creates_incident_immediately(self):
+        runs = [{
+            "name": "Toobit Perpetual Order Book Archive", "event": "schedule",
+            "head_branch": "main", "status": "completed", "conclusion": "failure",
+            "created_at": (self.now - timedelta(minutes=1)).isoformat(), "id": 403,
+        }]
+        incident = evaluate_orderbook_archive_health(runs, self.now)
+        self.assertEqual(incident["kind"], "orderbook_failed_run")
+
+    def test_missing_orderbook_archive_schedule_creates_incident(self):
+        incident = evaluate_orderbook_archive_health([], self.now)
+        self.assertEqual(incident["kind"], "orderbook_missing_schedule")
+
+    def test_manual_or_non_main_orderbook_runs_do_not_count(self):
+        runs = [
+            {"name": "Toobit Perpetual Order Book Archive", "event": "workflow_dispatch",
+             "head_branch": "main", "created_at": self.now.isoformat()},
+            {"name": "Toobit Perpetual Order Book Archive", "event": "schedule",
+             "head_branch": "feature/test", "created_at": self.now.isoformat()},
+        ]
+        self.assertEqual(
+            evaluate_orderbook_archive_health(runs, self.now)["kind"],
+            "orderbook_missing_schedule",
+        )
 
 if __name__ == "__main__":
     unittest.main()
