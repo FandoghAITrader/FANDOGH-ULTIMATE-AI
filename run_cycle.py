@@ -768,7 +768,7 @@ def _created_utc_date(value):
 
 
 def _audit_candidate_selection(bot, candidate, status, reason, rank=None):
-    """Persist the final daily-ranking outcome without generating Telegram noise."""
+    """Persist timeframe-slot ranking outcomes without generating Telegram noise."""
     audit = getattr(bot, "opportunity_audit", None)
     record = getattr(audit, "record", None)
     if not callable(record):
