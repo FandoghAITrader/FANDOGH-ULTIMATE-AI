@@ -7,7 +7,7 @@ def trade(net, day, market="BTC/USD", strategy="TREND", regime="TRENDING", timef
     return {
         "status": "CLOSED", "market": market, "strategy": strategy,
         "regime": regime, "timeframe": timeframe,
-        "entry_candle_time": day * 86400,
+        "entry_candle_time": day * 86_400_000,
         "risk_budget": 10,
         "costs": {"funding_included": funding, "net_pnl": net},
     }
