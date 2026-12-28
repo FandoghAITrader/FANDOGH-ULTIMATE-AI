@@ -89,10 +89,9 @@ class PositionSizingTests(unittest.TestCase):
             )
 
     def test_rejects_missing_or_ambiguous_perpetual_symbol(self):
+        info = {**self.info, "contracts": []}
         with self.assertRaisesRegex(ValueError, "missing or ambiguous"):
-            parse_market_rules(self.info, "XAU/USD", {
-                "symbol": "NOTXAU-SWAP-USDT", "source": "TOOBIT_PERPETUAL",
-            })
+            parse_market_rules(info, "XAU/USD", self.xau_config)
 
     def test_rejects_inactive_perpetual_symbol(self):
         info = dict(self.info)
