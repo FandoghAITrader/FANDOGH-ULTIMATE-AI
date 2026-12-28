@@ -5,6 +5,7 @@ from unittest.mock import patch
 import pandas as pd
 
 from production_signal_provider import ProductionSignalProvider
+from execution_cost_engine import ExecutionCostEngine
 
 
 class FakeUltimateAI:
@@ -87,6 +88,30 @@ class ProductionSignalProviderTests(unittest.TestCase):
         self.assertEqual(result["signal_context"]["data_source"], "TOOBIT_PERPETUAL")
         self.assertEqual(result["signal_context"]["historical_data_source"], "TEST_FIXTURE")
         self.assertEqual(result["signal_context"]["contract_symbol"], "BTC-SWAP-USDT")
+        # The production context must pass instrument validation in execution
+        # telemetry; with no historical order book, only the book check fails.
+        execution_context = {
+            **result["signal_context"],
+            "contract_multiplier": 0.001,
+        }
+        quote = ExecutionCostEngine.estimate_entry(
+            market="BTC/USD",
+            direction="LONG",
+            planned_entry=result["reference_entry"],
+            position_size={
+                "quantity": 10.0,
+                "underlying_quantity": 0.01,
+                "contract_multiplier": 0.001,
+                "quantity_unit": "CONTRACTS",
+                "instrument_type": "USDT_PERPETUAL",
+                "symbol": "BTC-SWAP-USDT",
+            },
+            market_context=execution_context,
+            now_ms=last_open + 3_600_000,
+        )
+        self.assertEqual(quote["entry_quote_status"], "INVALID_OR_MISSING_BOOK")
+        self.assertNotEqual(quote["entry_quote_status"], "INSTRUMENT_MISMATCH")
+        self.assertEqual(quote["execution_cost_status"], "UNAVAILABLE")
         self.assertEqual(ai.last_item["age_minutes"], 0.0)
         self.assertFalse(
             provider.ai.is_in_cooldown("BTC/USD", last_open, timeframe="1h")
