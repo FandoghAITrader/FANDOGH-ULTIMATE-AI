@@ -1,0 +1,93 @@
+import os
+import sys
+import unittest
+from datetime import datetime, timedelta, timezone
+
+sys.path.insert(
+    0, os.path.join(os.path.dirname(__file__), "..", ".github", "scripts")
+)
+from execution_watchdog import evaluate_event, issue_body
+
+
+class ExecutionWatchdogTests(unittest.TestCase):
+    def setUp(self):
+        self.now = datetime(2026, 12, 28, 16, 0, tzinfo=timezone.utc)
+
+    def test_recent_successful_scheduled_run_is_healthy(self):
+        runs = [{
+            "name": "FANDOGH ULTIMATE AI", "event": "schedule",
+            "head_branch": "main", "status": "completed", "conclusion": "success",
+            "created_at": (self.now - timedelta(minutes=5)).isoformat(), "id": 123,
+        }]
+        self.assertIsNone(evaluate_event("schedule", {}, runs, self.now))
+
+    def test_stale_scheduled_run_creates_incident(self):
+        runs = [{
+            "name": "FANDOGH ULTIMATE AI", "event": "schedule",
+            "head_branch": "main", "status": "completed", "conclusion": "success",
+            "created_at": (self.now - timedelta(minutes=26)).isoformat(),
+            "id": 124, "html_url": "https://github.com/example/run/124",
+        }]
+        incident = evaluate_event("schedule", {}, runs, self.now)
+        self.assertEqual(incident["kind"], "stale_schedule")
+        self.assertEqual(incident["run_id"], 124)
+
+    def test_recent_failed_scheduled_run_creates_incident(self):
+        runs = [{
+            "name": "FANDOGH ULTIMATE AI", "event": "schedule",
+            "head_branch": "main", "status": "completed", "conclusion": "failure",
+            "created_at": (self.now - timedelta(minutes=2)).isoformat(), "id": 125,
+        }]
+        incident = evaluate_event("schedule", {}, runs, self.now)
+        self.assertEqual(incident["kind"], "failed_run")
+        self.assertEqual(incident["conclusion"], "failure")
+
+    def test_unrelated_and_manual_runs_are_ignored(self):
+        runs = [
+            {"name": "FANDOGH ULTIMATE AI", "event": "workflow_dispatch",
+             "created_at": (self.now - timedelta(hours=2)).isoformat()},
+            {"name": "Toobit Candle Archive", "event": "schedule",
+             "created_at": (self.now - timedelta(hours=2)).isoformat()},
+        ]
+        self.assertEqual(
+            evaluate_event("schedule", {}, runs, self.now)["kind"], "missing_schedule"
+        )
+
+    def test_failed_primary_workflow_event_creates_incident(self):
+        payload = {"workflow_run": {
+            "name": "FANDOGH ULTIMATE AI", "event": "schedule",
+            "id": 126, "conclusion": "cancelled",
+            "created_at": "2026-12-28T15:59:00Z",
+            "html_url": "https://github.com/example/run/126",
+        }}
+        incident = evaluate_event("workflow_run", payload, [], self.now)
+        self.assertEqual(incident["kind"], "failed_run")
+        self.assertEqual(incident["run_id"], 126)
+
+    def test_successful_primary_scheduled_event_is_quiet(self):
+        payload = {"workflow_run": {
+            "name": "FANDOGH ULTIMATE AI", "event": "schedule",
+            "conclusion": "success",
+        }}
+        self.assertIsNone(evaluate_event("workflow_run", payload, [], self.now))
+
+    def test_manual_primary_workflow_event_is_ignored(self):
+        payload = {"workflow_run": {
+            "name": "FANDOGH ULTIMATE AI", "event": "workflow_dispatch",
+            "conclusion": "failure",
+        }}
+        self.assertIsNone(evaluate_event("workflow_run", payload, [], self.now))
+
+    def test_incident_body_is_read_only_and_contains_run_details(self):
+        body = issue_body({
+            "kind": "stale_schedule", "created_at": "2026-12-28T15:30:00Z",
+            "conclusion": "success", "run_id": 127, "detail": "stale",
+            "url": "https://github.com/example/run/127",
+        })
+        self.assertIn("127", body)
+        self.assertIn("Read-only", body)
+        self.assertIn("does not dispatch", body)
+
+
+if __name__ == "__main__":
+    unittest.main()
