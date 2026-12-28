@@ -233,7 +233,7 @@ def _normalize_candle_rows(rows, market):
         try:
             if isinstance(row, (list, tuple)):
                 if len(row) < 6:
-                    continue
+                    raise ValueError("candle row has fewer than six fields")
 
                 timestamp, open_price, high_price, low_price, close_price, volume = row[:6]
 
@@ -251,14 +251,14 @@ def _normalize_candle_rows(rows, market):
                 volume = row.get("volume", row.get("v", 0))
 
                 if timestamp is None:
-                    continue
+                    raise ValueError("candle row has no timestamp")
             else:
-                continue
+                raise ValueError("candle row has an unsupported shape")
 
             timestamp_float = float(timestamp)
 
-            if not np.isfinite(timestamp_float):
-                continue
+            if not np.isfinite(timestamp_float) or timestamp_float <= 0:
+                raise ValueError("candle row has an invalid timestamp")
 
             timestamp = int(timestamp_float)
 
@@ -274,7 +274,16 @@ def _normalize_candle_rows(rows, market):
             ]
 
             if not all(np.isfinite(value) for value in values):
-                continue
+                raise ValueError("candle row contains non-finite OHLCV values")
+
+            if (
+                any(value <= 0 for value in values[:4])
+                or values[4] < 0
+                or values[2] > values[1]
+                or values[1] < max(values[0], values[3])
+                or values[2] > min(values[0], values[3])
+            ):
+                raise ValueError("candle row contains invalid OHLCV structure")
 
             normalized.append({
                 "time": timestamp,
@@ -285,8 +294,10 @@ def _normalize_candle_rows(rows, market):
                 "volume": values[4],
             })
 
-        except (TypeError, ValueError, OverflowError):
-            continue
+        except (TypeError, ValueError, OverflowError) as error:
+            raise ValueError(
+                f"{market}: malformed Toobit candle row {len(normalized)}"
+            ) from error
 
     if not normalized:
         raise ValueError(f"{market}: no parseable Toobit candles")
@@ -321,7 +332,10 @@ def validate_data(df, market, interval, now_ms=None):
     if np.isinf(numeric_values).any():
         raise ValueError(f"{market}: non-finite candle values")
 
-    df = df.dropna(subset=required).copy()
+    if df[required].isna().any().any():
+        raise ValueError(f"{market}: missing candle values")
+
+    df = df.copy()
 
     if df.empty:
         raise ValueError(f"{market}: no valid candles")
