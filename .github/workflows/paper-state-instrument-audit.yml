@@ -1,0 +1,67 @@
+name: FANDOGH PAPER Instrument Audit
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/scripts/paper_state_instrument_audit.py"
+      - ".github/workflows/paper-state-instrument-audit.yml"
+      - "instrument_review_diagnostics.py"
+      - "market_data.py"
+      - "position_sizing.py"
+      - "state_store.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fandogh-paper-instrument-audit
+  cancel-in-progress: false
+
+jobs:
+  read-only-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Fetch encrypted PAPER state read-only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -e
+          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git -c http.https://github.com/.extraheader="$AUTH_HEADER" fetch origin paper-state
+          mkdir -p .paper-state
+          git show origin/paper-state:performance.json.enc > .paper-state/performance.json.enc
+          git show origin/paper-state:report_state.json.enc > .paper-state/report_state.json.enc
+          if git cat-file -e origin/paper-state:opportunities.json.enc 2>/dev/null; then
+            git show origin/paper-state:opportunities.json.enc > .paper-state/opportunities.json.enc
+          fi
+
+      - name: Restore encrypted state in ephemeral runner
+        env:
+          PAPER_STATE_ENCRYPTION_KEY: ${{ secrets.PAPER_STATE_ENCRYPTION_KEY }}
+        run: python state_store.py restore --encrypted-dir .paper-state
+
+      - name: Audit historical records against current Toobit Futures rules
+        run: python .github/scripts/paper_state_instrument_audit.py
+
+      - name: Run audit regression tests
+        run: python -m unittest tests.test_paper_state_instrument_audit -v
