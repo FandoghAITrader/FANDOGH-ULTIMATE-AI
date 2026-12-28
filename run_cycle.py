@@ -432,7 +432,13 @@ def monitoring_report(bot, market_results):
         "ENTRY_SYMBOL_MISMATCH": "نماد قرارداد هنگام ورود متفاوت بوده",
         "ENTRY_SYMBOL_UNVERIFIABLE": "نماد قرارداد زمان ورود قابل تأیید نیست",
         "ENTRY_INSTRUMENT_TYPE_MISMATCH": "نوع قرارداد زمان ورود USDT Perpetual نبوده",
-        "ENTRY_CONTRACT_MULTIPLIER_INVALID": "ضریب قرارداد زمان ورود ثبت نشده یا نامعتبر است",
+        "ENTRY_CONTEXT_INSTRUMENT_TYPE_MISMATCH": "نوع ابزار در زمینه داده زمان ورود USDT Perpetual نبوده",
+        "ENTRY_POSITION_SYMBOL_MISMATCH": "نماد ثبت‌شده در اندازه‌گذاری با قرارداد مورد انتظار متفاوت است",
+        "ENTRY_QUANTITY_UNIT_MISMATCH": "واحد حجم زمان ورود، قرارداد (CONTRACTS) نبوده",
+        "ENTRY_SIZING_MODE_MISMATCH": "روش اندازه‌گذاری زمان ورود، قوانین صرافی نبوده",
+        "ENTRY_CONTEXT_CONTRACT_MULTIPLIER_INVALID": "ضریب قرارداد در زمینه داده زمان ورود نامعتبر است",
+        "ENTRY_CONTRACT_MULTIPLIER_INVALID": "ضریب قرارداد در اندازه‌گذاری زمان ورود نامعتبر است",
+        "ENTRY_CONTEXT_POSITION_MULTIPLIER_MISMATCH": "ضرایب قرارداد ذخیره‌شده در داده و اندازه‌گذاری با هم فرق دارند",
         "CONTRACT_MULTIPLIER_CHANGED": "ضریب قرارداد از زمان ورود تغییر کرده",
         "QUARANTINED_RECORD_REQUIRES_MANUAL_REVIEW": "این سابقه حتی پس از تطبیق اطلاعات، نیازمند بررسی دستی است",
     }
@@ -524,6 +530,42 @@ def monitoring_report(bot, market_results):
                 reason_text += (
                     "\n🔎 جزئیات بررسی قرارداد: "
                     + "؛ ".join(readable_reasons)
+                )
+
+            historical = audit_finding.get(
+                "historical_entry_metadata_details", {}
+            )
+            current_details = audit_finding.get(
+                "current_contract_details", {}
+            )
+            if isinstance(historical, dict) and isinstance(current_details, dict):
+                def audit_text(value):
+                    return "ثبت نشده" if value is None or value == "" else str(value)
+
+                def audit_multiplier(value):
+                    return (
+                        number(value, 8)
+                        if value is not None and isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value))
+                        else "ثبت نشده"
+                    )
+
+                reason_text += (
+                    "\n📚 مشخصات ذخیره‌شده زمان ورود: "
+                    f"منبع={audit_text(historical.get('data_source'))} | "
+                    f"نماد={audit_text(historical.get('contract_symbol'))} | "
+                    f"نوع={audit_text(historical.get('instrument_type'))} | "
+                    f"ضریب={audit_multiplier(historical.get('contract_multiplier'))}"
+                    "\n📦 مشخصات اندازه‌گذاری: "
+                    f"نماد={audit_text(historical.get('position_symbol'))} | "
+                    f"نوع={audit_text(historical.get('position_instrument_type'))} | "
+                    f"واحد={audit_text(historical.get('quantity_unit'))} | "
+                    f"روش={audit_text(historical.get('sizing_mode'))} | "
+                    f"ضریب={audit_multiplier(historical.get('position_contract_multiplier'))}"
+                    "\n🔄 قرارداد فعلی: "
+                    f"منبع={audit_text(current_details.get('data_source'))} | "
+                    f"نماد={audit_text(current_details.get('contract_symbol'))} | "
+                    f"نوع={audit_text(current_details.get('instrument_type'))} | "
+                    f"ضریب={audit_multiplier(current_details.get('contract_multiplier'))}"
                 )
 
             reserved_risk = (
