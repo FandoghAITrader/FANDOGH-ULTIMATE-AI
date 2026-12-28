@@ -6,7 +6,23 @@ from run_cycle import (
     build_cycle_health_summary,
     log_portfolio_risk_snapshot,
     register_approved_candidates,
+    save_performance_state_or_fail,
 )
+
+
+class PerformancePersistenceSafetyTests(unittest.TestCase):
+    def test_save_failure_fails_the_cycle_when_no_other_error_is_active(self):
+        performance = Mock()
+        performance.save.side_effect = OSError("disk unavailable")
+        with self.assertRaisesRegex(RuntimeError, "refusing a successful cycle"):
+            save_performance_state_or_fail(performance)
+        performance.save.assert_called_once_with()
+
+    def test_save_failure_does_not_mask_an_existing_cycle_error(self):
+        performance = Mock()
+        performance.save.side_effect = OSError("disk unavailable")
+        save_performance_state_or_fail(performance, exception_active=True)
+        performance.save.assert_called_once_with()
 
 
 class CycleHealthSummaryTests(unittest.TestCase):
