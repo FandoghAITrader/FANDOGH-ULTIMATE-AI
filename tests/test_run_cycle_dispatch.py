@@ -385,9 +385,9 @@ class RunCycleDispatchTests(unittest.TestCase):
         self.bot.telegram.send_status.assert_called_once()
         message = self.bot.telegram.send_status.call_args.args[0]
         self.assertIn("WATCH ONLY", message)
-        self.assertIn("50000.0000", message)
-        self.assertIn("49000.0000", message)
-        self.assertIn("51500.0000", message)
+        self.assertIn("50,000.0000", message)
+        self.assertIn("49,000.0000", message)
+        self.assertIn("51,500.0000", message)
         statuses = [call.args[3] for call in audit_record.call_args_list]
         self.assertIn("WATCH_ONLY_SENT", statuses)
         slot_check.assert_called_once()
