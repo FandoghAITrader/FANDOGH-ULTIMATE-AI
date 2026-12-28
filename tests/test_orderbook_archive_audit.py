@@ -1,10 +1,11 @@
 import csv
+import os
 import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
-from scripts.audit_orderbook_archive import audit_archive, audit_market
+from scripts.audit_orderbook_archive import audit_archive, audit_market, render_quality_summary
 from orderbook_archive_loader import REQUIRED_FIELDS
 
 
@@ -79,6 +80,14 @@ class OrderBookArchiveAuditTests(unittest.TestCase):
         self.assertEqual(report["overall_status"], "INCOMPLETE_OR_STALE_COVERAGE")
         self.assertEqual(report["markets"][1]["status"], "NO_DATA")
 
+    def test_quality_summary_distinguishes_green_execution_from_sparse_coverage(self):
+        report = audit_archive(self.root, now_ms=self.now)
+        summary = render_quality_summary(report)
+        self.assertIn("INCOMPLETE_OR_STALE_COVERAGE", summary)
+        self.assertIn("BTC/USD", summary)
+        self.assertIn("NO_DATA", summary)
+        self.assertIn("does **not** mean sampling coverage is complete", summary)
+
 
 
     def test_cli_runs_from_scripts_path_and_writes_report(self):
@@ -86,16 +95,23 @@ class OrderBookArchiveAuditTests(unittest.TestCase):
         import sys
 
         output = self.root / "quality.json"
+        summary = self.root / "github-summary.md"
         script = Path(__file__).resolve().parents[1] / "scripts" / "audit_orderbook_archive.py"
+        env = os.environ.copy()
+        env["GITHUB_STEP_SUMMARY"] = str(summary)
         result = subprocess.run(
             [sys.executable, str(script), "--root", str(self.root), "--output", str(output)],
             capture_output=True,
             text=True,
             check=False,
+            env=env,
         )
         self.assertEqual(result.returncode, 0, msg=result.stderr)
         self.assertTrue(output.exists())
         self.assertIn('"overall_status": "INCOMPLETE_OR_STALE_COVERAGE"', output.read_text())
+        self.assertTrue(summary.exists())
+        self.assertIn("INCOMPLETE_OR_STALE_COVERAGE", summary.read_text())
+        self.assertIn("::warning title=Order-book coverage incomplete::", result.stdout)
 
 if __name__ == "__main__":
     unittest.main()
