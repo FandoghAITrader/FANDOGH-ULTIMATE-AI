@@ -1,0 +1,153 @@
+"""Read-only GitHub Actions health collector for FANDOGH SENTINEL X."""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+
+ROOT = "https://api.github.com"
+WATCHED = {
+    "FANDOGH ULTIMATE AI": 15 * 60,
+    "FANDOGH Execution Watchdog": 30 * 60,
+    "FANDOGH Failure Triage": 30 * 60,
+    "Toobit Perpetual Order Book Archive": 15 * 60,
+    "Toobit Low-Timeframe Candle Archive": 30 * 60,
+}
+USER_AGENT = "FANDOGH-SENTINEL-X"
+
+
+def github_get(path: str, token: str):
+    request = urllib.request.Request(
+        ROOT + path,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {token}",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": USER_AGENT,
+        },
+    )
+    with urllib.request.urlopen(request, timeout=20) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+def parse_time(value):
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).astimezone(timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+def build_checks(runs, now=None):
+    """Build one freshness-aware component check per allowlisted workflow."""
+    now = now or datetime.now(timezone.utc)
+    checks = []
+    for name, max_age in WATCHED.items():
+        candidates = [
+            run for run in runs
+            if run.get("name") == name
+            and run.get("head_branch") == "main"
+            and run.get("event") == "schedule"
+        ]
+        latest = max(
+            candidates,
+            key=lambda run: parse_time(run.get("created_at")) or datetime.min.replace(tzinfo=timezone.utc),
+            default=None,
+        )
+        if latest is None:
+            checks.append({
+                "name": name, "status": "unknown", "severity": "high",
+                "detail": "No scheduled main-branch run found in the observed Actions window.",
+                "max_age_seconds": max_age,
+            })
+            continue
+        created = parse_time(latest.get("created_at"))
+        age = max(0, int((now - created).total_seconds())) if created else None
+        status = "unknown"
+        conclusion = latest.get("conclusion")
+        if latest.get("status") == "completed":
+            status = "healthy" if conclusion == "success" else "failed"
+        elif latest.get("status") in {"queued", "in_progress"}:
+            status = "degraded"
+        checks.append({
+            "name": name,
+            "status": status,
+            "severity": "critical" if status == "failed" and name == "FANDOGH ULTIMATE AI" else "high",
+            "observed_at": created.isoformat() if created else None,
+            "max_age_seconds": max_age,
+            "detail": (
+                f"latest scheduled run status={latest.get('status')}, "
+                f"conclusion={conclusion}, age_seconds={age}, "
+                f"run_id={latest.get('id')}"
+            ),
+            "evidence_ref": latest.get("html_url") or "",
+            "run_id": latest.get("id"),
+        })
+    return checks
+
+
+def render_markdown(report):
+    health = report["health"]
+    lines = [
+        "# FANDOGH SENTINEL X — Operational Health",
+        "",
+        f"**Overall:** {health['overall'].upper()}",
+        f"**Components:** {health['component_count']} | "
+        f"Healthy: {health['counts']['healthy']} | "
+        f"Degraded: {health['counts']['degraded']} | "
+        f"Failed: {health['counts']['failed']} | "
+        f"Unknown: {health['counts']['unknown']}",
+        "",
+        "| Component | Status | Stale | Evidence |",
+        "|---|---|---:|---|",
+    ]
+    for item in health["components"]:
+        evidence = f"[run]({item['evidence_ref']})" if item["evidence_ref"] else "—"
+        lines.append(
+            f"| {item['name']} | {item['status'].upper()} | "
+            f"{'yes' if item['stale'] else 'no'} | {evidence} |"
+        )
+        if item["detail"]:
+            lines.append(f"  - {item['detail']}")
+    lines.extend([
+        "",
+        f"**Incidents deduplicated:** {report['incident_count']}",
+        "",
+        "> Read-only supervisor. This report does not dispatch workflows, modify PAPER state, "
+        "access exchange order endpoints, ingest Spot data, or merge code.",
+    ])
+    return "\n".join(lines) + "\n"
+
+
+def main():
+    token = os.environ.get("GITHUB_TOKEN")
+    repository = os.environ.get("GITHUB_REPOSITORY")
+    if not token or not repository or "/" not in repository:
+        raise RuntimeError("GITHUB_TOKEN and GITHUB_REPOSITORY are required")
+    data = github_get(f"/repos/{repository}/actions/runs?branch=main&per_page=100", token)
+    runs = data.get("workflow_runs", [])
+    checks = build_checks(runs)
+    from watchdog_supervisor import build_supervisor_report
+    report = build_supervisor_report(checks, [])
+    markdown = render_markdown(report)
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary_path:
+        with open(summary_path, "a", encoding="utf-8") as handle:
+            handle.write(markdown)
+    output_path = os.environ.get("SENTINEL_REPORT_PATH", "sentinel_health_report.json")
+    with open(output_path, "w", encoding="utf-8") as handle:
+        json.dump(report, handle, ensure_ascii=False, indent=2)
+    print(markdown)
+    print(f"Sentinel overall status: {report['health']['overall']}")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyError, RuntimeError, urllib.error.URLError, OSError, ValueError) as error:
+        print("FANDOGH SENTINEL X failed: " + type(error).__name__, file=sys.stderr)
+        raise
