@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from research_pipeline import aggregate_timeframe, build_research_report, load_15m_archive
+from research_pipeline import MARKET_DIR, aggregate_timeframe, build_research_report, load_15m_archive
 
 
 def candle(timestamp, price):
@@ -18,7 +18,7 @@ class ResearchPipelineTests(unittest.TestCase):
 
     def test_archive_loader_rejects_gaps(self):
         with tempfile.TemporaryDirectory() as temp:
-            folder = Path(temp) / "BTC_USDT_SPOT" / "15m"
+            folder = Path(temp) / "BTC_USDT_PERPETUAL" / "15m"
             folder.mkdir(parents=True)
             path = folder / "2026-01-01.csv"
             path.write_text(
@@ -33,7 +33,7 @@ class ResearchPipelineTests(unittest.TestCase):
     def test_report_reconstructs_atr_and_price_for_legacy_rejected_opportunity(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            folder = root / "BTC_USDT_SPOT" / "15m"
+            folder = root / "BTC_USDT_PERPETUAL" / "15m"
             folder.mkdir(parents=True)
             rows = ["time,open,high,low,close,volume"]
             start = 1_767_225_600_000
@@ -57,7 +57,7 @@ class ResearchPipelineTests(unittest.TestCase):
     def test_report_classifies_15m_closed_trade_regime(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            folder = root / "BTC_USDT_SPOT" / "15m"
+            folder = root / "BTC_USDT_PERPETUAL" / "15m"
             folder.mkdir(parents=True)
             rows = ["time,open,high,low,close,volume"]
             start = 1_767_225_600_000
@@ -106,7 +106,7 @@ class ResearchPipelineTests(unittest.TestCase):
     def test_report_counts_historical_approved_audit_events(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            folder = root / "BTC_USDT_SPOT" / "15m"
+            folder = root / "BTC_USDT_PERPETUAL" / "15m"
             folder.mkdir(parents=True)
             rows = ["time,open,high,low,close,volume"]
             start = 1_767_225_600_000
@@ -185,7 +185,7 @@ class ResearchPipelineTests(unittest.TestCase):
     def test_old_opportunity_is_not_scored_from_late_archive_start(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            folder = root / "BTC_USDT_SPOT" / "15m"
+            folder = root / "BTC_USDT_PERPETUAL" / "15m"
             folder.mkdir(parents=True)
             rows = ["time,open,high,low,close,volume"]
             start = 1_767_225_600_000
@@ -211,7 +211,7 @@ class ResearchPipelineTests(unittest.TestCase):
     def test_report_uses_actual_stop_for_matched_signal(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            folder = root / "BTC_USDT_SPOT" / "15m"
+            folder = root / "BTC_USDT_PERPETUAL" / "15m"
             folder.mkdir(parents=True)
             rows = ["time,open,high,low,close,volume"]
             start = 1_767_225_600_000
@@ -236,6 +236,40 @@ class ResearchPipelineTests(unittest.TestCase):
         self.assertEqual(report["opportunity_outcomes"][0]["strategy_votes"][0]["name"], "MOMENTUM")
         self.assertTrue(report["strategy_vote_outcomes"]["groups"])
 
+
+
+    def test_research_archive_mapping_uses_only_toobit_perpetual_contracts(self):
+        self.assertEqual(MARKET_DIR, {
+            "BTC/USD": "BTC_USDT_PERPETUAL",
+            "XAU/USD": "XAU_USDT_PERPETUAL",
+        })
+
+    def test_strategy_comparison_includes_net_r_only_with_complete_perpetual_funding(self):
+        trade = {
+            "mode": "PAPER_ONLY", "status": "CLOSED",
+            "market": "BTC/USD", "timeframe": "1h",
+            "strategy": "TREND_FOLLOWING", "direction": "LONG",
+            "entry": 100.0, "stop_loss": 95.0,
+            "take_profits": [105.0, 110.0, 115.0],
+            "highest_target_hit": 3, "result": "WIN",
+            "evaluation_status": "TP3_TOUCHED",
+            "position_size": {
+                "quantity": 3000.0, "quantity_unit": "CONTRACTS",
+                "underlying_quantity": 3.0, "contract_multiplier": 0.001,
+                "symbol": "BTC-SWAP-USDT", "estimated_stop_loss": 15.0,
+                "instrument_type": "USDT_PERPETUAL",
+            },
+            "cost_model": {
+                "fee_rate": 0.001, "slippage_bps": 10.0,
+                "source": "UNIT_TEST_EXPLICIT_CONFIGURATION",
+            },
+            "funding_included": True, "funding_pnl": -0.25,
+        }
+        report = build_research_report([], [trade], Path("."), [])
+        group = report["strategy_comparison"]["groups"][0]
+        self.assertEqual(group["net_r_samples"], 1)
+        self.assertTrue(group["cost_coverage_complete"])
+        self.assertIsNotNone(group["expectancy_net_r"])
 
 if __name__ == "__main__":
     unittest.main()
