@@ -52,6 +52,7 @@ jobs:
         run: python scripts/archive_toobit_mark_prices.py
 
       - name: Archive closed Toobit 1m perpetual mark prices for funding
+        if: always()
         id: collect-mark-1m
         run: python scripts/archive_toobit_mark_prices_1m.py
 
