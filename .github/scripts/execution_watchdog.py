@@ -23,24 +23,36 @@ def parse_timestamp(value):
         return None
 
 
+def scheduled_runs_with_event(scheduled_runs, event_name, event_payload):
+    """Include the triggering scheduled run without trusting event delivery order."""
+    runs = list(scheduled_runs or [])
+    if event_name != "workflow_run":
+        return runs
+
+    event_run = event_payload.get("workflow_run", {})
+    if (
+        event_run.get("name") != WORKFLOW_NAME
+        or event_run.get("event") != "schedule"
+    ):
+        return runs
+
+    event_id = event_run.get("id")
+    if event_id is not None:
+        runs = [item for item in runs if item.get("id") != event_id]
+    runs.append(event_run)
+    return runs
+
+
 def evaluate_event(event_name, event_payload, scheduled_runs, now=None):
-    """Return incident details, or None when the scan service is healthy."""
+    """Return incident details for the newest scheduled run, or None if healthy."""
     now = now or datetime.now(timezone.utc)
     if event_name == "workflow_run":
         run = event_payload.get("workflow_run", {})
         if (
             run.get("name") != WORKFLOW_NAME
             or run.get("event") != "schedule"
-            or run.get("conclusion") == "success"
         ):
             return None
-        return {
-            "kind": "failed_run", "run_id": run.get("id"),
-            "created_at": run.get("created_at"),
-            "conclusion": run.get("conclusion") or "unknown",
-            "url": run.get("html_url") or "",
-            "detail": "آخرین اجرای چرخه PAPER با شکست یا لغو مواجه شده است.",
-        }
 
     candidates = [
         item for item in (scheduled_runs or [])
@@ -113,13 +125,13 @@ def telegram_send(message, token, chat_id):
 
 def issue_body(incident):
     return (
-        "FANDOGH ULTIMATE AI PAPER execution watchdog detected an incident.\n\n"
-        f"- Type: {incident['kind']}\n"
-        f"- Last scheduled run: {incident.get('created_at') or 'not found'}\n"
-        f"- Conclusion: {incident['conclusion']}\n"
-        f"- Run ID: {incident.get('run_id') or 'n/a'}\n"
-        f"- Details: {incident['detail']}\n"
-        f"- Actions: {incident['url']}\n\n"
+        "FANDOGH ULTIMATE AI PAPER execution watchdog detected an incident.\\n\\n"
+        f"- Type: {incident['kind']}\\n"
+        f"- Last scheduled run: {incident.get('created_at') or 'not found'}\\n"
+        f"- Conclusion: {incident['conclusion']}\\n"
+        f"- Run ID: {incident.get('run_id') or 'n/a'}\\n"
+        f"- Details: {incident['detail']}\\n"
+        f"- Actions: {incident['url']}\\n\\n"
         "Read-only monitor: it does not dispatch the trading workflow, change "
         "PAPER records, or place exchange orders."
     )
@@ -143,16 +155,24 @@ def main():
 
     if event_name == "workflow_run":
         event_run = payload.get("workflow_run", {})
-        if event_run.get("event") != "schedule":
-            print("FANDOGH watchdog: manual/non-scheduled run ignored.")
+        if (
+            event_run.get("name") != WORKFLOW_NAME
+            or event_run.get("event") != "schedule"
+        ):
+            print("FANDOGH watchdog: unrelated/manual workflow event ignored.")
             return
-        incident = evaluate_event(event_name, payload, [])
-    else:
-        query = urlencode({"event": "schedule", "branch": "main", "per_page": 20})
-        data = api_request(
-            "GET", f"/repos/{repo}/actions/workflows/{WORKFLOW_FILE}/runs?{query}", token
-        )
-        incident = evaluate_event("schedule", {}, data.get("workflow_runs", []))
+
+    # Always inspect the newest scheduled run from GitHub's API. workflow_run
+    # events can arrive out of order, so an older success must not close a
+    # newer incident and an older failure must not reopen a recovered alert.
+    query = urlencode({"event": "schedule", "branch": "main", "per_page": 20})
+    data = api_request(
+        "GET", f"/repos/{repo}/actions/workflows/{WORKFLOW_FILE}/runs?{query}", token
+    )
+    scheduled_runs = scheduled_runs_with_event(
+        data.get("workflow_runs", []), event_name, payload
+    )
+    incident = evaluate_event("schedule", {}, scheduled_runs)
 
     existing = find_open_alert(repo, token)
     if incident is None:
@@ -181,10 +201,10 @@ def main():
         {"title": ALERT_TITLE, "body": body},
     )
     message = (
-        "🚨 هشدار سلامت فندق آلتیمیت\n"
-        f"{incident['detail']}\n"
-        f"آخرین اجرا: {incident.get('created_at') or 'پیدا نشد'}\n"
-        f"وضعیت: {incident['conclusion']}\n"
+        "🚨 هشدار سلامت فندق آلتیمیت\\n"
+        f"{incident['detail']}\\n"
+        f"آخرین اجرا: {incident.get('created_at') or 'پیدا نشد'}\\n"
+        f"وضعیت: {incident['conclusion']}\\n"
         f"جزئیات: {issue.get('html_url') or incident['url']}"
     )
     telegram_send(message, os.getenv("BOT_TOKEN"), os.getenv("CHAT_ID"))
