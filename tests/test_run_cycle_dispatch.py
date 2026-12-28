@@ -215,6 +215,83 @@ class RunCycleDispatchTests(unittest.TestCase):
         self.assertIn("WATCH_ONLY_SENT", statuses)
         slot_check.assert_called_once()
 
+    def test_open_duplicate_candidate_is_reported_watch_only(self):
+        audit_record = Mock()
+        self.bot.opportunity_audit = SimpleNamespace(
+            record=audit_record,
+            has_timeframe_slot_status=Mock(return_value=False),
+        )
+        self.bot.performance.records_snapshot.return_value = [{
+            "id": 12,
+            "market": "XAU/USD",
+            "timeframe": "1h",
+            "status": "OPEN",
+            "created_at": "2026-12-27T08:29:51+00:00",
+        }]
+        candidate = {
+            "market": "XAU/USD",
+            "signal": "LONG",
+            "quality_score": 88.0,
+            "timeframe": "1h",
+            "signal_candle_time": int(time.time() * 1000),
+            "risk": {
+                "entry": 2000.0,
+                "stop_loss": 1980.0,
+                "take_profits": [2030.0, 2040.0, 2060.0],
+            },
+        }
+
+        registered = run_cycle.register_approved_candidates(self.bot, [candidate])
+
+        self.assertEqual(registered, [])
+        self.bot.register_and_send.assert_not_called()
+        self.bot.telegram.send_status.assert_called_once()
+        message = self.bot.telegram.send_status.call_args.args[0]
+        self.assertIn("WATCH ONLY", message)
+        self.assertIn("شناسه 12", message)
+        self.assertIn("OPEN", message)
+        self.assertIn("هیچ معامله یا ریسک جدیدی ثبت نمی‌شود", message)
+
+    def test_duplicate_watch_only_does_not_prevent_other_market_registration(self):
+        audit_record = Mock()
+        self.bot.opportunity_audit = SimpleNamespace(
+            record=audit_record,
+            has_timeframe_slot_status=Mock(return_value=False),
+        )
+        self.bot.performance.records_snapshot.return_value = [{
+            "id": 7,
+            "market": "BTC/USD",
+            "timeframe": "4h",
+            "status": "REVIEW_REQUIRED",
+            "created_at": "2026-12-27T08:29:51+00:00",
+        }]
+        duplicate_btc = {
+            "market": "BTC/USD",
+            "signal": "SHORT",
+            "quality_score": 94.0,
+            "timeframe": "4h",
+            "signal_candle_time": int(time.time() * 1000),
+        }
+        valid_xau = {
+            "market": "XAU/USD",
+            "signal": "LONG",
+            "quality_score": 89.0,
+            "timeframe": "4h",
+            "signal_candle_time": int(time.time() * 1000),
+        }
+        self.bot.register_and_send.return_value = 21
+
+        registered = run_cycle.register_approved_candidates(
+            self.bot, [duplicate_btc, valid_xau]
+        )
+
+        self.assertEqual(registered, [21])
+        self.bot.register_and_send.assert_called_once_with(valid_xau)
+        self.bot.telegram.send_status.assert_not_called()
+        statuses = [call.args[3] for call in audit_record.call_args_list]
+        self.assertIn("RANKED_DUPLICATE_BLOCKED_WATCH_ONLY", statuses)
+        self.assertNotIn("WATCH_ONLY_SENT", statuses)
+
     def test_verified_perpetual_quote_context_is_forwarded_to_all_lifecycle_checks(self):
         run_cycle.run_cycle()
         calls = self.bot.evaluate_market_performance.call_args_list
