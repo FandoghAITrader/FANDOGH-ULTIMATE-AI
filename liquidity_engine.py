@@ -258,6 +258,25 @@ class LiquidityEngine:
                     else:
                         relative_volume = None
 
+        if buy_sweep and sell_sweep:
+            sweep_quality = "AMBIGUOUS_BOTH_SIDES"
+        elif sweep == "NONE":
+            sweep_quality = "NO_SWEEP"
+        elif sweep_atr is None or sweep_atr <= 0:
+            sweep_quality = "INSUFFICIENT_ATR_HISTORY"
+        else:
+            reclaim = buy_reclaim_atr if buy_sweep else sell_reclaim_atr
+            if reclaim is None or reclaim < 0.10:
+                sweep_quality = "WEAK_RECLAIM"
+            elif relative_volume is None:
+                sweep_quality = "PENDING_VOLUME_CONFIRMATION"
+            elif relative_volume >= 1.5 and reclaim >= 0.25:
+                sweep_quality = "STRONG_CONFIRMED"
+            elif relative_volume >= 1.2 and reclaim >= 0.15:
+                sweep_quality = "MODERATE_CONFIRMED"
+            else:
+                sweep_quality = "UNCONFIRMED_VOLUME"
+
         # 5. Reasons
 
         reasons = []
@@ -321,20 +340,7 @@ class LiquidityEngine:
             "close_location_in_range": (
                 round(close_location, 4) if close_location is not None else None
             ),
-            "sweep_quality": (
-                "AMBIGUOUS_BOTH_SIDES"
-                if buy_sweep and sell_sweep
-                else "UNCONFIRMED"
-                if sweep == "NONE"
-                else "INSUFFICIENT_ATR_HISTORY"
-                if sweep_atr is None or sweep_atr <= 0
-                else "WEAK_RECLAIM"
-                if (
-                    (buy_sweep and (buy_reclaim_atr or 0.0) < 0.10)
-                    or (sell_sweep and (sell_reclaim_atr or 0.0) < 0.10)
-                )
-                else "PENDING_VOLUME_CONFIRMATION"
-            ),
+            "sweep_quality": sweep_quality,
 
             "buy_sweep_levels": buy_sweep_levels,
             "sell_sweep_levels": sell_sweep_levels,
