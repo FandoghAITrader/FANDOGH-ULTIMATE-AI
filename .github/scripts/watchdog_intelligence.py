@@ -10,7 +10,7 @@ FAILURE_RULES = (
     ("network", ("timeout", "timed out", "connection reset", "temporary failure", "502", "503", "504")),
     ("dependency", ("no matching distribution", "could not find a version", "modulenotfounderror", "importerror")),
     ("data_quality", ("stale data", "insufficient candles", "invalid ohlcv", "coverage gap", "sparse coverage")),
-    ("test_regression", ("assertionerror", "failed test", "tests failed", "pytest")),
+    ("test_regression", ("assertionerror", "failed test", "tests failed", "pytest", "run root test suite", "run unit tests")),
 )
 
 REMEDIATION = {
@@ -94,7 +94,7 @@ def assess_operational_risk(runs, now=None):
     score = min(100, len(failures) * 20 + sum(max(0, n - 1) * 10 for n in by_workflow.values()))
     if len(failures) >= 3 or score >= 60:
         level = "high"
-    elif failures or len(completed) < 2:
+    elif failures or len(completed) < 2 or (trend == "increasing" and recent_failures >= 2):
         level = "watch"
     else:
         level = "normal"
