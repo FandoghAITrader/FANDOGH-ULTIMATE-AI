@@ -124,6 +124,43 @@ class OpportunityAuditTests(unittest.TestCase):
             self.assertEqual(stored["replay_result"]["outcome"], "TP3")
             self.assertEqual(audit.replay_summary()["outcome_counts"], {"TP3": 1})
 
+    def test_forward_capture_waits_until_candle_is_fully_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "opportunities.json"
+            audit = OpportunityAudit(str(path))
+            plan = {
+                "market": "BTC/USD", "direction": "LONG", "timeframe": "1h",
+                "data_source": "TOOBIT_PERPETUAL",
+                "instrument_type": "USDT_PERPETUAL",
+                "contract_symbol": "BTC-SWAP-USDT",
+                "decision_time": 1700000000000,
+                "entry": 100.0, "stop_loss": 90.0,
+                "take_profits": [110.0, 120.0, 130.0],
+            }
+            audit.record("BTC/USD", "LONG", 1700000000000,
+                         "REJECTED_MARKET_STRESS", "stress",
+                         timeframe="1h", replay_plan=plan)
+            candle = {
+                "time": 1700003600000,
+                "open": 100, "high": 102, "low": 99, "close": 101,
+            }
+            before_close = audit.capture_forward_candles(
+                "BTC/USD", "1h", [candle],
+                data_source="TOOBIT_PERPETUAL",
+                instrument_type="USDT_PERPETUAL",
+                completed_before_ms=1700007199999,
+            )
+            self.assertEqual(before_close["captured"], 0)
+            exact_close = audit.capture_forward_candles(
+                "BTC/USD", "1h", [candle],
+                data_source="TOOBIT_PERPETUAL",
+                instrument_type="USDT_PERPETUAL",
+                completed_before_ms=1700007200000,
+            )
+            self.assertEqual(exact_close["captured"], 1)
+            stored = json.loads(path.read_text(encoding="utf-8"))[0]
+            self.assertEqual(len(stored["replay_candles"]), 1)
+
     def test_forward_capture_rejects_spot_and_wrong_timeframe(self):
         with tempfile.TemporaryDirectory() as directory:
             audit = OpportunityAudit(str(Path(directory) / "opportunities.json"))

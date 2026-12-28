@@ -1157,6 +1157,7 @@ def run_cycle():
                                 data_source=item.get("data_source"),
                                 instrument_type=trading_rules.get("instrument_type"),
                                 max_candles=96,
+                                completed_before_ms=now_ms,
                             )
                             if capture_result.get("captured") or capture_result.get("completed"):
                                 logger.info(

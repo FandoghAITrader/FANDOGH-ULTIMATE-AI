@@ -138,7 +138,8 @@ class OpportunityAudit:
             self._write(records[-self.max_records:])
 
     def capture_forward_candles(self, market, timeframe, candles, data_source,
-                                instrument_type, max_candles=96):
+                                instrument_type, max_candles=96,
+                                completed_before_ms=None):
         """Append only validated, completed Toobit perpetual candles after each plan."""
         if market not in ("BTC/USD", "XAU/USD"):
             return {"captured": 0, "completed": 0, "pending": 0}
@@ -150,12 +151,25 @@ class OpportunityAudit:
         if not isinstance(candles, (list, tuple)):
             return {"captured": 0, "completed": 0, "pending": 0}
 
+        interval_ms = {"1h": 3_600_000, "4h": 14_400_000}[timeframe_key]
+        if completed_before_ms is None:
+            completed_before_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+        else:
+            try:
+                completed_before_ms = self._timestamp_ms(completed_before_ms)
+            except (TypeError, ValueError, OverflowError):
+                return {"captured": 0, "completed": 0, "pending": 0}
+
         normalized = []
         for row in candles:
             if not isinstance(row, dict):
                 continue
             try:
                 ts = self._timestamp_ms(row.get("time", row.get("timestamp")))
+                # Exchange candle timestamps mark the open. Never replay a
+                # candle until its full timeframe has elapsed.
+                if ts + interval_ms > completed_before_ms:
+                    continue
                 values = {
                     key: float(row.get(key))
                     for key in ("open", "high", "low", "close")
