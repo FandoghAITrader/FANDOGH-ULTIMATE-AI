@@ -135,171 +135,80 @@ class WalkForwardBacktester:
 
     def _simulate_trade(self, frame, entry_index, direction, atr, balance, risk_percent, tick_size, trading_rules=None, cost_model=None):
         if isinstance(trading_rules, dict) and trading_rules.get("instrument_type") != "USDT_PERPETUAL":
-            return {
-                "status": "REJECTED",
-                "entry_index": entry_index,
-                "exit_index": None,
-                "direction": direction,
-                "entry": float(frame.iloc[entry_index]["open"]),
-                "stop_loss": None,
-                "take_profits": [],
-                "risk_budget": None,
-                "highest_target_hit": 0,
-                "gross_r": None,
-                "position_size": None,
-                "reason": "NON_PERPETUAL_INSTRUMENT_REJECTED",
-            }
-        entry_bar = frame.iloc[entry_index]
-        entry = float(entry_bar["open"])
-        engine_risk_percent = float(
-            getattr(self.risk_engine, "max_risk_percent", 1.0)
-        )
+            return {"status":"REJECTED","entry_index":entry_index,"exit_index":None,
+                    "direction":direction,"entry":float(frame.iloc[entry_index]["open"]),
+                    "stop_loss":None,"take_profits":[],"risk_budget":None,
+                    "highest_target_hit":0,"gross_r":None,"position_size":None,
+                    "reason":"NON_PERPETUAL_INSTRUMENT_REJECTED"}
+        entry = float(frame.iloc[entry_index]["open"])
+        engine_risk_percent = float(getattr(self.risk_engine, "max_risk_percent", 1.0))
         if not math.isfinite(engine_risk_percent) or engine_risk_percent <= 0:
             raise ValueError("Risk engine has invalid max_risk_percent")
         adjusted_balance = balance * risk_percent / engine_risk_percent
-        risk = self.risk_engine.calculate(
-            direction=direction,
-            entry=entry,
-            atr=atr,
-            account_balance=adjusted_balance,
-            tick_size=tick_size,
-        )
+        risk = self.risk_engine.calculate(direction=direction, entry=entry, atr=atr,
+            account_balance=adjusted_balance, tick_size=tick_size)
         stop = float(risk["stop_loss"])
         targets = [float(value) for value in risk["take_profits"]]
         position_size = None
         if trading_rules is not None:
-        elif trading_rules is not None:
             try:
-                position_size = calculate_position_size({
-                    "entry": entry,
-                    "stop_loss": stop,
-                    "risk_amount": risk["risk_amount"],
-                }, trading_rules)
+                position_size = calculate_position_size({"entry":entry,"stop_loss":stop,
+                    "risk_amount":risk["risk_amount"]}, trading_rules)
             except (KeyError, TypeError, ValueError) as error:
-                return {
-                    "status": "REJECTED",
-                    "entry_index": entry_index,
-                    "exit_index": None,
-                    "direction": direction,
-                    "entry": entry,
-                    "stop_loss": stop,
-                    "take_profits": targets,
-                    "risk_budget": risk.get("risk_amount"),
-                    "highest_target_hit": 0,
-                    "gross_r": None,
-                    "position_size": None,
-                    "reason": "EXCHANGE_POSITION_SIZE_REJECTED",
-                    "sizing_error": str(error),
-                }
+                return {"status":"REJECTED","entry_index":entry_index,"exit_index":None,
+                    "direction":direction,"entry":entry,"stop_loss":stop,
+                    "take_profits":targets,"risk_budget":risk.get("risk_amount"),
+                    "highest_target_hit":0,"gross_r":None,"position_size":None,
+                    "reason":"EXCHANGE_POSITION_SIZE_REJECTED","sizing_error":str(error)}
         highest = 0
-        target_hit_indices = [None, None, None]
-
-        for index in range(entry_index, len(frame)):
+        target_hit_indices = [None,None,None]
+        for index in range(entry_index,len(frame)):
             candle = frame.iloc[index]
             if direction == "LONG":
                 stop_hit = float(candle["low"]) <= stop
-                hit_targets = [i + 1 for i, target in enumerate(targets) if float(candle["high"]) >= target]
+                hit_targets = [i+1 for i,target in enumerate(targets) if float(candle["high"]) >= target]
             else:
                 stop_hit = float(candle["high"]) >= stop
-                hit_targets = [i + 1 for i, target in enumerate(targets) if float(candle["low"]) <= target]
-
-            new_highest = max([highest] + hit_targets)
+                hit_targets = [i+1 for i,target in enumerate(targets) if float(candle["low"]) <= target]
+            new_highest = max([highest]+hit_targets)
             if stop_hit and new_highest > highest:
-                return {
-                    "status": "AMBIGUOUS",
-                    "entry_index": entry_index,
-                    "exit_index": index,
-                    "direction": direction,
-                    "entry": entry,
-                    "stop_loss": stop,
-                    "take_profits": targets,
-                    "risk_budget": risk.get("risk_amount"),
-                    "position_size": position_size,
-                    "highest_target_hit": highest,
-                    "gross_r": None,
-                    "reason": "STOP_AND_TARGET_TOUCHED_SAME_CANDLE",
-                }
-            for target_index in range(highest, new_highest):
+                return {"status":"AMBIGUOUS","entry_index":entry_index,"exit_index":index,
+                    "direction":direction,"entry":entry,"stop_loss":stop,"take_profits":targets,
+                    "risk_budget":risk.get("risk_amount"),"position_size":position_size,
+                    "highest_target_hit":highest,"gross_r":None,
+                    "reason":"STOP_AND_TARGET_TOUCHED_SAME_CANDLE"}
+            for target_index in range(highest,new_highest):
                 target_hit_indices[target_index] = index
             if stop_hit:
-                stop_fill = (
-                    min(stop, float(candle["open"]))
-                    if direction == "LONG"
-                    else max(stop, float(candle["open"]))
-                )
-                return {
-                    "status": "CLOSED",
-                    "entry_index": entry_index,
-                    "exit_index": index,
-                    "exit_candle_time": int(candle["time"]),
-                    "target_hit_candle_times": [
-                        int(frame.iloc[target_index]["time"])
-                        if target_index is not None else None
-                        for target_index in target_hit_indices
-                    ],
-                    "direction": direction,
-                    "entry": entry,
-                    "stop_loss": stop,
-                    "exit_price": stop_fill,
-                    "take_profits": targets,
-                    "risk_budget": risk.get("risk_amount"),
-                    "position_size": position_size,
-                    "costs": self._trade_costs(
-                        direction, entry, targets[:highest] + [stop_fill],
-                        position_size, cost_model,
-                        (
-                            "PAPER_SYNTHETIC_SHORT" if synthetic_short
-                            else (trading_rules or {}).get("instrument_type")
-                        ),
-                    ),
-                    "highest_target_hit": highest,
-                    "gross_r": self._trade_result(direction, entry, stop, targets, highest, exit_price=stop_fill),
-                    "reason": "STOP_LOSS",
-                }
+                stop_fill = min(stop,float(candle["open"])) if direction == "LONG" else max(stop,float(candle["open"]))
+                return {"status":"CLOSED","entry_index":entry_index,"exit_index":index,
+                    "exit_candle_time":int(candle["time"]),
+                    "target_hit_candle_times":[int(frame.iloc[x]["time"]) if x is not None else None for x in target_hit_indices],
+                    "direction":direction,"entry":entry,"stop_loss":stop,"exit_price":stop_fill,
+                    "take_profits":targets,"risk_budget":risk.get("risk_amount"),
+                    "position_size":position_size,
+                    "costs":self._trade_costs(direction,entry,targets[:highest]+[stop_fill],
+                        position_size,cost_model,(trading_rules or {}).get("instrument_type")),
+                    "highest_target_hit":highest,
+                    "gross_r":self._trade_result(direction,entry,stop,targets,highest,exit_price=stop_fill),
+                    "reason":"STOP_LOSS"}
             highest = new_highest
             if highest == 3:
-                return {
-                    "status": "CLOSED",
-                    "entry_index": entry_index,
-                    "exit_index": index,
-                    "exit_candle_time": int(candle["time"]),
-                    "target_hit_candle_times": [
-                        int(frame.iloc[target_index]["time"])
-                        if target_index is not None else None
-                        for target_index in target_hit_indices
-                    ],
-                    "direction": direction,
-                    "entry": entry,
-                    "stop_loss": stop,
-                    "take_profits": targets,
-                    "risk_budget": risk.get("risk_amount"),
-                    "position_size": position_size,
-                    "costs": self._trade_costs(
-                        direction, entry, targets, position_size, cost_model,
-                        (
-                            "PAPER_SYNTHETIC_SHORT" if synthetic_short
-                            else (trading_rules or {}).get("instrument_type")
-                        ),
-                    ),
-                    "highest_target_hit": highest,
-                    "gross_r": self._trade_result(direction, entry, stop, targets, highest),
-                    "reason": "TP3",
-                }
-
-        return {
-            "status": "UNRESOLVED",
-            "entry_index": entry_index,
-            "exit_index": None,
-            "direction": direction,
-            "entry": entry,
-            "stop_loss": stop,
-            "take_profits": targets,
-            "risk_budget": risk.get("risk_amount"),
-            "position_size": position_size,
-            "highest_target_hit": highest,
-            "gross_r": None,
-            "reason": "END_OF_TEST_WINDOW_BEFORE_EXIT",
-        }
+                return {"status":"CLOSED","entry_index":entry_index,"exit_index":index,
+                    "exit_candle_time":int(candle["time"]),
+                    "target_hit_candle_times":[int(frame.iloc[x]["time"]) if x is not None else None for x in target_hit_indices],
+                    "direction":direction,"entry":entry,"stop_loss":stop,"take_profits":targets,
+                    "risk_budget":risk.get("risk_amount"),"position_size":position_size,
+                    "costs":self._trade_costs(direction,entry,targets,position_size,cost_model,
+                        (trading_rules or {}).get("instrument_type")),
+                    "highest_target_hit":highest,
+                    "gross_r":self._trade_result(direction,entry,stop,targets,highest),
+                    "reason":"TP3"}
+        return {"status":"UNRESOLVED","entry_index":entry_index,"exit_index":None,
+            "direction":direction,"entry":entry,"stop_loss":stop,"take_profits":targets,
+            "risk_budget":risk.get("risk_amount"),"position_size":position_size,
+            "highest_target_hit":highest,"gross_r":None,
+            "reason":"END_OF_TEST_WINDOW_BEFORE_EXIT"}
 
     @staticmethod
     def _summarize(trades):
