@@ -827,18 +827,22 @@ def fetch_historical_mark_prices(market, start_time_ms, end_time_ms, interval="1
     rows_by_time = {}
 
     for _ in range(max_pages):
+        # Toobit caps each mark-price response at 2,000 candles. Bound each
+        # request to one page; sending the full range can return only the
+        # newest page, silently omitting earlier settlement-minute marks.
+        page_end = min(end_time_ms, cursor + (limit - 1) * interval_ms)
         response = _get_historical_page({
             "symbol": symbol,
             "interval": interval,
             "from": cursor,
-            "to": end_time_ms,
+            "to": page_end,
             "limit": limit,
         }, url=url)
         payload = response.json()
         rows = _extract_rows(payload)
         if not rows:
             break
-        latest_time = None
+        page_times = []
         for row in rows:
             if not isinstance(row, dict) or row.get("symbol") != symbol:
                 raise ValueError("Invalid Toobit mark-price row")
@@ -850,20 +854,22 @@ def fetch_historical_mark_prices(market, start_time_ms, end_time_ms, interval="1
                 raise ValueError("Malformed Toobit mark-price candle") from error
             if (
                 timestamp <= 0
+                or timestamp % interval_ms != 0
                 or not np.isfinite(open_price) or open_price <= 0
                 or not np.isfinite(close) or close <= 0
             ):
                 raise ValueError("Invalid Toobit mark-price candle values")
-            if start_time_ms <= timestamp <= end_time_ms:
+            if cursor <= timestamp <= page_end:
                 rows_by_time[timestamp] = {
                     "time": timestamp,
                     "open": open_price,
                     "close": close,
                     "symbol": symbol,
                 }
-            latest_time = timestamp if latest_time is None else max(latest_time, timestamp)
-        if latest_time is None:
+                page_times.append(timestamp)
+        if not page_times:
             break
+        latest_time = max(page_times)
         next_cursor = latest_time + interval_ms
         if next_cursor <= cursor:
             raise ValueError("Toobit mark-price pagination cursor did not advance")
