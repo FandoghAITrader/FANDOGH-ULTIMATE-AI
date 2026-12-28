@@ -24,6 +24,17 @@ ORDERBOOK_WORKFLOW_FILE = "archive-toobit-orderbook.yml"
 ORDERBOOK_STALE_AFTER = timedelta(minutes=20)
 ORDERBOOK_RECOVERY_COOLDOWN = timedelta(minutes=15)
 ALERT_TITLE = "[WATCHDOG] FANDOGH scheduled scans need attention"
+ACTIONABLE_FAILURE_CONCLUSIONS = {"failure", "timed_out", "action_required"}
+
+
+def is_actionable_workflow_failure(run):
+    """Cancelled/skipped runs are not operational failures."""
+    return (
+        isinstance(run, dict)
+        and run.get("status") == "completed"
+        and run.get("conclusion") in ACTIONABLE_FAILURE_CONCLUSIONS
+    )
+
 STALE_AFTER = timedelta(minutes=20)
 API_ROOT = "https://api.github.com"
 TELEGRAM_DELIVERY_MARKER = "<!-- fandogh-telegram-alert-delivered -->"
@@ -67,6 +78,7 @@ def evaluate_event(event_name, event_payload, scheduled_runs, now=None):
             run.get("name") not in HEARTBEAT_WORKFLOW_NAMES
             or run.get("event") != "schedule"
             or run.get("head_branch", "main") != "main"
+            or run.get("conclusion") == "cancelled"
         ):
             return None
 
@@ -77,6 +89,7 @@ def evaluate_event(event_name, event_payload, scheduled_runs, now=None):
         if item.get("name") == WORKFLOW_NAME
         and item.get("event") == "schedule"
         and item.get("head_branch", "main") == "main"
+        and item.get("conclusion") != "cancelled"
     ]
     candidates.sort(
         key=lambda item: parse_timestamp(item.get("created_at"))
@@ -116,6 +129,7 @@ def evaluate_archive_health(scheduled_runs, now=None):
         if item.get("name") == ARCHIVE_WORKFLOW_NAME
         and item.get("event") == "schedule"
         and item.get("head_branch", "main") == "main"
+        and item.get("conclusion") != "cancelled"
     ]
     candidates.sort(key=lambda item: parse_timestamp(item.get("created_at")) or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
     latest = candidates[0] if candidates else None
@@ -147,6 +161,7 @@ def evaluate_orderbook_archive_health(scheduled_runs, now=None):
         if item.get("name") == ORDERBOOK_WORKFLOW_NAME
         and item.get("event") in {"schedule", "workflow_dispatch"}
         and item.get("head_branch", "main") == "main"
+        and item.get("conclusion") != "cancelled"
     ]
     candidates.sort(
         key=lambda item: parse_timestamp(item.get("created_at"))
@@ -368,7 +383,7 @@ def main():
         run_is_recent = run_created is not None and timedelta(0) <= datetime.now(timezone.utc) - run_created <= timedelta(hours=6)
         if (run_is_recent
                 and run.get("status") == "completed"
-                and run.get("conclusion") not in {"success", None}
+                and is_actionable_workflow_failure(run)
                 and run.get("id") not in known_run_ids
                 and run.get("head_branch", "main") == "main"):
             incidents.append({
