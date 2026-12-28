@@ -67,6 +67,26 @@ class WatchdogIntelligenceTests(unittest.TestCase):
         }]
         self.assertEqual(assess_operational_risk(runs, self.now)["failed_runs"], 0)
 
+
+    def test_cancelled_and_skipped_runs_do_not_raise_operational_risk(self):
+        runs = [{
+            "name": "FANDOGH Failure Triage", "status": "completed", "conclusion": conclusion,
+            "created_at": (self.now - timedelta(minutes=5 + index)).isoformat()
+        } for index, conclusion in enumerate(["cancelled", "skipped", "success"])]
+        result = assess_operational_risk(runs, self.now)
+        self.assertEqual(result["failed_runs"], 0)
+        self.assertEqual(result["recent_3h_failures"], 0)
+        self.assertEqual(result["level"], "normal")
+
+    def test_timed_out_and_action_required_runs_remain_failures(self):
+        runs = [{
+            "name": "Archive", "status": "completed", "conclusion": conclusion,
+            "created_at": (self.now - timedelta(minutes=5 + index)).isoformat()
+        } for index, conclusion in enumerate(["timed_out", "action_required"])]
+        result = assess_operational_risk(runs, self.now)
+        self.assertEqual(result["failed_runs"], 2)
+        self.assertEqual(result["level"], "watch")
+
     def test_incidents_are_independent_and_deduplicated(self):
         items = [{"kind": "failed_run", "run_id": 1}, {"kind": "archive_failed_run", "run_id": 2},
                  {"kind": "failed_run", "run_id": 1}]
