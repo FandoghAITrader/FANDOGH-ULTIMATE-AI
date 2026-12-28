@@ -1342,6 +1342,19 @@ class PerformanceEngine:
             ):
                 raise ValueError("Signal already closed")
 
+            # Instrument-source quarantine is not a normal lifecycle review.
+            # Never allow a Spot/mismatched record to be manually closed into
+            # the Futures PAPER performance history.
+            if (
+                record.get("status") == "REVIEW_REQUIRED"
+                and str(record.get("evaluation_status") or "").upper()
+                == "INSTRUMENT_SOURCE_MISMATCH"
+            ):
+                raise ValueError(
+                    "Instrument-mismatched PAPER record is quarantined "
+                    "and cannot be manually closed or counted as Futures performance"
+                )
+
             snapshot = copy.deepcopy(self.records)
 
             try:
