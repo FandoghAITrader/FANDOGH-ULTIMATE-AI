@@ -37,6 +37,30 @@ class LiquidityRelativeVolumeTests(unittest.TestCase):
         self.assertIsNone(result["relative_volume"])
         self.assertFalse(result["volume_expansion"])
 
+    def test_sweep_quality_uses_prior_atr_and_reports_reclaim_strength(self):
+        data = self.candles(current_volume=20.0)
+        data.loc[data.index[-1], "high"] = 103.0
+        data.loc[data.index[-1], "close"] = 100.5
+
+        result = self.engine.analyze(data)
+
+        self.assertEqual(result["liquidity_sweep"], "HIGH_SWEEP")
+        self.assertGreater(result["buy_sweep_depth_atr"], 0)
+        self.assertGreater(result["buy_reclaim_atr"], 0)
+        self.assertEqual(result["sweep_quality"], "PENDING_VOLUME_CONFIRMATION")
+        self.assertEqual(result["close_location_in_range"], 0.5)
+
+    def test_shallow_sweep_is_not_mislabeled_as_strong_reclaim(self):
+        data = self.candles(current_volume=10.0)
+        data.loc[data.index[-1], "high"] = 101.01
+        data.loc[data.index[-1], "close"] = 100.999
+
+        result = self.engine.analyze(data)
+
+        self.assertEqual(result["liquidity_sweep"], "HIGH_SWEEP")
+        self.assertEqual(result["sweep_quality"], "WEAK_RECLAIM")
+        self.assertLess(result["buy_reclaim_atr"], 0.10)
+
     def test_zero_average_volume_does_not_create_infinite_ratio(self):
         data = self.candles()
         data["volume"] = [0.0] * 30
