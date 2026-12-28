@@ -81,7 +81,14 @@ class RegimeConsensusEngineTests(unittest.TestCase):
     def test_missing_higher_timeframe_is_unknown_not_aligned(self):
         result = self.engine.analyze({"4h": self.regime()})
         self.assertEqual(result["status"], "UNKNOWN")
-        self.assertEqual(result["risk_multiplier"], 1.0)
+        self.assertEqual(result["risk_multiplier"], 0.75)
+        self.assertIn("HIGHER_TIMEFRAME_REGIME_UNAVAILABLE:1h", result["reasons"])
+
+    def test_non_dictionary_timeframe_payload_is_conservatively_unknown(self):
+        result = self.engine.analyze(None)
+        self.assertEqual(result["status"], "UNKNOWN")
+        self.assertEqual(result["risk_multiplier"], 0.75)
+        self.assertIn("REGIME_TIMEFRAME_DATA_UNAVAILABLE", result["reasons"])
 
     def test_invalid_or_unknown_regime_is_not_used(self):
         result = self.engine.analyze({
