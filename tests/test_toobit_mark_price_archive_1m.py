@@ -117,7 +117,7 @@ class ToobitMarkPriceArchiveTests(unittest.TestCase):
                 }
                 for timestamp in range(start_ms, end_ms + INTERVAL_MS, INTERVAL_MS)
             ]
-            with patch(
+            with patch("scripts.archive_toobit_mark_prices_1m.PAGE_LIMIT", 2), patch(
                 "scripts.archive_toobit_mark_prices_1m.fetch_history",
                 return_value=(candles, []),
             ) as fetch:
