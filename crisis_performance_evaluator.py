@@ -56,22 +56,23 @@ def _trade_diagnostics(record):
     multiplier = _number(context.get("environment_risk_multiplier"))
     if multiplier is None:
         multiplier = _number(context.get("global_event_multiplier"))
-    if multiplier is None:
-        multiplier = 1.0
-    if not 0 < multiplier <= 1:
+
+    measured_r = PaperMetrics.trade_r_multiple(record)
+    if multiplier is None or not 0 < multiplier <= 1:
         return {
             "market_stress_status": stress,
             "global_macro_status": macro,
             "global_crisis_status": crisis,
             "risk_multiplier": None,
             "multiplier_valid": False,
+            "measured_r": measured_r,
+            "counterfactual_status": "MISSING_OR_INVALID_RECORDED_MULTIPLIER",
         }
 
     risk_budget = _number(position.get("risk_budget"))
     if risk_budget is None or risk_budget <= 0:
         risk_budget = _number(position.get("estimated_stop_loss"))
 
-    measured_r = PaperMetrics.trade_r_multiple(record)
     if risk_budget is None or risk_budget <= 0 or measured_r is None:
         return {
             "market_stress_status": stress,
