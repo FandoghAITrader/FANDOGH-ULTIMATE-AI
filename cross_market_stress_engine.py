@@ -42,7 +42,7 @@ class CrossMarketStressEngine:
             raise ValueError(f"{market}: unexpected perpetual contract")
         raw = item.get("candles")
         data = raw.copy() if isinstance(raw, pd.DataFrame) else pd.DataFrame(raw)
-        required = ("time", "high", "low", "close")
+        required = ("time", "open", "high", "low", "close")
         if any(column not in data.columns for column in required):
             raise ValueError(f"{market}: missing candle columns")
         data = data.loc[:, required].copy()
@@ -57,6 +57,10 @@ class CrossMarketStressEngine:
             or (data["close"] <= 0).any()
             or (data["low"] <= 0).any()
             or (data["high"] < data["low"]).any()
+            or (data["open"] < data["low"]).any()
+            or (data["open"] > data["high"]).any()
+            or (data["close"] < data["low"]).any()
+            or (data["close"] > data["high"]).any()
         ):
             raise ValueError(f"{market}: invalid candle structure")
         data["time"] = data["time"].astype("int64")
@@ -74,9 +78,18 @@ class CrossMarketStressEngine:
                 raise ValueError(
                     f"{market}: missing or irregular 15m candle in stress window"
                 )
-        data["range_pct"] = (
-            (data["high"] - data["low"]) / data["close"]
-        )
+        previous_close = data["close"].shift(1)
+        true_range = pd.concat(
+            [
+                data["high"] - data["low"],
+                (data["high"] - previous_close).abs(),
+                (data["low"] - previous_close).abs(),
+            ],
+            axis=1,
+        ).max(axis=1)
+        true_range.iloc[0] = data["high"].iloc[0] - data["low"].iloc[0]
+        denominator = previous_close.fillna(data["close"])
+        data["range_pct"] = true_range / denominator
         return data.loc[:, ["time", "range_pct"]]
 
     def analyze(self, market_payloads):
@@ -128,7 +141,7 @@ class CrossMarketStressEngine:
             "xau_range_multiple": round(xau_multiple, 3),
             "aligned_candles": int(len(aligned)),
             "latest_common_candle_time": int(aligned["time"].iloc[-1]),
-            "baseline": "median_previous_60_exactly_aligned_closed_candles",
+            "baseline": "median_previous_60_exactly_aligned_closed_true_range_percentages",
         }
 
         # A single-market anomaly is left to that market's local circuit

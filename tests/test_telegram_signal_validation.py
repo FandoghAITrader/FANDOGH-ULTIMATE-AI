@@ -85,7 +85,7 @@ class TelegramSignalValidationTests(unittest.TestCase):
         message = self.telegram.send_message.call_args.args[0]
         self.assertIn("تنش هم‌زمان BTC/طلا: WATCH | ضریب ریسک: 0.50x", message)
         self.assertIn(
-            "شدت دامنه کندل نسبت به مبنا (BTC / طلا): 4.20x / 5.10x",
+            "شدت دامنه واقعی/شکاف نسبت به مبنا (BTC / طلا): 4.20x / 5.10x",
             message,
         )
 

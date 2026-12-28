@@ -354,7 +354,7 @@ class TelegramBot:
                         and xau_value >= 0
                     ):
                         environment_lines.append(
-                            "شدت دامنه کندل نسبت به مبنا (BTC / طلا): "
+                            "شدت دامنه واقعی/شکاف نسبت به مبنا (BTC / طلا): "
                             f"{btc_value:.2f}x / {xau_value:.2f}x"
                         )
                 except (TypeError, ValueError, OverflowError):
