@@ -2477,6 +2477,11 @@ class UltimateAI:
                 continue
             data_source = item.get("data_source")
             instrument_type = rules.get("instrument_type")
+            if (
+                data_source != "TOOBIT_PERPETUAL"
+                or instrument_type != "USDT_PERPETUAL"
+            ):
+                continue
             timeframe_data = item.get("timeframes")
             if not isinstance(timeframe_data, dict):
                 continue
