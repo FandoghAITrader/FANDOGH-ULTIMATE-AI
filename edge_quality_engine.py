@@ -96,6 +96,7 @@ def evaluate_edge_quality(trades, minimum_group_trades=10):
         eligible.append({
             "net_r": net_r,
             "utc_day": day,
+            "source_trade": trade,
             **{field: str(trade.get(field) or "UNKNOWN").upper() for field in GROUP_FIELDS},
         })
 
@@ -107,11 +108,26 @@ def evaluate_edge_quality(trades, minimum_group_trades=10):
     for key in sorted(grouped):
         rows = grouped[key]
         summary = _summarize(rows)
+        segment_evidence = evaluate_profitability_evidence(
+            [row["source_trade"] for row in rows]
+        )
+        evidence_status = segment_evidence.get("status", "UNKNOWN")
+        learning_status = (
+            "PAPER_RESEARCH_CANDIDATE_ONLY"
+            if segment_evidence.get("edge_confirmed") is True
+            else "NO_AUTOMATIC_ADAPTATION"
+        )
         segments.append({
             "market": key[0], "strategy": key[1], "regime": key[2],
             "timeframe": key[3], **summary,
             "status": "DESCRIPTIVE_ONLY" if len(rows) < minimum_group_trades else "SEGMENT_SAMPLE_AVAILABLE",
             "minimum_group_trades": minimum_group_trades,
+            "profitability_evidence": segment_evidence,
+            "strategy_learning_status": learning_status,
+            "strategy_learning_policy": (
+                "Evidence may nominate a segment for additional isolated PAPER validation only. "
+                "No signal threshold, strategy weight, or risk setting is changed automatically."
+            ),
         })
 
     evidence = evaluate_profitability_evidence(closed)
