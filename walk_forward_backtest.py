@@ -17,6 +17,7 @@ from signal_context_diagnostics import summarize_signal_context
 from execution_cost_engine import ExecutionCostEngine
 from orderbook_archive_loader import load_orderbook_snapshot
 from orderbook_observation_diagnostics import summarize_orderbook_observations
+from market_data import INTERVALS
 
 
 class WalkForwardBacktester:
@@ -395,6 +396,148 @@ class WalkForwardBacktester:
             ),
         }
 
+    @staticmethod
+    def _capture_exit_execution_observations(
+        trade, archive_root, market, timeframe, trading_rules, cost_model, atr,
+    ):
+        """Capture post-candle Toobit quotes for every simulated exit leg.
+
+        These are historical top-of-book observations, never assumed fills.
+        A quote must occur after the exit candle closes and within the
+        configured archive tolerance; missing evidence is kept explicit.
+        """
+        if not isinstance(trade, dict) or trade.get("status") != "CLOSED":
+            return []
+        position = trade.get("position_size")
+        if not isinstance(position, dict):
+            return []
+        try:
+            total_quantity = float(position["underlying_quantity"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return []
+        if not math.isfinite(total_quantity) or total_quantity <= 0:
+            return []
+
+        reason = trade.get("reason")
+        highest = trade.get("highest_target_hit")
+        if isinstance(highest, bool) or not isinstance(highest, int) or not 0 <= highest <= 3:
+            return []
+        targets = trade.get("take_profits")
+        target_times = trade.get("target_hit_candle_times")
+        if not isinstance(targets, (list, tuple)) or len(targets) != 3:
+            return []
+        if not isinstance(target_times, (list, tuple)) or len(target_times) != 3:
+            return []
+
+        legs = []
+        if reason == "TP3" and highest == 3:
+            for index in range(3):
+                legs.append((f"TP{index + 1}", targets[index], target_times[index]))
+        elif reason == "STOP_LOSS":
+            for index in range(highest):
+                legs.append((f"TP{index + 1}", targets[index], target_times[index]))
+            legs.append(("STOP_LOSS", trade.get("exit_price"), trade.get("exit_candle_time")))
+        else:
+            return []
+
+        interval_ms = INTERVALS.get(timeframe)
+        if interval_ms is None:
+            return [{
+                "level": level,
+                "status": "UNAVAILABLE",
+                "reason": "UNSUPPORTED_TIMEFRAME_FOR_EXIT_QUOTE",
+                "observation_type": "POST_CANDLE_TOP_OF_BOOK_OBSERVATION_NOT_EXECUTION",
+            } for level, _, _ in legs]
+
+        try:
+            multiplier = float(trading_rules["contract_multiplier"])
+            if (
+                trading_rules.get("instrument_type") != "USDT_PERPETUAL"
+                or not math.isfinite(multiplier) or multiplier <= 0
+            ):
+                raise ValueError("invalid perpetual contract metadata")
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return [{
+                "level": level,
+                "status": "UNAVAILABLE",
+                "reason": "INVALID_PERPETUAL_CONTRACT_METADATA",
+                "observation_type": "POST_CANDLE_TOP_OF_BOOK_OBSERVATION_NOT_EXECUTION",
+            } for level, _, _ in legs]
+
+        fee_rate = cost_model.get("fee_rate") if isinstance(cost_model, dict) else None
+        observations = []
+        allocated = 0.0
+        for index, (level, theoretical_price, candle_time) in enumerate(legs):
+            quantity = (
+                total_quantity - allocated
+                if index == len(legs) - 1
+                else total_quantity / 3.0
+            )
+            allocated += quantity
+            base = {
+                "level": level,
+                "status": "UNAVAILABLE",
+                "reason": None,
+                "observation_type": "POST_CANDLE_TOP_OF_BOOK_OBSERVATION_NOT_EXECUTION",
+                "quantity_underlying": quantity,
+            }
+            try:
+                if isinstance(candle_time, bool) or candle_time is None:
+                    raise ValueError("missing exit candle timestamp")
+                candle_open_ms = int(candle_time)
+                if candle_open_ms <= 0:
+                    raise ValueError("invalid exit candle timestamp")
+                candle_close_ms = candle_open_ms + interval_ms
+                decision_time_ms = candle_close_ms + int(
+                    ExecutionCostEngine.MAX_BOOK_AGE_SECONDS * 1000
+                )
+                book = load_orderbook_snapshot(
+                    archive_root,
+                    market,
+                    decision_time_ms,
+                    max_age_seconds=ExecutionCostEngine.MAX_BOOK_AGE_SECONDS,
+                )
+                if not isinstance(book, dict) or book.get("status") != "OK":
+                    raise ValueError(
+                        book.get("reason", "exit order-book snapshot unavailable")
+                        if isinstance(book, dict) else "invalid order-book snapshot"
+                    )
+                context = {
+                    "data_source": book.get("data_source"),
+                    "instrument_type": book.get("instrument_type"),
+                    "contract_symbol": book.get("contract_symbol"),
+                    "best_bid": book.get("best_bid"),
+                    "best_ask": book.get("best_ask"),
+                    "book_mid_price": book.get("book_mid_price"),
+                    "book_time": book.get("book_time"),
+                    "contract_multiplier": multiplier,
+                    "atr": atr,
+                }
+                observation = ExecutionCostEngine.estimate_exit_observation(
+                    market=market,
+                    direction=trade.get("direction"),
+                    theoretical_exit_price=theoretical_price,
+                    exit_quantity=quantity,
+                    position_size=position,
+                    market_context=context,
+                    candle_time=candle_open_ms,
+                    interval_ms=interval_ms,
+                    fee_rate=fee_rate,
+                    now_ms=decision_time_ms,
+                )
+                observation.update({
+                    "level": level,
+                    "observation_type": "POST_CANDLE_TOP_OF_BOOK_OBSERVATION_NOT_EXECUTION",
+                    "theoretical_exit_price": theoretical_price,
+                    "book_source": book.get("book_source"),
+                    "book_age_seconds_at_archive_cutoff": book.get("book_age_seconds"),
+                })
+                observations.append(observation)
+            except (OSError, ValueError, TypeError, KeyError, OverflowError) as error:
+                base["reason"] = f"{type(error).__name__}: {error}"
+                observations.append(base)
+        return observations
+
     def run(
         self,
         candles,
@@ -598,6 +741,27 @@ class WalkForwardBacktester:
                             "ENTRY_TOP_OF_BOOK_OBSERVATION_NOT_EXECUTION"
                         ),
                     }
+                if (
+                    orderbook_archive_root is not None
+                    and trade.get("status") == "CLOSED"
+                    and trade.get("position_size") is not None
+                    and isinstance(trading_rules, dict)
+                    and trading_rules.get("instrument_type") == "USDT_PERPETUAL"
+                ):
+                    trade["exit_execution_observations"] = (
+                        self._capture_exit_execution_observations(
+                            trade=trade,
+                            archive_root=orderbook_archive_root,
+                            market=market,
+                            timeframe=timeframe,
+                            trading_rules=trading_rules,
+                            cost_model=cost_model,
+                            atr=float(atr),
+                        )
+                    )
+                elif orderbook_archive_root is not None:
+                    trade["exit_execution_observations"] = []
+
                 trade.update({
                     "market": market,
                     "timeframe": timeframe,
