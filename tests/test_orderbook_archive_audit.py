@@ -80,5 +80,22 @@ class OrderBookArchiveAuditTests(unittest.TestCase):
         self.assertEqual(report["markets"][1]["status"], "NO_DATA")
 
 
+
+    def test_cli_runs_from_scripts_path_and_writes_report(self):
+        import subprocess
+        import sys
+
+        output = self.root / "quality.json"
+        script = Path(__file__).resolve().parents[1] / "scripts" / "audit_orderbook_archive.py"
+        result = subprocess.run(
+            [sys.executable, str(script), "--root", str(self.root), "--output", str(output)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertTrue(output.exists())
+        self.assertIn('"overall_status": "INCOMPLETE_OR_STALE_COVERAGE"', output.read_text())
+
 if __name__ == "__main__":
     unittest.main()
