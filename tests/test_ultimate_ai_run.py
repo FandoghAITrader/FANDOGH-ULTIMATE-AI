@@ -55,7 +55,7 @@ class UltimateAIRunTests(unittest.TestCase):
     @patch("ultimate_ai.fetch_market_data")
     def test_run_registers_only_approved_payloads(self, fetch_data):
         fetch_data.return_value = self.market_results()
-        approved_payload = {"market": "BTC/USD", "signal": "LONG"}
+        approved_payload = {"market": "BTC/USD", "signal": "LONG", "timeframe": "4h", "quality_score": 82.0}
         self.bot.analyze_market.side_effect = [approved_payload, None, None, None]
         self.bot.run()
         self.bot.register_and_send.assert_called_once_with(approved_payload)
