@@ -1067,6 +1067,8 @@ def register_approved_candidates(bot, candidates, now=None):
             logger.error("Cannot calculate UTC slot for timeframe=%s; dispatch fails closed", timeframe)
             continue
 
+        minimum_score = DAILY_TIMEFRAME_MINIMUM_SCORES[timeframe]
+
         matching_records = [
             record for record in records
             if isinstance(record, dict)
@@ -1187,7 +1189,6 @@ def register_approved_candidates(bot, candidates, now=None):
             continue
 
         eligible = []
-        minimum_score = DAILY_TIMEFRAME_MINIMUM_SCORES[timeframe]
         for candidate in pair_candidates:
             raw_score = candidate.get("quality_score")
             if isinstance(raw_score, bool):
