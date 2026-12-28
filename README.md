@@ -12,12 +12,12 @@ The project does not place real orders.
 
 ## Instruments and data labels
 
-The configured data sources do not represent two equivalent spot markets:
+Both configured data sources are Toobit USDT-settled perpetual contracts:
 
-- **BTC/USDT:** BTCUSDT spot-market data, quoted in USDT.
-- **Gold-related instrument:** XAU-SWAP-USDT perpetual contract data, settled in USDT. This is a derivative contract, not the same thing as spot XAU/USD.
+- **BTC/USDT:** BTC-SWAP-USDT perpetual-contract market data, settled in USDT.
+- **Gold-related instrument:** XAU-SWAP-USDT perpetual-contract market data, settled in USDT.
 
-Reports should retain these distinctions. A perpetual-contract price can differ from a spot gold reference price.
+Reports must retain the exact contract symbols and identify both prices as perpetual-contract prices.
 
 ## Main execution path
 
@@ -37,7 +37,7 @@ The older `main.py` and `run_bot.py` launchers are deprecated. They intentionall
 
 ## Toobit low-timeframe candle archive
 
-The hourly archive workflow stores completed 5m and 15m candles from Toobit's public market-data API for BTCUSDT spot and XAU-SWAP-USDT perpetual. Data is partitioned into UTC-day CSV files under `data/market_history/`. The collector validates candle continuity and the requested window before persisting a batch; incomplete responses fail closed rather than writing partial history.
+The archive workflow stores completed 5m and 15m candles from Toobit's public market-data API for BTC-SWAP-USDT and XAU-SWAP-USDT perpetual contracts. Data is partitioned into UTC-day CSV files under `data/market_history/`. The collector validates candle continuity and the requested window before persisting a batch; incomplete responses fail closed rather than writing partial history.
 
 The initial bootstrap is intentionally conservative: approximately six days of 5m data and 28 days of 15m data, based on observed API availability, not a guaranteed retention promise. The archive grows only while collection succeeds. It cannot reconstruct candles no longer served by Toobit. If an interruption exceeds the provider's available history window, the missing range may be unrecoverable.
 
@@ -94,7 +94,7 @@ The workflow reads these non-secret repository **Variables** (not Secrets):
 
 | Variable | Unit | Meaning |
 | --- | --- | --- |
-| `PAPER_BTC_FEE_RATE` | Fraction | BTC spot fee rate (for example, 0.001 means 0.1%). |
+| `PAPER_BTC_FEE_RATE` | Fraction | BTC USDT perpetual fee rate (for example, 0.001 means 0.1%). |
 | `PAPER_BTC_SLIPPAGE_BPS` | Basis points | Estimated adverse execution slippage for BTC. |
 | `PAPER_XAU_FEE_RATE` | Fraction | XAU perpetual-contract fee rate for the account's applicable fee tier. |
 | `PAPER_XAU_SLIPPAGE_BPS` | Basis points | Estimated adverse execution slippage for the XAU contract. |
@@ -133,7 +133,7 @@ The same four test commands are included in the scheduled preflight and regressi
 
 - Keep `run_cycle.py` as the single canonical workflow entry point.
 - Keep routine Telegram status reports live-only; reserve closed-trade performance summaries for the monthly workflow.
-- Preserve the distinction between BTC/USDT spot data and the XAU-SWAP-USDT perpetual contract.
+- Preserve the Toobit USDT-perpetual-only boundary for both BTC-SWAP-USDT and XAU-SWAP-USDT.
 - Do not weaken the read-only permission boundary of the analysis job.
 - Do not pass plaintext state between jobs or commit plaintext state to the repository.
 - Review dependency and GitHub Action updates before adopting them; run the full test suite after changes.

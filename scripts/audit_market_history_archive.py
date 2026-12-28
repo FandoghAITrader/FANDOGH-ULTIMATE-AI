@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 FEEDS = {
-    "BTC_USDT_SPOT": {"symbol": "BTCUSDT", "intervals": {"5m": 300_000, "15m": 900_000}},
+    "BTC_USDT_PERPETUAL": {"symbol": "BTC-SWAP-USDT", "intervals": {"5m": 300_000, "15m": 900_000}},
     "XAU_USDT_PERPETUAL": {"symbol": "XAU-SWAP-USDT", "intervals": {"5m": 300_000, "15m": 900_000}},
 }
 FIELDS = ("time", "open", "high", "low", "close", "volume")
