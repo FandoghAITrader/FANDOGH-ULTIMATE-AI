@@ -1,7 +1,7 @@
 import os
 import tempfile
 import unittest
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 
 from performance_engine import PerformanceEngine
 from paper_metrics import PaperMetrics
@@ -507,16 +507,16 @@ class PerformanceEngineTests(unittest.TestCase):
                 },
             }
 
-        first = self.engine.register_signal(report("BTC/USD", "4h"))
+        first = self.engine.register_signal(report("BTC/USD", "1h"))
         self.assertEqual(first, 1)
         self.engine.records[0]["status"] = "CLOSED"
         self.engine.save()
 
         # The same market/timeframe remains capped even after closure.
-        self.assertIsNone(self.engine.register_signal(report("BTC/USD", "4h")))
+        self.assertIsNone(self.engine.register_signal(report("BTC/USD", "1h")))
 
         # A different market has its own independent daily slot.
-        self.assertEqual(self.engine.register_signal(report("XAU/USD", "4h")), 2)
+        self.assertEqual(self.engine.register_signal(report("XAU/USD", "1h")), 2)
         self.assertEqual(self.engine.register_signal(report("XAU/USD", "1h")), 3)
 
     def test_daily_limit_fails_closed_on_invalid_existing_creation_timestamp(self):
