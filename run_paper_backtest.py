@@ -460,6 +460,10 @@ def run_market(market, args, start_ms, end_ms):
                     "mark_price_interval": "1m",
                     "mark_price_method": "CANDLE_OPEN_MINUTE_LEVEL_PROXY_NOT_TICK_EXACT",
                     "mark_price_candles": len(mark_history["candles"]),
+                    "mark_price_empty_pages": mark_history.get("empty_page_count", 0),
+                    "mark_price_empty_page_ranges": mark_history.get("empty_page_ranges", []),
+                    "mark_price_coverage_start_time": mark_history.get("coverage_start_time"),
+                    "mark_price_coverage_end_time": mark_history.get("coverage_end_time"),
                     "error": funding_error,
                     "policy": "SETTLEMENT_MINUTE_MARK_OPEN_PROXY_FAIL_CLOSED_ON_AMBIGUITY",
                 }
