@@ -104,6 +104,33 @@ class ToobitMarkPriceArchiveTests(unittest.TestCase):
             session.calls[1]["from"], self.base + 2 * INTERVAL_MS
         )
 
+    def test_empty_archive_bootstraps_only_latest_api_sized_window(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            now_ms = self.base + 10_000 * INTERVAL_MS
+            end_ms = (now_ms // INTERVAL_MS) * INTERVAL_MS - INTERVAL_MS
+            start_ms = end_ms - (2000 - 1) * INTERVAL_MS
+            candles = [
+                {
+                    "time": timestamp,
+                    "open": "100", "high": "102", "low": "99", "close": "101",
+                }
+                for timestamp in range(start_ms, end_ms + INTERVAL_MS, INTERVAL_MS)
+            ]
+            with patch(
+                "scripts.archive_toobit_mark_prices_1m.fetch_history",
+                return_value=(candles, []),
+            ) as fetch:
+                result = collect_feed(
+                    FakeSession([]), root, "BTC_USDT_PERPETUAL",
+                    self.symbol, now_ms,
+                )
+            self.assertEqual(result["mode"], "bootstrap_recent_window")
+            self.assertEqual(result["downloaded"], 2000)
+            self.assertEqual(fetch.call_args.args[2], start_ms)
+            self.assertEqual(earliest_archived_timestamp(root, "BTC_USDT_PERPETUAL"), start_ms)
+            self.assertEqual(latest_archived_timestamp(root, "BTC_USDT_PERPETUAL"), end_ms)
+
     def test_collect_feed_rejects_leading_gap_without_archiving_partial_rows(self):
         now_ms = self.base + BOOTSTRAP_DAYS * 86_400_000 + 2 * INTERVAL_MS
         end_ms = (now_ms // INTERVAL_MS) * INTERVAL_MS - INTERVAL_MS
