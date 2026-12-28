@@ -1,0 +1,48 @@
+name: FANDOGH SENTINEL X
+
+on:
+  schedule:
+    - cron: "12,27,42,57 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/scripts/watchdog_supervisor.py"
+      - ".github/scripts/sentinel_report.py"
+      - ".github/workflows/sentinel-x.yml"
+      - "tests/test_watchdog_supervisor.py"
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: fandogh-sentinel-x
+  cancel-in-progress: false
+
+jobs:
+  operational-health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Run Sentinel X health aggregation
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: python .github/scripts/sentinel_report.py
+      - name: Upload health report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fandogh-sentinel-x-health
+          path: sentinel_health_report.json
+          if-no-files-found: warn
+          retention-days: 30
