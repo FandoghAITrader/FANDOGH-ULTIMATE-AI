@@ -75,7 +75,9 @@ class OpportunityAudit:
         if not isinstance(status, str) or not status:
             raise ValueError("Audit status is required")
 
-        candle_key = str(candle_time) if candle_time is not None else "UNKNOWN"
+        # Canonicalize equivalent seconds, milliseconds, and timezone-aware
+        # ISO timestamps so one exchange candle cannot create duplicate audit IDs.
+        candle_key = str(self._timestamp_ms(candle_time)) if candle_time is not None else "UNKNOWN"
         timeframe_key = str(timeframe or "legacy").strip().lower()
         if not timeframe_key:
             raise ValueError("Invalid audit timeframe")
