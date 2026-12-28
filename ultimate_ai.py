@@ -1602,6 +1602,7 @@ class UltimateAI:
                 market_stress.get("status")
                 if isinstance(market_stress, dict) else "UNKNOWN"
             ),
+            "market_stress_risk_multiplier": stress_multiplier,
             "market_stress_reasons": (
                 market_stress.get("reasons", [])
                 if isinstance(market_stress, dict) else []
@@ -1632,6 +1633,8 @@ class UltimateAI:
                 if isinstance(global_crisis, dict) else None
             ),
             "global_crisis_risk_multiplier": crisis_multiplier,
+            "global_event_multiplier": global_event_multiplier,
+            "environment_risk_multiplier": combined_environment_multiplier,
             "global_crisis_events": (
                 global_crisis.get("events", [])[:5]
                 if isinstance(global_crisis, dict) else []
