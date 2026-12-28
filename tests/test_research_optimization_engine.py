@@ -214,6 +214,16 @@ class ResearchOptimizationEngineTests(unittest.TestCase):
             {"entry": 100.0, "stop_loss": 98.0, "take_profits": [102.0, 104.0, 106.0]},
         )
         self.assertEqual(result[0]["recorded_exit_candle_time"], exit_time)
+        self.assertEqual(
+            result[0]["recorded_execution"]["exit_price"], 98.0
+        )
+        self.assertEqual(
+            result[0]["instrument_provenance"]["data_source"], "TOOBIT_PERPETUAL"
+        )
+        self.assertEqual(
+            result[0]["instrument_provenance"]["contract_symbol"], "BTC-SWAP-USDT"
+        )
+        self.assertIsNone(result[0]["final_exit_quote_observation"])
 
 if __name__ == "__main__":
     unittest.main()
