@@ -96,6 +96,7 @@ class OpportunityAuditTests(unittest.TestCase):
                 "data_source": "TOOBIT_PERPETUAL",
                 "instrument_type": "USDT_PERPETUAL",
                 "contract_symbol": "BTC-SWAP-USDT",
+                "mode": "PAPER_ONLY",
                 "decision_time": 1700000000000,
                 "entry": 100.0,
                 "stop_loss": 95.0,
