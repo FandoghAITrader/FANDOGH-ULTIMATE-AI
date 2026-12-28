@@ -364,12 +364,16 @@ def main():
     # Include other failed workflows independently, not only the three heartbeat monitors.
     known_run_ids = {item.get("run_id") for item in incidents}
     for run in recent_runs:
-        if (run.get("status") == "completed"
+        run_created = parse_timestamp(run.get("created_at"))
+        run_is_recent = run_created is not None and timedelta(0) <= datetime.now(timezone.utc) - run_created <= timedelta(hours=6)
+        if (run_is_recent
+                and run.get("status") == "completed"
                 and run.get("conclusion") not in {"success", None}
                 and run.get("id") not in known_run_ids
                 and run.get("head_branch", "main") == "main"):
             incidents.append({
                 "kind": "workflow_failure",
+                "workflow_name": run.get("name", "unknown workflow"),
                 "run_id": run.get("id"),
                 "created_at": run.get("created_at"),
                 "conclusion": run.get("conclusion", "unknown"),
@@ -401,7 +405,7 @@ def main():
                     "GET", f"/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100", token
                 )
                 item["diagnosis"] = diagnose_failure(
-                    {"name": item.get("kind", ""), "conclusion": item.get("conclusion", "")},
+                    {"name": item.get("workflow_name") or item.get("kind", ""), "conclusion": item.get("conclusion", "")},
                     jobs_data.get("jobs", []),
                 )
             except (HTTPError, URLError, OSError, ValueError):
