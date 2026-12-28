@@ -97,7 +97,7 @@ class RegimeConsensusEngineTests(unittest.TestCase):
         })
         self.assertEqual(result["status"], "UNKNOWN")
 
-    def test_detects_higher_timeframe_trend_weakening_without_changing_risk(self):
+    def test_higher_timeframe_trend_weakening_reduces_paper_risk(self):
         four_hour = self.regime()
         one_hour = self.regime()
         four_hour.update({
@@ -114,7 +114,9 @@ class RegimeConsensusEngineTests(unittest.TestCase):
             "HIGHER_TIMEFRAME_TREND_WEAKENING_OR_EXHAUSTION",
             result["transition_alerts"],
         )
-        self.assertEqual(result["risk_multiplier"], 1.0)
+        self.assertEqual(result["risk_multiplier"], 0.8)
+        self.assertEqual(result["transition_risk_multiplier"], 0.8)
+        self.assertEqual(result["status"], "WATCH")
 
     def test_detects_conflicting_transition_directions(self):
         four_hour = self.regime()
@@ -134,7 +136,37 @@ class RegimeConsensusEngineTests(unittest.TestCase):
             "HIGHER_TIMEFRAME_TRANSITION_DIRECTION_CONFLICT",
             result["transition_alerts"],
         )
-        self.assertEqual(result["risk_multiplier"], 1.0)
+        self.assertEqual(result["risk_multiplier"], 0.65)
+        self.assertEqual(result["transition_risk_multiplier"], 0.65)
+
+    def test_both_higher_timeframe_weakening_warnings_cut_risk_more(self):
+        four_hour = self.regime()
+        one_hour = self.regime()
+        for snapshot in (four_hour, one_hour):
+            snapshot.update({
+                "transition_state": "TREND_EXHAUSTION_WARNING",
+                "transition_direction": "UNKNOWN",
+                "transition_strength": "MODERATE",
+            })
+        result = self.engine.analyze({"4h": four_hour, "1h": one_hour})
+        self.assertEqual(result["risk_multiplier"], 0.6)
+        self.assertIn(
+            "BOTH_HIGHER_TIMEFRAMES_TREND_WEAKENING_OR_EXHAUSTION",
+            result["reasons"],
+        )
+
+    def test_lower_timeframe_weakening_gets_only_a_small_haircut(self):
+        fifteen = self.regime()
+        fifteen.update({
+            "transition_state": "TREND_WEAKENING",
+            "transition_direction": "UNKNOWN",
+            "transition_strength": "LOW",
+        })
+        result = self.engine.analyze({
+            "4h": self.regime(), "1h": self.regime(), "15m": fifteen,
+        })
+        self.assertEqual(result["risk_multiplier"], 0.9)
+        self.assertEqual(result["transition_risk_multiplier"], 0.9)
 
     def test_transition_snapshot_is_reported_for_each_available_timeframe(self):
         four_hour = self.regime()

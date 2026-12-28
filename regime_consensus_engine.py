@@ -17,6 +17,7 @@ class RegimeConsensusEngine:
             # Missing/invalid higher-timeframe context is not evidence of
             # normal conditions. Apply a conservative PAPER-only haircut.
             "risk_multiplier": 0.75,
+            "transition_risk_multiplier": 0.75,
             "reasons": [reason],
             "timeframe_regimes": dict(regimes or {}),
             "required_timeframes": ["4h", "1h"],
@@ -186,6 +187,28 @@ class RegimeConsensusEngine:
         elif fifteen_transition == "COMPRESSION_RELEASE":
             transition_alerts.append("LOWER_TIMEFRAME_COMPRESSION_RELEASE")
 
+        # Transition warnings influence PAPER sizing, not only telemetry.
+        # Use the minimum haircut to avoid compounding correlated warnings.
+        transition_risk_multiplier = 1.0
+        weakening_count = sum(
+            state in weakening_transitions for state in high_frame_states
+        )
+        if weakening_count >= 2:
+            transition_risk_multiplier = min(transition_risk_multiplier, 0.60)
+            reasons.append("BOTH_HIGHER_TIMEFRAMES_TREND_WEAKENING_OR_EXHAUSTION")
+        elif weakening_count == 1:
+            transition_risk_multiplier = min(transition_risk_multiplier, 0.80)
+            reasons.append("ONE_HIGHER_TIMEFRAME_TREND_WEAKENING_OR_EXHAUSTION")
+
+        if "HIGHER_TIMEFRAME_TRANSITION_DIRECTION_CONFLICT" in transition_alerts:
+            transition_risk_multiplier = min(transition_risk_multiplier, 0.65)
+            reasons.append("HIGHER_TIMEFRAME_TRANSITION_CONFLICT_RISK_HAIRCUT")
+
+        if fifteen_transition in weakening_transitions:
+            transition_risk_multiplier = min(transition_risk_multiplier, 0.90)
+            reasons.append("LOWER_TIMEFRAME_TREND_WEAKENING_RISK_HAIRCUT")
+
+        final_risk_multiplier = min(multiplier, transition_risk_multiplier)
         transition_consensus_status = (
             "WATCH" if transition_alerts else "NO_CONFIRMED_ALERT"
         )
@@ -198,11 +221,12 @@ class RegimeConsensusEngine:
             for timeframe, snapshot in snapshots.items()
         }
         return {
-            "status": "ALIGNED" if multiplier == 1.0 else "WATCH",
+            "status": "ALIGNED" if final_risk_multiplier == 1.0 else "WATCH",
             "transition_consensus_status": transition_consensus_status,
             "transition_alerts": transition_alerts,
             "timeframe_transitions": timeframe_transitions,
-            "risk_multiplier": round(multiplier, 4),
+            "risk_multiplier": round(final_risk_multiplier, 4),
+            "transition_risk_multiplier": round(transition_risk_multiplier, 4),
             "reasons": reasons,
             "timeframe_regimes": snapshots,
             "required_timeframes": ["4h", "1h"],
