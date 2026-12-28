@@ -1,6 +1,15 @@
 name: FANDOGH Failure Triage
 
 on:
+  workflow_run:
+    workflows:
+      - "Full Project Test Suite"
+      - "FANDOGH regression tests"
+      - "FANDOGH ULTIMATE AI"
+      - "FANDOGH PAPER Instrument Audit"
+      - "Toobit Low-Timeframe Candle Archive"
+      - "Toobit Perpetual Order Book Archive"
+    types: [completed]
   schedule:
     - cron: "7,22,37,52 * * * *"
   workflow_dispatch:
