@@ -1049,7 +1049,38 @@ class UltimateAI:
         except Exception:
             logger.exception("%s: opportunity audit write failed", market)
 
+    def validate_signal_instrument_context(self, market, item):
+        """Fail closed unless a new signal is backed by the exact Toobit perpetual."""
+        expected_symbols = {
+            "BTC/USD": "BTC-SWAP-USDT",
+            "XAU/USD": "XAU-SWAP-USDT",
+        }
+        expected_symbol = expected_symbols.get(market)
+        if expected_symbol is None or not isinstance(item, dict):
+            raise ValueError("Unsupported market or invalid instrument context")
+
+        rules = item.get("trading_rules")
+        if (
+            item.get("data_source") != "TOOBIT_PERPETUAL"
+            or item.get("source_symbol") != expected_symbol
+            or not isinstance(rules, dict)
+            or rules.get("symbol") != expected_symbol
+            or rules.get("instrument_type") != "USDT_PERPETUAL"
+        ):
+            raise ValueError(
+                f"{market}: new PAPER signals require the exact Toobit USDT perpetual"
+            )
+
+        multiplier = rules.get("contract_multiplier")
+        if not self.valid_number(multiplier) or float(multiplier) <= 0:
+            raise ValueError(
+                f"{market}: Toobit perpetual contract multiplier is missing or invalid"
+            )
+        return True
+
     def analyze_market(self, market, item, timeframe=None):
+
+        self.validate_signal_instrument_context(market, item)
 
         signal_timeframe = str(
             timeframe or item.get("signal_timeframe", self.MAIN_TIMEFRAME)
