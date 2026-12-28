@@ -354,23 +354,6 @@ def main():
         primary_incident, archive_incident, orderbook_incident
     ])
 
-    # Enrich every independent incident with failed-job evidence where available.
-    for item in incidents:
-        run_id = item.get("run_id")
-        if run_id:
-            try:
-                jobs_data = api_request(
-                    "GET", f"/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100", token
-                )
-                item["diagnosis"] = diagnose_failure(
-                    {"name": item.get("kind", ""), "conclusion": item.get("conclusion", "")},
-                    jobs_data.get("jobs", []),
-                )
-            except (HTTPError, URLError, OSError, ValueError):
-                item["diagnosis"] = diagnose_failure(
-                    {"name": item.get("kind", ""), "conclusion": item.get("conclusion", "")}
-                )
-
     recent_data = api_request(
         "GET", f"/repos/{repo}/actions/runs?branch=main&per_page=50", token
     )
@@ -450,8 +433,8 @@ def main():
             message = (
                 "🚨 هشدار سلامت فندق آلتیمیت\n"
                 f"تعداد رخدادهای مستقل: {len(incidents)}\n"
-                + "\\n".join(f"- {item['kind']}: {item['detail']}" for item in incidents)
-                + f"\\nریسک عملیاتی ۶ ساعت اخیر: {risk['level']} ({risk['failed_runs']} خطا)\\n"
+                + "\n".join(f"- {item['kind']}: {item['detail']}" for item in incidents)
+                + f"\nریسک عملیاتی ۶ ساعت اخیر: {risk['level']} ({risk['failed_runs']} خطا)\n"
                 + f"جزئیات: {existing.get('html_url') or incident['url']}"
             )
             telegram_send(message, os.getenv("BOT_TOKEN"), os.getenv("CHAT_ID"))
@@ -469,8 +452,8 @@ def main():
     message = (
         "🚨 هشدار سلامت فندق آلتیمیت\n"
         f"تعداد رخدادهای مستقل: {len(incidents)}\n"
-        + "\\n".join(f"- {item['kind']}: {item['detail']}" for item in incidents)
-        + f"\\nریسک عملیاتی ۶ ساعت اخیر: {risk['level']} ({risk['failed_runs']} خطا)\\n"
+        + "\n".join(f"- {item['kind']}: {item['detail']}" for item in incidents)
+        + f"\nریسک عملیاتی ۶ ساعت اخیر: {risk['level']} ({risk['failed_runs']} خطا)\n"
         + f"جزئیات: {issue.get('html_url') or incident['url']}"
     )
     telegram_send(message, os.getenv("BOT_TOKEN"), os.getenv("CHAT_ID"))
