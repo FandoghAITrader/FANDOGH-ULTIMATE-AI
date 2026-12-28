@@ -104,12 +104,21 @@ def evaluate_edge_quality(trades, minimum_group_trades=10):
     for row in eligible:
         grouped[tuple(row[field] for field in GROUP_FIELDS)].append(row)
 
+    grouped_source = defaultdict(list)
+    for trade in closed:
+        key = tuple(
+            str(trade.get(field) or "UNKNOWN").upper()
+            for field in GROUP_FIELDS
+        )
+        grouped_source[key].append(trade)
+
     segments = []
-    for key in sorted(grouped):
-        rows = grouped[key]
+    for key in sorted(grouped_source):
+        rows = grouped.get(key, [])
+        source_trades = grouped_source[key]
         summary = _summarize(rows)
         segment_evidence = evaluate_profitability_evidence(
-            [row["source_trade"] for row in rows]
+            source_trades
         )
         evidence_status = segment_evidence.get("status", "UNKNOWN")
         learning_status = (
@@ -120,7 +129,11 @@ def evaluate_edge_quality(trades, minimum_group_trades=10):
         segments.append({
             "market": key[0], "strategy": key[1], "regime": key[2],
             "timeframe": key[3], **summary,
-            "status": "DESCRIPTIVE_ONLY" if len(rows) < minimum_group_trades else "SEGMENT_SAMPLE_AVAILABLE",
+            "status": (
+                "NO_ELIGIBLE_NET_SAMPLE" if not rows
+                else "DESCRIPTIVE_ONLY" if len(rows) < minimum_group_trades
+                else "SEGMENT_SAMPLE_AVAILABLE"
+            ),
             "minimum_group_trades": minimum_group_trades,
             "profitability_evidence": segment_evidence,
             "strategy_learning_status": learning_status,
