@@ -85,6 +85,22 @@ class InstrumentReviewDiagnosticsTests(unittest.TestCase):
             finding["historical_entry_metadata"],
             "INCOMPLETE_OR_MISMATCHED",
         )
+        self.assertEqual(
+            finding["historical_entry_metadata_details"]["data_source"],
+            "TOOBIT_SPOT",
+        )
+        self.assertEqual(
+            finding["historical_entry_metadata_details"]["contract_symbol"],
+            "BTCUSDT",
+        )
+        self.assertEqual(
+            finding["historical_entry_metadata_details"]["position_symbol"],
+            "BTCUSDT",
+        )
+        self.assertEqual(
+            finding["current_contract_details"]["contract_symbol"],
+            "BTC-SWAP-USDT",
+        )
         for reason in (
             "ENTRY_SOURCE_MISMATCH",
             "ENTRY_SYMBOL_MISMATCH",
