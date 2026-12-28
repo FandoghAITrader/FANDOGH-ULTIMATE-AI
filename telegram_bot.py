@@ -323,6 +323,43 @@ class TelegramBot:
                 f"وضعیت تنش بازار: {str(stress_status).upper()}"
             )
 
+        cross_status = context.get("cross_market_stress_status")
+        if cross_status:
+            cross_multiplier = context.get("cross_market_stress_multiplier")
+            try:
+                cross_multiplier_value = float(cross_multiplier)
+                cross_risk_text = (
+                    f"{cross_multiplier_value:.2f}x"
+                    if math.isfinite(cross_multiplier_value)
+                    and 0 <= cross_multiplier_value <= 1 else "نامشخص"
+                )
+            except (TypeError, ValueError, OverflowError):
+                cross_risk_text = "نامشخص"
+            environment_lines.append(
+                "تنش هم‌زمان BTC/طلا: "
+                f"{str(cross_status).upper()} | ضریب ریسک: {cross_risk_text}"
+            )
+
+            cross_metrics = context.get("cross_market_stress_metrics", {})
+            if isinstance(cross_metrics, dict):
+                btc_multiple = cross_metrics.get("btc_range_multiple")
+                xau_multiple = cross_metrics.get("xau_range_multiple")
+                try:
+                    btc_value = float(btc_multiple)
+                    xau_value = float(xau_multiple)
+                    if (
+                        math.isfinite(btc_value)
+                        and math.isfinite(xau_value)
+                        and btc_value >= 0
+                        and xau_value >= 0
+                    ):
+                        environment_lines.append(
+                            "شدت دامنه کندل نسبت به مبنا (BTC / طلا): "
+                            f"{btc_value:.2f}x / {xau_value:.2f}x"
+                        )
+                except (TypeError, ValueError, OverflowError):
+                    pass
+
         macro_status = context.get("global_macro_status")
         if macro_status:
             macro_status = str(macro_status).upper()

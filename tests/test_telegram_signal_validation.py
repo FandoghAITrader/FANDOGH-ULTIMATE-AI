@@ -71,6 +71,37 @@ class TelegramSignalValidationTests(unittest.TestCase):
         self.assertIn("فاندینگ فعلی (تخمینی): +0.0100% / 8H", message)
         self.assertIn("تسویه بعدی:", message)
 
+    def test_signal_message_discloses_cross_market_stress_context(self):
+        signal = self.make_signal("LONG")
+        signal["market_context"].update({
+            "cross_market_stress_status": "WATCH",
+            "cross_market_stress_multiplier": 0.5,
+            "cross_market_stress_metrics": {
+                "btc_range_multiple": 4.2,
+                "xau_range_multiple": 5.1,
+            },
+        })
+        self.assertTrue(self.telegram.send_signal(signal))
+        message = self.telegram.send_message.call_args.args[0]
+        self.assertIn("تنش هم‌زمان BTC/طلا: WATCH | ضریب ریسک: 0.50x", message)
+        self.assertIn(
+            "شدت دامنه کندل نسبت به مبنا (BTC / طلا): 4.20x / 5.10x",
+            message,
+        )
+
+    def test_invalid_cross_market_multiplier_is_reported_as_unknown(self):
+        signal = self.make_signal("LONG")
+        signal["market_context"].update({
+            "cross_market_stress_status": "UNKNOWN",
+            "cross_market_stress_multiplier": float("nan"),
+        })
+        self.assertTrue(self.telegram.send_signal(signal))
+        message = self.telegram.send_message.call_args.args[0]
+        self.assertIn(
+            "تنش هم‌زمان BTC/طلا: UNKNOWN | ضریب ریسک: نامشخص",
+            message,
+        )
+
     def test_spot_or_unknown_btc_source_is_rejected(self):
         signal = self.make_signal("LONG")
         signal["market_context"] = {
