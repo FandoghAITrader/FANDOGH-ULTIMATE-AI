@@ -44,6 +44,22 @@ class WatchdogIntelligenceTests(unittest.TestCase):
         self.assertEqual(result["failed_runs"], 3)
         self.assertFalse(result["is_prediction"])
 
+    def test_rising_failures_in_latest_three_hours_trigger_watch(self):
+        runs = [{
+            "name": "Archive", "status": "completed", "conclusion": "failure",
+            "created_at": (self.now - timedelta(minutes=30 + i * 20)).isoformat()
+        } for i in range(2)]
+        result = assess_operational_risk(runs, self.now)
+        self.assertEqual(result["failure_trend"], "increasing")
+        self.assertEqual(result["level"], "watch")
+        self.assertEqual(result["recent_3h_failures"], 2)
+
+    def test_failed_test_step_is_classified_as_regression(self):
+        result = diagnose_failure({"name": "workflow"}, jobs=[{"steps": [
+            {"name": "Run root test suite", "conclusion": "failure"}
+        ]}])
+        self.assertEqual(result["category"], "test_regression")
+
     def test_old_runs_are_excluded_from_risk_window(self):
         runs = [{
             "name": "old", "status": "completed", "conclusion": "failure",
