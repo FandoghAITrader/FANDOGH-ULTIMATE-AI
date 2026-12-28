@@ -1,0 +1,84 @@
+import csv
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+
+from scripts.audit_orderbook_archive import audit_archive, audit_market
+from orderbook_archive_loader import REQUIRED_FIELDS
+
+
+class OrderBookArchiveAuditTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.folder = self.root / "BTC_USDT_PERPETUAL" / "5m"
+        self.folder.mkdir(parents=True)
+        self.now = int(datetime(2026, 12, 28, 12, 20, tzinfo=timezone.utc).timestamp() * 1000)
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.root)
+
+    def row(self, timestamp_ms, bid=100.0, ask=100.2):
+        mid = (bid + ask) / 2.0
+        return {
+            "timestamp_ms": str(timestamp_ms),
+            "timestamp_utc": datetime.fromtimestamp(timestamp_ms / 1000, timezone.utc).isoformat(),
+            "market": "BTC/USD",
+            "symbol": "BTC-SWAP-USDT",
+            "best_bid": str(bid),
+            "best_ask": str(ask),
+            "mid_price": str(mid),
+            "spread_bps": str((ask - bid) / mid * 10000.0),
+            "quantity_unit": "UNVERIFIED_BY_PUBLIC_SPEC",
+        }
+
+    def write(self, rows, day="2026-12-28"):
+        path = self.folder / f"{day}.csv"
+        with path.open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.DictWriter(handle, fieldnames=sorted(REQUIRED_FIELDS))
+            writer.writeheader()
+            writer.writerows(rows)
+        return path
+
+    def test_fresh_regular_archive_is_reported_as_healthy(self):
+        start = int(datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc).timestamp() * 1000)
+        rows = [self.row(start + i * 300_000) for i in range(4)]
+        self.write(rows)
+        result = audit_market(self.root, "BTC/USD", now_ms=self.now)
+        self.assertEqual(result["status"], "FRESH_AND_REGULAR")
+        self.assertEqual(result["snapshot_count"], 4)
+        self.assertEqual(result["median_observed_gap_minutes"], 5.0)
+        self.assertTrue(result["cadence_ok"])
+        self.assertFalse(result["depth_impact_estimation_allowed"])
+
+    def test_sparse_archive_is_not_mislabeled_as_regular(self):
+        start = int(datetime(2026, 12, 28, 11, 25, tzinfo=timezone.utc).timestamp() * 1000)
+        self.write([self.row(start), self.row(start + 50 * 60_000)])
+        result = audit_market(self.root, "BTC/USD", now_ms=self.now)
+        self.assertEqual(result["status"], "SPARSE")
+        self.assertEqual(result["median_observed_gap_minutes"], 50.0)
+        self.assertFalse(result["cadence_ok"])
+
+    def test_stale_archive_is_explicit(self):
+        start = int(datetime(2026, 12, 28, 11, 0, tzinfo=timezone.utc).timestamp() * 1000)
+        self.write([self.row(start), self.row(start + 5 * 60_000)])
+        result = audit_market(self.root, "BTC/USD", now_ms=self.now)
+        self.assertEqual(result["status"], "STALE")
+        self.assertFalse(result["freshness_ok"])
+
+    def test_conflicting_duplicate_timestamp_is_integrity_error(self):
+        start = int(datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc).timestamp() * 1000)
+        self.write([self.row(start), self.row(start, bid=100.1, ask=100.3)])
+        result = audit_market(self.root, "BTC/USD", now_ms=self.now)
+        self.assertEqual(result["status"], "INTEGRITY_ERROR")
+        self.assertIn("CONFLICTING_DUPLICATE_TIMESTAMP", result["integrity_errors"][0]["error"])
+
+    def test_archive_level_status_flags_missing_market_data(self):
+        report = audit_archive(self.root, now_ms=self.now)
+        self.assertEqual(report["overall_status"], "INCOMPLETE_OR_STALE_COVERAGE")
+        self.assertEqual(report["markets"][1]["status"], "NO_DATA")
+
+
+if __name__ == "__main__":
+    unittest.main()
