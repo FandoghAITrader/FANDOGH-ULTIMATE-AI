@@ -258,6 +258,20 @@ def evaluate_paper_trade_paths(trades: Iterable[dict], candles_by_key: dict) -> 
             "recorded_status": status,
             "recorded_evaluation_status": evaluation,
             "highest_target_hit_recorded": trade.get("highest_target_hit", 0),
+            "recorded_levels": {
+                "entry": float(trade["entry"]) if _finite(trade.get("entry")) else None,
+                "stop_loss": float(trade["stop_loss"]) if _finite(trade.get("stop_loss")) else None,
+                "take_profits": (
+                    [float(value) for value in trade["take_profits"]]
+                    if isinstance(trade.get("take_profits"), (list, tuple))
+                    and all(_finite(value) for value in trade["take_profits"])
+                    else None
+                ),
+            },
+            "signal_candle_time": _timestamp(trade.get("signal_candle_time")),
+            "recorded_exit_candle_time": _timestamp(
+                trade.get("last_evaluated_candle_time")
+            ),
             "path_basis": "RECORDED_PAPER_LEVELS_AND_ARCHIVED_OHLC",
             "pnl_simulated": False,
         }
