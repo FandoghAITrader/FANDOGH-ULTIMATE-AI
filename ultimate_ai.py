@@ -45,6 +45,7 @@ from telegram_bot import TelegramBot
 from opportunity_audit import OpportunityAudit
 from paper_funding_reconciler import reconcile_closed_futures
 from execution_cost_engine import ExecutionCostEngine
+from paper_research_coordinator import PaperResearchCoordinator
 from instrument_review_diagnostics import audit_instrument_consistency
 
 
@@ -2446,6 +2447,108 @@ class UltimateAI:
             except Exception:
                 logger.exception("Event %s may have been delivered but SENT persistence failed; automatic retry disabled", notification_id)
 
+    def capture_rejected_opportunity_forward_data(self, market_results, completed_before_ms):
+        """Feed only completed Toobit perpetual 1h/4h candles into rejected-setup replay."""
+        audit = getattr(self, "opportunity_audit", None)
+        capture = getattr(audit, "capture_forward_candles", None)
+        if not callable(capture) or not isinstance(market_results, dict):
+            return
+
+        for market in self.MARKETS:
+            item = market_results.get(market)
+            if not isinstance(item, dict) or item.get("status") != "OK":
+                continue
+            rules = item.get("trading_rules")
+            rules = rules if isinstance(rules, dict) else {}
+            expected_symbol = {
+                "BTC/USD": "BTC-SWAP-USDT",
+                "XAU/USD": "XAU-SWAP-USDT",
+            }[market]
+            # Do not let a valid-looking Futures feed from another contract
+            # contaminate the counterfactual replay history.
+            if (
+                item.get("source_symbol") != expected_symbol
+                or rules.get("symbol") != expected_symbol
+            ):
+                logger.warning(
+                    "%s rejected-opportunity replay capture skipped: contract provenance mismatch",
+                    market,
+                )
+                continue
+            data_source = item.get("data_source")
+            instrument_type = rules.get("instrument_type")
+            if (
+                data_source != "TOOBIT_PERPETUAL"
+                or instrument_type != "USDT_PERPETUAL"
+            ):
+                continue
+            timeframe_data = item.get("timeframes")
+            if not isinstance(timeframe_data, dict):
+                continue
+
+            for timeframe in ("1h", "4h"):
+                raw_candles = timeframe_data.get(timeframe)
+                if isinstance(raw_candles, pd.DataFrame):
+                    forward_candles = raw_candles.to_dict("records")
+                elif isinstance(raw_candles, (list, tuple)):
+                    forward_candles = list(raw_candles)
+                else:
+                    continue
+                try:
+                    progress = capture(
+                        market=market,
+                        timeframe=timeframe,
+                        candles=forward_candles,
+                        data_source=data_source,
+                        instrument_type=instrument_type,
+                        completed_before_ms=completed_before_ms,
+                    )
+                    logger.info(
+                        "%s %s REJECTED OPPORTUNITY REPLAY FEED | captured=%s completed=%s pending=%s",
+                        market, timeframe,
+                        progress.get("captured", 0) if isinstance(progress, dict) else "UNKNOWN",
+                        progress.get("completed", 0) if isinstance(progress, dict) else "UNKNOWN",
+                        progress.get("pending", 0) if isinstance(progress, dict) else "UNKNOWN",
+                    )
+                except Exception:
+                    logger.exception(
+                        "%s %s rejected-opportunity forward-candle capture failed",
+                        market, timeframe,
+                    )
+
+    def collect_paper_research_diagnostics(self):
+        """Coordinate read-only edge and rejected-opportunity evidence after each PAPER cycle."""
+        try:
+            records = self.performance.records_snapshot()
+            if not isinstance(records, (list, tuple)):
+                raise ValueError("PAPER performance snapshot is unavailable")
+            coordinator = PaperResearchCoordinator()
+            report = coordinator.evaluate(
+                closed_and_open_records=records,
+                opportunity_audit=getattr(self, "opportunity_audit", None),
+            )
+            edge = report.get("edge_quality", {})
+            replay = report.get("rejected_opportunity_replay", {})
+            logger.info(
+                "PAPER RESEARCH COORDINATOR | status=%s closed=%s eligible_net=%s "
+                "replayed=%s outcomes=%s | READ_ONLY=%s",
+                report.get("status"),
+                edge.get("closed_trade_count"),
+                edge.get("eligible_net_trade_count"),
+                replay.get("replayed_opportunities"),
+                replay.get("outcome_counts"),
+                report.get("read_only"),
+            )
+            return report
+        except Exception:
+            logger.exception("PAPER research coordination failed; trading decisions unchanged")
+            return {
+                "mode": "PAPER_ONLY",
+                "status": "DEGRADED",
+                "read_only": True,
+                "error": "RESEARCH_DIAGNOSTICS_UNAVAILABLE",
+            }
+
     def evaluate_market_performance(
         self,
         market,
@@ -2665,6 +2768,7 @@ class UltimateAI:
                 logger.exception("Read-only PAPER instrument review audit failed")
 
             now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+            self.capture_rejected_opportunity_forward_data(market_results, now_ms)
             signal_candidates = []
 
             for market in self.MARKETS:
@@ -2881,6 +2985,9 @@ class UltimateAI:
                     len(eligible),
                 )
                 self.register_and_send(best_candidate)
+
+            # Read-only research feedback: no strategy, signal, or risk mutation.
+            self.collect_paper_research_diagnostics()
 
         finally:
             try:
