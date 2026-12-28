@@ -228,6 +228,45 @@ def _load_funding_history(market, rules, start_ms, end_ms):
         marks = fetch_historical_mark_prices(
             market, start_ms, end_ms, interval="1m", limit=2000
         )
+        # Probe coarser mark-price intervals without using them for accounting
+        # yet. Some exchanges retain more 5m/15m history than 1m history.
+        # Funding remains fail-closed until a later change validates that a
+        # settlement timestamp exactly matches a returned mark candle.
+        interval_probes = {}
+        for probe_interval in ("5m", "15m"):
+            try:
+                probe = fetch_historical_mark_prices(
+                    market, start_ms, end_ms,
+                    interval=probe_interval, limit=2000,
+                )
+                candles = probe["candles"]
+                interval_probes[probe_interval] = {
+                    "candles": len(candles),
+                    "empty_pages": probe.get("empty_page_count", 0),
+                    "coverage_start_time": (
+                        candles[0]["time"] if candles else None
+                    ),
+                    "coverage_end_time": (
+                        candles[-1]["time"] if candles else None
+                    ),
+                    "error": None,
+                }
+            except Exception as probe_error:
+                interval_probes[probe_interval] = {
+                    "candles": 0,
+                    "empty_pages": None,
+                    "coverage_start_time": None,
+                    "coverage_end_time": None,
+                    "error": f"{type(probe_error).__name__}: {probe_error}",
+                }
+        marks["interval_probes"] = interval_probes
+        logger.info(
+            "%s mark-price interval coverage: 1m=%s 5m=%s 15m=%s",
+            market,
+            len(marks["candles"]),
+            interval_probes["5m"]["candles"],
+            interval_probes["15m"]["candles"],
+        )
         return funding, marks, None
     except Exception as error:
         logger.exception("%s historical funding data unavailable", market)
@@ -464,6 +503,7 @@ def run_market(market, args, start_ms, end_ms):
                     "mark_price_empty_page_ranges": mark_history.get("empty_page_ranges", []),
                     "mark_price_coverage_start_time": mark_history.get("coverage_start_time"),
                     "mark_price_coverage_end_time": mark_history.get("coverage_end_time"),
+                    "mark_price_interval_probes": mark_history.get("interval_probes", {}),
                     "error": funding_error,
                     "policy": "SETTLEMENT_MINUTE_MARK_OPEN_PROXY_FAIL_CLOSED_ON_AMBIGUITY",
                 }
