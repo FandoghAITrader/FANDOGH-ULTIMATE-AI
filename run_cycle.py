@@ -895,6 +895,70 @@ def _audit_candidate_selection(bot, candidate, status, reason, rank=None):
         )
 
 
+def _send_watch_only_candidate(bot, candidate, reason):
+    """Send a non-trading opportunity alert with validated price levels."""
+    if not isinstance(candidate, dict) or candidate.get("watch_only") is not True:
+        return False
+
+    risk = candidate.get("risk")
+    if not isinstance(risk, dict):
+        return False
+    entry = risk.get("entry")
+    stop_loss = risk.get("stop_loss")
+    targets = risk.get("take_profits")
+    score = candidate.get("quality_score")
+
+    def valid_price(value):
+        if isinstance(value, bool):
+            return False
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError):
+            return False
+        return math.isfinite(number) and number > 0
+
+    if (
+        not valid_price(entry)
+        or not valid_price(stop_loss)
+        or not isinstance(targets, (list, tuple))
+        or len(targets) != 3
+        or not all(valid_price(value) for value in targets)
+        or isinstance(score, bool)
+    ):
+        return False
+    try:
+        score_value = float(score)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    if not math.isfinite(score_value) or not 0 <= score_value <= 100:
+        return False
+
+    sender = getattr(getattr(bot, "telegram", None), "send_status", None)
+    if not callable(sender):
+        return False
+
+    message = (
+        "👀 WATCH ONLY — فرصت برتر بازار\n"
+        "⛔ فقط اطلاع‌رسانی؛ هیچ معامله یا ریسک PAPER ثبت نمی‌شود.\n\n"
+        f"📊 بازار: {candidate.get('market', 'نامشخص')}\n"
+        f"⏱ تایم‌فریم: {candidate.get('timeframe', 'نامشخص')}\n"
+        f"🧭 جهت: {candidate.get('signal', 'نامشخص')}\n"
+        f"⭐ امتیاز کیفیت: {score_value:.1f}/100\n"
+        f"🎯 ورود پیشنهادی: {float(entry):,.4f}\n"
+        f"🛑 حد ضرر: {float(stop_loss):,.4f}\n"
+        f"🥇 TP1: {float(targets[0]):,.4f}\n"
+        f"🥈 TP2: {float(targets[1]):,.4f}\n"
+        f"🥉 TP3: {float(targets[2]):,.4f}\n\n"
+        f"علت: {reason}\n"
+        "این سطوح صرفاً برای پایش‌اند؛ ورود خودکار یا رزرو بودجه انجام نشده است."
+    )
+    try:
+        return bool(sender(message))
+    except Exception:
+        logger.exception("WATCH ONLY Telegram delivery failed")
+        return False
+
+
 def _timeframe_slot_key(value, timeframe):
     """Return the UTC-aligned slot containing a timestamp, or None if invalid."""
     seconds = timestamp_sort_key(value)
@@ -1055,7 +1119,16 @@ def register_approved_candidates(bot, candidates, now=None):
             )
 
         selected = False
+        watch_only_ranked = []
         for rank, (score, candidate) in enumerate(eligible, start=1):
+            if candidate.get("watch_only") is True:
+                watch_only_ranked.append((score, candidate, rank))
+                _audit_candidate_selection(
+                    bot, candidate, "RANKED_WATCH_ONLY",
+                    "Candidate passed signal quality gates but aggregate PAPER risk budget is unavailable",
+                    rank,
+                )
+                continue
             try:
                 signal_id = bot.register_and_send(candidate)
             except Exception:
@@ -1099,10 +1172,53 @@ def register_approved_candidates(bot, candidates, now=None):
                 )
             break
 
+        if not selected and watch_only_ranked:
+            _, watch_candidate, watch_rank = watch_only_ranked[0]
+            audit = getattr(bot, "opportunity_audit", None)
+            slot_check = getattr(audit, "has_timeframe_slot_status", None)
+            already_sent = True
+            if callable(slot_check):
+                try:
+                    already_sent = bool(
+                        slot_check(timeframe, current_slot, "WATCH_ONLY_SENT")
+                    )
+                except Exception:
+                    logger.exception(
+                        "WATCH ONLY deduplication check failed; suppressing alert"
+                    )
+                    already_sent = True
+
+            if not already_sent:
+                watch_reason = (
+                    "بودجهٔ ریسک تجمیعی PAPER در دسترس یا قابل‌تأیید نیست."
+                )
+                if _send_watch_only_candidate(bot, watch_candidate, watch_reason):
+                    _audit_candidate_selection(
+                        bot, watch_candidate, "WATCH_ONLY_SENT",
+                        "Best validated candidate sent as non-trading WATCH ONLY alert",
+                        watch_rank,
+                    )
+                    logger.info(
+                        "WATCH ONLY opportunity delivered: timeframe=%s market=%s score=%.1f slot=%s",
+                        timeframe, watch_candidate["market"],
+                        float(watch_candidate["quality_score"]), current_slot,
+                    )
+                else:
+                    _audit_candidate_selection(
+                        bot, watch_candidate, "WATCH_ONLY_DELIVERY_FAILED",
+                        "WATCH ONLY alert could not be validated or Telegram did not confirm delivery",
+                        watch_rank,
+                    )
+            else:
+                logger.info(
+                    "WATCH ONLY already delivered for timeframe slot=%s timeframe=%s",
+                    current_slot, timeframe,
+                )
+
         if not selected and eligible:
             logger.warning(
-                "No timeframe candidate could be registered: timeframe=%s eligible=%s",
-                timeframe, len(eligible),
+                "No PAPER candidate registered: timeframe=%s eligible=%s watch_only=%s",
+                timeframe, len(eligible), len(watch_only_ranked),
             )
 
     return registered
