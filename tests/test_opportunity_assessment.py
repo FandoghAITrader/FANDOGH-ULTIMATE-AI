@@ -1,4 +1,4 @@
-import pytest
+import unittest
 
 from opportunity_assessment import OpportunityAssessmentEngine
 
@@ -25,89 +25,78 @@ def evidence(direction="LONG", sweep="LOW_SWEEP", quality="STRONG_CONFIRMED",
     return direction, liquidity, regime, cost
 
 
-def test_complete_assessment_is_weighted_and_read_only():
-    engine = OpportunityAssessmentEngine()
-    result = engine.evaluate(*evidence())
+class OpportunityAssessmentTests(unittest.TestCase):
+    def setUp(self):
+        self.engine = OpportunityAssessmentEngine()
 
-    assert result["status"] == "COMPLETE"
-    assert result["score"] == 100.0
-    assert result["coverage"] == 1.0
-    assert result["read_only"] is True
-    assert result["signal_impact"] is False
-    assert result["live_orders"] is False
+    def test_complete_assessment_is_weighted_and_read_only(self):
+        result = self.engine.evaluate(*evidence())
 
+        self.assertEqual(result["status"], "COMPLETE")
+        self.assertEqual(result["score"], 100.0)
+        self.assertEqual(result["coverage"], 1.0)
+        self.assertTrue(result["read_only"])
+        self.assertFalse(result["signal_impact"])
+        self.assertFalse(result["live_orders"])
 
-def test_opposing_liquidity_sweep_scores_zero_without_reversing_signal():
-    engine = OpportunityAssessmentEngine()
-    args = evidence(direction="LONG", sweep="HIGH_SWEEP")
-    result = engine.evaluate(*args)
+    def test_opposing_liquidity_sweep_scores_zero_without_reversing_signal(self):
+        result = self.engine.evaluate(*evidence(direction="LONG", sweep="HIGH_SWEEP"))
 
-    assert result["components"]["liquidity"]["score"] == 0.0
-    assert result["status"] == "COMPLETE"
+        self.assertEqual(result["components"]["liquidity"]["score"], 0.0)
+        self.assertEqual(result["status"], "COMPLETE")
 
+    def test_partial_evidence_never_publishes_composite_score(self):
+        direction, liquidity, regime, cost = evidence()
+        cost["entry_quote_status"] = "STALE_OR_FUTURE_BOOK"
 
-def test_partial_evidence_never_publishes_composite_score():
-    engine = OpportunityAssessmentEngine()
-    direction, liquidity, regime, cost = evidence()
-    cost["entry_quote_status"] = "STALE_OR_FUTURE_BOOK"
+        result = self.engine.evaluate(direction, liquidity, regime, cost)
 
-    result = engine.evaluate(direction, liquidity, regime, cost)
+        self.assertEqual(result["status"], "PARTIAL")
+        self.assertIsNone(result["score"])
+        self.assertAlmostEqual(result["coverage"], 2 / 3)
 
-    assert result["status"] == "PARTIAL"
-    assert result["score"] is None
-    assert result["coverage"] == pytest.approx(2 / 3)
+    def test_missing_sweep_is_not_misclassified_as_directional(self):
+        direction, liquidity, regime, cost = evidence()
+        liquidity["liquidity_sweep"] = "NONE"
 
+        result = self.engine.evaluate(direction, liquidity, regime, cost)
 
-def test_missing_sweep_is_not_misclassified_as_bearish_or_bullish():
-    engine = OpportunityAssessmentEngine()
-    direction, liquidity, regime, cost = evidence()
-    liquidity["liquidity_sweep"] = "NONE"
+        self.assertIsNone(result["components"]["liquidity"]["score"])
+        self.assertIsNone(result["score"])
+        self.assertEqual(result["status"], "PARTIAL")
 
-    result = engine.evaluate(direction, liquidity, regime, cost)
+    def test_conflicting_higher_timeframes_are_neutral(self):
+        result = self.engine.evaluate(*evidence(one_hour="BEARISH"))
 
-    assert result["components"]["liquidity"]["score"] is None
-    assert result["score"] is None
-    assert result["status"] == "PARTIAL"
+        self.assertEqual(result["components"]["regime"]["score"], 50.0)
+        self.assertEqual(result["score"], 80.0)
 
+    def test_invalid_direction_fails_closed(self):
+        result = self.engine.evaluate("WAIT", {}, {}, {})
 
-def test_conflicting_higher_timeframes_are_neutral_not_directional():
-    engine = OpportunityAssessmentEngine()
-    direction, liquidity, regime, cost = evidence(one_hour="BEARISH")
+        self.assertEqual(result["status"], "INVALID_DIRECTION")
+        self.assertIsNone(result["score"])
+        self.assertFalse(result["signal_impact"])
 
-    result = engine.evaluate(direction, liquidity, regime, cost)
+    def test_invalid_execution_spread_is_unavailable(self):
+        direction, liquidity, regime, cost = evidence()
+        cost["entry_spread_atr"] = float("nan")
 
-    assert result["components"]["regime"]["score"] == 50.0
-    assert result["score"] == 80.0
+        result = self.engine.evaluate(direction, liquidity, regime, cost)
 
+        self.assertEqual(result["components"]["execution_cost"]["status"], "UNAVAILABLE")
+        self.assertIsNone(result["score"])
 
-def test_invalid_direction_fails_closed():
-    result = OpportunityAssessmentEngine().evaluate(
-        "WAIT", {}, {}, {}
-    )
+    def test_invalid_adverse_cost_is_not_silently_ignored(self):
+        direction, liquidity, regime, cost = evidence()
+        cost["entry_adverse_vs_plan_atr"] = float("nan")
 
-    assert result["status"] == "INVALID_DIRECTION"
-    assert result["score"] is None
-    assert result["signal_impact"] is False
+        result = self.engine.evaluate(direction, liquidity, regime, cost)
 
-
-def test_invalid_execution_cost_is_unavailable():
-    engine = OpportunityAssessmentEngine()
-    direction, liquidity, regime, cost = evidence()
-    cost["entry_spread_atr"] = float("nan")
-
-    result = engine.evaluate(direction, liquidity, regime, cost)
-
-    assert result["components"]["execution_cost"]["status"] == "UNAVAILABLE"
-    assert result["score"] is None
+        self.assertEqual(result["components"]["execution_cost"]["status"], "UNAVAILABLE")
+        self.assertEqual(result["components"]["execution_cost"]["reason"], "INVALID_ADVERSE_ATR")
+        self.assertIsNone(result["score"])
 
 
-def test_invalid_adverse_cost_is_not_silently_ignored():
-    engine = OpportunityAssessmentEngine()
-    direction, liquidity, regime, cost = evidence()
-    cost["entry_adverse_vs_plan_atr"] = float("nan")
-
-    result = engine.evaluate(direction, liquidity, regime, cost)
-
-    assert result["components"]["execution_cost"]["status"] == "UNAVAILABLE"
-    assert result["components"]["execution_cost"]["reason"] == "INVALID_ADVERSE_ATR"
-    assert result["score"] is None
+if __name__ == "__main__":
+    unittest.main()
