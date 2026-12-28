@@ -211,20 +211,20 @@ def main():
     summary_path = os.getenv("GITHUB_STEP_SUMMARY")
     if summary_path:
         with open(summary_path, "a", encoding="utf-8") as summary_file:
-            summary_file.write("# FANDOGH repair preparation\\n\\n")
+            summary_file.write("# FANDOGH repair preparation\n\n")
             summary_file.write(
-                f"- Recent main-branch failures selected: {result['selected']}\\n"
+                f"- Recent main-branch failures selected: {result['selected']}\n"
             )
             summary_file.write(
-                f"- New diagnostic issues prepared: {len(result['created'])}\\n"
+                f"- New diagnostic issues prepared: {len(result['created'])}\n"
             )
             summary_file.write(
-                "- Mode: read-only diagnosis; no source patch, PR, merge, PAPER mutation, or exchange order.\\n"
+                "- Mode: read-only diagnosis; no source patch, PR, merge, PAPER mutation, or exchange order.\n"
             )
             for item in result["created"]:
                 summary_file.write(
                     f"- Run {item['run_id']}: **{item['diagnosis']['category']}** "
-                    f"({item['diagnosis']['confidence']} heuristic) — {item['issue_url']}\\n"
+                    f"({item['diagnosis']['confidence']} heuristic) — {item['issue_url']}\n"
                 )
     print(json.dumps(report, ensure_ascii=False, sort_keys=True))
 
