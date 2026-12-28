@@ -17,8 +17,10 @@ on:
 permissions:
   contents: write
 
+# Both Toobit archive workflows write to main. A shared group prevents
+# concurrent checkouts from racing and rejecting one another's pushes.
 concurrency:
-  group: toobit-perpetual-orderbook-archive
+  group: toobit-shared-main-archive-writer
   cancel-in-progress: false
 
 jobs:
@@ -65,7 +67,21 @@ jobs:
           git add data/order_book_history
           if git diff --cached --quiet; then
             echo "No new validated order-book snapshots to commit."
-          else
-            git commit -m "Archive Toobit perpetual order-book snapshots [skip ci]"
-            git push origin HEAD:main
+            exit 0
           fi
+          git commit -m "Archive Toobit perpetual order-book snapshots [skip ci]"
+          for attempt in 1 2 3; do
+            git fetch origin main
+            if ! git rebase origin/main; then
+              git rebase --abort || true
+              echo "Archive commit conflicts with main; refusing to overwrite data."
+              exit 1
+            fi
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            echo "Push race on attempt $attempt; retrying against latest main."
+            sleep $((attempt * 2))
+          done
+          echo "Unable to publish archive after three safe attempts."
+          exit 1
