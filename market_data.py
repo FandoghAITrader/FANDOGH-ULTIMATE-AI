@@ -346,9 +346,21 @@ def validate_data(df, market, interval, now_ms=None):
     if (df["time"] <= 0).any():
         raise ValueError(f"{market}: invalid candle timestamp")
 
+    # Overlapping exchange pages may repeat an identical candle. That is safe
+    # to collapse, but conflicting OHLCV for the same timestamp is ambiguous
+    # market data and must never be resolved by silently choosing one row.
+    duplicated = df[df.duplicated("time", keep=False)]
+    if not duplicated.empty:
+        for timestamp, group in duplicated.groupby("time", sort=False):
+            values = group[["open", "high", "low", "close", "volume"]].to_numpy(dtype="float64")
+            if not np.all(values == values[0]):
+                raise ValueError(
+                    f"{market}: conflicting duplicate candle timestamp {int(timestamp)}"
+                )
+
     df = (
         df.sort_values("time")
-        .drop_duplicates("time", keep="last")
+        .drop_duplicates("time", keep="first")
         .reset_index(drop=True)
     )
 
