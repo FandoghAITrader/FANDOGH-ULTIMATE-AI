@@ -9,7 +9,9 @@ on:
       - main
     paths:
       - "scripts/archive_toobit_orderbook.py"
+      - "scripts/audit_orderbook_archive.py"
       - "tests/test_toobit_orderbook_archive.py"
+      - "tests/test_orderbook_archive_audit.py"
       - ".github/workflows/archive-toobit-orderbook.yml"
 
 permissions:
@@ -41,6 +43,19 @@ jobs:
 
       - name: Collect and validate order-book snapshots
         run: python scripts/archive_toobit_orderbook.py
+
+      - name: Audit archive freshness and sampling cadence
+        if: always()
+        run: python scripts/audit_orderbook_archive.py --output orderbook_archive_quality_report.json
+
+      - name: Upload order-book quality report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: toobit-orderbook-quality-report
+          path: orderbook_archive_quality_report.json
+          if-no-files-found: warn
+          retention-days: 30
 
       - name: Commit successful snapshots
         if: always()
