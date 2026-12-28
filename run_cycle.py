@@ -2,6 +2,7 @@ import json
 import logging
 import math
 import os
+import sys
 import tempfile
 from datetime import datetime, timezone
 
@@ -1440,6 +1441,18 @@ def reconcile_closed_paper_funding(bot):
         logger.exception("Closed PAPER futures funding reconciliation failed")
         return {"eligible": 0, "updated": 0, "failed": 1}
 
+def save_performance_state_or_fail(performance, exception_active=False):
+    """Never let an unsaved PAPER ledger produce a green workflow."""
+    try:
+        performance.save()
+    except Exception as error:
+        logger.exception("Performance save failed")
+        if not exception_active:
+            raise RuntimeError(
+                "PAPER performance state could not be saved; refusing a successful cycle."
+            ) from error
+
+
 def build_cycle_health_summary(market_results, markets, analyzed_timeframes):
     """Render a truthful per-market PAPER cycle health summary for GitHub Actions."""
     market_results = market_results if isinstance(market_results, dict) else {}
@@ -1749,10 +1762,10 @@ def run_cycle():
 
     finally:
         if not performance_saved_before_report:
-            try:
-                bot.performance.save()
-            except Exception:
-                logger.exception("Performance save failed")
+            save_performance_state_or_fail(
+                bot.performance,
+                exception_active=sys.exc_info()[0] is not None,
+            )
 
         try:
             bot.telegram.close()
