@@ -138,6 +138,10 @@ class PerformanceEngine:
         "entry_fee_status", "entry_one_way_cost_usdt",
         "depth_impact_status", "depth_quantity_unit", "depth_impact_estimate_usdt",
         "funding_retrieved_at", "mark_price_source", "funding_source",
+        "market_stress_status", "global_macro_status", "global_crisis_status",
+        "market_stress_risk_multiplier", "global_macro_risk_multiplier",
+        "global_crisis_risk_multiplier", "global_event_multiplier",
+        "environment_risk_multiplier",
     }
 
     def __init__(self, filename="performance.json"):
