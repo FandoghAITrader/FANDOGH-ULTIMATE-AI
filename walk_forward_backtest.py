@@ -464,27 +464,39 @@ class WalkForwardBacktester:
                             entry_time_ms,
                             max_age_seconds=ExecutionCostEngine.MAX_BOOK_AGE_SECONDS,
                         )
-                        if book_context.get("status") == "OK":
+                        if book_context.get("status") != "OK":
+                            observation = {
+                                "entry_quote_status": "UNAVAILABLE",
+                                "execution_cost_status": "UNAVAILABLE",
+                                "reason": book_context.get("reason"),
+                                "book_time": None,
+                                "book_age_seconds": None,
+                                "book_source": "TOOBIT_PERPETUAL_ORDER_BOOK_ARCHIVE",
+                            }
+                        else:
                             book_context["contract_multiplier"] = float(
                                 trading_rules["contract_multiplier"]
                             )
-                        fee_rate = (
-                            cost_model.get("fee_rate")
-                            if isinstance(cost_model, dict) else None
-                        )
-                        observation = ExecutionCostEngine.estimate_entry(
-                            market=market,
-                            direction=direction,
-                            planned_entry=entry_price,
-                            position_size=trade["position_size"],
-                            market_context=book_context,
-                            fee_rate=fee_rate,
-                            fee_source=(
-                                cost_model.get("source")
+                            fee_rate = (
+                                cost_model.get("fee_rate")
                                 if isinstance(cost_model, dict) else None
-                            ),
-                            now_ms=entry_time_ms,
-                        )
+                            )
+                            observation = ExecutionCostEngine.estimate_entry(
+                                market=market,
+                                direction=direction,
+                                planned_entry=entry_price,
+                                position_size=trade["position_size"],
+                                market_context=book_context,
+                                fee_rate=fee_rate,
+                                fee_source=(
+                                    cost_model.get("source")
+                                    if isinstance(cost_model, dict) else None
+                                ),
+                                now_ms=entry_time_ms,
+                            )
+                            observation["book_time"] = book_context["book_time"]
+                            observation["book_age_seconds"] = book_context["book_age_seconds"]
+                            observation["book_source"] = book_context["book_source"]
                         observation["observation_type"] = (
                             "ENTRY_TOP_OF_BOOK_OBSERVATION_NOT_EXECUTION"
                         )
