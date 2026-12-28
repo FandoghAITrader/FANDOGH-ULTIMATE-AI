@@ -16,6 +16,7 @@ from execution_watchdog import (
     telegram_alert_delivered,
     should_dispatch_orderbook_recovery,
     TELEGRAM_DELIVERY_MARKER,
+    eligible_archive_retry,
 )
 
 
@@ -313,6 +314,45 @@ class ExecutionWatchdogTests(unittest.TestCase):
             evaluate_orderbook_archive_health(runs, self.now)["kind"],
             "orderbook_missing_schedule",
         )
+
+
+    def test_scheduled_main_archive_failure_is_eligible_for_one_retry(self):
+        for workflow in (
+            "Toobit Low-Timeframe Candle Archive",
+            "Toobit Perpetual Order Book Archive",
+        ):
+            run = {
+                "name": workflow, "event": "schedule", "head_branch": "main",
+                "status": "completed", "conclusion": "failure", "run_attempt": 1,
+                "created_at": (self.now - timedelta(minutes=3)).isoformat(),
+                "id": 900,
+            }
+            self.assertTrue(eligible_archive_retry(run, self.now))
+
+    def test_archive_retry_rejects_trading_workflow_and_spot_or_manual_context(self):
+        base = {
+            "event": "schedule", "head_branch": "main", "status": "completed",
+            "conclusion": "failure", "run_attempt": 1,
+            "created_at": (self.now - timedelta(minutes=3)).isoformat(), "id": 901,
+        }
+        trading = dict(base, name="FANDOGH ULTIMATE AI")
+        manual = dict(base, name="Toobit Perpetual Order Book Archive", event="workflow_dispatch")
+        feature = dict(base, name="Toobit Low-Timeframe Candle Archive", head_branch="feature/test")
+        for run in (trading, manual, feature):
+            self.assertFalse(eligible_archive_retry(run, self.now))
+
+    def test_archive_retry_is_bounded_by_attempt_and_age(self):
+        base = {
+            "name": "Toobit Perpetual Order Book Archive", "event": "schedule",
+            "head_branch": "main", "status": "completed", "conclusion": "timed_out",
+            "created_at": (self.now - timedelta(minutes=3)).isoformat(), "id": 902,
+        }
+        self.assertFalse(eligible_archive_retry(dict(base, run_attempt=2), self.now))
+        self.assertFalse(eligible_archive_retry(dict(
+            base, run_attempt=1,
+            created_at=(self.now - timedelta(minutes=16)).isoformat()
+        ), self.now))
+        self.assertFalse(eligible_archive_retry(dict(base, conclusion="action_required", run_attempt=1), self.now))
 
 if __name__ == "__main__":
     unittest.main()
