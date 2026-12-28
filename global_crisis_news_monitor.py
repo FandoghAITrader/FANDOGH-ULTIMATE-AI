@@ -76,6 +76,10 @@ STOP_WORDS = {
     "missile", "missiles", "strike", "strikes", "airstrike", "airstrikes",
     "air", "attack", "attacks", "bombing", "bombings", "invasion",
     "ceasefire", "hostilities", "embargo", "sanctions", "blockade",
+    "reported", "reportedly", "near", "region", "regions", "area",
+    "areas", "city", "cities", "country", "countries", "officials",
+    "authorities", "forces", "government", "killed", "injured",
+    "hit", "hits", "warns", "warning", "situation",
 }
 
 
