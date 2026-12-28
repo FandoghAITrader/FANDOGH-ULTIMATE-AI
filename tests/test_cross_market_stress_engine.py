@@ -157,7 +157,7 @@ class CrossMarketStressEngineTests(unittest.TestCase):
             "XAU/USD": self.payload("XAU/USD"),
         })
         self.assertEqual(result["status"], "UNKNOWN")
-        self.assertIn("close is outside", result["reasons"][0])
+        self.assertIn("invalid candle structure", result["reasons"][0])
 
     def test_irregular_recent_candle_cadence_is_unknown(self):
         btc = self.payload("BTC/USD")
