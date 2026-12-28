@@ -52,6 +52,28 @@ class ExecutionWatchdogTests(unittest.TestCase):
         self.assertEqual(incident["kind"], "failed_run")
         self.assertEqual(incident["conclusion"], "failure")
 
+    def test_active_primary_run_is_not_misreported_as_missing_schedule(self):
+        for status in ("queued", "in_progress"):
+            with self.subTest(status=status):
+                runs = [{
+                    "name": "FANDOGH ULTIMATE AI", "event": "schedule",
+                    "head_branch": "main", "status": status, "conclusion": None,
+                    "created_at": (self.now - timedelta(minutes=8)).isoformat(), "id": 140,
+                }]
+                self.assertIsNone(evaluate_event("schedule", {}, runs, self.now))
+
+    def test_primary_run_stuck_in_queue_or_execution_gets_specific_incident(self):
+        for status in ("queued", "in_progress"):
+            with self.subTest(status=status):
+                runs = [{
+                    "name": "FANDOGH ULTIMATE AI", "event": "schedule",
+                    "head_branch": "main", "status": status, "conclusion": None,
+                    "created_at": (self.now - timedelta(minutes=25)).isoformat(), "id": 141,
+                }]
+                incident = evaluate_event("schedule", {}, runs, self.now)
+                self.assertEqual(incident["kind"], "stalled_run")
+                self.assertIn("۲۰ دقیقه", incident["detail"])
+
     def test_unrelated_and_manual_runs_are_ignored(self):
         runs = [
             {"name": "FANDOGH ULTIMATE AI", "event": "workflow_dispatch",
