@@ -151,23 +151,12 @@ class TelegramSignalValidationTests(unittest.TestCase):
         self.assertTrue(self.telegram.send_signal(signal))
         self.assertEqual(
             self.telegram.send_message.call_args.args[0],
-            "BTC-SWAP-USDT | 4H | SHORT\n"
-            "امتیاز کیفیت: ۸۰/۱۰۰\n"
+            "💎 فندق | BTC-SWAP-USDT | 4H | SHORT\n"
+            "کیفیت: ۸۰/۱۰۰\n"
             "ورود: ۱۰۰.۰۰۰۰\n"
             "حد ضرر: ۱۰۲.۰۰۰۰\n"
-            "TP1: ۹۸.۰۰۰۰\n"
-            "TP2: ۹۶.۰۰۰۰\n"
-            "TP3: ۹۴.۰۰۰۰\n"
-            "قیمت مارک: ناموجود\n"
-            "فاصله آخرین قیمت تا مارک: ناموجود\n"
-            "بهترین Bid / Ask: ناموجود\n"
-            "اسپرد دفتر سفارش: ناموجود\n"
-            "عدم‌تعادل عمق (۵ / ۲۰ سطح): ناموجود / ناموجود\n"
-            "هزینه اسپرد ورود (تخمینی): ناموجود\n"
-            "کارمزد ورود با نرخ تنظیم‌شده: ناموجود\n"
-            "اثر عمق بازار: ناموجود\n"
-            "فاندینگ فعلی (تخمینی): ناموجود\n"
-            "تسویه بعدی: ناموجود",
+            "TP1: ۹۸.۰۰۰۰ | TP2: ۹۶.۰۰۰۰ | TP3: ۹۴.۰۰۰۰\n"
+            "حالت: PAPER",
         )
 
     def test_missing_optional_context_does_not_block_signal(self):
