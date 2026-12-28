@@ -107,6 +107,19 @@ class GlobalCrisisNewsMonitorTests(unittest.TestCase):
         self.assertEqual(result["status"], "NORMAL")
         self.assertEqual(result["events"], [])
 
+
+    def test_generic_substrings_do_not_trigger_conflict_category(self):
+        payloads = {
+            self.sources[0]["url"]: self.feed(
+                "Award ceremony draws crowds across the country"
+            ),
+            self.sources[1]["url"]: b"<rss><channel></channel></rss>",
+            self.sources[2]["url"]: b"<rss><channel></channel></rss>",
+        }
+        result = self.monitor(payloads).assess()
+        self.assertEqual(result["events"], [])
+        self.assertEqual(result["status"], "NORMAL")
+
     def test_all_sources_unavailable_is_unknown(self):
         result = self.monitor(fail=True).assess()
         self.assertEqual(result["status"], "UNKNOWN")
