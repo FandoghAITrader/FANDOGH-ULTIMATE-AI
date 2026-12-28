@@ -12,7 +12,7 @@ class CrossMarketStressEngineTests(unittest.TestCase):
 
     @staticmethod
     def payload(market, spike=0.0, offset=0):
-        times = np.arange(1000, 1061, dtype=np.int64) * 900_000
+        times = 1_700_000_000_000 + np.arange(61, dtype=np.int64) * 900_000
         times[-1] += offset
         close = np.full(61, 100.0)
         high = close + 0.1
