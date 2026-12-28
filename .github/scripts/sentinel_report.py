@@ -102,10 +102,15 @@ def apply_orderbook_quality(checks, report):
     elif overall != "INTEGRITY_OK_FRESH_REGULAR" or not both_regular:
         if item.get("status") == "healthy":
             item["status"] = "degraded"
+    units = sorted({
+        str(market.get("depth_quantity_unit") or "unknown")
+        for market in markets
+        if market.get("market") in {"BTC", "XAU"}
+    })
     item["detail"] += (
         f"; archive_quality={overall or 'unknown'}; "
         f"btc_xau_regular={both_regular}; "
-        f"depth_quantity_unit={report.get('markets', [{}])[0].get('depth_quantity_unit', 'unknown')}"
+        f"depth_quantity_units={','.join(units) if units else 'unknown'}"
     )
     return checks
 
