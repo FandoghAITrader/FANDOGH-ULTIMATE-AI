@@ -54,6 +54,8 @@ def evaluate_event(event_name, event_payload, scheduled_runs, now=None):
         ):
             return None
 
+    scheduled_runs = scheduled_runs_with_event(scheduled_runs, event_name, event_payload)
+
     candidates = [
         item for item in (scheduled_runs or [])
         if item.get("name") == WORKFLOW_NAME
@@ -125,13 +127,13 @@ def telegram_send(message, token, chat_id):
 
 def issue_body(incident):
     return (
-        "FANDOGH ULTIMATE AI PAPER execution watchdog detected an incident.\\n\\n"
-        f"- Type: {incident['kind']}\\n"
-        f"- Last scheduled run: {incident.get('created_at') or 'not found'}\\n"
-        f"- Conclusion: {incident['conclusion']}\\n"
-        f"- Run ID: {incident.get('run_id') or 'n/a'}\\n"
-        f"- Details: {incident['detail']}\\n"
-        f"- Actions: {incident['url']}\\n\\n"
+        "FANDOGH ULTIMATE AI PAPER execution watchdog detected an incident.\n\n"
+        f"- Type: {incident['kind']}\n"
+        f"- Last scheduled run: {incident.get('created_at') or 'not found'}\n"
+        f"- Conclusion: {incident['conclusion']}\n"
+        f"- Run ID: {incident.get('run_id') or 'n/a'}\n"
+        f"- Details: {incident['detail']}\n"
+        f"- Actions: {incident['url']}\n\n"
         "Read-only monitor: it does not dispatch the trading workflow, change "
         "PAPER records, or place exchange orders."
     )
@@ -201,10 +203,10 @@ def main():
         {"title": ALERT_TITLE, "body": body},
     )
     message = (
-        "🚨 هشدار سلامت فندق آلتیمیت\\n"
-        f"{incident['detail']}\\n"
-        f"آخرین اجرا: {incident.get('created_at') or 'پیدا نشد'}\\n"
-        f"وضعیت: {incident['conclusion']}\\n"
+        "🚨 هشدار سلامت فندق آلتیمیت\n"
+        f"{incident['detail']}\n"
+        f"آخرین اجرا: {incident.get('created_at') or 'پیدا نشد'}\n"
+        f"وضعیت: {incident['conclusion']}\n"
         f"جزئیات: {issue.get('html_url') or incident['url']}"
     )
     telegram_send(message, os.getenv("BOT_TOKEN"), os.getenv("CHAT_ID"))
