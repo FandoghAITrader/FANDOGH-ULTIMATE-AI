@@ -558,6 +558,7 @@ def run_market(market, args, start_ms, end_ms):
                     data_source="TOOBIT_HISTORICAL_KLINES",
                     trading_rules=rules,
                     cost_model=cost_model,
+                    orderbook_archive_root=Path("data/order_book_history"),
                 )
             finally:
                 provider.close()
