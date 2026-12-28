@@ -154,10 +154,12 @@ class ExecutionWatchdogTests(unittest.TestCase):
         self.assertIsNone(evaluate_event("workflow_run", payload, [], self.now))
 
     def test_failed_telegram_delivery_remains_retryable(self):
-        self.assertFalse(telegram_alert_delivered("incident created"))
-        self.assertTrue(
-            telegram_alert_delivered("incident created\\n" + TELEGRAM_DELIVERY_MARKER)
-        )
+        self.assertFalse(telegram_alert_delivered("incident created", "stale_schedule"))
+        legacy = "incident created\\n- Type: stale_schedule\\n" + TELEGRAM_DELIVERY_MARKER
+        self.assertTrue(telegram_alert_delivered(legacy, "stale_schedule"))
+        self.assertFalse(telegram_alert_delivered(legacy, "archive_stale_schedule"))
+        typed = "incident created\\n<!-- fandogh-telegram-alert-delivered:archive_stale_schedule -->"
+        self.assertTrue(telegram_alert_delivered(typed, "archive_stale_schedule"))
 
     def test_incident_body_is_read_only_and_contains_run_details(self):
         body = issue_body({
