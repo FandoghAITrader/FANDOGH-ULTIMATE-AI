@@ -34,7 +34,7 @@ jobs:
         with:
           python-version: "3.11"
       - name: Run triage regression tests
-        run: python -m unittest tests.test_failure_triage -v
+        run: python -m unittest discover -s tests -p "test_failure_triage.py" -v
       - name: Scan recent failed main-branch workflows
         env:
           GITHUB_TOKEN: ${{ github.token }}
