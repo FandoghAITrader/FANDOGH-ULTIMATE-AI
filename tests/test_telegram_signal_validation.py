@@ -71,6 +71,20 @@ class TelegramSignalValidationTests(unittest.TestCase):
         self.assertIn("فاندینگ فعلی (تخمینی): +0.0100% / 8H", message)
         self.assertIn("تسویه بعدی:", message)
 
+    def test_signal_message_discloses_regime_transition_context(self):
+        signal = self.make_signal("LONG")
+        signal["market_context"].update({
+            "market_regime_transition": "TREND_WEAKENING",
+            "market_regime_transition_direction": "BEARISH",
+            "market_regime_transition_strength": "MODERATE",
+        })
+        self.assertTrue(self.telegram.send_signal(signal))
+        message = self.telegram.send_message.call_args.args[0]
+        self.assertIn(
+            "تغییر رژیم بازار: TREND_WEAKENING | جهت: BEARISH | قدرت شواهد: MODERATE",
+            message,
+        )
+
     def test_signal_message_discloses_cross_market_stress_context(self):
         signal = self.make_signal("LONG")
         signal["market_context"].update({

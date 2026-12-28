@@ -1778,6 +1778,18 @@ class UltimateAI:
             "market_regime_direction": market_regime.get("direction"),
             "market_regime_atr_ratio": market_regime.get("atr_ratio"),
             "market_regime_efficiency": market_regime.get("trend_efficiency"),
+            "market_regime_transition": market_regime.get(
+                "transition_state", "UNKNOWN"
+            ),
+            "market_regime_transition_direction": market_regime.get(
+                "transition_direction", "UNKNOWN"
+            ),
+            "market_regime_transition_strength": market_regime.get(
+                "transition_strength", "UNKNOWN"
+            ),
+            "market_regime_transition_metrics": market_regime.get(
+                "transition_metrics", {}
+            ),
             "regime_consensus_status": (
                 regime_consensus.get("status")
                 if isinstance(regime_consensus, dict) else "UNKNOWN"

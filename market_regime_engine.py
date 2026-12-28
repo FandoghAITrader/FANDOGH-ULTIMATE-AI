@@ -88,6 +88,163 @@ class MarketRegimeEngine:
             "reasons": [reason],
         }
 
+    @staticmethod
+    def _transition_diagnostics(data, atr_series, regime):
+        """Describe early regime changes from trailing closed candles.
+
+        This is explanatory telemetry only. It is not a probability estimate
+        and does not change signal approval or position sizing.
+        """
+        close = data["close"].astype(float)
+        high = data["high"].astype(float)
+        low = data["low"].astype(float)
+        previous_close = close.shift(1)
+        true_range = pd.concat(
+            [
+                high - low,
+                (high - previous_close).abs(),
+                (low - previous_close).abs(),
+            ],
+            axis=1,
+        ).max(axis=1)
+        atr = true_range.ewm(
+            alpha=1 / 14, adjust=False, min_periods=14
+        ).mean()
+        plus_dm_raw = high.diff()
+        minus_dm_raw = -low.diff()
+        plus_dm = pd.Series(
+            [
+                up if up > down and up > 0 else 0.0
+                for up, down in zip(plus_dm_raw.fillna(0), minus_dm_raw.fillna(0))
+            ],
+            index=data.index,
+            dtype=float,
+        )
+        minus_dm = pd.Series(
+            [
+                down if down > up and down > 0 else 0.0
+                for up, down in zip(plus_dm_raw.fillna(0), minus_dm_raw.fillna(0))
+            ],
+            index=data.index,
+            dtype=float,
+        )
+        plus_di = 100.0 * plus_dm.ewm(
+            alpha=1 / 14, adjust=False, min_periods=14
+        ).mean() / atr.replace(0, float("nan"))
+        minus_di = 100.0 * minus_dm.ewm(
+            alpha=1 / 14, adjust=False, min_periods=14
+        ).mean() / atr.replace(0, float("nan"))
+        dx = 100.0 * (plus_di - minus_di).abs() / (
+            plus_di + minus_di
+        ).replace(0, float("nan"))
+        adx_series = dx.ewm(
+            alpha=1 / 14, adjust=False, min_periods=14
+        ).mean().dropna()
+
+        if len(adx_series) < 8 or len(atr) < 70:
+            return {
+                "transition_state": "INSUFFICIENT_HISTORY",
+                "transition_direction": "UNKNOWN",
+                "transition_strength": "UNKNOWN",
+                "transition_metrics": {},
+            }
+
+        adx_now = float(adx_series.iloc[-1])
+        adx_previous = float(adx_series.iloc[-6])
+        adx_delta_5 = adx_now - adx_previous
+        di_delta = float(plus_di.iloc[-1] - minus_di.iloc[-1])
+        signed_di = (plus_di - minus_di).dropna()
+        recent_signs = [
+            1 if value > 0 else -1 if value < 0 else 0
+            for value in signed_di.iloc[-4:].to_list()
+        ]
+        directional_cross = any(
+            left != 0 and right != 0 and left != right
+            for left, right in zip(recent_signs, recent_signs[1:])
+        )
+
+        recent_close = close.tail(11).to_numpy(dtype=float)
+        recent_path = float(abs(pd.Series(recent_close).diff().dropna()).sum())
+        recent_efficiency = (
+            abs(float(recent_close[-1] - recent_close[0])) / recent_path
+            if recent_path > 0 else 0.0
+        )
+        prior_atr_baseline = float(atr.iloc[-66:-6].median())
+        previous_atr = float(atr.iloc[-6])
+        previous_atr_ratio = (
+            previous_atr / prior_atr_baseline
+            if prior_atr_baseline > 0 else float("nan")
+        )
+        current_atr_baseline = float(atr.iloc[-61:-1].median())
+        current_atr_ratio = (
+            float(atr.iloc[-1]) / current_atr_baseline
+            if current_atr_baseline > 0 else float("nan")
+        )
+
+        transition = "STABLE"
+        strength = "LOW"
+        if directional_cross:
+            transition = "DIRECTIONAL_CROSSOVER_CANDIDATE"
+            strength = "MODERATE"
+        elif (
+            math.isfinite(previous_atr_ratio)
+            and math.isfinite(current_atr_ratio)
+            and previous_atr_ratio <= 0.85
+            and current_atr_ratio >= 1.25
+        ):
+            transition = "COMPRESSION_RELEASE"
+            strength = "HIGH"
+        elif (
+            adx_delta_5 >= 2.5
+            and abs(di_delta) >= 5.0
+            and recent_efficiency >= 0.35
+        ):
+            transition = (
+                "TREND_STRENGTHENING"
+                if adx_now >= 25.0 else "RANGE_TO_TREND_EARLY"
+            )
+            strength = "HIGH" if adx_delta_5 >= 5.0 else "MODERATE"
+        elif regime == "TRENDING" and adx_delta_5 <= -2.5:
+            transition = "TREND_WEAKENING"
+            strength = "MODERATE"
+        elif (
+            regime == "TRENDING"
+            and recent_efficiency < 0.25
+            and adx_delta_5 < 0
+        ):
+            transition = "TREND_EXHAUSTION_WARNING"
+            strength = "MODERATE"
+
+        direction = (
+            "BULLISH" if di_delta > 0
+            else "BEARISH" if di_delta < 0
+            else "UNKNOWN"
+        )
+        if transition in {
+            "STABLE", "COMPRESSION_RELEASE", "TREND_EXHAUSTION_WARNING"
+        }:
+            direction = "UNKNOWN"
+
+        return {
+            "transition_state": transition,
+            "transition_direction": direction,
+            "transition_strength": strength,
+            "transition_metrics": {
+                "adx_delta_5_candles": round(adx_delta_5, 3),
+                "di_spread": round(di_delta, 3),
+                "recent_trend_efficiency": round(recent_efficiency, 4),
+                "previous_atr_ratio": (
+                    round(previous_atr_ratio, 4)
+                    if math.isfinite(previous_atr_ratio) else None
+                ),
+                "current_atr_ratio": (
+                    round(current_atr_ratio, 4)
+                    if math.isfinite(current_atr_ratio) else None
+                ),
+                "recent_di_crossover": directional_cross,
+            },
+        }
+
     def analyze(self, candles, indicators):
         if not isinstance(candles, pd.DataFrame):
             return self._unknown("CANDLE_DATA_UNAVAILABLE")
@@ -220,11 +377,15 @@ class MarketRegimeEngine:
             regime = "TRANSITIONAL"
             reasons.append("Trend and range evidence is mixed")
 
+        transition = self._transition_diagnostics(
+            data, atr_series, regime
+        )
         return {
             "status": "OK",
             "regime": regime,
             "direction": direction,
             "atr_ratio": round(atr_ratio, 4),
+            **transition,
             "trend_efficiency": round(trend_efficiency, 4),
             "ema_spread_atr": round(ema_spread_atr, 4),
             "volatility_state": (
