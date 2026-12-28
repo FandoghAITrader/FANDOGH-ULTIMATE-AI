@@ -12,6 +12,7 @@ from opportunity_engine import OpportunityEngine
 from paper_report import PaperPerformanceReporter
 from signal_policy import DAILY_TIMEFRAME_MINIMUM_SCORES
 from paper_funding_reconciler import reconcile_closed_futures
+from instrument_review_diagnostics import audit_instrument_consistency
 
 
 logger = logging.getLogger("FANDOGH_CYCLE")
@@ -388,6 +389,54 @@ def monitoring_report(bot, market_results):
     performance = getattr(bot, "performance", None)
     records = getattr(performance, "records", [])
 
+    # Read-only contract audit: explain the exact metadata mismatch in the
+    # monitoring report without changing trade status or reserved risk.
+    current_instruments = {}
+    for audit_market in ("BTC/USD", "XAU/USD"):
+        audit_item = market_results.get(audit_market)
+        if not isinstance(audit_item, dict) or audit_item.get("status") != "OK":
+            current_instruments[audit_market] = None
+            continue
+        audit_rules = audit_item.get("trading_rules")
+        if not isinstance(audit_rules, dict):
+            audit_rules = {}
+        current_instruments[audit_market] = {
+            "data_source": audit_item.get("data_source"),
+            "contract_symbol": audit_item.get("source_symbol"),
+            "instrument_type": audit_rules.get("instrument_type"),
+            "contract_multiplier": audit_rules.get("contract_multiplier"),
+        }
+
+    try:
+        instrument_audit = audit_instrument_consistency(
+            records if isinstance(records, (list, tuple)) else [],
+            current_instruments,
+        )
+        instrument_findings = {
+            str(finding.get("signal_id")): finding
+            for finding in instrument_audit.get("findings", [])
+            if isinstance(finding, dict)
+        }
+    except Exception:
+        logger.exception("Read-only Telegram instrument audit failed")
+        instrument_findings = {}
+
+    reason_labels = {
+        "CURRENT_CONTEXT_MISSING": "اطلاعات قرارداد فعلی دریافت نشده",
+        "CURRENT_SOURCE_MISMATCH": "منبع فعلی داده، Toobit Perpetual نیست",
+        "CURRENT_SYMBOL_MISMATCH": "نماد قرارداد فعلی با قرارداد مورد انتظار فرق دارد",
+        "CURRENT_INSTRUMENT_TYPE_MISMATCH": "نوع قرارداد فعلی USDT Perpetual نیست",
+        "CURRENT_CONTRACT_MULTIPLIER_INVALID": "ضریب قرارداد فعلی نامعتبر است",
+        "ENTRY_SOURCE_MISSING": "منبع داده هنگام ثبت معامله ذخیره نشده",
+        "ENTRY_SOURCE_MISMATCH": "منبع داده هنگام ورود، Toobit Perpetual نبوده",
+        "ENTRY_SYMBOL_MISMATCH": "نماد قرارداد هنگام ورود متفاوت بوده",
+        "ENTRY_SYMBOL_UNVERIFIABLE": "نماد قرارداد زمان ورود قابل تأیید نیست",
+        "ENTRY_INSTRUMENT_TYPE_MISMATCH": "نوع قرارداد زمان ورود USDT Perpetual نبوده",
+        "ENTRY_CONTRACT_MULTIPLIER_INVALID": "ضریب قرارداد زمان ورود ثبت نشده یا نامعتبر است",
+        "CONTRACT_MULTIPLIER_CHANGED": "ضریب قرارداد از زمان ورود تغییر کرده",
+        "QUARANTINED_RECORD_REQUIRES_MANUAL_REVIEW": "این سابقه حتی پس از تطبیق اطلاعات، نیازمند بررسی دستی است",
+    }
+
     if not isinstance(records, (list, tuple)):
         records = []
 
@@ -464,6 +513,18 @@ def monitoring_report(bot, market_results):
 
             if review_reason:
                 reason_text += f"\nجزئیات: {review_reason}"
+
+            audit_finding = instrument_findings.get(str(signal_id), {})
+            audit_reasons = audit_finding.get("reasons", [])
+            if isinstance(audit_reasons, (list, tuple)) and audit_reasons:
+                readable_reasons = [
+                    reason_labels.get(str(reason), str(reason))
+                    for reason in audit_reasons
+                ]
+                reason_text += (
+                    "\n🔎 جزئیات بررسی قرارداد: "
+                    + "؛ ".join(readable_reasons)
+                )
 
             reserved_risk = (
                 position_size.get("risk_budget")
