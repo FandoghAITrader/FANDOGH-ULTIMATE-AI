@@ -147,7 +147,7 @@ class GlobalCrisisNewsMonitor:
         def matches(term):
             if " " in term:
                 return term in normalized
-            return re.search(r"\\b" + re.escape(term) + r"\\b", normalized) is not None
+            return re.search(r"\b" + re.escape(term) + r"\b", normalized) is not None
 
         return [
             category for category, terms in CATEGORY_TERMS.items()
