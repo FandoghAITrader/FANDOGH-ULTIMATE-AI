@@ -18,12 +18,14 @@ class CrossMarketStressEngine:
     MIN_ALIGNED_CANDLES = 61
     WATCH_RANGE_MULTIPLE = 4.0
     HALT_RANGE_MULTIPLE = 8.0
+    EXPECTED_INTERVAL_MS = 900_000  # Production cross-market input is 15m.
+    UNKNOWN_RISK_MULTIPLIER = 0.75
 
     @staticmethod
     def _unknown(reason, metrics=None):
         return {
             "status": "UNKNOWN",
-            "risk_multiplier": 1.0,
+            "risk_multiplier": CrossMarketStressEngine.UNKNOWN_RISK_MULTIPLIER,
             "reasons": [reason],
             "metrics": dict(metrics or {}),
             "mode": "PAPER_ONLY",
@@ -62,6 +64,12 @@ class CrossMarketStressEngine:
         if data["time"].duplicated().any():
             raise ValueError(f"{market}: duplicate candle timestamps")
         data = data.sort_values("time").reset_index(drop=True)
+        if len(data) >= 61:
+            recent_diffs = data["time"].diff().iloc[-60:]
+            if not (recent_diffs == CrossMarketStressEngine.EXPECTED_INTERVAL_MS).all():
+                raise ValueError(
+                    f"{market}: missing or irregular 15m candle in stress window"
+                )
         data["range_pct"] = (
             (data["high"] - data["low"]) / data["close"]
         )
