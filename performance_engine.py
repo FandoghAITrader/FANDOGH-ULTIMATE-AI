@@ -149,6 +149,7 @@ class PerformanceEngine:
         self.filename = filename
         self.records = []
         self.load_error = None
+        self.last_registration_rejection = None
         self._startup_recovery_pending = True
         self._startup_recovered_notifications = False
         self.load()
@@ -884,9 +885,24 @@ class PerformanceEngine:
 
                 return copy.deepcopy(self.records)
 
+    def _reject_registration(self, reason_code, reason, **details):
+        """Keep a structured, read-only explanation for the latest rejected registration."""
+        rejection = {
+            "reason_code": str(reason_code),
+            "reason": str(reason),
+            "details": details,
+        }
+        self.last_registration_rejection = rejection
+        logger.warning(
+            "PAPER_REGISTRATION_REJECTED | code=%s | reason=%s | details=%s",
+            rejection["reason_code"], rejection["reason"], rejection["details"],
+        )
+        return None
+
     @_transactional
     @_synchronized
     def register_signal(self, report):
+        self.last_registration_rejection = None
         if not isinstance(report, dict):
             raise ValueError("Report must be a dictionary")
 
@@ -976,12 +992,11 @@ class PerformanceEngine:
                     market, candidate_size, production_context
                 )
             ):
-                logger.warning(
-                    "Production PAPER signal rejected: missing or inconsistent "
-                    "verified Toobit USDT perpetual metadata (market=%s)",
-                    market,
+                return self._reject_registration(
+                    "INVALID_PRODUCTION_PERPETUAL_METADATA",
+                    "Missing or inconsistent verified Toobit USDT perpetual metadata",
+                    market=market,
                 )
-                return None
 
         # Portfolio-aware paper signals reserve risk atomically while the
         # performance store is locked. Legacy/generic callers remain unchanged.
@@ -994,10 +1009,11 @@ class PerformanceEngine:
 
             candidate_size = risk.get("position_size")
             if not self.valid_paper_position_size(candidate_size):
-                logger.warning(
-                    "Aggregate-risk signal rejected: missing or invalid PAPER position sizing"
+                return self._reject_registration(
+                    "INVALID_CANDIDATE_POSITION_SIZE",
+                    "Missing or invalid PAPER position sizing",
+                    market=market,
                 )
-                return None
 
             candidate_budget = candidate_size["risk_budget"]
 
@@ -1011,11 +1027,13 @@ class PerformanceEngine:
 
                 existing_size = existing.get("position_size")
                 if not isinstance(existing_size, dict):
-                    logger.error(
-                        "Aggregate-risk check failed closed: active record %s has no position sizing",
-                        existing.get("id"),
+                    return self._reject_registration(
+                        "ACTIVE_RECORD_POSITION_SIZE_MISSING",
+                        "Aggregate-risk check failed closed because an active record has no position sizing",
+                        record_id=existing.get("id"),
+                        market=existing.get("market"),
+                        status=existing.get("status"),
                     )
-                    return None
 
                 existing_budget = existing_size.get("risk_budget")
                 existing_loss = existing_size.get("estimated_stop_loss")
@@ -1026,11 +1044,13 @@ class PerformanceEngine:
                     or float(existing_loss) <= 0
                     or float(existing_loss) > float(existing_budget) + 1e-8
                 ):
-                    logger.error(
-                        "Aggregate-risk check failed closed: active record %s has invalid risk metadata",
-                        existing.get("id"),
+                    return self._reject_registration(
+                        "ACTIVE_RECORD_RISK_METADATA_INVALID",
+                        "Aggregate-risk check failed closed because an active record has invalid risk metadata",
+                        record_id=existing.get("id"),
+                        market=existing.get("market"),
+                        status=existing.get("status"),
                     )
-                    return None
 
                 active_reserved += float(existing_budget)
 
@@ -1038,13 +1058,13 @@ class PerformanceEngine:
                 active_reserved + float(candidate_budget)
                 > float(aggregate_risk_cap) + 1e-8
             ):
-                logger.info(
-                    "Aggregate-risk limit rejected signal: active=%.8f candidate=%.8f cap=%.8f",
-                    active_reserved,
-                    float(candidate_budget),
-                    float(aggregate_risk_cap),
+                return self._reject_registration(
+                    "AGGREGATE_RISK_CAP_REACHED",
+                    "Aggregate PAPER risk cap would be exceeded",
+                    active_reserved=active_reserved,
+                    candidate_risk=float(candidate_budget),
+                    aggregate_risk_cap=float(aggregate_risk_cap),
                 )
-                return None
 
         # Uniqueness is opt-in. The main paper-signal pipeline
         # explicitly enables it; generic engine users and tests
@@ -1065,10 +1085,11 @@ class PerformanceEngine:
             and aggregate_risk_cap is None
             and not self.valid_paper_position_size(risk.get("position_size"))
         ):
-            logger.warning(
-                "Production PAPER signal rejected: missing or invalid position sizing"
+            return self._reject_registration(
+                "INVALID_CANDIDATE_POSITION_SIZE",
+                "Production PAPER signal is missing valid position sizing",
+                market=market,
             )
-            return None
 
         signal_timeframe = str(report.get("timeframe") or "15m").strip().lower()
         enforce_daily_timeframe_uniqueness = report.get(
@@ -1099,20 +1120,21 @@ class PerformanceEngine:
                         created = created.replace(tzinfo=timezone.utc)
                     created_date = created.astimezone(timezone.utc).date()
                 except (TypeError, ValueError, OverflowError):
-                    logger.warning(
-                        "Daily PAPER signal limit fails closed: invalid created_at for market=%s timeframe=%s record_id=%s",
-                        market,
-                        signal_timeframe,
-                        existing.get("id"),
+                    return self._reject_registration(
+                        "DAILY_SLOT_BLOCKED_INVALID_RECORD_TIMESTAMP",
+                        "Daily PAPER slot cannot be checked because an existing record timestamp is invalid",
+                        market=market,
+                        timeframe=signal_timeframe,
+                        record_id=existing.get("id"),
                     )
-                    return None
                 if created_date == today_utc:
-                    logger.info(
-                        "Daily PAPER signal limit reached for market=%s timeframe=%s",
-                        market,
-                        signal_timeframe,
+                    return self._reject_registration(
+                        "DAILY_MARKET_TIMEFRAME_LIMIT_REACHED",
+                        "A PAPER signal already exists for this market and timeframe today",
+                        market=market,
+                        timeframe=signal_timeframe,
+                        record_id=existing.get("id"),
                     )
-                    return None
 
         enforce_four_hour_slot_uniqueness = report.get(
             "enforce_four_hour_slot_uniqueness", False
@@ -1154,18 +1176,21 @@ class PerformanceEngine:
                         created.astimezone(timezone.utc).timestamp() // slot_seconds
                     )
                 except (TypeError, ValueError, OverflowError, OSError):
-                    logger.warning(
-                        "%s PAPER slot limit fails closed: invalid created_at for record_id=%s",
-                        slot_timeframe,
-                        existing.get("id"),
+                    return self._reject_registration(
+                        "GLOBAL_TIMEFRAME_SLOT_BLOCKED_INVALID_TIMESTAMP",
+                        "Global PAPER timeframe slot cannot be checked because an existing record timestamp is invalid",
+                        timeframe=slot_timeframe,
+                        record_id=existing.get("id"),
                     )
-                    return None
                 if existing_slot == current_slot:
-                    logger.info(
-                        "%s PAPER signal slot already used globally",
-                        slot_timeframe,
+                    return self._reject_registration(
+                        "GLOBAL_TIMEFRAME_SLOT_ALREADY_USED",
+                        "The global PAPER timeframe slot is already occupied",
+                        timeframe=slot_timeframe,
+                        record_id=existing.get("id"),
+                        market=existing.get("market"),
+                        status=existing.get("status"),
                     )
-                    return None
 
         if enforce_uniqueness:
             for existing in self.records:
@@ -1177,13 +1202,14 @@ class PerformanceEngine:
                         "REVIEW_REQUIRED",
                     )
                 ):
-                    logger.info(
-                        "Duplicate active paper signal rejected: "
-                        "market=%s id=%s",
-                        market,
-                        existing.get("id"),
+                    return self._reject_registration(
+                        "DUPLICATE_ACTIVE_MARKET_TIMEFRAME",
+                        "An OPEN or REVIEW_REQUIRED PAPER record already exists for this market and timeframe",
+                        market=market,
+                        timeframe=signal_timeframe,
+                        record_id=existing.get("id"),
+                        status=existing.get("status"),
                     )
-                    return None
 
         confidence = report.get(
             "quality_score",

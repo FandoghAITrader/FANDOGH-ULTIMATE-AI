@@ -2127,7 +2127,7 @@ class UltimateAI:
             ),
         }
 
-    def record_signal_registration(self, payload, status, reason, signal_id=None):
+    def record_signal_registration(self, payload, status, reason, signal_id=None, rejection=None):
         """Audit the outcome after the PAPER performance store accepts or rejects a signal."""
         try:
             audit = getattr(self, "opportunity_audit", None)
@@ -2147,6 +2147,8 @@ class UltimateAI:
                 "paper_signal_id": signal_id,
                 "registration_status": status,
             }
+            if isinstance(rejection, dict):
+                context["registration_rejection"] = rejection
             audit.record(
                 market, direction, candle_time, status, reason,
                 context=context, timeframe=timeframe,
@@ -2185,14 +2187,26 @@ class UltimateAI:
         # ثبت نشدن سیگنال یعنی سیگنال تکراری یا ردشده است.
         # در این حالت هیچ اعلان تلگرامی نباید ارسال شود.
         if signal_id is None:
+            rejection = getattr(
+                self.performance, "last_registration_rejection", None
+            )
+            if isinstance(rejection, dict):
+                reason_code = str(rejection.get("reason_code") or "UNSPECIFIED")
+                reason = str(rejection.get("reason") or "Registration rejected")
+            else:
+                reason_code = "UNSPECIFIED"
+                reason = "Performance engine did not provide a rejection reason"
             self.record_signal_registration(
                 payload,
                 "PAPER_SIGNAL_REGISTRATION_REJECTED",
-                "Performance engine did not register the approved candidate",
+                reason,
+                rejection=rejection if isinstance(rejection, dict) else None,
             )
             logger.info(
-                "%s: PAPER signal registration rejected; Telegram delivery suppressed",
+                "%s: PAPER registration rejected | code=%s | reason=%s | Telegram delivery suppressed",
                 payload.get("market", "UNKNOWN"),
+                reason_code,
+                reason,
             )
             return None
 

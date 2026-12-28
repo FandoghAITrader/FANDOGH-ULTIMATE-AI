@@ -828,6 +828,14 @@ class PerformanceEngineTests(unittest.TestCase):
         self.assertIsNotNone(four_hour_id)
         self.assertNotEqual(one_hour_id, four_hour_id)
         self.assertIsNone(duplicate_one_hour)
+        self.assertEqual(
+            self.engine.last_registration_rejection["reason_code"],
+            "DUPLICATE_ACTIVE_MARKET_TIMEFRAME",
+        )
+        self.assertEqual(
+            self.engine.last_registration_rejection["details"]["record_id"],
+            one_hour_id,
+        )
 
     def test_timeframe_evaluation_does_not_touch_other_timeframe_positions(self):
         def report(timeframe):

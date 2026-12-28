@@ -1222,13 +1222,28 @@ def register_approved_candidates(bot, candidates, now=None):
                 continue
 
             if signal_id is None:
+                rejection = getattr(
+                    getattr(bot, "performance", None),
+                    "last_registration_rejection",
+                    None,
+                )
+                if isinstance(rejection, dict):
+                    reason_code = str(rejection.get("reason_code") or "UNSPECIFIED")
+                    reason = str(rejection.get("reason") or "Registration rejected")
+                    details = rejection.get("details", {})
+                else:
+                    reason_code = "UNSPECIFIED"
+                    reason = "Performance engine did not provide a rejection reason"
+                    details = {}
                 logger.info(
-                    "Timeframe candidate registration rejected: timeframe=%s rank=%s market=%s score=%.1f; trying next candidate",
+                    "Timeframe candidate registration rejected: timeframe=%s rank=%s market=%s score=%.1f code=%s reason=%s details=%s; trying next candidate",
                     timeframe, rank, candidate["market"], score,
+                    reason_code, reason, details,
                 )
                 _audit_candidate_selection(
                     bot, candidate, "REGISTRATION_REJECTED",
-                    "Registration gate rejected this candidate; next-ranked candidate will be tried", rank,
+                    f"{reason_code}: {reason}; details={details}; next-ranked candidate will be tried",
+                    rank,
                 )
                 continue
 
