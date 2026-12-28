@@ -163,7 +163,7 @@ def latest_market_price(item, bot, now_ms=None):
             return None, None
 
         candles = bot.normalize_candles(item.get("candles"))
-        if candles.empty or "time" not in candles.columns:
+        if candles is None or candles.empty or "time" not in candles.columns:
             return None, None
 
         price = float(candles["close"].iloc[-1])
@@ -437,7 +437,7 @@ def monitoring_report(bot, market_results):
         "ENTRY_QUANTITY_UNIT_MISMATCH": "واحد حجم زمان ورود، قرارداد (CONTRACTS) نبوده",
         "ENTRY_SIZING_MODE_MISMATCH": "روش اندازه‌گذاری زمان ورود، قوانین صرافی نبوده",
         "ENTRY_CONTEXT_CONTRACT_MULTIPLIER_INVALID": "ضریب قرارداد در زمینه داده زمان ورود نامعتبر است",
-        "ENTRY_CONTRACT_MULTIPLIER_INVALID": "ضریب قرارداد در اندازه‌گذاری زمان ورود نامعتبر است",
+        "ENTRY_CONTRACT_MULTIPLIER_INVALID": "ضریب قرارداد زمان ورود ثبت نشده یا نامعتبر است",
         "ENTRY_CONTEXT_POSITION_MULTIPLIER_MISMATCH": "ضرایب قرارداد ذخیره‌شده در داده و اندازه‌گذاری با هم فرق دارند",
         "CONTRACT_MULTIPLIER_CHANGED": "ضریب قرارداد از زمان ورود تغییر کرده",
         "QUARANTINED_RECORD_REQUIRES_MANUAL_REVIEW": "این سابقه حتی پس از تطبیق اطلاعات، نیازمند بررسی دستی است",
