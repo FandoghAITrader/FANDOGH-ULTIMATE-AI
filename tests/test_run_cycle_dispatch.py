@@ -385,6 +385,8 @@ class RunCycleDispatchTests(unittest.TestCase):
         self.bot.telegram.send_status.assert_called_once()
         message = self.bot.telegram.send_status.call_args.args[0]
         self.assertIn("WATCH ONLY", message)
+        self.assertIn("سقف ریسک تجمیعی PAPER تکمیل شده است", message)
+        self.assertIn("معامله‌ای ثبت نمی‌شود", message)
         self.assertIn("50,000.0000", message)
         self.assertIn("49,000.0000", message)
         self.assertIn("51,500.0000", message)

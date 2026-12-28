@@ -1190,7 +1190,8 @@ def register_approved_candidates(bot, candidates, now=None):
 
             if not already_sent:
                 watch_reason = (
-                    "بودجهٔ ریسک تجمیعی PAPER در دسترس یا قابل‌تأیید نیست."
+                    "سقف ریسک تجمیعی PAPER تکمیل شده است؛ "
+                    "این فرصت فقط برای پایش گزارش می‌شود و معامله‌ای ثبت نمی‌شود."
                 )
                 if _send_watch_only_candidate(bot, watch_candidate, watch_reason):
                     _audit_candidate_selection(
