@@ -134,6 +134,37 @@ class HistoricalFundingDataTests(unittest.TestCase):
         self.assertEqual(result["candles"][0]["close"], 2024.5)
         self.assertEqual(result["source"], "TOOBIT_HISTORICAL_MARK_PRICE_KLINES")
 
+    def test_mark_price_history_continues_after_an_empty_older_page(self):
+        minute = 60_000
+        later_page = FakeResponse({"data": [
+            {"symbol": "BTC-SWAP-USDT", "time": self.start + 2 * minute,
+             "open": "50002", "close": "50003"},
+            {"symbol": "BTC-SWAP-USDT", "time": self.start + 3 * minute,
+             "open": "50003", "close": "50004"},
+        ]})
+        with patch(
+            "market_data._get_historical_page",
+            side_effect=[FakeResponse({"data": []}), later_page],
+        ) as get:
+            result = fetch_historical_mark_prices(
+                "BTC/USD", self.start, self.start + 3 * minute,
+                interval="1m", limit=2,
+            )
+
+        self.assertEqual(
+            [row["time"] for row in result["candles"]],
+            [self.start + 2 * minute, self.start + 3 * minute],
+        )
+        self.assertEqual(result["empty_page_count"], 1)
+        self.assertEqual(
+            result["empty_page_ranges"],
+            [{"start_time": self.start, "end_time": self.start + minute}],
+        )
+        self.assertEqual(
+            get.call_args_list[1].args[0]["from"],
+            self.start + 2 * minute,
+        )
+
     def test_mark_price_history_paginates_before_the_2000_candle_cap(self):
         minute = 60_000
         first_page = FakeResponse({"data": [
