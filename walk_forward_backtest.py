@@ -5,6 +5,8 @@ entry candle. Orders are simulated at the following candle's open. No live
 orders, exchange calls, or parameter optimization are performed here.
 """
 import math
+from statistics import median
+
 import pandas as pd
 
 from risk_engine import RiskEngine
@@ -317,6 +319,82 @@ class WalkForwardBacktester:
             for strategy, items in sorted(grouped.items())
         }
 
+    @classmethod
+    def _summarize_by_regime(cls, trades):
+        """Keep out-of-sample results separated by the regime observed at entry."""
+        grouped = {}
+        for trade in trades:
+            if not isinstance(trade, dict):
+                continue
+            context = trade.get("signal_context")
+            regime = (
+                context.get("market_regime")
+                if isinstance(context, dict) else None
+            ) or trade.get("regime") or "UNKNOWN"
+            grouped.setdefault(str(regime).upper(), []).append(trade)
+        return {
+            regime: cls._summarize(items)
+            for regime, items in sorted(grouped.items())
+        }
+
+    @staticmethod
+    def _summarize_fold_stability(folds):
+        """Describe consistency across non-overlapping out-of-sample folds."""
+        if not isinstance(folds, (list, tuple)):
+            raise ValueError("folds must be a list or tuple")
+        values = []
+        net_values = []
+        for fold in folds:
+            if not isinstance(fold, dict) or not isinstance(fold.get("trades"), dict):
+                continue
+            summary = fold["trades"]
+            expectancy = summary.get("expectancy_gross_r")
+            count = summary.get("closed_trades", 0)
+            if (
+                isinstance(count, bool) or not isinstance(count, int) or count <= 0
+                or isinstance(expectancy, bool)
+            ):
+                continue
+            try:
+                expectancy = float(expectancy)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if math.isfinite(expectancy):
+                values.append(expectancy)
+            net = summary.get("net_pnl")
+            if summary.get("net_pnl_status") == "COMPLETE_WITH_HISTORICAL_FUNDING":
+                try:
+                    net = float(net)
+                except (TypeError, ValueError, OverflowError):
+                    net = None
+                if net is not None and math.isfinite(net):
+                    net_values.append(net)
+        positives = sum(value > 0 for value in values)
+        return {
+            "status": "AVAILABLE" if values else "NO_MEASURED_FOLDS",
+            "measured_folds": len(values),
+            "positive_expectancy_folds": positives,
+            "positive_expectancy_fold_rate_percent": (
+                round(100.0 * positives / len(values), 2) if values else None
+            ),
+            "median_expectancy_gross_r": (
+                round(float(median(values)), 6)
+                if values else None
+            ),
+            "worst_fold_expectancy_gross_r": round(min(values), 6) if values else None,
+            "best_fold_expectancy_gross_r": round(max(values), 6) if values else None,
+            "funding_complete_net_folds": len(net_values),
+            "positive_net_folds": sum(value > 0 for value in net_values),
+            "median_net_pnl": (
+                round(float(median(net_values)), 8)
+                if net_values else None
+            ),
+            "interpretation": (
+                "Fold consistency is a stability diagnostic, not proof of future profitability. "
+                "Gross expectancy and fully funded net PnL are reported separately."
+            ),
+        }
+
     def run(
         self,
         candles,
@@ -593,7 +671,9 @@ class WalkForwardBacktester:
             "spot_execution_supported": False,
             "summary": summary,
             "summary_by_strategy": self._summarize_by_strategy(all_trades),
+            "summary_by_regime": self._summarize_by_regime(all_trades),
             "summary_by_execution_class": self._summarize_by_execution_class(all_trades),
+            "fold_stability": self._summarize_fold_stability(folds),
             "signal_context_diagnostics": summarize_signal_context(all_trades),
             "orderbook_observation_diagnostics": summarize_orderbook_observations(all_trades),
             "folds": folds,
