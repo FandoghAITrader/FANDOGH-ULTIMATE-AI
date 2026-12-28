@@ -7,7 +7,7 @@ def trade(net, day, market="BTC/USD", strategy="TREND", regime="TRENDING", timef
     return {
         "status": "CLOSED", "market": market, "strategy": strategy,
         "regime": regime, "timeframe": timeframe,
-        "entry_candle_time": day * 86400,
+        "entry_candle_time": day * 86_400_000,
         "risk_budget": 10,
         "costs": {"funding_included": funding, "net_pnl": net},
     }
@@ -36,6 +36,45 @@ class EdgeQualityEngineTests(unittest.TestCase):
     def test_segment_small_sample_is_not_promoted(self):
         result = evaluate_edge_quality([trade(1, 19000)])
         self.assertEqual(result["segments"][0]["status"], "DESCRIPTIVE_ONLY")
+
+    def test_segment_learning_requires_complete_costs_sample_and_independent_days(self):
+        positive_rows = [
+            trade(2.0, 19000 + day, market="BTC/USD", strategy="TREND")
+            for day in range(10)
+            for _ in range(3)
+        ]
+        rows = [trade(-0.5, 19000, market="BTC/USD", strategy="TREND")]
+        rows.extend(positive_rows[1:])
+        result = evaluate_edge_quality(rows, minimum_group_trades=10)
+        segment = result["segments"][0]
+
+        self.assertEqual(segment["closed_trades"], 30)
+        self.assertEqual(
+            segment["profitability_evidence"]["status"],
+            "POSITIVE_EDGE_EVIDENCE_NOT_GUARANTEE",
+        )
+        self.assertEqual(
+            segment["strategy_learning_status"],
+            "PAPER_RESEARCH_CANDIDATE_ONLY",
+        )
+        self.assertIn("No signal threshold", segment["strategy_learning_policy"])
+
+    def test_segment_learning_never_promotes_incomplete_funding(self):
+        rows = [
+            trade(2.0, 19000 + day, funding=False)
+            for day in range(30)
+        ]
+        result = evaluate_edge_quality(rows, minimum_group_trades=10)
+        segment = result["segments"][0]
+
+        self.assertEqual(
+            segment["profitability_evidence"]["status"],
+            "NET_COST_FUNDING_COVERAGE_INCOMPLETE",
+        )
+        self.assertEqual(
+            segment["strategy_learning_status"],
+            "NO_AUTOMATIC_ADAPTATION",
+        )
 
     def test_rejects_bad_minimum(self):
         with self.assertRaises(ValueError):
