@@ -84,6 +84,85 @@ class OpportunityAuditTests(unittest.TestCase):
             records = json.loads(path.read_text(encoding="utf-8"))
             self.assertIsNone(records[0]["latest_context"]["adx"])
 
+    def test_captures_only_future_perpetual_candles_and_finalizes_replay(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "opportunities.json"
+            audit = OpportunityAudit(str(path))
+            plan = {
+                "opportunity_id": "BTC/USD|1h|LONG|1700000000000",
+                "market": "BTC/USD",
+                "direction": "LONG",
+                "timeframe": "1h",
+                "data_source": "TOOBIT_PERPETUAL",
+                "instrument_type": "USDT_PERPETUAL",
+                "decision_time": 1700000000000,
+                "entry": 100.0,
+                "stop_loss": 95.0,
+                "take_profits": [105.0, 110.0, 115.0],
+            }
+            audit.record(
+                "BTC/USD", "LONG", 1700000000000,
+                "REJECTED_MARKET_GUARD", "stress gate",
+                timeframe="1h", replay_plan=plan,
+            )
+            rows = [
+                {"time": 1700000000000, "open": 100, "high": 101, "low": 99, "close": 100},
+                {"time": 1700003600000, "open": 100, "high": 106, "low": 99, "close": 105},
+                {"time": 1700007200000, "open": 105, "high": 111, "low": 104, "close": 110},
+                {"time": 1700010800000, "open": 110, "high": 116, "low": 109, "close": 115},
+            ]
+            result = audit.capture_forward_candles(
+                "BTC/USD", "1h", rows,
+                data_source="TOOBIT_PERPETUAL",
+                instrument_type="USDT_PERPETUAL",
+            )
+            self.assertEqual(result["captured"], 3)
+            self.assertEqual(result["completed"], 1)
+            stored = json.loads(path.read_text(encoding="utf-8"))[0]
+            self.assertEqual(len(stored["replay_candles"]), 3)
+            self.assertEqual(stored["replay_result"]["outcome"], "TP3")
+            self.assertEqual(audit.replay_summary()["outcome_counts"], {"TP3": 1})
+
+    def test_forward_capture_rejects_spot_and_wrong_timeframe(self):
+        with tempfile.TemporaryDirectory() as directory:
+            audit = OpportunityAudit(str(Path(directory) / "opportunities.json"))
+            self.assertEqual(
+                audit.capture_forward_candles(
+                    "BTC/USD", "1h", [],
+                    data_source="TOOBIT_SPOT",
+                    instrument_type="SPOT",
+                )["captured"],
+                0,
+            )
+            self.assertEqual(
+                audit.capture_forward_candles(
+                    "BTC/USD", "15m", [],
+                    data_source="TOOBIT_PERPETUAL",
+                    instrument_type="USDT_PERPETUAL",
+                )["captured"],
+                0,
+            )
+
+    def test_replay_plan_is_not_overwritten_after_initial_capture(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "opportunities.json"
+            audit = OpportunityAudit(str(path))
+            first = {
+                "market": "XAU/USD", "direction": "SHORT",
+                "data_source": "TOOBIT_PERPETUAL",
+                "instrument_type": "USDT_PERPETUAL",
+                "decision_time": 1700000000000,
+                "entry": 100.0, "stop_loss": 105.0,
+                "take_profits": [95.0, 90.0, 85.0],
+            }
+            second = dict(first, entry=101.0)
+            audit.record("XAU/USD", "SHORT", 1700000000000,
+                         "REJECTED_A", "first", timeframe="4h", replay_plan=first)
+            audit.record("XAU/USD", "SHORT", 1700000000000,
+                         "REJECTED_B", "second", timeframe="4h", replay_plan=second)
+            stored = json.loads(path.read_text(encoding="utf-8"))[0]
+            self.assertEqual(stored["replay_plan"]["entry"], 100.0)
+
     def test_rejects_non_positive_record_limit(self):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaises(ValueError):
