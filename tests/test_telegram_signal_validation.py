@@ -229,5 +229,59 @@ class TelegramSignalValidationTests(unittest.TestCase):
                 self.telegram.send_message.assert_not_called()
 
 
+
+    def test_complete_opportunity_assessment_is_disclosed_as_diagnostic(self):
+        signal = self.make_signal("LONG")
+        signal["market_context"]["opportunity_assessment"] = {
+            "mode": "PAPER_ONLY",
+            "status": "COMPLETE",
+            "score": 82.5,
+            "coverage": 1.0,
+            "read_only": True,
+            "signal_impact": False,
+            "live_orders": False,
+        }
+        self.assertTrue(self.telegram.send_signal(signal))
+        message = self.telegram.send_message.call_args.args[0]
+        self.assertIn(
+            "ارزیابی فرصت PAPER (تشخیصی؛ نه احتمال برد): کامل | امتیاز: ۸۲.۵/۱۰۰ | پوشش شواهد: ۳/۳",
+            message,
+        )
+
+    def test_partial_opportunity_assessment_never_displays_composite_score(self):
+        signal = self.make_signal("LONG")
+        signal["market_context"]["opportunity_assessment"] = {
+            "mode": "PAPER_ONLY",
+            "status": "PARTIAL",
+            "score": 99.0,
+            "coverage": 0.6667,
+            "read_only": True,
+            "signal_impact": False,
+            "live_orders": False,
+        }
+        self.assertTrue(self.telegram.send_signal(signal))
+        message = self.telegram.send_message.call_args.args[0]
+        self.assertIn("ارزیابی فرصت PAPER", message)
+        self.assertIn("امتیاز: محاسبه نشد", message)
+        self.assertNotIn("۹۹/۱۰۰", message)
+
+    def test_four_hour_primary_alert_remains_compact(self):
+        signal = self.make_signal("LONG")
+        signal["timeframe"] = "4h"
+        signal["market_context"]["opportunity_assessment"] = {
+            "mode": "PAPER_ONLY",
+            "status": "COMPLETE",
+            "score": 82.5,
+            "coverage": 1.0,
+            "read_only": True,
+            "signal_impact": False,
+            "live_orders": False,
+        }
+        self.assertTrue(self.telegram.send_signal(signal))
+        message = self.telegram.send_message.call_args.args[0]
+        self.assertNotIn("ارزیابی فرصت PAPER", message)
+        self.assertEqual(len(message.splitlines()), 7)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
