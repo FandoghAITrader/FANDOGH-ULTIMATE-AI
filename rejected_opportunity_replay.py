@@ -29,18 +29,29 @@ def _number(value, name):
 
 
 def _timestamp(value):
+    """Normalize epoch seconds/milliseconds and timezone-aware ISO-8601 to ms."""
     if isinstance(value, bool):
         raise ValueError("timestamp must be numeric milliseconds or ISO-8601")
     if isinstance(value, (int, float)):
-        return int(value)
+        number = _number(value, "timestamp")
+        if number <= 0:
+            raise ValueError("timestamp must be positive")
+        # Real-world Unix seconds are ~1e9; milliseconds are ~1e12.
+        # Keep small synthetic millisecond values used by deterministic tests.
+        if 1_000_000_000 <= number < 100_000_000_000:
+            number *= 1000
+        return int(number)
     if not isinstance(value, str):
         raise ValueError("timestamp must be numeric milliseconds or ISO-8601")
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
         if parsed.tzinfo is None:
             raise ValueError("timestamp must include timezone")
-        return int(parsed.timestamp() * 1000)
-    except ValueError as exc:
+        result = parsed.timestamp()
+        if not math.isfinite(result) or result <= 0:
+            raise ValueError("timestamp must be positive and finite")
+        return int(result * 1000)
+    except (ValueError, OverflowError, OSError) as exc:
         raise ValueError("invalid ISO-8601 timestamp") from exc
 
 

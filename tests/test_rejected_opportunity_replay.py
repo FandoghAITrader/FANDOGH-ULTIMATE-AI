@@ -108,6 +108,39 @@ class RejectedOpportunityReplayTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             replay_rejected_opportunity(setup(), [candle(2000, 100, 99, 98, 100)])
 
+    def test_normalizes_real_epoch_seconds_to_milliseconds(self):
+        data = setup()
+        data["decision_time"] = 1_767_000_000
+        result = replay_rejected_opportunity(data, [])
+        self.assertEqual(result["decision_time"], 1_767_000_000_000)
+
+    def test_normalizes_epoch_seconds_and_milliseconds_consistently(self):
+        data = setup()
+        data["decision_time"] = 1_767_000_000
+        result = replay_rejected_opportunity(
+            data,
+            [candle(1_767_000_001, 100, 106, 99, 105)],
+        )
+        self.assertEqual(result["outcome"], "AMBIGUOUS")
+        self.assertEqual(result["entry_trigger_candle_time"], 1_767_000_001_000)
+
+    def test_rejects_non_finite_or_non_positive_decision_timestamps(self):
+        for invalid in (float("nan"), float("inf"), float("-inf"), 0, -1):
+            data = setup()
+            data["decision_time"] = invalid
+            with self.subTest(timestamp=invalid):
+                with self.assertRaises(ValueError):
+                    replay_rejected_opportunity(data, [])
+
+    def test_rejects_non_finite_forward_candle_timestamps(self):
+        for invalid in (float("nan"), float("inf"), float("-inf"), 0, -1):
+            with self.subTest(timestamp=invalid):
+                with self.assertRaises(ValueError):
+                    replay_rejected_opportunity(
+                        setup(),
+                        [candle(invalid, 100, 101, 99, 100)],
+                    )
+
     def test_summary_excludes_ambiguous_from_measured(self):
         report = summarize_replays([
             {"mode": "PAPER_ONLY", "outcome": "TP2"},
