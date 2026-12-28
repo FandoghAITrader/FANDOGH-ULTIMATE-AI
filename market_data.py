@@ -825,6 +825,7 @@ def fetch_historical_mark_prices(market, start_time_ms, end_time_ms, interval="1
     interval_ms = mark_price_intervals[interval]
     cursor = start_time_ms
     rows_by_time = {}
+    empty_page_ranges = []
 
     for _ in range(max_pages):
         # Toobit caps each mark-price response at 2,000 candles. Bound each
@@ -841,7 +842,18 @@ def fetch_historical_mark_prices(market, start_time_ms, end_time_ms, interval="1
         payload = response.json()
         rows = _extract_rows(payload)
         if not rows:
-            break
+            # Historical mark-price endpoints can return an empty page for
+            # older windows while later windows are still available. Do not
+            # stop the whole download at the first empty page: record the gap
+            # and advance past this bounded window.
+            empty_page_ranges.append({
+                "start_time": cursor,
+                "end_time": page_end,
+            })
+            cursor = page_end + interval_ms
+            if cursor > end_time_ms:
+                break
+            continue
         page_times = []
         for row in rows:
             if not isinstance(row, dict) or row.get("symbol") != symbol:
@@ -868,7 +880,9 @@ def fetch_historical_mark_prices(market, start_time_ms, end_time_ms, interval="1
                 }
                 page_times.append(timestamp)
         if not page_times:
-            break
+            raise ValueError(
+                "Toobit mark-price response contained rows outside the requested page"
+            )
         latest_time = max(page_times)
         next_cursor = latest_time + interval_ms
         if next_cursor <= cursor:
@@ -887,6 +901,10 @@ def fetch_historical_mark_prices(market, start_time_ms, end_time_ms, interval="1
         "start_time": start_time_ms,
         "end_time": end_time_ms,
         "candles": candles,
+        "empty_page_ranges": empty_page_ranges,
+        "empty_page_count": len(empty_page_ranges),
+        "coverage_start_time": candles[0]["time"] if candles else None,
+        "coverage_end_time": candles[-1]["time"] if candles else None,
         "source": "TOOBIT_HISTORICAL_MARK_PRICE_KLINES",
     }
 
