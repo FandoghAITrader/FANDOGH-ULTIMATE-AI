@@ -161,6 +161,37 @@ class ResearchOptimizationEngineTests(unittest.TestCase):
 
 
 
+
+    def test_instrument_quarantine_is_not_classified_as_an_exit_path_mismatch(self):
+        from research_optimization_engine import evaluate_paper_trade_paths
+        signal = 1_000_000_000_000
+        cutoff = signal + 3_600_000
+        trade = {
+            "id": 10, "status": "REVIEW_REQUIRED",
+            "evaluation_status": "INSTRUMENT_SOURCE_MISMATCH",
+            "market": "BTC/USD", "timeframe": "1h", "direction": "LONG",
+            "signal_candle_time": signal,
+            "last_evaluated_candle_time": cutoff,
+            "entry": 100, "stop_loss": 98,
+            "take_profits": [102, 104, 106],
+            "highest_target_hit": 0,
+        }
+        rows = [
+            candle(signal, 100, 101, 99, 100),
+            candle(cutoff, 100, 101, 99, 100),
+        ]
+        result = evaluate_paper_trade_paths(
+            [trade], {("BTC/USD", "1h"): rows}
+        )
+        self.assertEqual(
+            result[0]["evaluation_status"], "REVIEW_REQUIRED_NOT_EXITED"
+        )
+        self.assertEqual(
+            result[0]["reason"],
+            "QUARANTINED_POSITION_HAS_NO_RECORDED_MARKET_EXIT",
+        )
+        self.assertEqual(result[0]["recorded_evaluation_status"], "INSTRUMENT_SOURCE_MISMATCH")
+
     def test_paper_trade_path_flags_recorded_stop_not_reproduced_by_archive(self):
         from research_optimization_engine import evaluate_paper_trade_paths
         signal = 1_000_000_000_000
