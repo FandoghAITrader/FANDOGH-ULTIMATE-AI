@@ -74,9 +74,14 @@ class TestUltimateAIMarketDataGuard(unittest.TestCase):
         )
 
         kwargs = self.ai.performance.evaluate_open_signals.call_args.kwargs
+        expected_context = dict(context)
+        expected_context["atr"] = TechnicalIndicators.calculate(
+            self.make_candles()
+        ).get("atr")
         self.assertEqual(kwargs["market"], "BTC/USD")
         self.assertEqual(kwargs["timeframe"], "1h")
-        self.assertEqual(kwargs["instrument_context"], context)
+        self.assertEqual(kwargs["instrument_context"], expected_context)
+        self.assertNotIn("atr", context)
         self.ai.deliver_pending_notifications.assert_called_once()
 
     def test_spot_instrument_is_rejected_before_indicator_analysis(self):
