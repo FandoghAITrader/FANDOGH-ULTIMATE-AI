@@ -2,6 +2,11 @@ name: Toobit Archive Integrity Audit
 
 on:
   workflow_dispatch:
+  workflow_run:
+    workflows:
+      - Toobit Low-Timeframe Candle Archive
+    types:
+      - completed
   schedule:
     - cron: "17 0 * * *"
 
@@ -10,6 +15,10 @@ permissions:
 
 jobs:
   audit:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main')
     name: Audit archived BTC and XAU candles
     runs-on: ubuntu-latest
     timeout-minutes: 5
