@@ -230,6 +230,59 @@ def should_dispatch_orderbook_recovery(runs, now=None):
     return age >= ORDERBOOK_RECOVERY_COOLDOWN
 
 
+
+SAFE_RETRY_ARCHIVE_WORKFLOWS = {
+    ARCHIVE_WORKFLOW_NAME,
+    ORDERBOOK_WORKFLOW_NAME,
+}
+SAFE_RETRY_MAX_ATTEMPTS = 2
+SAFE_RETRY_MAX_AGE = timedelta(minutes=15)
+
+
+def eligible_archive_retry(run, now=None):
+    """Allow one bounded retry only for scheduled, read-only archive workflows."""
+    now = now or datetime.now(timezone.utc)
+    if not isinstance(run, dict):
+        return False
+    if run.get("name") not in SAFE_RETRY_ARCHIVE_WORKFLOWS:
+        return False
+    if run.get("event") != "schedule" or run.get("head_branch") != "main":
+        return False
+    if run.get("status") != "completed":
+        return False
+    if run.get("conclusion") not in {"failure", "timed_out"}:
+        return False
+    try:
+        attempt = int(run.get("run_attempt", 0))
+    except (TypeError, ValueError):
+        return False
+    if attempt != 1 or attempt >= SAFE_RETRY_MAX_ATTEMPTS:
+        return False
+    created = parse_timestamp(run.get("created_at"))
+    if created is None:
+        return False
+    age = now - created
+    return timedelta(0) <= age <= SAFE_RETRY_MAX_AGE
+
+
+def maybe_retry_archive_run(run, token, repo, now=None):
+    """Retry a failed scheduled archive run once; never retry trading workflows."""
+    if not eligible_archive_retry(run, now=now):
+        return False
+    run_id = run.get("id")
+    if not run_id:
+        return False
+    api_request(
+        "POST",
+        f"/repos/{repo}/actions/runs/{run_id}/rerun-failed-jobs",
+        token,
+    )
+    print(
+        "FANDOGH watchdog: requested one bounded retry for read-only archive "
+        f"workflow {run.get('name')} run {run_id}."
+    )
+    return True
+
 def api_request(method, path, token, payload=None):
     body = json.dumps(payload).encode("utf-8") if payload is not None else None
     request = Request(
@@ -354,16 +407,36 @@ def main():
     archive_data = api_request(
         "GET", f"/repos/{repo}/actions/workflows/{ARCHIVE_WORKFLOW_FILE}/runs?{archive_query}", token
     )
-    archive_incident = evaluate_archive_health(archive_data.get("workflow_runs", []))
+    archive_runs = archive_data.get("workflow_runs", [])
+    archive_incident = evaluate_archive_health(archive_runs)
+    latest_archive_run = max(
+        (item for item in archive_runs
+         if item.get("name") == ARCHIVE_WORKFLOW_NAME
+         and item.get("event") == "schedule"
+         and item.get("head_branch", "main") == "main"),
+        key=lambda item: parse_timestamp(item.get("created_at")) or datetime.min.replace(tzinfo=timezone.utc),
+        default=None,
+    )
+    if latest_archive_run and maybe_retry_archive_run(latest_archive_run, token, repo):
+        print("FANDOGH watchdog: archive retry requested; awaiting workflow_run confirmation.")
     orderbook_query = urlencode({"branch": "main", "per_page": 20})
     orderbook_data = api_request(
         "GET",
         f"/repos/{repo}/actions/workflows/{ORDERBOOK_WORKFLOW_FILE}/runs?{orderbook_query}",
         token,
     )
-    orderbook_incident = evaluate_orderbook_archive_health(
-        orderbook_data.get("workflow_runs", [])
+    orderbook_runs = orderbook_data.get("workflow_runs", [])
+    orderbook_incident = evaluate_orderbook_archive_health(orderbook_runs)
+    latest_orderbook_run = max(
+        (item for item in orderbook_runs
+         if item.get("name") == ORDERBOOK_WORKFLOW_NAME
+         and item.get("event") == "schedule"
+         and item.get("head_branch", "main") == "main"),
+        key=lambda item: parse_timestamp(item.get("created_at")) or datetime.min.replace(tzinfo=timezone.utc),
+        default=None,
     )
+    if latest_orderbook_run and maybe_retry_archive_run(latest_orderbook_run, token, repo):
+        print("FANDOGH watchdog: order-book retry requested; awaiting workflow_run confirmation.")
     if orderbook_incident and should_dispatch_orderbook_recovery(
         orderbook_data.get("workflow_runs", [])
     ):
