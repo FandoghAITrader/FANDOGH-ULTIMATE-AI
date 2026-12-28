@@ -180,6 +180,10 @@ class PortfolioRiskBudgetTests(unittest.TestCase):
             {"status": "OPEN", "position_size": None}
         ]
         self.assertIsNone(self.bot.portfolio_risk_budget())
+        self.assertEqual(
+            self.bot._last_portfolio_budget_block_reason,
+            "ACTIVE_POSITION_RISK_METADATA_UNAVAILABLE",
+        )
 
     def test_active_position_breakdown_identifies_each_risk_reservation(self):
         record = self.active_record("REVIEW_REQUIRED", 10.0)
@@ -227,6 +231,18 @@ class PortfolioRiskBudgetTests(unittest.TestCase):
         ]
         result = self.bot.portfolio_risk_budget()
         self.assertIsNone(result)
+        self.assertEqual(
+            self.bot._last_portfolio_budget_block_reason,
+            "AGGREGATE_RISK_CAP_REACHED",
+        )
+
+    def test_unavailable_portfolio_snapshot_is_not_misclassified_as_watch_only(self):
+        self.bot.performance.records_snapshot.side_effect = RuntimeError("disk unavailable")
+        self.assertIsNone(self.bot.portfolio_risk_budget())
+        self.assertEqual(
+            self.bot._last_portfolio_budget_block_reason,
+            "PORTFOLIO_RISK_STATE_UNAVAILABLE",
+        )
 
     def test_closed_position_does_not_consume_risk_budget(self):
         self.bot.performance.records_snapshot.return_value = [
