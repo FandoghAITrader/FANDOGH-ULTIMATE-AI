@@ -71,6 +71,10 @@ class InstrumentReviewDiagnosticsTests(unittest.TestCase):
             symbol="BTCUSDT",
             instrument_type="SPOT",
             multiplier=1.0,
+            position_overrides={
+                "quantity_unit": "BASE_ASSET",
+                "sizing_mode": "LEGACY",
+            },
         )
         before = copy.deepcopy(record)
         result = audit_instrument_consistency([record], self.current)
