@@ -53,7 +53,7 @@ class OpportunityAssessmentTests(unittest.TestCase):
 
         self.assertEqual(result["status"], "PARTIAL")
         self.assertIsNone(result["score"])
-        self.assertAlmostEqual(result["coverage"], 2 / 3)
+        self.assertEqual(result["coverage"], 0.6667)
 
     def test_missing_sweep_is_not_misclassified_as_directional(self):
         direction, liquidity, regime, cost = evidence()
