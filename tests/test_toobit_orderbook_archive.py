@@ -8,6 +8,12 @@ from scripts.archive_toobit_orderbook import append_snapshot, normalize_snapshot
 
 
 class ToobitOrderBookArchiveTests(unittest.TestCase):
+    def test_scheduled_collection_is_offset_from_top_of_hour(self):
+        workflow = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "archive-toobit-orderbook.yml"
+        content = workflow.read_text(encoding="utf-8")
+        self.assertIn('cron: "1-59/5 * * * *"', content)
+        self.assertNotIn('cron: "*/5 * * * *"', content)
+
     def setUp(self):
         self.now = 2_000_000_000_000
         self.market = "BTC/USD"
