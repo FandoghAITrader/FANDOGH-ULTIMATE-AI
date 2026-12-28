@@ -4,7 +4,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".github", "scripts"))
-from sentinel_report import build_checks
+from sentinel_report import apply_orderbook_quality, build_checks
 from watchdog_supervisor import (
     aggregate_health,
     build_supervisor_report,
@@ -183,6 +183,64 @@ class SentinelSupervisorTests(unittest.TestCase):
         audit = next(item for item in checks if item["name"] == "Toobit Archive Integrity Audit")
         self.assertEqual(audit["status"], "healthy")
         self.assertIn("event=workflow_run", audit["detail"])
+
+
+    def test_orderbook_green_workflow_is_degraded_when_artifact_is_sparse(self):
+        checks = [{
+            "name": "Toobit Perpetual Order Book Archive",
+            "status": "healthy", "severity": "high", "detail": "workflow success",
+        }]
+        report = {
+            "overall_status": "INCOMPLETE_OR_STALE_COVERAGE",
+            "markets": [
+                {"market": "BTC", "status": "SPARSE", "cadence_ok": False,
+                 "freshness_ok": True, "depth_quantity_unit": "UNVERIFIED_BY_PUBLIC_SPEC"},
+                {"market": "XAU", "status": "SPARSE", "cadence_ok": False,
+                 "freshness_ok": True, "depth_quantity_unit": "UNVERIFIED_BY_PUBLIC_SPEC"},
+            ],
+        }
+        apply_orderbook_quality(checks, report)
+        self.assertEqual(checks[0]["status"], "degraded")
+        self.assertIn("btc_xau_regular=False", checks[0]["detail"])
+
+    def test_orderbook_is_healthy_only_when_both_market_artifacts_pass(self):
+        checks = [{
+            "name": "Toobit Perpetual Order Book Archive",
+            "status": "healthy", "severity": "high", "detail": "workflow success",
+        }]
+        report = {
+            "overall_status": "INTEGRITY_OK_FRESH_REGULAR",
+            "markets": [
+                {"market": "BTC", "status": "FRESH_AND_REGULAR", "cadence_ok": True,
+                 "freshness_ok": True, "depth_quantity_unit": "UNVERIFIED_BY_PUBLIC_SPEC"},
+                {"market": "XAU", "status": "FRESH_AND_REGULAR", "cadence_ok": True,
+                 "freshness_ok": True, "depth_quantity_unit": "UNVERIFIED_BY_PUBLIC_SPEC"},
+            ],
+        }
+        apply_orderbook_quality(checks, report)
+        self.assertEqual(checks[0]["status"], "healthy")
+        self.assertIn("btc_xau_regular=True", checks[0]["detail"])
+
+    def test_missing_orderbook_artifact_never_confirms_healthy_coverage(self):
+        checks = [{
+            "name": "Toobit Perpetual Order Book Archive",
+            "status": "healthy", "severity": "high", "detail": "workflow success",
+        }]
+        apply_orderbook_quality(checks, None)
+        self.assertEqual(checks[0]["status"], "degraded")
+        self.assertIn("quality artifact unavailable", checks[0]["detail"])
+
+    def test_orderbook_integrity_error_is_failed(self):
+        checks = [{
+            "name": "Toobit Perpetual Order Book Archive",
+            "status": "healthy", "severity": "high", "detail": "workflow success",
+        }]
+        apply_orderbook_quality(checks, {
+            "overall_status": "INTEGRITY_ERROR",
+            "markets": [],
+        })
+        self.assertEqual(checks[0]["status"], "failed")
+        self.assertEqual(checks[0]["severity"], "critical")
 
 if __name__ == "__main__":
     unittest.main()
