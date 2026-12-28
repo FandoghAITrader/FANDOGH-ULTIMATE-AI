@@ -5,6 +5,7 @@ on:
   workflow_run:
     workflows:
       - Toobit Low-Timeframe Candle Archive
+      - Toobit Perpetual Order Book Archive
     types:
       - completed
   schedule:

@@ -5,6 +5,12 @@ import json
 import statistics
 from datetime import datetime, timezone
 from pathlib import Path
+import sys
+
+# Running this file by path sets sys.path[0] to scripts/, not the repository root.
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+if str(REPOSITORY_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPOSITORY_ROOT))
 
 from orderbook_archive_loader import MARKETS, REQUIRED_FIELDS, _validate_row
 
