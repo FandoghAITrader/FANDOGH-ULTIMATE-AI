@@ -88,6 +88,26 @@ class StrategyRegimeAdapterTests(unittest.TestCase):
         self.assertEqual(result["signal"], "WAIT")
         self.assertEqual(result["long_votes"], 0)
 
+    def test_compression_increases_breakout_weight_but_does_not_create_votes(self):
+        strategy = {
+            "signal": "LONG", "long_score": 2, "short_score": 0,
+            "long_votes": 1, "short_votes": 0,
+            "strategies": [
+                {"name": "BREAKOUT", "direction": "LONG",
+                 "long_score": 2, "short_score": 0, "score": 2, "reasons": []},
+            ],
+        }
+        result = self.engine.apply(
+            strategy,
+            {"status": "OK", "regime": "VOLATILITY_COMPRESSION"},
+        )
+        self.assertEqual(result["signal"], "LONG")
+        self.assertEqual(result["long_votes"], 1)
+        self.assertEqual(
+            result["strategies"][0]["regime_weight"],
+            1.15,
+        )
+
     def test_unknown_regime_preserves_original_directional_scores(self):
         strategy = {"signal": "LONG", "long_score": 3, "short_score": 1,
                     "long_votes": 1, "short_votes": 1, "strategies": []}
