@@ -12,6 +12,8 @@ from position_sizing import calculate_position_size
 from backtest_statistics import evaluate_trade_sample
 from profitability_evidence import evaluate_profitability_evidence
 from signal_context_diagnostics import summarize_signal_context
+from execution_cost_engine import ExecutionCostEngine
+from orderbook_archive_loader import load_orderbook_snapshot
 
 
 class WalkForwardBacktester:
@@ -328,6 +330,7 @@ class WalkForwardBacktester:
         data_source="USER_SUPPLIED_CANDLES",
         trading_rules=None,
         cost_model=None,
+        orderbook_archive_root=None,
     ):
         """Evaluate sequential test folds; provider sees only the past prefix.
 
@@ -445,6 +448,76 @@ class WalkForwardBacktester:
                     trade["execution_class"] = "INVALID_INSTRUMENT_REJECTED"
                 else:
                     trade["execution_class"] = "UNCLASSIFIED"
+                if (
+                    orderbook_archive_root is not None
+                    and trade.get("position_size") is not None
+                    and isinstance(trading_rules, dict)
+                    and trading_rules.get("instrument_type") == "USDT_PERPETUAL"
+                ):
+                    # The next candle open is the simulated entry timestamp.
+                    # Only a Toobit snapshot at/before that instant is eligible.
+                    entry_time_ms = int(frame.iloc[entry_index]["time"])
+                    try:
+                        book_context = load_orderbook_snapshot(
+                            orderbook_archive_root,
+                            market,
+                            entry_time_ms,
+                            max_age_seconds=ExecutionCostEngine.MAX_BOOK_AGE_SECONDS,
+                        )
+                        if book_context.get("status") != "OK":
+                            observation = {
+                                "entry_quote_status": "UNAVAILABLE",
+                                "execution_cost_status": "UNAVAILABLE",
+                                "reason": book_context.get("reason"),
+                                "book_time": None,
+                                "book_age_seconds": None,
+                                "book_source": "TOOBIT_PERPETUAL_ORDER_BOOK_ARCHIVE",
+                            }
+                        else:
+                            book_context["contract_multiplier"] = float(
+                                trading_rules["contract_multiplier"]
+                            )
+                            fee_rate = (
+                                cost_model.get("fee_rate")
+                                if isinstance(cost_model, dict) else None
+                            )
+                            observation = ExecutionCostEngine.estimate_entry(
+                                market=market,
+                                direction=direction,
+                                planned_entry=entry_price,
+                                position_size=trade["position_size"],
+                                market_context=book_context,
+                                fee_rate=fee_rate,
+                                fee_source=(
+                                    cost_model.get("source")
+                                    if isinstance(cost_model, dict) else None
+                                ),
+                                now_ms=entry_time_ms,
+                            )
+                            observation["book_time"] = book_context["book_time"]
+                            observation["book_age_seconds"] = book_context["book_age_seconds"]
+                            observation["book_source"] = book_context["book_source"]
+                        observation["observation_type"] = (
+                            "ENTRY_TOP_OF_BOOK_OBSERVATION_NOT_EXECUTION"
+                        )
+                        trade["entry_execution_observation"] = observation
+                    except (OSError, ValueError, TypeError, KeyError) as error:
+                        trade["entry_execution_observation"] = {
+                            "entry_quote_status": "ARCHIVE_INVALID_OR_UNAVAILABLE",
+                            "execution_cost_status": "UNAVAILABLE",
+                            "reason": f"{type(error).__name__}: {error}",
+                            "observation_type": (
+                                "ENTRY_TOP_OF_BOOK_OBSERVATION_NOT_EXECUTION"
+                            ),
+                        }
+                elif orderbook_archive_root is not None:
+                    trade["entry_execution_observation"] = {
+                        "entry_quote_status": "POSITION_OR_INSTRUMENT_UNAVAILABLE",
+                        "execution_cost_status": "UNAVAILABLE",
+                        "observation_type": (
+                            "ENTRY_TOP_OF_BOOK_OBSERVATION_NOT_EXECUTION"
+                        ),
+                    }
                 trade.update({
                     "market": market,
                     "timeframe": timeframe,
