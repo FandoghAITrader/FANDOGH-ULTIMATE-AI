@@ -69,4 +69,5 @@ class QuarantinedPaperInstrumentTests(unittest.TestCase):
         self.assertIsNone(PaperMetrics.trade_net_metrics(record))
 
 
-if __name__ == "__main__":\n    unittest.main()
+if __name__ == "__main__":
+    unittest.main()
