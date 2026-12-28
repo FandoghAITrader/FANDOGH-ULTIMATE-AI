@@ -17,6 +17,7 @@ from signal_engine import SignalEngine
 from signal_validator import SignalValidator
 from market_intelligence import MarketIntelligence
 from market_regime_engine import MarketRegimeEngine
+from regime_consensus_engine import RegimeConsensusEngine
 from market_stress_engine import MarketStressEngine
 from cross_market_stress_engine import CrossMarketStressEngine
 from global_macro_event_monitor import GlobalMacroEventMonitor
@@ -105,6 +106,7 @@ class UltimateAI:
 
         self.market_intelligence = MarketIntelligence()
         self.market_stress_engine = MarketStressEngine(require_live_context=True)
+        self.regime_consensus_engine = RegimeConsensusEngine()
         self.cross_market_stress_engine = CrossMarketStressEngine()
         self.global_macro_monitor = GlobalMacroEventMonitor()
         self.global_crisis_monitor = GlobalCrisisNewsMonitor()
@@ -1603,6 +1605,17 @@ class UltimateAI:
             if self.valid_number(candidate_crisis_multiplier):
                 crisis_multiplier = min(1.0, max(0.0, float(candidate_crisis_multiplier)))
 
+        regime_consensus = item.get("regime_consensus", {})
+        regime_consensus_multiplier = 1.0
+        if isinstance(regime_consensus, dict):
+            candidate_regime_multiplier = regime_consensus.get(
+                "risk_multiplier", 1.0
+            )
+            if self.valid_number(candidate_regime_multiplier):
+                regime_consensus_multiplier = min(
+                    1.0, max(0.0, float(candidate_regime_multiplier))
+                )
+
         cross_market_stress = item.get("cross_market_stress", {})
         cross_market_multiplier = 1.0
         if isinstance(cross_market_stress, dict):
@@ -1620,6 +1633,7 @@ class UltimateAI:
         combined_environment_multiplier = (
             stress_multiplier
             * cross_market_multiplier
+            * regime_consensus_multiplier
             * global_event_multiplier
         )
         if combined_environment_multiplier <= 0:
@@ -1634,6 +1648,7 @@ class UltimateAI:
         adaptive_budget["pre_environment_risk_amount"] = adaptive_budget["risk_amount"]
         adaptive_budget["market_stress_multiplier"] = stress_multiplier
         adaptive_budget["cross_market_stress_multiplier"] = cross_market_multiplier
+        adaptive_budget["regime_consensus_multiplier"] = regime_consensus_multiplier
         adaptive_budget["global_macro_multiplier"] = macro_multiplier
         adaptive_budget["global_crisis_multiplier"] = crisis_multiplier
         adaptive_budget["global_event_multiplier"] = global_event_multiplier
@@ -1744,6 +1759,19 @@ class UltimateAI:
             "market_regime_direction": market_regime.get("direction"),
             "market_regime_atr_ratio": market_regime.get("atr_ratio"),
             "market_regime_efficiency": market_regime.get("trend_efficiency"),
+            "regime_consensus_status": (
+                regime_consensus.get("status")
+                if isinstance(regime_consensus, dict) else "UNKNOWN"
+            ),
+            "regime_consensus_multiplier": regime_consensus_multiplier,
+            "regime_consensus_reasons": (
+                regime_consensus.get("reasons", [])
+                if isinstance(regime_consensus, dict) else []
+            ),
+            "regime_consensus_timeframes": (
+                regime_consensus.get("timeframe_regimes", {})
+                if isinstance(regime_consensus, dict) else {}
+            ),
             "market_stress_status": (
                 market_stress.get("status")
                 if isinstance(market_stress, dict) else "UNKNOWN"
@@ -2495,6 +2523,63 @@ class UltimateAI:
                     if not isinstance(timeframe_data, dict):
                         logger.warning("%s: timeframe data unavailable", market)
                         continue
+
+                    # Build one regime snapshot per closed timeframe. 4h and
+                    # 1h anchor risk consensus; 15m is a smaller modifier.
+                    try:
+                        regime_snapshots = {}
+                        for regime_timeframe in ("4h", "1h", "15m"):
+                            raw_regime_candles = (
+                                main_candles if regime_timeframe == "15m"
+                                else timeframe_data.get(regime_timeframe)
+                            )
+                            if not isinstance(raw_regime_candles, (list, tuple, pd.DataFrame)):
+                                continue
+                            try:
+                                regime_candles = self.normalize_candles(
+                                    raw_regime_candles
+                                )
+                                regime_indicators = TechnicalIndicators.calculate(
+                                    regime_candles
+                                )
+                                regime_snapshots[regime_timeframe] = (
+                                    MarketRegimeEngine().analyze(
+                                        regime_candles, regime_indicators
+                                    )
+                                )
+                            except Exception:
+                                logger.exception(
+                                    "%s %s regime snapshot failed",
+                                    market, regime_timeframe,
+                                )
+                        consensus_engine = getattr(
+                            self, "regime_consensus_engine",
+                            RegimeConsensusEngine(),
+                        )
+                        regime_consensus = consensus_engine.analyze(
+                            regime_snapshots
+                        )
+                        item["regime_consensus"] = regime_consensus
+                        logger.info(
+                            "%s | MULTI-TIMEFRAME REGIME CONSENSUS | "
+                            "status=%s multiplier=%s reasons=%s regimes=%s",
+                            market,
+                            regime_consensus.get("status"),
+                            regime_consensus.get("risk_multiplier"),
+                            regime_consensus.get("reasons"),
+                            regime_consensus.get("timeframe_regimes"),
+                        )
+                    except Exception:
+                        logger.exception(
+                            "%s multi-timeframe regime consensus failed", market
+                        )
+                        item["regime_consensus"] = {
+                            "status": "UNKNOWN",
+                            "risk_multiplier": 1.0,
+                            "reasons": ["REGIME_CONSENSUS_MONITOR_EXCEPTION"],
+                            "timeframe_regimes": {},
+                            "mode": "PAPER_ONLY",
+                        }
 
                     for signal_timeframe in self.SIGNAL_TIMEFRAMES:
                         raw_candles = timeframe_data.get(signal_timeframe)
