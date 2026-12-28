@@ -87,9 +87,12 @@ class OpportunityAssessmentEngine:
         if not isinstance(execution_cost, dict) or execution_cost.get("entry_quote_status") != "OK":
             return {"status": "UNAVAILABLE", "score": None, "reason": "FRESH_ENTRY_QUOTE_UNAVAILABLE"}
         spread_atr = cls._number(execution_cost.get("entry_spread_atr"))
-        adverse_atr = cls._number(execution_cost.get("entry_adverse_vs_plan_atr"))
+        raw_adverse_atr = execution_cost.get("entry_adverse_vs_plan_atr")
+        adverse_atr = cls._number(raw_adverse_atr)
         if spread_atr is None or spread_atr < 0:
             return {"status": "UNAVAILABLE", "score": None, "reason": "SPREAD_ATR_UNAVAILABLE"}
+        if raw_adverse_atr is not None and adverse_atr is None:
+            return {"status": "UNAVAILABLE", "score": None, "reason": "INVALID_ADVERSE_ATR"}
         if adverse_atr is not None and adverse_atr < 0:
             return {"status": "UNAVAILABLE", "score": None, "reason": "INVALID_ADVERSE_ATR"}
         normalized_cost = max(spread_atr, adverse_atr or 0.0)
