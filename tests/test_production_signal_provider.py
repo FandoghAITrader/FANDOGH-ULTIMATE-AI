@@ -169,7 +169,7 @@ class ProductionSignalProviderTests(unittest.TestCase):
                 market="BTC/USD",
                 timeframe_candles={},
                 tick_size=0.1,
-                trading_rules={"symbol": "BTCUSDT"},
+                trading_rules={"symbol": "BTC-SWAP-USDT", "instrument_type": "USDT_PERPETUAL"},
                 data_source="TEST_FIXTURE",
                 signal_timeframe="1h",
             )
@@ -191,7 +191,7 @@ class ProductionSignalProviderTests(unittest.TestCase):
             market="XAU/USD",
             timeframe_candles={},
             tick_size=0.01,
-            trading_rules={"symbol": "XAU-SWAP-USDT"},
+            trading_rules={"symbol": "XAU-SWAP-USDT", "instrument_type": "USDT_PERPETUAL"},
             data_source="TEST",
             signal_timeframe="1h",
             ai=WaitingAI(),
