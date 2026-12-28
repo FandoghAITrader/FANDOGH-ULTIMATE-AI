@@ -19,7 +19,8 @@ ARCHIVE_WORKFLOW_FILE = "archive-toobit-history.yml"
 ARCHIVE_STALE_AFTER = timedelta(minutes=35)
 ORDERBOOK_WORKFLOW_NAME = "Toobit Perpetual Order Book Archive"
 ORDERBOOK_WORKFLOW_FILE = "archive-toobit-orderbook.yml"
-ORDERBOOK_STALE_AFTER = timedelta(minutes=20)
+ORDERBOOK_STALE_AFTER = timedelta(minutes=12)
+ORDERBOOK_DISPATCH_COOLDOWN = timedelta(minutes=10)
 ALERT_TITLE = "[WATCHDOG] FANDOGH scheduled scans need attention"
 STALE_AFTER = timedelta(minutes=20)
 API_ROOT = "https://api.github.com"
@@ -142,7 +143,7 @@ def evaluate_orderbook_archive_health(scheduled_runs, now=None):
     candidates = [
         item for item in (scheduled_runs or [])
         if item.get("name") == ORDERBOOK_WORKFLOW_NAME
-        and item.get("event") == "schedule"
+        and item.get("event") in ("schedule", "workflow_dispatch")
         and item.get("head_branch", "main") == "main"
     ]
     candidates.sort(
@@ -175,6 +176,62 @@ def evaluate_orderbook_archive_health(scheduled_runs, now=None):
         "detail": detail,
     }
 
+
+
+def should_dispatch_orderbook_archive(runs, now=None):
+    """Return whether the read-only archive collector needs a safe recovery dispatch."""
+    now = now or datetime.now(timezone.utc)
+    candidates = [
+        item for item in (runs or [])
+        if item.get("name") == ORDERBOOK_WORKFLOW_NAME
+        and item.get("event") in ("schedule", "workflow_dispatch")
+        and item.get("head_branch", "main") == "main"
+    ]
+    if any(item.get("status") in ("queued", "in_progress") for item in candidates):
+        return False
+
+    dispatches = [
+        item for item in candidates if item.get("event") == "workflow_dispatch"
+    ]
+    dispatches.sort(
+        key=lambda item: parse_timestamp(item.get("created_at"))
+        or datetime.min.replace(tzinfo=timezone.utc),
+        reverse=True,
+    )
+    if dispatches:
+        last_dispatch = parse_timestamp(dispatches[0].get("created_at"))
+        if last_dispatch and now - last_dispatch < ORDERBOOK_DISPATCH_COOLDOWN:
+            return False
+
+    completed = [item for item in candidates if item.get("status") == "completed"]
+    completed.sort(
+        key=lambda item: parse_timestamp(item.get("created_at"))
+        or datetime.min.replace(tzinfo=timezone.utc),
+        reverse=True,
+    )
+    if not completed:
+        return True
+
+    latest = completed[0]
+    created = parse_timestamp(latest.get("created_at"))
+    age = now - created if created else None
+    if latest.get("conclusion") == "success" and age is not None and age <= ORDERBOOK_STALE_AFTER:
+        return False
+    return True
+
+
+def dispatch_orderbook_archive(repo, token, runs, now=None):
+    """Dispatch only the read-only Toobit perpetual depth collector when stale."""
+    if not should_dispatch_orderbook_archive(runs, now=now):
+        return False
+    api_request(
+        "POST",
+        f"/repos/{repo}/actions/workflows/{ORDERBOOK_WORKFLOW_FILE}/dispatches",
+        token,
+        {"ref": "main"},
+    )
+    print("FANDOGH watchdog: stale order-book archive recovery dispatched.")
+    return True
 
 def api_request(method, path, token, payload=None):
     body = json.dumps(payload).encode("utf-8") if payload is not None else None
@@ -217,8 +274,9 @@ def issue_body(incident):
         f"- Run ID: {incident.get('run_id') or 'n/a'}\n"
         f"- Details: {incident['detail']}\n"
         f"- Actions: {incident['url']}\n\n"
-        "Read-only monitor: it does not dispatch the trading workflow, change "
-        "PAPER records, or place exchange orders."
+        "Read-only monitor: it may dispatch only the read-only order-book archive "
+        "collector for recovery. It never dispatches the trading workflow, changes "
+        "PAPER records, or places exchange orders."
     )
 
 
@@ -276,14 +334,16 @@ def main():
         "GET", f"/repos/{repo}/actions/workflows/{ARCHIVE_WORKFLOW_FILE}/runs?{archive_query}", token
     )
     archive_incident = evaluate_archive_health(archive_data.get("workflow_runs", []))
+    orderbook_query = urlencode({"branch": "main", "per_page": 20})
     orderbook_data = api_request(
         "GET",
-        f"/repos/{repo}/actions/workflows/{ORDERBOOK_WORKFLOW_FILE}/runs?{archive_query}",
+        f"/repos/{repo}/actions/workflows/{ORDERBOOK_WORKFLOW_FILE}/runs?{orderbook_query}",
         token,
     )
-    orderbook_incident = evaluate_orderbook_archive_health(
-        orderbook_data.get("workflow_runs", [])
-    )
+    orderbook_runs = orderbook_data.get("workflow_runs", [])
+    orderbook_incident = evaluate_orderbook_archive_health(orderbook_runs)
+    if orderbook_incident:
+        dispatch_orderbook_archive(repo, token, orderbook_runs)
     incidents = [
         item for item in (
             primary_incident, archive_incident, orderbook_incident
