@@ -1,0 +1,63 @@
+import os
+import sys
+import unittest
+from datetime import datetime, timedelta, timezone
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".github", "scripts"))
+from watchdog_intelligence import diagnose_failure, assess_operational_risk, collect_independent_incidents
+
+
+class WatchdogIntelligenceTests(unittest.TestCase):
+    def setUp(self):
+        self.now = datetime(2026, 12, 29, 0, 0, tzinfo=timezone.utc)
+
+    def test_diagnoses_rate_limit_from_explicit_log_evidence(self):
+        result = diagnose_failure({"name": "archive"}, log_excerpt="HTTP 429 API rate limit")
+        self.assertEqual(result["category"], "rate_limit")
+        self.assertEqual(result["confidence"], "medium")
+        self.assertIn("backoff", result["recommended_action"])
+
+    def test_diagnoses_data_quality_and_prescribes_quarantine(self):
+        result = diagnose_failure({"name": "archive"}, log_excerpt="stale data coverage gap")
+        self.assertEqual(result["category"], "data_quality")
+        self.assertIn("Quarantine", result["recommended_action"])
+
+    def test_unknown_failure_is_not_overconfident(self):
+        result = diagnose_failure({"name": "mystery"}, jobs=[])
+        self.assertEqual(result["category"], "unknown")
+        self.assertEqual(result["confidence"], "low")
+        self.assertTrue(result["is_heuristic"])
+
+    def test_failed_steps_are_included_as_evidence(self):
+        result = diagnose_failure({"name": "workflow"}, jobs=[{"steps": [
+            {"name": "Run unit tests", "conclusion": "failure"}
+        ]}])
+        self.assertTrue(any("Run unit tests" in item for item in result["evidence"]))
+
+    def test_repeated_failures_raise_operational_risk(self):
+        runs = [{
+            "name": "FANDOGH ULTIMATE AI", "status": "completed", "conclusion": "failure",
+            "created_at": (self.now - timedelta(minutes=i * 10)).isoformat()
+        } for i in range(3)]
+        result = assess_operational_risk(runs, self.now)
+        self.assertEqual(result["level"], "high")
+        self.assertEqual(result["failed_runs"], 3)
+        self.assertFalse(result["is_prediction"])
+
+    def test_old_runs_are_excluded_from_risk_window(self):
+        runs = [{
+            "name": "old", "status": "completed", "conclusion": "failure",
+            "created_at": (self.now - timedelta(hours=8)).isoformat()
+        }]
+        self.assertEqual(assess_operational_risk(runs, self.now)["failed_runs"], 0)
+
+    def test_incidents_are_independent_and_deduplicated(self):
+        items = [{"kind": "failed_run", "run_id": 1}, {"kind": "archive_failed_run", "run_id": 2},
+                 {"kind": "failed_run", "run_id": 1}]
+        result = collect_independent_incidents(items)
+        self.assertEqual(len(result), 2)
+        self.assertEqual({item["kind"] for item in result}, {"failed_run", "archive_failed_run"})
+
+
+if __name__ == "__main__":
+    unittest.main()
