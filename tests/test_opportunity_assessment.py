@@ -87,6 +87,53 @@ class OpportunityAssessmentTests(unittest.TestCase):
         self.assertEqual(result["components"]["execution_cost"]["status"], "UNAVAILABLE")
         self.assertIsNone(result["score"])
 
+
+    def test_missing_adverse_cost_does_not_count_as_complete_evidence(self):
+        direction, liquidity, regime, cost = evidence()
+        cost["entry_adverse_vs_plan_atr"] = None
+
+        result = self.engine.evaluate(direction, liquidity, regime, cost)
+
+        self.assertEqual(result["components"]["execution_cost"]["status"], "UNAVAILABLE")
+        self.assertEqual(result["components"]["execution_cost"]["reason"], "ADVERSE_ATR_UNAVAILABLE")
+        self.assertEqual(result["status"], "PARTIAL")
+        self.assertIsNone(result["score"])
+        self.assertEqual(result["coverage"], 0.6667)
+
+    def test_actual_liquidity_engine_labels_are_handled_conservatively(self):
+        direction, liquidity, regime, cost = evidence()
+        liquidity["sweep_quality"] = "INSUFFICIENT_ATR_HISTORY"
+
+        result = self.engine.evaluate(direction, liquidity, regime, cost)
+
+        self.assertEqual(result["components"]["liquidity"]["status"], "UNAVAILABLE")
+        self.assertEqual(result["status"], "PARTIAL")
+        self.assertIsNone(result["score"])
+
+    def test_actual_regime_consensus_snapshot_shape_is_supported(self):
+        direction, liquidity, regime, cost = evidence()
+        regime["timeframe_regimes"] = {
+            "4h": {
+                "regime": "TRENDING",
+                "direction": "BULLISH",
+                "transition_state": "NONE",
+                "transition_direction": "UNKNOWN",
+                "transition_strength": "UNKNOWN",
+            },
+            "1h": {
+                "regime": "TRENDING",
+                "direction": "BULLISH",
+                "transition_state": "NONE",
+                "transition_direction": "UNKNOWN",
+                "transition_strength": "UNKNOWN",
+            },
+        }
+
+        result = self.engine.evaluate(direction, liquidity, regime, cost)
+
+        self.assertEqual(result["components"]["regime"]["score"], 100.0)
+        self.assertEqual(result["status"], "COMPLETE")
+
     def test_invalid_adverse_cost_is_not_silently_ignored(self):
         direction, liquidity, regime, cost = evidence()
         cost["entry_adverse_vs_plan_atr"] = float("nan")
