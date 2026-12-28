@@ -1,6 +1,7 @@
 import csv
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from unittest.mock import patch
 from pathlib import Path
 
@@ -151,6 +152,67 @@ class ArchiveIntegrityAuditTests(unittest.TestCase):
         self.assertTrue(report["targets"]["4h_60d"]["auxiliary_archive_ready"])
         self.assertFalse(report["targets"]["1h_90d"]["auxiliary_archive_ready"])
         self.assertFalse(report["targets"]["4h_90d"]["auxiliary_archive_ready"])
+
+    def test_target_readiness_reports_conditional_collection_estimates(self):
+        last_closed = datetime.fromtimestamp(
+            (self.now_ms - 900_000) / 1000, timezone.utc
+        ).isoformat()
+
+        def fake_audit(root, market_key, interval, interval_ms, now_ms=None):
+            return {
+                "market": market_key,
+                "interval": interval,
+                "status": "INTEGRITY_OK",
+                "freshness_status": "FRESH",
+                "coverage_days": 8.0 if interval == "5m" else 30.0,
+                "last_closed_candle_utc": last_closed,
+            }
+
+        with patch("scripts.audit_market_history_archive.audit_feed", side_effect=fake_audit):
+            report = audit_archive(self.root, now_ms=self.now_ms)
+
+        one_hour = report["targets"]["1h_90d"]
+        self.assertAlmostEqual(
+            one_hour["markets"]["BTC_USDT_PERPETUAL"]["feeds"]["5m"][
+                "additional_contiguous_collection_days"
+            ],
+            71.75,
+        )
+        self.assertEqual(
+            one_hour["markets"]["BTC_USDT_PERPETUAL"]["feeds"]["5m"]["estimate_status"],
+            "CONDITIONAL_ON_CONTIGUOUS_COLLECTION",
+        )
+        four_hour = report["targets"]["4h_90d"]
+        self.assertAlmostEqual(
+            four_hour["markets"]["BTC_USDT_PERPETUAL"]["feeds"]["15m"][
+                "additional_contiguous_collection_days"
+            ],
+            18.791667,
+        )
+        self.assertIsNotNone(four_hour["estimated_ready_at_utc"])
+        self.assertIn("uninterrupted", four_hour["estimate_note"])
+
+    def test_unhealthy_feed_has_no_readiness_eta(self):
+        def fake_audit(root, market_key, interval, interval_ms, now_ms=None):
+            return {
+                "market": market_key,
+                "interval": interval,
+                "status": "STALE",
+                "freshness_status": "STALE",
+                "coverage_days": 30.0,
+                "last_closed_candle_utc": datetime.fromtimestamp(
+                    (self.now_ms - 20 * interval_ms) / 1000, timezone.utc
+                ).isoformat(),
+            }
+
+        with patch("scripts.audit_market_history_archive.audit_feed", side_effect=fake_audit):
+            report = audit_archive(self.root, now_ms=self.now_ms)
+
+        feed = report["targets"]["4h_90d"]["markets"]["BTC_USDT_PERPETUAL"]["feeds"]["15m"]
+        self.assertIsNone(feed["additional_contiguous_collection_days"])
+        self.assertIsNone(feed["estimated_ready_at_utc"])
+        self.assertEqual(feed["estimate_status"], "BLOCKED_UNHEALTHY_OR_MISSING_FEED")
+        self.assertIsNone(report["targets"]["4h_90d"]["estimated_ready_at_utc"])
 
     def test_audit_feed_mapping_matches_collector_perpetual_contracts(self):
         expected = {
