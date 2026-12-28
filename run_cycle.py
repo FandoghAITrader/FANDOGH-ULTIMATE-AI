@@ -1453,7 +1453,7 @@ def save_performance_state_or_fail(performance, exception_active=False):
             ) from error
 
 
-def build_cycle_health_summary(market_results, markets, analyzed_timeframes):
+def build_cycle_health_summary(\n    market_results, markets, analyzed_timeframes,\n    risk_budget_available=None, funding_reconciliation=None,\n):
     """Render a truthful per-market PAPER cycle health summary for GitHub Actions."""
     market_results = market_results if isinstance(market_results, dict) else {}
     available = [
@@ -1465,7 +1465,15 @@ def build_cycle_health_summary(market_results, markets, analyzed_timeframes):
     expected_timeframes = len(markets) * 2
     if not available or analyzed_timeframes <= 0:
         status = "FAILED"
-    elif unavailable or analyzed_timeframes < expected_timeframes:
+    elif (
+        unavailable
+        or analyzed_timeframes < expected_timeframes
+        or risk_budget_available is False
+        or (
+            isinstance(funding_reconciliation, dict)
+            and int(funding_reconciliation.get("failed", 0) or 0) > 0
+        )
+    ):
         status = "DEGRADED"
     else:
         status = "HEALTHY"
@@ -1476,6 +1484,8 @@ def build_cycle_health_summary(market_results, markets, analyzed_timeframes):
         f"- Overall status: **{status}**",
         f"- Successfully analyzed market/timeframes: **{analyzed_timeframes}**",
         f"- Markets with valid source data: **{len(available)}/{len(markets)}**",
+        f"- Portfolio risk budget: **{'AVAILABLE' if risk_budget_available is True else 'UNAVAILABLE / NOT VERIFIED' if risk_budget_available is False else 'NOT REPORTED'}**",
+        f"- Funding reconciliation failures: **{int(funding_reconciliation.get('failed', 0) or 0) if isinstance(funding_reconciliation, dict) else 'NOT REPORTED'}**",
         "",
         "| Market | Data status | Detail |",
         "|---|---|---|",
@@ -1508,11 +1518,11 @@ def run_cycle():
 
     try:
         # Read-only risk audit runs even when no signal candidate is produced.
-        log_portfolio_risk_snapshot(bot)
+        risk_budget = log_portfolio_risk_snapshot(bot)
         bot.deliver_pending_notifications()
 
         # Reconcile closed PAPER futures before this cycle's market scan.
-        reconcile_closed_paper_funding(bot)
+        funding_reconciliation = reconcile_closed_paper_funding(bot)
 
         try:
             market_results = fetch_market_data()
@@ -1695,7 +1705,11 @@ def run_cycle():
                 )
 
         cycle_summary = build_cycle_health_summary(
-            market_results, bot.MARKETS, analyzed_timeframes
+            market_results,
+            bot.MARKETS,
+            analyzed_timeframes,
+            risk_budget_available=risk_budget is not None,
+            funding_reconciliation=funding_reconciliation,
         )
         append_github_step_summary(cycle_summary)
         logger.info("%s", cycle_summary)
