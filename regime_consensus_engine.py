@@ -204,6 +204,36 @@ class RegimeConsensusEngine:
             transition_risk_multiplier = min(transition_risk_multiplier, 0.65)
             reasons.append("HIGHER_TIMEFRAME_TRANSITION_CONFLICT_RISK_HAIRCUT")
 
+        # A volatility release is a regime hand-off, not yet proof of a
+        # stable breakout. Reduce PAPER exposure until price action confirms.
+        compression_release_count = sum(
+            state == "COMPRESSION_RELEASE" for state in high_frame_states
+        )
+        if compression_release_count == 2:
+            transition_risk_multiplier = min(transition_risk_multiplier, 0.85)
+            reasons.append("BOTH_HIGHER_TIMEFRAMES_COMPRESSION_RELEASE_RISK_HAIRCUT")
+        elif compression_release_count == 1:
+            transition_risk_multiplier = min(transition_risk_multiplier, 0.90)
+            reasons.append("ONE_HIGHER_TIMEFRAME_COMPRESSION_RELEASE_RISK_HAIRCUT")
+
+        # Early directional changes are useful to detect, but one isolated
+        # timeframe crossover should not be sized like an established trend.
+        early_states = {
+            "DIRECTIONAL_CROSSOVER_CANDIDATE", "RANGE_TO_TREND_EARLY",
+        }
+        early_directions = [
+            snapshot["transition_direction"]
+            for snapshot in high_frames
+            if snapshot["transition_state"] in early_states
+            and snapshot["transition_direction"] in {"BULLISH", "BEARISH"}
+        ]
+        if len(early_directions) == 2 and early_directions[0] == early_directions[1]:
+            transition_risk_multiplier = min(transition_risk_multiplier, 0.90)
+            reasons.append("BOTH_HIGHER_TIMEFRAMES_EARLY_TREND_RISK_HAIRCUT")
+        elif len(early_directions) == 1:
+            transition_risk_multiplier = min(transition_risk_multiplier, 0.95)
+            reasons.append("SINGLE_HIGHER_TIMEFRAME_EARLY_TREND_RISK_HAIRCUT")
+
         if fifteen_transition in weakening_transitions:
             transition_risk_multiplier = min(transition_risk_multiplier, 0.90)
             reasons.append("LOWER_TIMEFRAME_TREND_WEAKENING_RISK_HAIRCUT")
