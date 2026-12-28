@@ -269,7 +269,7 @@ class ExecutionWatchdogTests(unittest.TestCase):
     def test_manual_or_non_main_orderbook_runs_do_not_count(self):
         runs = [
             {"name": "Toobit Perpetual Order Book Archive", "event": "workflow_dispatch",
-             "head_branch": "main", "created_at": self.now.isoformat()},
+             "head_branch": "feature/test", "created_at": self.now.isoformat()},
             {"name": "Toobit Perpetual Order Book Archive", "event": "schedule",
              "head_branch": "feature/test", "created_at": self.now.isoformat()},
         ]
