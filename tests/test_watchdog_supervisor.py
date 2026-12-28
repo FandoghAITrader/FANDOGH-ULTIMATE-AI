@@ -4,6 +4,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".github", "scripts"))
+from sentinel_report import build_checks
 from watchdog_supervisor import (
     aggregate_health,
     build_supervisor_report,
@@ -104,6 +105,55 @@ class SentinelSupervisorTests(unittest.TestCase):
         self.assertFalse(report["spot_data_allowed"])
         self.assertTrue(report["merge_requires_approval"])
 
+
+
+    def test_collector_selects_latest_scheduled_main_run_only(self):
+        runs = [
+            {"name": "FANDOGH ULTIMATE AI", "event": "schedule", "head_branch": "main",
+             "status": "completed", "conclusion": "failure",
+             "created_at": (self.now - timedelta(minutes=8)).isoformat(), "id": 10},
+            {"name": "FANDOGH ULTIMATE AI", "event": "schedule", "head_branch": "main",
+             "status": "completed", "conclusion": "success",
+             "created_at": (self.now - timedelta(minutes=2)).isoformat(), "id": 11},
+            {"name": "FANDOGH ULTIMATE AI", "event": "workflow_dispatch", "head_branch": "main",
+             "status": "completed", "conclusion": "failure",
+             "created_at": self.now.isoformat(), "id": 12},
+            {"name": "FANDOGH ULTIMATE AI", "event": "schedule", "head_branch": "feature",
+             "status": "completed", "conclusion": "failure",
+             "created_at": self.now.isoformat(), "id": 13},
+        ]
+        checks = build_checks(runs, self.now)
+        paper = next(item for item in checks if item["name"] == "FANDOGH ULTIMATE AI")
+        self.assertEqual(paper["status"], "healthy")
+        self.assertIn("run_id=11", paper["detail"])
+
+    def test_collector_reports_missing_workflow_as_unknown(self):
+        checks = build_checks([], self.now)
+        self.assertTrue(checks)
+        self.assertTrue(all(item["status"] == "unknown" for item in checks))
+
+    def test_collector_reports_failed_latest_scheduled_run(self):
+        runs = [{
+            "name": "Toobit Perpetual Order Book Archive", "event": "schedule",
+            "head_branch": "main", "status": "completed", "conclusion": "failure",
+            "created_at": self.now.isoformat(), "id": 44,
+            "html_url": "https://github.com/example/run/44",
+        }]
+        checks = build_checks(runs, self.now)
+        orderbook = next(item for item in checks
+                         if item["name"] == "Toobit Perpetual Order Book Archive")
+        self.assertEqual(orderbook["status"], "failed")
+        self.assertEqual(orderbook["evidence_ref"], "https://github.com/example/run/44")
+
+    def test_collector_downgrades_queued_workflow_to_degraded(self):
+        runs = [{
+            "name": "FANDOGH Failure Triage", "event": "schedule",
+            "head_branch": "main", "status": "queued", "conclusion": None,
+            "created_at": self.now.isoformat(), "id": 45,
+        }]
+        checks = build_checks(runs, self.now)
+        triage = next(item for item in checks if item["name"] == "FANDOGH Failure Triage")
+        self.assertEqual(triage["status"], "degraded")
 
 if __name__ == "__main__":
     unittest.main()
