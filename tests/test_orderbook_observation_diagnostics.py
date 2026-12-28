@@ -100,5 +100,19 @@ class OrderBookObservationDiagnosticsTests(unittest.TestCase):
         )
         self.assertFalse(result["profitability_claim"])
 
+
+    def test_reads_real_entry_execution_engine_spread_field(self):
+        result = summarize_orderbook_observations([
+            {"entry_execution_observation": {
+                "entry_quote_status": "OK",
+                "entry_quote_side": "ASK",
+                "book_age_seconds": 4.0,
+                "entry_quote_spread_bps": 2.25,
+            }}
+        ])
+        self.assertEqual(result["valid_quote_count"], 1)
+        self.assertEqual(result["spread_bps"]["count"], 1)
+        self.assertEqual(result["spread_bps"]["median"], 2.25)
+
 if __name__ == "__main__":
     unittest.main()
