@@ -3,7 +3,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from scripts.archive_toobit_history import SYMBOLS as COLLECTOR_SYMBOLS
 from scripts.audit_market_history_archive import (
+    FEEDS,
     REQUIRED_BACKTEST_DAYS,
     _coverage_days,
     audit_archive,
@@ -40,12 +42,12 @@ class ArchiveIntegrityAuditTests(unittest.TestCase):
 
     def test_complete_feed_is_clean(self):
         interval = 300_000
-        self.write_feed("BTC_USDT_SPOT", "5m", [
+        self.write_feed("BTC_USDT_PERPETUAL", "5m", [
             self.candle(1_800_000_000_000 - 2 * interval),
             self.candle(1_800_000_000_000 - interval),
         ], day="2027-01-15")
         report = audit_feed(
-            self.root, "BTC_USDT_SPOT", "5m", interval,
+            self.root, "BTC_USDT_PERPETUAL", "5m", interval,
             now_ms=1_800_000_000_000,
         )
         self.assertEqual(report["status"], "INTEGRITY_OK")
@@ -56,12 +58,12 @@ class ArchiveIntegrityAuditTests(unittest.TestCase):
 
     def test_missing_candle_is_reported(self):
         interval = 300_000
-        self.write_feed("BTC_USDT_SPOT", "5m", [
+        self.write_feed("BTC_USDT_PERPETUAL", "5m", [
             self.candle(1_800_000_000_000 - 3 * interval),
             self.candle(1_800_000_000_000 - interval),
         ], day="2027-01-15")
         report = audit_feed(
-            self.root, "BTC_USDT_SPOT", "5m", interval,
+            self.root, "BTC_USDT_PERPETUAL", "5m", interval,
             now_ms=1_800_000_000_000,
         )
         self.assertEqual(report["status"], "ISSUES_FOUND")
@@ -71,9 +73,9 @@ class ArchiveIntegrityAuditTests(unittest.TestCase):
     def test_duplicate_timestamp_is_reported(self):
         interval = 300_000
         row = self.candle(1_800_000_000_000 - interval)
-        self.write_feed("BTC_USDT_SPOT", "5m", [row, row], day="2027-01-15")
+        self.write_feed("BTC_USDT_PERPETUAL", "5m", [row, row], day="2027-01-15")
         report = audit_feed(
-            self.root, "BTC_USDT_SPOT", "5m", interval,
+            self.root, "BTC_USDT_PERPETUAL", "5m", interval,
             now_ms=1_800_000_000_000,
         )
         self.assertEqual(report["duplicate_count"], 1)
@@ -83,9 +85,9 @@ class ArchiveIntegrityAuditTests(unittest.TestCase):
         interval = 300_000
         row = self.candle(1_800_000_000_000 - interval)
         row["high"] = "98"
-        self.write_feed("BTC_USDT_SPOT", "5m", [row], day="2027-01-15")
+        self.write_feed("BTC_USDT_PERPETUAL", "5m", [row], day="2027-01-15")
         report = audit_feed(
-            self.root, "BTC_USDT_SPOT", "5m", interval,
+            self.root, "BTC_USDT_PERPETUAL", "5m", interval,
             now_ms=1_800_000_000_000,
         )
         self.assertEqual(report["status"], "ISSUES_FOUND")
@@ -99,6 +101,18 @@ class ArchiveIntegrityAuditTests(unittest.TestCase):
         self.assertFalse(report["backtest_ready"])
         self.assertEqual(report["backtest_readiness"], "COLLECTING_HISTORY")
         self.assertTrue(all(feed["days_remaining_for_backtest"] == 90 for feed in report["feeds"]))
+
+
+    def test_audit_feed_mapping_matches_collector_perpetual_contracts(self):
+        expected = {
+            "BTC_USDT_PERPETUAL": "BTC-SWAP-USDT",
+            "XAU_USDT_PERPETUAL": "XAU-SWAP-USDT",
+        }
+        self.assertEqual(
+            {key: value["symbol"] for key, value in FEEDS.items()},
+            expected,
+        )
+        self.assertEqual(COLLECTOR_SYMBOLS, expected)
 
     def test_coverage_days_uses_inclusive_candle_duration(self):
         interval = 300_000
