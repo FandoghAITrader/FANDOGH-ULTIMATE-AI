@@ -28,7 +28,11 @@ def evaluate_event(event_name, event_payload, scheduled_runs, now=None):
     now = now or datetime.now(timezone.utc)
     if event_name == "workflow_run":
         run = event_payload.get("workflow_run", {})
-        if run.get("name") != WORKFLOW_NAME or run.get("conclusion") == "success":
+        if (
+            run.get("name") != WORKFLOW_NAME
+            or run.get("event") != "schedule"
+            or run.get("conclusion") == "success"
+        ):
             return None
         return {
             "kind": "failed_run", "run_id": run.get("id"),
@@ -138,6 +142,10 @@ def main():
         payload = json.load(handle)
 
     if event_name == "workflow_run":
+        event_run = payload.get("workflow_run", {})
+        if event_run.get("event") != "schedule":
+            print("FANDOGH watchdog: manual/non-scheduled run ignored.")
+            return
         incident = evaluate_event(event_name, payload, [])
     else:
         query = urlencode({"event": "schedule", "branch": "main", "per_page": 20})
