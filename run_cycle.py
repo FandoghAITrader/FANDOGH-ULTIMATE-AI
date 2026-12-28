@@ -439,15 +439,47 @@ def monitoring_report(bot, market_results):
         current, current_candle = latest_market_price(item, bot)
 
         if status == "REVIEW_REQUIRED":
+            evaluation_status = str(
+                record.get("evaluation_status") or "REVIEW_REQUIRED"
+            )
+            review_reason = str(record.get("review_reason") or "").strip()
+
+            if evaluation_status == "AMBIGUOUS_SAME_CANDLE":
+                reason_text = (
+                    "علت: حد سود و حد ضرر در یک کندل لمس شده‌اند؛ "
+                    "ترتیب برخورد از داده OHLC قابل تشخیص نیست.\n"
+                    f"🕯 کندل مبهم: "
+                    f"{timestamp_text(record.get('ambiguous_candle_time'))}"
+                )
+            elif evaluation_status == "INSTRUMENT_SOURCE_MISMATCH":
+                reason_text = (
+                    "علت: اطلاعات منبع یا مشخصات قرارداد فیوچرز با قرارداد "
+                    "معتبر Toobit تطبیق ندارد. این سابقه قرنطینه شده و "
+                    "ریسک PAPER آن تا بررسی دستی آزاد نمی‌شود."
+                )
+            else:
+                reason_text = (
+                    f"علت: وضعیت نیازمند بررسی ({evaluation_status})."
+                )
+
+            if review_reason:
+                reason_text += f"\nجزئیات: {review_reason}"
+
+            reserved_risk = (
+                position_size.get("risk_budget")
+                if isinstance(position_size, dict) else None
+            )
+            risk_text = (
+                f"\n🔒 ریسک رزروشده: {number(reserved_risk, 2)} دلار PAPER"
+                if reserved_risk is not None else ""
+            )
+
             sections.append(
                 f"\n⚠️ سیگنال شماره #{signal_id} — نیازمند بررسی\n"
                 f"📊 بازار: {market} | جهت: {direction} | تایم‌فریم: {timeframe}\n"
                 f"🎯 ورود: {number(entry, 4)} | 🛑 حد ضرر: {number(stop, 4)}\n"
                 f"🎯 سطوح هدف: {target_levels}\n"
-                f"🕯 کندل مبهم: "
-                f"{timestamp_text(record.get('ambiguous_candle_time'))}\n"
-                "علت: حد سود و حد ضرر در یک کندل لمس شده‌اند؛ "
-                "ترتیب برخورد از داده OHLC قابل تشخیص نیست.\n"
+                f"{reason_text}{risk_text}\n"
                 f"آخرین کندل ارزیابی‌شده: "
                 f"{timestamp_text(record.get('last_evaluated_candle_time'))}"
             )
