@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scripts.archive_toobit_mark_prices_1m import (
+    BOOTSTRAP_DAYS,
     INTERVAL_MS,
     append_archive,
     collect_feed,
@@ -103,8 +104,8 @@ class ToobitMarkPriceArchiveTests(unittest.TestCase):
         )
 
     def test_collect_feed_rejects_leading_gap_without_archiving_partial_rows(self):
-        now_ms = self.base + 15 * 86_400_000 + 2 * INTERVAL_MS
-        start_ms = ((now_ms - 15 * 86_400_000) // INTERVAL_MS) * INTERVAL_MS
+        now_ms = self.base + BOOTSTRAP_DAYS * 86_400_000 + 2 * INTERVAL_MS
+        start_ms = ((now_ms - BOOTSTRAP_DAYS * 86_400_000) // INTERVAL_MS) * INTERVAL_MS
         partial = [{
             "time": start_ms + INTERVAL_MS,
             "open": "100", "high": "102", "low": "99", "close": "101",

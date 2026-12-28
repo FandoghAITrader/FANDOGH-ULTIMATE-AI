@@ -13,6 +13,7 @@ on:
       - "run_paper_backtest.py"
       - "production_signal_provider.py"
       - "market_data.py"
+      - "scripts/archive_toobit_mark_prices_1m.py"
       - "execution_cost_engine.py"
       - "funding_engine.py"
       - "risk_engine.py"
