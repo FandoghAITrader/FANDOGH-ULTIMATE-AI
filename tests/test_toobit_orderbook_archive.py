@@ -1,9 +1,10 @@
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
-from scripts.archive_toobit_orderbook import append_snapshot, normalize_snapshot
+from scripts.archive_toobit_orderbook import append_snapshot, normalize_snapshot, collect_snapshots
 
 
 class ToobitOrderBookArchiveTests(unittest.TestCase):
@@ -51,6 +52,46 @@ class ToobitOrderBookArchiveTests(unittest.TestCase):
         bad = dict(self.payload, a=[["nan", "1"]] + self.payload["a"][1:])
         with self.assertRaisesRegex(ValueError, "Invalid ask price"):
             normalize_snapshot(bad, self.market, self.symbol, self.now)
+
+
+    def test_collect_snapshots_takes_three_rounds_for_both_perpetual_markets(self):
+        sleeps, calls = [], []
+        clock_values = iter(self.now + index * 60_000 for index in range(6))
+        def fake_fetch(session, market, symbol, now_ms):
+            calls.append((market, symbol, now_ms))
+            if market == "BTC/USD":
+                payload, symbol = self.payload, self.symbol
+            else:
+                payload = {
+                    "t": now_ms - 1_000,
+                    "b": [[str(2500 - i), "1.25"] for i in range(20)],
+                    "a": [[str(2502 + i), "1.50"] for i in range(20)],
+                }
+                symbol = "XAU-SWAP-USDT"
+            payload = dict(payload, t=now_ms - 1_000)
+            return normalize_snapshot(payload, market, symbol, now_ms)
+        with tempfile.TemporaryDirectory() as directory:
+            with patch("scripts.archive_toobit_orderbook.fetch_snapshot", side_effect=fake_fetch):
+                results, errors = collect_snapshots(
+                    session=object(), root=Path(directory), sample_count=3,
+                    interval_seconds=60, sleep_fn=sleeps.append,
+                    clock_fn=lambda: next(clock_values),
+                )
+            self.assertEqual(len(results), 6)
+            self.assertEqual(errors, [])
+            self.assertEqual(len(calls), 6)
+            self.assertEqual(sleeps, [60.0, 60.0])
+            self.assertEqual({item[0] for item in calls}, {"BTC/USD", "XAU/USD"})
+            for market_key in ("BTC_USDT_PERPETUAL", "XAU_USDT_PERPETUAL"):
+                archive_files = list((Path(directory) / market_key / "5m").glob("*.csv"))
+                self.assertEqual(len(archive_files), 1)
+                self.assertEqual(len(archive_files[0].read_text().splitlines()), 4)
+
+    def test_collect_snapshots_rejects_invalid_sampling_configuration(self):
+        with self.assertRaisesRegex(ValueError, "sample_count"):
+            collect_snapshots(object(), sample_count=0)
+        with self.assertRaisesRegex(ValueError, "interval_seconds"):
+            collect_snapshots(object(), interval_seconds=-1)
 
     def test_daily_archive_is_idempotent_and_rejects_timestamp_conflict(self):
         row = normalize_snapshot(self.payload, self.market, self.symbol, self.now)
