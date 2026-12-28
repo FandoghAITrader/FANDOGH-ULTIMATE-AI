@@ -107,6 +107,16 @@ The paper walk-forward backtest requires complete lower-timeframe 5m/15m coverag
 
 A 90-day backtest must not be described as available until the full required 90-day lower-timeframe history is genuinely present and passes coverage checks. Until then, choose a shorter window only if its full required coverage is available. The archive's initial 6-day/28-day bootstrap does not itself satisfy a 90-day test.
 
+## Profitability evidence policy
+
+A profitable-looking PAPER backtest is not automatically treated as evidence of a durable edge. Every production walk-forward summary includes a `profitability_evidence` status. It remains unconfirmed unless all closed trades have complete configured fees and slippage, complete historical funding, a valid risk budget, and a valid UTC entry timestamp.
+
+The evidence gate requires at least 30 closed trades and 10 independent UTC entry days. It uses the timestamp-clustered moving-block bootstrap already used by the project. A positive edge is only labelled `POSITIVE_EDGE_EVIDENCE_NOT_GUARANTEE` when the lower 95% net-expectancy interval is above zero and net profit factor exceeds 1.0. Otherwise the result remains insufficient or unconfirmed. This status is a research quality gate, not a prediction or a promise of future returns.
+
+The `FANDOGH PAPER EDGE EVIDENCE` workflow runs a 16-day, 1h production-signal PAPER walk-forward for BTC and XAU after relevant changes and weekly. The 16-day run is an initial out-of-sample evidence check, not a substitute for longer verified history. The 4h/90-day study remains unavailable until its complete required Toobit perpetual history is present.
+
+Net PnL is deliberately withheld if account-specific fee/slippage variables or complete historical funding data are missing. Configure the repository Actions Variables `PAPER_BTC_FEE_RATE`, `PAPER_BTC_SLIPPAGE_BPS`, `PAPER_XAU_FEE_RATE`, and `PAPER_XAU_SLIPPAGE_BPS` from the applicable Toobit account fee tier and a measured slippage assumption; do not substitute guessed defaults.
+
 ## Local setup and tests
 
 The workflow uses Python 3.11.
