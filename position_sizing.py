@@ -130,40 +130,29 @@ def calculate_position_size(risk, rules):
     """Size a PAPER position only from validated Toobit USDT perpetual rules."""
     if not isinstance(risk, dict) or not isinstance(rules, dict):
         raise ValueError("Invalid risk or instrument rules")
-    expected_symbols = {
-        "BTC/USD": "BTC-SWAP-USDT",
-        "XAU/USD": "XAU-SWAP-USDT",
-    }
+    expected_symbols = {"BTC/USD": "BTC-SWAP-USDT", "XAU/USD": "XAU-SWAP-USDT"}
     market = rules.get("market")
     expected_symbol = expected_symbols.get(market)
-    if (
-        expected_symbol is None
-        or rules.get("symbol") != expected_symbol
-        or rules.get("instrument_type") != "USDT_PERPETUAL"
-        or rules.get("quantity_unit") != "CONTRACTS"
-        or rules.get("lot_size_unit") != "BASE_ASSET"
-    ):
+    if (expected_symbol is None or rules.get("symbol") != expected_symbol
+            or rules.get("instrument_type") != "USDT_PERPETUAL"
+            or rules.get("quantity_unit") != "CONTRACTS"
+            or rules.get("lot_size_unit") != "BASE_ASSET"):
         raise ValueError("Only exact Toobit USDT_PERPETUAL contract sizing is supported")
-
     entry = _decimal(risk.get("entry"), "entry")
     stop = _decimal(risk.get("stop_loss"), "stop_loss")
     risk_amount = _decimal(risk.get("risk_amount"), "risk_amount")
     distance = abs(entry - stop)
     if distance <= 0:
         raise ValueError("Invalid stop distance")
-
     multiplier = _decimal(rules.get("contract_multiplier"), "contract_multiplier")
     min_qty = _decimal(rules.get("min_qty"), "min_qty")
     max_qty = _decimal(rules.get("max_qty"), "max_qty")
     underlying_step = _decimal(rules.get("underlying_step_size"), "underlying_step_size")
     precision = _decimal(rules.get("min_trade_precision"), "min_trade_precision")
     unit_step = _common_step(precision, underlying_step / multiplier)
-
-    raw_underlying = risk_amount / distance
-    raw_units = raw_underlying / multiplier
+    raw_units = (risk_amount / distance) / multiplier
     quantity = (raw_units / unit_step).to_integral_value(rounding=ROUND_FLOOR) * unit_step
     underlying_quantity = quantity * multiplier
-
     if quantity <= 0 or underlying_quantity < min_qty:
         raise ValueError("Risk budget is below the exchange minimum quantity")
     if underlying_quantity > max_qty:
@@ -173,92 +162,17 @@ def calculate_position_size(risk, rules):
         raise ValueError("No valid quantity within exchange limits")
     if underlying_quantity % underlying_step != 0:
         raise ValueError("Calculated quantity violates LOT_SIZE stepSize")
-
     estimated_loss = distance * underlying_quantity
     if estimated_loss > risk_amount:
         raise ValueError("Calculated stop loss exceeds risk budget")
-
-    notional = entry * underlying_quantity
     return {
-        "quantity": float(quantity),
-        "quantity_unit": "CONTRACTS",
+        "quantity": float(quantity), "quantity_unit": "CONTRACTS",
         "underlying_quantity": float(underlying_quantity),
         "contract_multiplier": float(multiplier),
-        "notional_value": float(notional),
+        "notional_value": float(entry * underlying_quantity),
         "estimated_stop_loss": float(estimated_loss),
         "risk_budget": float(risk_amount),
         "risk_utilization_percent": float(estimated_loss / risk_amount * 100),
-        "symbol": expected_symbol,
-        "instrument_type": "USDT_PERPETUAL",
-        "sizing_mode": "PAPER_ONLY_EXCHANGE_RULES",
-    }
-
-
-    """Size a PAPER position so stop-loss loss does not exceed risk budget."""
-    if not isinstance(risk, dict) or not isinstance(rules, dict):
-        raise ValueError("Invalid risk or instrument rules")
-    entry = _decimal(risk.get("entry"), "entry")
-    stop = _decimal(risk.get("stop_loss"), "stop_loss")
-    risk_amount = _decimal(risk.get("risk_amount"), "risk_amount")
-    distance = abs(entry - stop)
-    if distance <= 0:
-        raise ValueError("Invalid stop distance")
-
-    multiplier = _decimal(rules.get("contract_multiplier"), "contract_multiplier")
-    min_qty = _decimal(rules.get("min_qty"), "min_qty")
-    max_qty = _decimal(rules.get("max_qty"), "max_qty")
-    underlying_step = _decimal(rules.get("underlying_step_size"), "underlying_step_size")
-    is_spot = rules.get("instrument_type") == "SPOT"
-
-    raw_underlying = risk_amount / distance
-    raw_units = raw_underlying if is_spot else raw_underlying / multiplier
-
-    if is_spot:
-        unit_step = underlying_step
-    else:
-        # LOT_SIZE minQty/maxQty/stepSize are underlying-asset quantities.
-        # Contract quantity must additionally honor minTradePrecision.
-        precision = _decimal(rules.get("min_trade_precision"), "min_trade_precision")
-        unit_step = _common_step(precision, underlying_step / multiplier)
-
-    quantity = (raw_units / unit_step).to_integral_value(rounding=ROUND_FLOOR) * unit_step
-    underlying_quantity = quantity if is_spot else quantity * multiplier
-
-    if quantity <= 0 or underlying_quantity < min_qty:
-        raise ValueError("Risk budget is below the exchange minimum quantity")
-    if underlying_quantity > max_qty:
-        quantity = (max_qty / (unit_step if is_spot else multiplier)).to_integral_value(rounding=ROUND_FLOOR) * unit_step
-        underlying_quantity = quantity if is_spot else quantity * multiplier
-    if quantity <= 0 or underlying_quantity < min_qty or underlying_quantity > max_qty:
-        raise ValueError("No valid quantity within exchange limits")
-    if underlying_quantity % underlying_step != 0:
-        raise ValueError("Calculated quantity violates LOT_SIZE stepSize")
-
-    estimated_loss = distance * underlying_quantity
-    if estimated_loss > risk_amount:
-        raise ValueError("Calculated stop loss exceeds risk budget")
-
-    min_notional = Decimal(str(rules.get("min_notional", "0")))
-    notional = entry * underlying_quantity
-    if is_spot:
-        min_trade_amount = Decimal(str(rules.get("min_trade_amount", "0")))
-        max_trade_amount = Decimal(str(rules.get("max_trade_amount", "0")))
-        minimum_value = max(min_notional, min_trade_amount)
-        if minimum_value > 0 and notional < minimum_value:
-            raise ValueError("Position is below exchange minimum notional")
-        if max_trade_amount > 0 and notional > max_trade_amount:
-            raise ValueError("Position exceeds exchange maximum trade amount")
-
-    return {
-        "quantity": float(quantity),
-        "quantity_unit": rules["quantity_unit"],
-        "underlying_quantity": float(underlying_quantity),
-        "contract_multiplier": float(multiplier),
-        "notional_value": float(notional),
-        "estimated_stop_loss": float(estimated_loss),
-        "risk_budget": float(risk_amount),
-        "risk_utilization_percent": float(estimated_loss / risk_amount * 100),
-        "symbol": rules["symbol"],
-        "instrument_type": rules["instrument_type"],
+        "symbol": expected_symbol, "instrument_type": "USDT_PERPETUAL",
         "sizing_mode": "PAPER_ONLY_EXCHANGE_RULES",
     }
