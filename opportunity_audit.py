@@ -137,6 +137,44 @@ class OpportunityAudit:
             target["events"] = events[-20:]
             self._write(records[-self.max_records:])
 
+    def has_timeframe_slot_status(self, timeframe, slot_key, status):
+        """Check whether a status was recorded in the given UTC timeframe slot."""
+        timeframe_key = str(timeframe or "").strip().lower()
+        width_seconds = {"1h": 3600, "4h": 4 * 3600}.get(timeframe_key)
+        if width_seconds is None or isinstance(slot_key, bool):
+            return False
+        try:
+            target_slot = int(slot_key)
+        except (TypeError, ValueError, OverflowError):
+            return False
+
+        with self._lock:
+            try:
+                with open(self.filename, "r", encoding="utf-8") as handle:
+                    records = json.load(handle)
+            except FileNotFoundError:
+                records = []
+            except (OSError, ValueError):
+                # An unreadable audit must never cause duplicate Telegram alerts.
+                return True
+
+        if not isinstance(records, list):
+            return True
+        for item in records:
+            if not isinstance(item, dict):
+                continue
+            if str(item.get("timeframe") or "").strip().lower() != timeframe_key:
+                continue
+            if item.get("latest_status") != status:
+                continue
+            try:
+                timestamp_ms = self._timestamp_ms(item.get("signal_candle_time"))
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if int((timestamp_ms / 1000) // width_seconds) == target_slot:
+                return True
+        return False
+
     def capture_forward_candles(self, market, timeframe, candles, data_source,
                                 instrument_type, max_candles=96,
                                 completed_before_ms=None):
