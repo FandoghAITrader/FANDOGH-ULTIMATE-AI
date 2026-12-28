@@ -2,6 +2,7 @@
 import argparse
 import csv
 import json
+import os
 import statistics
 from datetime import datetime, timezone
 from pathlib import Path
@@ -124,6 +125,44 @@ def audit_archive(root=ARCHIVE_ROOT, now_ms=None):
     }
 
 
+def render_quality_summary(report):
+    """Render a concise GitHub Actions summary without changing audit pass/fail semantics."""
+    lines = [
+        "## Toobit USDT Perpetual Order-Book Archive",
+        "",
+        f'**Coverage status:** {report["overall_status"]}',
+        "",
+        "| Market | Status | Snapshots | Median gap (min) | Max gap (min) | Latest age (min) |",
+        "|---|---:|---:|---:|---:|---:|",
+    ]
+    for item in report["markets"]:
+        median = item["median_observed_gap_minutes"]
+        maximum = item["max_observed_gap_minutes"]
+        age = item["latest_age_minutes"]
+        lines.append(
+            f'| {item["market"]} | {item["status"]} | {item["snapshot_count"]} '
+            f'| {median if median is not None else "n/a"} '
+            f'| {maximum if maximum is not None else "n/a"} '
+            f'| {age if age is not None else "n/a"} |'
+        )
+    lines.extend([
+        "",
+        "A successful workflow means collection and audit commands executed. It does **not** mean sampling coverage is complete.",
+        "Order-book depth impact and execution-fill claims remain disabled while quantity units are unverified.",
+    ])
+    if report["overall_status"] == "INCOMPLETE_OR_STALE_COVERAGE":
+        lines.extend([
+            "",
+            "**Warning:** snapshots are missing, stale, or too sparse for reliable historical order-book research.",
+        ])
+    elif report["overall_status"] == "INTEGRITY_ERROR":
+        lines.extend([
+            "",
+            "**Error:** archive integrity checks found malformed or conflicting records.",
+        ])
+    return "\n".join(lines) + "\n"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", default=str(ARCHIVE_ROOT))
@@ -132,6 +171,14 @@ def main():
     report = audit_archive(args.root)
     Path(args.output).write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(json.dumps(report, indent=2, sort_keys=True))
+
+    summary = render_quality_summary(report)
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary_path:
+        with Path(summary_path).open("a", encoding="utf-8") as handle:
+            handle.write(summary)
+    if report["overall_status"] == "INCOMPLETE_OR_STALE_COVERAGE":
+        print("::warning title=Order-book coverage incomplete::Snapshots are stale or too sparse for reliable historical order-book research.")
     if report["overall_status"] == "INTEGRITY_ERROR":
         raise SystemExit(1)
 
