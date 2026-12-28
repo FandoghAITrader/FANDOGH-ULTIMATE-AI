@@ -101,7 +101,7 @@ class UltimateAI:
         self.validator = SignalValidator()
 
         self.market_intelligence = MarketIntelligence()
-        self.market_stress_engine = MarketStressEngine()
+        self.market_stress_engine = MarketStressEngine(require_live_context=True)
         self.liquidity_engine = LiquidityEngine()
         self.order_block_engine = OrderBlockEngine()
 
@@ -2165,6 +2165,8 @@ class UltimateAI:
                             "best_ask": item.get("best_ask"),
                             "book_age_seconds": item.get("book_age_seconds"),
                             "funding_rate": item.get("funding_rate"),
+                            "mark_basis_bps": item.get("mark_basis_bps"),
+                            "depth_imbalance_5": item.get("depth_imbalance_5"),
                         },
                     )
                     item["market_stress"] = market_stress
