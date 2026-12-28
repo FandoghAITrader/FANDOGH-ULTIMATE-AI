@@ -185,5 +185,33 @@ class MarketDataValidationTests(unittest.TestCase):
                 get.assert_not_called()
 
 
+    def test_perpetual_depth_imbalance_keeps_unit_provenance_unverified(self):
+        from unittest.mock import patch
+        from market_data import fetch_live_order_book_depth
+
+        now = 2_000_000_000_000
+        payload = {
+            "t": now - 1_000,
+            "b": [[str(65000 - i), "1.25"] for i in range(20)],
+            "a": [[str(65002 + i), "1.50"] for i in range(20)],
+        }
+
+        class FakeResponse:
+            def json(self):
+                return payload
+
+        with patch("market_data._get_historical_page", return_value=FakeResponse()) as get:
+            result = fetch_live_order_book_depth("BTC/USD", now_ms=now, limit=20)
+
+        self.assertEqual(get.call_args.kwargs["url"], "https://api.toobit.com/quote/v1/depth")
+        self.assertEqual(get.call_args.args[0]["symbol"], "BTC-SWAP-USDT")
+        self.assertIsNotNone(result["imbalance_20"])
+        self.assertGreaterEqual(result["imbalance_20"], -1.0)
+        self.assertLessEqual(result["imbalance_20"], 1.0)
+        self.assertEqual(result["depth_quantity_unit"], "UNVERIFIED_BY_PUBLIC_SPEC")
+        self.assertFalse(result["depth_quantity_unit_verified"])
+        self.assertFalse(result["depth_impact_eligible"])
+
+
 if __name__ == "__main__":
     unittest.main()
