@@ -1,6 +1,7 @@
 import csv
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from scripts.archive_toobit_history import SYMBOLS as COLLECTOR_SYMBOLS
@@ -10,6 +11,7 @@ from scripts.audit_market_history_archive import (
     _coverage_days,
     audit_archive,
     audit_feed,
+    required_auxiliary_coverage_days,
 )
 
 
@@ -53,7 +55,8 @@ class ArchiveIntegrityAuditTests(unittest.TestCase):
         self.assertEqual(report["status"], "INTEGRITY_OK")
         self.assertEqual(report["row_count"], 2)
         self.assertEqual(report["gap_count"], 0)
-        self.assertFalse(report["backtest_ready"])
+        self.assertEqual(report["integrity_status"], "INTEGRITY_OK")
+        self.assertEqual(report["freshness_status"], "FRESH")
         self.assertLess(report["coverage_days"], REQUIRED_BACKTEST_DAYS)
 
     def test_missing_candle_is_reported(self):
@@ -100,8 +103,54 @@ class ArchiveIntegrityAuditTests(unittest.TestCase):
         self.assertTrue(all(feed["status"] == "EMPTY" for feed in report["feeds"]))
         self.assertFalse(report["backtest_ready"])
         self.assertEqual(report["backtest_readiness"], "COLLECTING_HISTORY")
-        self.assertTrue(all(feed["days_remaining_for_backtest"] == 90 for feed in report["feeds"]))
+        self.assertEqual(report["ready_targets"], [])
 
+
+    def test_stale_feed_is_not_marked_healthy(self):
+        interval = 300_000
+        old_timestamp = self.now_ms - 20 * interval
+        self.write_feed(
+            "BTC_USDT_PERPETUAL", "5m",
+            [self.candle(old_timestamp)], day="2027-01-15",
+        )
+        report = audit_feed(
+            self.root, "BTC_USDT_PERPETUAL", "5m", interval,
+            now_ms=self.now_ms,
+        )
+        self.assertEqual(report["integrity_status"], "INTEGRITY_OK")
+        self.assertEqual(report["freshness_status"], "STALE")
+        self.assertEqual(report["status"], "STALE")
+
+    def test_target_coverage_accounts_for_warmup_and_auxiliary_context(self):
+        self.assertEqual(
+            required_auxiliary_coverage_days(16, "1h", "5m"), 5.75
+        )
+        self.assertEqual(
+            required_auxiliary_coverage_days(16, "1h", "15m"), 6.166667
+        )
+        self.assertEqual(
+            required_auxiliary_coverage_days(60, "4h", "15m"), 18.791667
+        )
+        self.assertEqual(
+            required_auxiliary_coverage_days(90, "1h", "5m"), 79.75
+        )
+
+    def test_available_archive_supports_shorter_targets_but_not_90_day_targets(self):
+        def fake_audit(root, market_key, interval, interval_ms, now_ms=None):
+            return {
+                "market": market_key,
+                "interval": interval,
+                "status": "INTEGRITY_OK",
+                "freshness_status": "FRESH",
+                "coverage_days": 8.0 if interval == "5m" else 30.0,
+            }
+        with patch("scripts.audit_market_history_archive.audit_feed", side_effect=fake_audit):
+            report = audit_archive(self.root, now_ms=self.now_ms)
+        self.assertEqual(report["ready_targets"], ["1h_16d", "4h_60d"])
+        self.assertTrue(report["targets"]["1h_16d"]["auxiliary_archive_ready"])
+        self.assertTrue(report["targets"]["4h_60d"]["auxiliary_archive_ready"])
+        self.assertFalse(report["targets"]["1h_90d"]["auxiliary_archive_ready"])
+        self.assertFalse(report["targets"]["4h_90d"]["auxiliary_archive_ready"])
 
     def test_audit_feed_mapping_matches_collector_perpetual_contracts(self):
         expected = {

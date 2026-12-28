@@ -1,9 +1,8 @@
-"""Read-only integrity audit for archived Toobit low-timeframe candles."""
+"""Read-only integrity, freshness, and target-specific coverage audit for Toobit Futures."""
 import argparse
 import csv
 import json
 import math
-from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -14,6 +13,20 @@ FEEDS = {
 FIELDS = ("time", "open", "high", "low", "close", "volume")
 REQUIRED_BACKTEST_DAYS = 90
 MILLISECONDS_PER_DAY = 86_400_000
+SIGNAL_INTERVALS = {"1h": 3_600_000, "4h": 14_400_000}
+WARMUP_CANDLES = 250
+LOW_TIMEFRAME_CONTEXT_CANDLES = 60
+MAX_STALENESS_INTERVALS = 12
+
+# These targets reflect the production pipeline's actual auxiliary-history
+# request: 250 main-timeframe warmup candles, then 60 completed lower-timeframe
+# context candles before the first eligible signal.
+BACKTEST_TARGETS = {
+    "1h_16d": {"days": 16, "main_timeframe": "1h", "auxiliary_timeframes": ("5m", "15m")},
+    "4h_60d": {"days": 60, "main_timeframe": "4h", "auxiliary_timeframes": ("15m",)},
+    "1h_90d": {"days": 90, "main_timeframe": "1h", "auxiliary_timeframes": ("5m", "15m")},
+    "4h_90d": {"days": 90, "main_timeframe": "4h", "auxiliary_timeframes": ("15m",)},
+}
 
 
 def _utc(timestamp_ms):
@@ -28,8 +41,27 @@ def _coverage_days(unique_timestamps, interval_ms):
     return round(duration_ms / MILLISECONDS_PER_DAY, 6)
 
 
+def required_auxiliary_coverage_days(target_days, main_timeframe, auxiliary_timeframe):
+    """Calculate lower-timeframe coverage after main warmup and context."""
+    if main_timeframe not in SIGNAL_INTERVALS:
+        raise ValueError("Unsupported main signal timeframe")
+    auxiliary_interval = {
+        "5m": 300_000,
+        "15m": 900_000,
+    }.get(auxiliary_timeframe)
+    if auxiliary_interval is None:
+        raise ValueError("Unsupported auxiliary timeframe")
+    if isinstance(target_days, bool) or not isinstance(target_days, (int, float)) or target_days <= 0:
+        raise ValueError("target_days must be positive")
+    required_start_offset = (
+        (WARMUP_CANDLES + 1) * SIGNAL_INTERVALS[main_timeframe]
+        - LOW_TIMEFRAME_CONTEXT_CANDLES * auxiliary_interval
+    )
+    return round(max(0.0, float(target_days) - required_start_offset / MILLISECONDS_PER_DAY), 6)
+
+
 def audit_feed(root, market_key, interval, interval_ms, now_ms=None):
-    """Audit every CSV partition for schema, candle validity, duplicates and gaps."""
+    """Audit every CSV partition for schema, candle validity, duplicates, gaps and freshness."""
     root = Path(root)
     directory = root / market_key / interval
     files = sorted(directory.glob("*.csv")) if directory.exists() else []
@@ -96,39 +128,86 @@ def audit_feed(root, market_key, interval, interval_ms, now_ms=None):
             if missing is not None:
                 missing_count += missing
 
-    status = (
+    integrity_status = (
         "ISSUES_FOUND" if errors or duplicate_count or gaps
         else "EMPTY" if not timestamps
         else "INTEGRITY_OK"
     )
     coverage_days = _coverage_days(unique, interval_ms)
-    backtest_ready = (
-        status == "INTEGRITY_OK" and coverage_days >= REQUIRED_BACKTEST_DAYS
+    last_closed_ms = unique[-1] + interval_ms if unique else None
+    staleness_ms = max(0, now_ms - last_closed_ms) if last_closed_ms is not None else None
+    freshness_limit_ms = interval_ms * MAX_STALENESS_INTERVALS
+    freshness_status = (
+        "UNKNOWN" if last_closed_ms is None
+        else "STALE" if staleness_ms > freshness_limit_ms
+        else "FRESH"
     )
+    status = "STALE" if integrity_status == "INTEGRITY_OK" and freshness_status == "STALE" else integrity_status
+
     return {
         "market": market_key,
         "symbol": FEEDS[market_key]["symbol"],
         "interval": interval,
         "status": status,
+        "integrity_status": integrity_status,
+        "freshness_status": freshness_status,
+        "staleness_minutes": round(staleness_ms / 60_000, 3) if staleness_ms is not None else None,
+        "freshness_limit_minutes": round(freshness_limit_ms / 60_000, 3),
         "file_count": len(files),
         "row_count": len(timestamps),
         "unique_candle_count": len(unique),
-        "coverage_days": coverage_days,
-        "required_backtest_days": REQUIRED_BACKTEST_DAYS,
-        "days_remaining_for_backtest": round(
-            max(0.0, REQUIRED_BACKTEST_DAYS - coverage_days), 6
-        ),
-        "backtest_ready": backtest_ready,
         "duplicate_count": duplicate_count,
         "gap_count": len(gaps),
         "missing_candle_count_between_rows": missing_count,
+        "coverage_days": coverage_days,
         "first_candle_utc": _utc(unique[0]) if unique else None,
         "last_candle_utc": _utc(unique[-1]) if unique else None,
+        "last_closed_candle_utc": _utc(last_closed_ms) if last_closed_ms is not None else None,
         "partitions": partition_rows,
         "gaps": gaps[:100],
         "errors": errors[:100],
         "truncated_details": len(gaps) > 100 or len(errors) > 100,
     }
+
+
+def _target_readiness(feed_lookup):
+    targets = {}
+    for target_name, target in BACKTEST_TARGETS.items():
+        market_results = {}
+        for market_key in FEEDS:
+            auxiliary = {}
+            for interval in target["auxiliary_timeframes"]:
+                feed = feed_lookup[(market_key, interval)]
+                required_days = required_auxiliary_coverage_days(
+                    target["days"], target["main_timeframe"], interval
+                )
+                ready = (
+                    feed["status"] == "INTEGRITY_OK"
+                    and feed["freshness_status"] == "FRESH"
+                    and feed["coverage_days"] >= required_days
+                )
+                auxiliary[interval] = {
+                    "required_coverage_days": required_days,
+                    "available_coverage_days": feed["coverage_days"],
+                    "feed_status": feed["status"],
+                    "freshness_status": feed["freshness_status"],
+                    "ready": ready,
+                }
+            market_ready = all(item["ready"] for item in auxiliary.values())
+            market_results[market_key] = {
+                "auxiliary_archive_ready": market_ready,
+                "feeds": auxiliary,
+            }
+        targets[target_name] = {
+            "days": target["days"],
+            "main_timeframe": target["main_timeframe"],
+            "auxiliary_archive_ready": all(
+                item["auxiliary_archive_ready"] for item in market_results.values()
+            ),
+            "markets": market_results,
+            "limitation": "Auxiliary archive readiness only; main-timeframe API history and funding completeness are checked by the production backtest itself.",
+        }
+    return targets
 
 
 def audit_archive(root="data/market_history", now_ms=None):
@@ -137,15 +216,26 @@ def audit_archive(root="data/market_history", now_ms=None):
         for market_key, config in FEEDS.items()
         for interval, interval_ms in config["intervals"].items()
     ]
+    feed_lookup = {(item["market"], item["interval"]): item for item in reports}
     clean = all(report["status"] == "INTEGRITY_OK" for report in reports)
-    backtest_ready = all(report["backtest_ready"] for report in reports)
+    targets = _target_readiness(feed_lookup)
+    ready_targets = [name for name, result in targets.items() if result["auxiliary_archive_ready"]]
+    all_targets_ready = len(ready_targets) == len(targets)
     return {
         "audit": "TOOBIT_ARCHIVE_INTEGRITY",
         "read_only": True,
         "overall_status": "INTEGRITY_OK" if clean else "ISSUES_FOUND",
-        "backtest_readiness": "READY" if backtest_ready else "COLLECTING_HISTORY",
-        "backtest_ready": backtest_ready,
-        "required_backtest_days": REQUIRED_BACKTEST_DAYS,
+        "backtest_readiness": (
+            "ALL_TARGET_AUXILIARY_ARCHIVES_READY" if all_targets_ready
+            else "SOME_TARGET_AUXILIARY_ARCHIVES_READY" if ready_targets
+            else "COLLECTING_HISTORY"
+        ),
+        "backtest_ready": bool(ready_targets),
+        "all_targets_ready": all_targets_ready,
+        "ready_targets": ready_targets,
+        "targets": targets,
+        "reference_full_history_days": REQUIRED_BACKTEST_DAYS,
+        "max_staleness_intervals": MAX_STALENESS_INTERVALS,
         "feeds": reports,
     }
 
@@ -164,18 +254,17 @@ def main():
         "output": args.output,
         "overall_status": report["overall_status"],
         "backtest_readiness": report["backtest_readiness"],
-        "backtest_ready": report["backtest_ready"],
+        "ready_targets": report["ready_targets"],
         "feeds": [
             {
                 "market": feed["market"],
                 "interval": feed["interval"],
                 "status": feed["status"],
+                "freshness": feed["freshness_status"],
                 "rows": feed["row_count"],
                 "coverage_days": feed["coverage_days"],
-                "days_remaining_for_backtest": feed["days_remaining_for_backtest"],
-                "backtest_ready": feed["backtest_ready"],
-                "gaps": feed["gap_count"],
-                "duplicates": feed["duplicate_count"],
+                "gaps": len(feed["gaps"]),
+                "duplicates": feed["duplicate_count"] if "duplicate_count" in feed else None,
                 "errors": len(feed["errors"]),
             }
             for feed in report["feeds"]

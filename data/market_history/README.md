@@ -41,6 +41,17 @@ about guaranteed Toobit retention. If collection is interrupted beyond the
 available API window, the collector reports an unrecoverable gap rather than
 fabricating or silently filling candles.
 
+## Target-specific backtest coverage
+
+The integrity audit does not incorrectly demand 90 days of every lower-timeframe feed for every test. It calculates the auxiliary archive requirement from the production pipeline's 250-candle main-timeframe warmup and 60-candle lower-timeframe context:
+
+- 1h / 16 days: approximately 5.75 days of 5m and 6.17 days of 15m candles.
+- 4h / 60 days: approximately 18.79 days of 15m candles.
+- 1h / 90 days: approximately 79.75 days of 5m and 80.17 days of 15m candles.
+- 4h / 90 days: approximately 48.79 days of 15m candles.
+
+The audit also checks freshness (maximum 12 intervals since the last completed candle), not just historical continuity. It reports auxiliary-archive readiness only; the production backtest separately verifies the main-timeframe Toobit API history, exchange contract metadata, costs, and funding coverage. A target is not declared fully validated until the production walk-forward itself completes.
+
 Important: this archive starts collecting now; it cannot recreate candles
 that Toobit no longer serves. A genuine 90-day backtest still requires verified
 historical lower-timeframe coverage. Do not treat a shorter archive as a
