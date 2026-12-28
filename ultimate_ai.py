@@ -1021,16 +1021,6 @@ class UltimateAI:
         )
 
         market_stress = item.get("market_stress", {})
-        if isinstance(market_stress, dict) and market_stress.get("status") == "HALT":
-            logger.warning(
-                "%s %s: new PAPER signal blocked by market stress: %s",
-                market, signal_timeframe, market_stress.get("reasons", []),
-            )
-            self.record_opportunity(
-                market, "UNKNOWN", item, "REJECTED_MARKET_STRESS",
-                "; ".join(market_stress.get("reasons", [])),
-            )
-            return None
 
         age = item.get("age_minutes")
 
@@ -1185,6 +1175,22 @@ class UltimateAI:
         mtf = self.multi_timeframe.analyze(
             timeframe_data
         )
+
+        # A HALT blocks every PAPER entry, but read-only directional analysis
+        # continues so the rejected setup can be audited and replayed.
+        if isinstance(market_stress, dict) and market_stress.get("status") == "HALT":
+            logger.warning(
+                "%s %s: new PAPER signal blocked by market stress: %s",
+                market, signal_timeframe, market_stress.get("reasons", []),
+            )
+            if proposed_direction in ("LONG", "SHORT"):
+                self.record_opportunity(
+                    market, proposed_direction, item, "REJECTED_MARKET_STRESS",
+                    "; ".join(str(reason) for reason in market_stress.get("reasons", [])),
+                    indicators=indicators, strategy=strategy,
+                    timeframe_results=mtf.get("timeframes"),
+                )
+            return None
 
         if (
             structure.get("status") != "OK"
@@ -1581,6 +1587,12 @@ class UltimateAI:
         )
         if combined_environment_multiplier <= 0:
             logger.warning("%s: environment risk multiplier blocks new signal", market)
+            self.record_opportunity(
+                market, final_direction, item, "REJECTED_ENVIRONMENT_RISK",
+                "Combined market-stress and global-event risk multiplier is zero",
+                indicators=indicators, strategy=strategy,
+                timeframe_results=timeframe_results, decision=decision,
+            )
             return None
         adaptive_budget["pre_environment_risk_amount"] = adaptive_budget["risk_amount"]
         adaptive_budget["market_stress_multiplier"] = stress_multiplier
@@ -1597,6 +1609,12 @@ class UltimateAI:
             float(adaptive_budget["risk_multiplier"]) * combined_environment_multiplier, 6
         )
         if adaptive_budget["risk_amount"] <= 0:
+            self.record_opportunity(
+                market, final_direction, item, "REJECTED_ZERO_RISK_BUDGET",
+                "Environment-adjusted PAPER risk amount is not positive",
+                indicators=indicators, strategy=strategy,
+                timeframe_results=timeframe_results, decision=decision,
+            )
             return None
 
         risk = self.risk_engine.calculate(
@@ -1619,7 +1637,12 @@ class UltimateAI:
                 "%s: invalid risk calculation",
                 market,
             )
-
+            self.record_opportunity(
+                market, final_direction, item, "REJECTED_INVALID_RISK_PLAN",
+                "Risk engine output failed validation",
+                indicators=indicators, strategy=strategy,
+                timeframe_results=timeframe_results, decision=decision,
+            )
             return None
 
         trading_rules = item.get("trading_rules")
