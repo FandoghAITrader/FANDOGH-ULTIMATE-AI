@@ -17,6 +17,7 @@ from signal_engine import SignalEngine
 from signal_validator import SignalValidator
 from market_intelligence import MarketIntelligence
 from market_regime_engine import MarketRegimeEngine
+from market_stress_engine import MarketStressEngine
 from strategy_regime_engine import (
     FakeBreakoutFilter,
     StrategyRegimeAdapter,
@@ -100,6 +101,7 @@ class UltimateAI:
         self.validator = SignalValidator()
 
         self.market_intelligence = MarketIntelligence()
+        self.market_stress_engine = MarketStressEngine()
         self.liquidity_engine = LiquidityEngine()
         self.order_block_engine = OrderBlockEngine()
 
@@ -929,6 +931,18 @@ class UltimateAI:
             item.get("candles")
         )
 
+        market_stress = item.get("market_stress", {})
+        if isinstance(market_stress, dict) and market_stress.get("status") == "HALT":
+            logger.warning(
+                "%s %s: new PAPER signal blocked by market stress: %s",
+                market, signal_timeframe, market_stress.get("reasons", []),
+            )
+            self.record_opportunity(
+                market, "UNKNOWN", item, "REJECTED_MARKET_STRESS",
+                "; ".join(market_stress.get("reasons", [])),
+            )
+            return None
+
         age = item.get("age_minutes")
 
         if not self.valid_number(age):
@@ -1450,6 +1464,25 @@ class UltimateAI:
             )
             return None
 
+        stress_multiplier = 1.0
+        if isinstance(market_stress, dict):
+            candidate_multiplier = market_stress.get("risk_multiplier", 1.0)
+            if self.valid_number(candidate_multiplier):
+                stress_multiplier = min(1.0, max(0.0, float(candidate_multiplier)))
+        if stress_multiplier <= 0:
+            logger.warning("%s: market stress risk multiplier blocks new signal", market)
+            return None
+        adaptive_budget["pre_stress_risk_amount"] = adaptive_budget["risk_amount"]
+        adaptive_budget["market_stress_multiplier"] = stress_multiplier
+        adaptive_budget["risk_amount"] = round(
+            float(adaptive_budget["risk_amount"]) * stress_multiplier, 8
+        )
+        adaptive_budget["risk_multiplier"] = round(
+            float(adaptive_budget["risk_multiplier"]) * stress_multiplier, 6
+        )
+        if adaptive_budget["risk_amount"] <= 0:
+            return None
+
         risk = self.risk_engine.calculate(
             direction=final_direction,
             entry=entry,
@@ -1534,6 +1567,18 @@ class UltimateAI:
             "market_regime_direction": market_regime.get("direction"),
             "market_regime_atr_ratio": market_regime.get("atr_ratio"),
             "market_regime_efficiency": market_regime.get("trend_efficiency"),
+            "market_stress_status": (
+                market_stress.get("status")
+                if isinstance(market_stress, dict) else "UNKNOWN"
+            ),
+            "market_stress_reasons": (
+                market_stress.get("reasons", [])
+                if isinstance(market_stress, dict) else []
+            ),
+            "market_stress_metrics": (
+                market_stress.get("metrics", {})
+                if isinstance(market_stress, dict) else {}
+            ),
 
             "trend": structure.get("trend"),
             "market_trend": decision_structure.get("market_trend"),
@@ -2110,6 +2155,25 @@ class UltimateAI:
                     # quarantine any legacy instrument that does not match the
                     # current verified Toobit perpetual contract.
                     main_candles = self.normalize_candles(item.get("candles"))
+                    stress_engine = getattr(
+                        self, "market_stress_engine", MarketStressEngine()
+                    )
+                    market_stress = stress_engine.analyze(
+                        main_candles,
+                        {
+                            "best_bid": item.get("best_bid"),
+                            "best_ask": item.get("best_ask"),
+                            "book_age_seconds": item.get("book_age_seconds"),
+                            "funding_rate": item.get("funding_rate"),
+                        },
+                    )
+                    item["market_stress"] = market_stress
+                    logger.info(
+                        "%s | MARKET STRESS | status=%s risk_multiplier=%s reasons=%s metrics=%s",
+                        market, market_stress.get("status"),
+                        market_stress.get("risk_multiplier"),
+                        market_stress.get("reasons"), market_stress.get("metrics"),
+                    )
                     self.evaluate_market_performance(
                         market, main_candles, timeframe="15m",
                         instrument_context=instrument_context,
