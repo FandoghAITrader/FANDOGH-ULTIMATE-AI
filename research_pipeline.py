@@ -240,6 +240,98 @@ def aggregate_rejection_diagnostics(outcomes: list[dict]) -> list[dict]:
     return output
 
 
+
+def audit_trade_instrument_provenance(trades):
+    """Read-only audit of Toobit perpetual provenance on persisted PAPER trades.
+
+    Missing legacy fields are reported separately from explicit mismatches;
+    this function never changes trade state or risk reservations.
+    """
+    expected_symbols = {
+        "BTC/USD": "BTC-SWAP-USDT",
+        "XAU/USD": "XAU-SWAP-USDT",
+    }
+    findings = []
+    eligible_statuses = {"OPEN", "CLOSED", "REVIEW_REQUIRED"}
+    for trade in trades:
+        if not isinstance(trade, dict) or trade.get("status") not in eligible_statuses:
+            continue
+        market = trade.get("market")
+        if market not in expected_symbols:
+            continue
+        context = trade.get("market_context")
+        context = context if isinstance(context, dict) else {}
+        position = trade.get("position_size")
+        position = position if isinstance(position, dict) else {}
+        source = str(context.get("data_source") or "").upper()
+        context_symbol = str(context.get("contract_symbol") or "").upper()
+        position_symbol = str(position.get("symbol") or "").upper()
+        instrument_type = str(position.get("instrument_type") or "").upper()
+        multiplier = _number(position.get("contract_multiplier"))
+        reasons = []
+        missing = []
+        if not source:
+            missing.append("DATA_SOURCE_MISSING")
+        elif source != "TOOBIT_PERPETUAL":
+            reasons.append("DATA_SOURCE_MISMATCH")
+        if not context_symbol:
+            missing.append("CONTEXT_CONTRACT_SYMBOL_MISSING")
+        elif context_symbol != expected_symbols[market]:
+            reasons.append("CONTEXT_CONTRACT_SYMBOL_MISMATCH")
+        if not position_symbol:
+            missing.append("POSITION_SYMBOL_MISSING")
+        elif position_symbol != expected_symbols[market]:
+            reasons.append("POSITION_SYMBOL_MISMATCH")
+        if context_symbol and position_symbol and context_symbol != position_symbol:
+            reasons.append("CONTEXT_POSITION_SYMBOL_CONFLICT")
+        if not instrument_type:
+            missing.append("INSTRUMENT_TYPE_MISSING")
+        elif instrument_type != "USDT_PERPETUAL":
+            reasons.append("INSTRUMENT_TYPE_MISMATCH")
+        if multiplier is None or multiplier <= 0:
+            missing.append("CONTRACT_MULTIPLIER_MISSING_OR_INVALID")
+
+        if reasons or missing:
+            findings.append({
+                "trade_id": trade.get("id"),
+                "market": market,
+                "status": trade.get("status"),
+                "classification": "EXPLICIT_MISMATCH" if reasons else "LEGACY_PROVENANCE_INCOMPLETE",
+                "mismatch_reasons": sorted(set(reasons)),
+                "missing_fields": sorted(set(missing)),
+                "expected_contract_symbol": expected_symbols[market],
+                "recorded_context_symbol": context_symbol or None,
+                "recorded_position_symbol": position_symbol or None,
+                "recorded_instrument_type": instrument_type or None,
+                "recorded_contract_multiplier": multiplier,
+            })
+
+    market_counts = defaultdict(int)
+    classification_counts = defaultdict(int)
+    reason_counts = defaultdict(int)
+    for finding in findings:
+        market_counts[finding["market"]] += 1
+        classification_counts[finding["classification"]] += 1
+        for reason in finding["mismatch_reasons"] + finding["missing_fields"]:
+            reason_counts[reason] += 1
+    return {
+        "audited_trade_count": sum(
+            1 for trade in trades
+            if isinstance(trade, dict)
+            and trade.get("status") in eligible_statuses
+            and trade.get("market") in expected_symbols
+        ),
+        "finding_count": len(findings),
+        "market_counts": dict(sorted(market_counts.items())),
+        "classification_counts": dict(sorted(classification_counts.items())),
+        "reason_counts": dict(sorted(reason_counts.items())),
+        "findings": findings,
+        "read_only": True,
+        "trade_status_changed": False,
+        "risk_reservations_changed": False,
+    }
+
+
 def build_research_report(opportunities, trades, archive_root: Path, folds=None):
     if not isinstance(opportunities, list) or not isinstance(trades, list):
         raise ValueError("PAPER_STATE_INVALID")
@@ -330,6 +422,7 @@ def build_research_report(opportunities, trades, archive_root: Path, folds=None)
         evaluable, candles_by_key, horizons=(24, 48, 96)
     )
     trade_path_outcomes = evaluate_paper_trade_paths(trades, candles_by_key)
+    instrument_provenance = audit_trade_instrument_provenance(trades)
 
     closed = []
     for trade in trades:
@@ -492,6 +585,7 @@ def build_research_report(opportunities, trades, archive_root: Path, folds=None)
         },
         "opportunity_outcomes": outcomes,
         "paper_trade_path_outcomes": trade_path_outcomes,
+        "instrument_provenance_diagnostics": instrument_provenance,
         "paper_trade_path_counts": dict(sorted(
             Counter(
                 item.get("evaluation_status", "UNKNOWN")
