@@ -67,7 +67,7 @@ def summarize_signal_context(trades):
             ("BELOW_0_8", "0_8_TO_1_5", "1_5_OR_ABOVE")
         ),
         "quality_band": lambda trade, ctx: _bucket(
-            trade.get("quality_score", ctx.get("quality_score")),
+            (trade.get("quality_score") if trade.get("quality_score") is not None else ctx.get("quality_score")),
             (70.0, 80.0), ("BELOW_70", "70_TO_80", "80_OR_ABOVE")
         ),
         "entry_quote_status": lambda trade, ctx: ctx.get("entry_quote_status") or "UNKNOWN",
@@ -112,6 +112,7 @@ def summarize_signal_context(trades):
                 for label, items in sorted(buckets.items())
             }
             for name, buckets in sorted(grouped.items())
+            if buckets
         },
         "guardrail": (
             "Groups are descriptive and may overlap across dimensions. "
