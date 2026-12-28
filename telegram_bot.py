@@ -316,6 +316,32 @@ class TelegramBot:
         except (TypeError, ValueError, OverflowError, OSError):
             next_text = "ناموجود"
 
+        stress_status = str(context.get("market_stress_status") or "UNKNOWN").upper()
+        macro_status = str(context.get("global_macro_status") or "UNKNOWN").upper()
+        macro_multiplier = context.get("global_macro_risk_multiplier")
+        try:
+            macro_multiplier_value = float(macro_multiplier)
+            macro_risk_text = (
+                f"{macro_multiplier_value:.2f}x"
+                if math.isfinite(macro_multiplier_value)
+                and 0 <= macro_multiplier_value <= 1 else "نامشخص"
+            )
+        except (TypeError, ValueError, OverflowError):
+            macro_risk_text = "نامشخص"
+        macro_events = context.get("global_macro_events", [])
+        if not isinstance(macro_events, (list, tuple)):
+            macro_events = []
+        macro_headlines = []
+        for event in macro_events[:2]:
+            if isinstance(event, dict) and event.get("title"):
+                source_name = str(event.get("source") or "منبع رسمی")[:40]
+                title = " ".join(str(event.get("title")).split())[:140]
+                macro_headlines.append(f"{source_name}: {title}")
+        macro_headline_text = (
+            "\n".join(macro_headlines)
+            if macro_headlines else "رویداد مهم تازه‌ای شناسایی نشد"
+        )
+
         message = (
             f"{symbol} | {timeframe} | {direction}\n"
             f"امتیاز کیفیت: {score_text}\n"
@@ -333,7 +359,10 @@ class TelegramBot:
             f"کارمزد ورود با نرخ تنظیم‌شده: {entry_fee_cost_text}\n"
             f"اثر عمق بازار: {depth_impact_text}\n"
             f"فاندینگ فعلی (تخمینی): {funding_text}\n"
-            f"تسویه بعدی: {next_text}"
+            f"تسویه بعدی: {next_text}\n"
+            f"وضعیت تنش بازار: {stress_status}\n"
+            f"رادار اقتصاد جهانی: {macro_status} | ضریب ریسک: {macro_risk_text}\n"
+            f"رویدادهای مهم: {macro_headline_text}"
         )
         return self.send_message(message)
 
