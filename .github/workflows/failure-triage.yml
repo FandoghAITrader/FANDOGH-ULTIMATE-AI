@@ -7,8 +7,10 @@ on:
       - "FANDOGH regression tests"
       - "FANDOGH ULTIMATE AI"
       - "FANDOGH PAPER Instrument Audit"
+      - "FANDOGH Execution Watchdog"
       - "Toobit Low-Timeframe Candle Archive"
       - "Toobit Perpetual Order Book Archive"
+      - "Toobit Archive Integrity Audit"
     types: [completed]
   schedule:
     - cron: "7,22,37,52 * * * *"

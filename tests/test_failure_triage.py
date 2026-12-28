@@ -59,6 +59,15 @@ class FailureTriageTests(unittest.TestCase):
         self.assertIn("never enable live orders", body)
         self.assertIn("does not edit source files", body)
 
+    def test_failure_triage_watches_watchdog_and_archive_audit(self):
+        workflow_path = os.path.join(
+            os.path.dirname(__file__), "..", ".github", "workflows", "failure-triage.yml"
+        )
+        with open(workflow_path, encoding="utf-8") as workflow_file:
+            workflow = workflow_file.read()
+        self.assertIn('"FANDOGH Execution Watchdog"', workflow)
+        self.assertIn('"Toobit Archive Integrity Audit"', workflow)
+
     @patch.object(failure_triage, "api_request")
     def test_triage_creates_one_issue_and_deduplicates(self, api):
         run = {"id": 9010, "name": "Full Suite", "head_branch": "main",
