@@ -1753,6 +1753,25 @@ class UltimateAI:
             "short_score": strategy.get("short_score"),
             "long_votes": strategy.get("long_votes"),
             "short_votes": strategy.get("short_votes"),
+            # Preserve the effective per-strategy votes used after regime
+            # adaptation so closed PAPER outcomes can be attributed later.
+            "strategy_votes": [
+                {
+                    "name": vote.get("name"),
+                    "direction": vote.get("direction"),
+                    "raw_direction": vote.get("raw_direction"),
+                    "long_score": vote.get("long_score"),
+                    "short_score": vote.get("short_score"),
+                    "regime_weight": vote.get("regime_weight"),
+                    "breakout_validation_status": (
+                        vote.get("breakout_validation", {}).get("status")
+                        if isinstance(vote.get("breakout_validation"), dict)
+                        else None
+                    ),
+                }
+                for vote in strategy.get("strategies", [])
+                if isinstance(vote, dict)
+            ],
 
             "quality_score": float(quality_score),
             "market_regime": market_regime.get("regime"),
