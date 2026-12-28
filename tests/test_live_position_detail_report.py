@@ -77,6 +77,23 @@ class LivePositionDetailReportTests(unittest.TestCase):
         self.assertIn("TP2: 4,200.0000", report)
         self.assertIn("TP3: 4,150.0000", report)
 
+    def test_instrument_mismatch_review_explains_quarantine_not_ambiguous_candle(self):
+        bot = self.Bot()
+        bot.performance.records[1].update({
+            "evaluation_status": "INSTRUMENT_SOURCE_MISMATCH",
+            "review_reason": "Entry contract metadata is missing.",
+            "position_size": {"risk_budget": 10.0},
+        })
+        report = monitoring_report(
+            bot,
+            {"BTC/USD": {"status": "ERROR"}, "XAU/USD": {"status": "ERROR"}},
+        )
+        self.assertIn("مشخصات قرارداد فیوچرز", report)
+        self.assertIn("ریسک PAPER آن تا بررسی دستی آزاد نمی‌شود", report)
+        self.assertIn("10.00 دلار PAPER", report)
+        self.assertIn("Entry contract metadata is missing.", report)
+        self.assertNotIn("حد سود و حد ضرر در یک کندل لمس شده‌اند", report)
+
 
 if __name__ == "__main__":
     unittest.main()
