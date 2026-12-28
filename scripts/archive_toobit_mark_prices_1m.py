@@ -25,6 +25,7 @@ SYMBOLS = {
 }
 INTERVAL = "1m"
 INTERVAL_MS = 60_000
+DAY_MS = 86_400_000
 # The endpoint caps each response at 2,000 candles. Fetch the full 15-day
 # settlement-history window in bounded, non-overlapping pages.
 BOOTSTRAP_DAYS = 15
@@ -143,8 +144,8 @@ def archive_files(root, symbol_key):
     return sorted((Path(root) / symbol_key / INTERVAL).glob("*.csv"))
 
 
-def latest_archived_timestamp(root, symbol_key):
-    latest = None
+def archived_timestamp_bounds(root, symbol_key):
+    earliest = latest = None
     for path in archive_files(root, symbol_key):
         with path.open("r", newline="", encoding="utf-8") as handle:
             reader = csv.DictReader(handle)
@@ -155,8 +156,17 @@ def latest_archived_timestamp(root, symbol_key):
                     timestamp = int(row["time"])
                 except (KeyError, TypeError, ValueError) as error:
                     raise ValueError(f"Corrupt mark-price row in {path}") from error
+                earliest = timestamp if earliest is None else min(earliest, timestamp)
                 latest = timestamp if latest is None else max(latest, timestamp)
-    return latest
+    return earliest, latest
+
+
+def earliest_archived_timestamp(root, symbol_key):
+    return archived_timestamp_bounds(root, symbol_key)[0]
+
+
+def latest_archived_timestamp(root, symbol_key):
+    return archived_timestamp_bounds(root, symbol_key)[1]
 
 
 def append_archive(root, symbol_key, candles):
@@ -194,17 +204,22 @@ def append_archive(root, symbol_key, candles):
 
 
 def collect_feed(session, root, symbol_key, symbol, now_ms):
-    latest = latest_archived_timestamp(root, symbol_key)
+    earliest, latest = archived_timestamp_bounds(root, symbol_key)
     end_ms = (now_ms // INTERVAL_MS) * INTERVAL_MS - INTERVAL_MS
+    retention_floor = (
+        (now_ms - BOOTSTRAP_DAYS * DAY_MS) // INTERVAL_MS
+    ) * INTERVAL_MS
     if latest is None:
-        start_ms = (
-            (now_ms - BOOTSTRAP_DAYS * 86_400_000) // INTERVAL_MS
-        ) * INTERVAL_MS
+        start_ms = retention_floor
         mode = "bootstrap"
+    elif earliest is not None and earliest > retention_floor:
+        # Existing archives may predate a longer bootstrap horizon. Backfill
+        # from the retention floor instead of assuming latest == full coverage.
+        start_ms = retention_floor
+        mode = "backfill"
     else:
         start_ms = latest + INTERVAL_MS
         mode = "incremental"
-        retention_floor = now_ms - BOOTSTRAP_DAYS * 86_400_000
         if start_ms < retention_floor:
             raise RuntimeError(
                 f"MARK_ARCHIVE_GAP_UNRECOVERABLE: {symbol} latest archived "
