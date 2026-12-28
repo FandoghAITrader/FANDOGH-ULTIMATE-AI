@@ -31,6 +31,13 @@ class TestUltimateAIMarketDataGuard(unittest.TestCase):
         self.item = {
             "candles": self.make_candles(),
             "age_minutes": 5.0,
+            "data_source": "TOOBIT_PERPETUAL",
+            "source_symbol": "BTC-SWAP-USDT",
+            "trading_rules": {
+                "symbol": "BTC-SWAP-USDT",
+                "instrument_type": "USDT_PERPETUAL",
+                "contract_multiplier": "0.001",
+            },
         }
 
     def assert_rejected_before_analysis(self, age):
@@ -71,6 +78,35 @@ class TestUltimateAIMarketDataGuard(unittest.TestCase):
         self.assertEqual(kwargs["timeframe"], "1h")
         self.assertEqual(kwargs["instrument_context"], context)
         self.ai.deliver_pending_notifications.assert_called_once()
+
+    def test_spot_instrument_is_rejected_before_indicator_analysis(self):
+        self.item.update({
+            "data_source": "TOOBIT_SPOT",
+            "source_symbol": "BTCUSDT",
+            "trading_rules": {
+                "symbol": "BTCUSDT",
+                "instrument_type": "SPOT",
+                "contract_multiplier": 1.0,
+            },
+        })
+        with patch.object(TechnicalIndicators, "calculate") as calculate:
+            with self.assertRaisesRegex(ValueError, "exact Toobit USDT perpetual"):
+                self.ai.analyze_market("BTC/USD", self.item)
+            calculate.assert_not_called()
+
+    def test_wrong_perpetual_contract_symbol_is_rejected(self):
+        self.item["source_symbol"] = "BTCUSDT"
+        with patch.object(TechnicalIndicators, "calculate") as calculate:
+            with self.assertRaisesRegex(ValueError, "exact Toobit USDT perpetual"):
+                self.ai.analyze_market("BTC/USD", self.item)
+            calculate.assert_not_called()
+
+    def test_missing_contract_multiplier_is_rejected(self):
+        self.item["trading_rules"]["contract_multiplier"] = None
+        with patch.object(TechnicalIndicators, "calculate") as calculate:
+            with self.assertRaisesRegex(ValueError, "multiplier is missing or invalid"):
+                self.ai.analyze_market("BTC/USD", self.item)
+            calculate.assert_not_called()
 
     def test_stale_market_data_is_rejected(self):
         self.assert_rejected_before_analysis(81.0)
