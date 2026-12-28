@@ -1,0 +1,94 @@
+import os
+import sys
+import unittest
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".github", "scripts"))
+import failure_triage
+
+
+class FailureTriageTests(unittest.TestCase):
+    def setUp(self):
+        self.now = datetime(2026, 12, 29, 0, 0, tzinfo=timezone.utc)
+
+    def test_selects_recent_main_failures_only(self):
+        runs = [
+            {"id": 1, "head_branch": "main", "status": "completed", "conclusion": "failure",
+             "created_at": (self.now - timedelta(minutes=5)).isoformat()},
+            {"id": 2, "head_branch": "feature/x", "status": "completed", "conclusion": "failure",
+             "created_at": (self.now - timedelta(minutes=5)).isoformat()},
+            {"id": 3, "head_branch": "main", "status": "in_progress", "conclusion": None,
+             "created_at": (self.now - timedelta(minutes=5)).isoformat()},
+            {"id": 4, "head_branch": "main", "status": "completed", "conclusion": "failure",
+             "created_at": (self.now - timedelta(hours=25)).isoformat()},
+            {"id": 5, "head_branch": "main", "status": "completed", "conclusion": "success",
+             "created_at": (self.now - timedelta(minutes=5)).isoformat()},
+        ]
+        self.assertEqual([r["id"] for r in failure_triage.select_failed_runs(runs, self.now)], [1])
+
+    def test_failed_job_summary_includes_only_failed_steps(self):
+        payload = {"jobs": [
+            {"name": "unit-tests", "conclusion": "failure", "html_url": "https://example/job",
+             "steps": [{"name": "Install", "conclusion": "success"},
+                       {"name": "Run tests", "conclusion": "failure"}]},
+            {"name": "deploy", "conclusion": "success", "steps": []},
+        ]}
+        summary = failure_triage.failed_job_summary(payload)
+        self.assertEqual(len(summary), 1)
+        self.assertEqual(summary[0]["failed_steps"], ["Run tests"])
+
+    def test_issue_title_is_unique_per_workflow_run(self):
+        run = {"id": 9001, "name": "Full Project Test Suite"}
+        self.assertEqual(
+            failure_triage.issue_title(run),
+            "[AUTO-TRIAGE] Full Project Test Suite failed (run 9001)",
+        )
+
+    def test_issue_body_contains_evidence_and_safety_gates(self):
+        run = {"id": 9002, "name": "Regression", "event": "push", "head_branch": "main",
+               "head_sha": "abc123", "conclusion": "failure", "created_at": "2026-12-28T23:00:00Z",
+               "html_url": "https://github.com/example/run/9002"}
+        body = failure_triage.issue_body(run, [{
+            "name": "test", "url": "https://github.com/example/job/1",
+            "conclusion": "failure", "failed_steps": ["Run root tests"],
+        }])
+        self.assertIn("Run root tests", body)
+        self.assertIn("Repair preparation checklist", body)
+        self.assertIn("PAPER-only", body)
+        self.assertIn("never enable live orders", body)
+        self.assertIn("does not edit source files", body)
+
+    @patch.object(failure_triage, "api_request")
+    def test_triage_creates_one_issue_and_deduplicates(self, api):
+        run = {"id": 9010, "name": "Full Suite", "head_branch": "main",
+               "status": "completed", "conclusion": "failure",
+               "created_at": (self.now - timedelta(minutes=1)).isoformat(),
+               "event": "push", "head_sha": "abc", "html_url": "https://example/run"}
+        api.side_effect = [
+            {"workflow_runs": [run]},
+            {"issues": []},
+            {"jobs": [{"name": "tests", "conclusion": "failure", "steps": [
+                {"name": "Run tests", "conclusion": "failure"}]}]},
+            {"html_url": "https://github.com/example/issues/77"},
+        ]
+        result = failure_triage.triage_failures("owner/repo", "token", now=self.now)
+        self.assertEqual(result["selected"], 1)
+        self.assertEqual(result["created"][0]["run_id"], 9010)
+        self.assertEqual(api.call_count, 4)
+
+    @patch.object(failure_triage, "api_request")
+    def test_existing_issue_is_not_duplicated(self, api):
+        run = {"id": 9011, "name": "Full Suite", "head_branch": "main",
+               "status": "completed", "conclusion": "failure",
+               "created_at": (self.now - timedelta(minutes=1)).isoformat()}
+        title = failure_triage.issue_title(run)
+        api.side_effect = [{"workflow_runs": [run]}, {"issues": [{"title": title}]}]
+        result = failure_triage.triage_failures("owner/repo", "token", now=self.now)
+        self.assertEqual(result["created"], [])
+        self.assertEqual(result["already_reported"], [9011])
+        self.assertEqual(api.call_count, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
