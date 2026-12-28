@@ -29,7 +29,15 @@ class CycleHealthSummaryTests(unittest.TestCase):
             analyzed_timeframes=2,
         )
         self.assertIn("Overall status: **DEGRADED**", summary)
-        self.assertIn("2/2", summary)
+        self.assertIn("1/2", summary)
+
+    def test_incomplete_timeframe_analysis_is_degraded(self):
+        summary = build_cycle_health_summary(
+            {"BTC/USD": {"status": "OK"}, "XAU/USD": {"status": "OK"}},
+            ["BTC/USD", "XAU/USD"],
+            analyzed_timeframes=1,
+        )
+        self.assertIn("Overall status: **DEGRADED**", summary)
 
     def test_both_markets_with_successful_analysis_are_healthy(self):
         summary = build_cycle_health_summary(
