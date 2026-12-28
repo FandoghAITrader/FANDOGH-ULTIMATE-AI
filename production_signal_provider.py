@@ -186,6 +186,16 @@ class ProductionSignalProvider:
             "quality_score": payload.get("quality_score"),
             "strategy": payload.get("strategy"),
             "signal_candle_time": payload.get("signal_candle_time"),
+            # Preserve the production analysis context for post-trade diagnostics.
+            # This is metadata only; it does not change signal approval or sizing.
+            "signal_context": (
+                dict(context) if isinstance(context, dict) else {}
+            ),
+            "signal_reasons": (
+                list(payload.get("reasons", []))
+                if isinstance(payload.get("reasons"), (list, tuple))
+                else []
+            ),
             "reference_entry": reference_entry,
             "max_entry_deviation_atr": 1.0,
         }
