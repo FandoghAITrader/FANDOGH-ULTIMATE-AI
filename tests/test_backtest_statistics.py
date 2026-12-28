@@ -1,6 +1,6 @@
 import unittest
 
-from backtest_statistics import evaluate_trade_sample
+from backtest_statistics import evaluate_trade_sample, evaluate_execution_cost_stress
 
 
 class BacktestStatisticsTests(unittest.TestCase):
@@ -65,6 +65,61 @@ class BacktestStatisticsTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     evaluate_trade_sample(values)
 
+
+
+    def test_execution_cost_stress_scales_only_slippage_and_keeps_funding_separate(self):
+        trades = [{
+            "status": "CLOSED",
+            "costs": {
+                "net_pnl_before_funding": 100.0,
+                "fees": 10.0,
+                "slippage_cost": 20.0,
+                "funding_included": True,
+                "funding_pnl": -5.0,
+                "net_pnl": 95.0,
+            },
+        }]
+        result = evaluate_execution_cost_stress(trades)
+        self.assertEqual(result["status"], "COMPLETE_WITH_FUNDING")
+        self.assertTrue(result["diagnostic_only"])
+        self.assertEqual(
+            [item["net_pnl_before_funding"] for item in result["scenarios"]],
+            [100.0, 90.0, 80.0],
+        )
+        self.assertEqual(
+            [item["net_pnl"] for item in result["scenarios"]],
+            [95.0, 85.0, 75.0],
+        )
+
+    def test_execution_cost_stress_withholds_net_pnl_when_funding_is_missing(self):
+        trades = [{
+            "status": "CLOSED",
+            "costs": {
+                "net_pnl_before_funding": 12.0,
+                "fees": 2.0,
+                "slippage_cost": 1.0,
+                "funding_included": False,
+                "funding_pnl": None,
+                "net_pnl": None,
+            },
+        }]
+        result = evaluate_execution_cost_stress(trades)
+        self.assertEqual(result["status"], "COMPLETE_BEFORE_FUNDING_ONLY")
+        self.assertEqual(result["scenarios"][0]["net_pnl_before_funding"], 12.0)
+        self.assertIsNone(result["scenarios"][0]["net_pnl"])
+
+    def test_execution_cost_stress_fails_closed_on_incomplete_cost_coverage(self):
+        result = evaluate_execution_cost_stress([
+            {"status": "CLOSED", "costs": {"net_pnl_before_funding": 10.0}}
+        ])
+        self.assertEqual(result["status"], "INCOMPLETE_COST_COVERAGE")
+        self.assertEqual(result["scenarios"], [])
+
+    def test_execution_cost_stress_rejects_invalid_multipliers(self):
+        for multipliers in ((0.5,), (float("nan"),), (True,), (1.0, 1.0)):
+            with self.subTest(multipliers=multipliers):
+                with self.assertRaises(ValueError):
+                    evaluate_execution_cost_stress([], multipliers)
 
 if __name__ == "__main__":
     unittest.main()

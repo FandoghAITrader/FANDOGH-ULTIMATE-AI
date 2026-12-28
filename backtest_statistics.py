@@ -116,3 +116,118 @@ def evaluate_trade_sample(values, timestamps=None):
     result["bootstrap_replicates"] = BOOTSTRAP_REPLICATES
     result["statistical_status"] = "LEGACY_IID_INTERVAL_NO_TIMESTAMP_CLUSTERING"
     return result
+
+
+def evaluate_execution_cost_stress(trades, slippage_multipliers=(1.0, 1.5, 2.0)):
+    """Reprice closed PAPER outcomes under harsher slippage assumptions.
+
+    This is a sensitivity diagnostic, not a fill simulator. It scales only the
+    explicitly modeled slippage component; fees remain fixed and funding is
+    added only when measured for every closed trade.
+    """
+    if not isinstance(trades, (list, tuple)):
+        raise ValueError("trades must be a list or tuple")
+    multipliers = []
+    for value in slippage_multipliers:
+        if isinstance(value, bool):
+            raise ValueError("slippage multipliers must be finite numbers >= 1")
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError) as error:
+            raise ValueError("slippage multipliers must be finite numbers >= 1") from error
+        if not math.isfinite(number) or number < 1:
+            raise ValueError("slippage multipliers must be finite numbers >= 1")
+        if number in multipliers:
+            raise ValueError("slippage multipliers must be unique")
+        multipliers.append(number)
+    if not multipliers:
+        raise ValueError("at least one slippage multiplier is required")
+
+    closed = [
+        item for item in trades
+        if isinstance(item, dict) and item.get("status") == "CLOSED"
+    ]
+    base = {
+        "engine": "PAPER_EXECUTION_COST_STRESS_V1",
+        "scope": "CLOSED_OUT_OF_SAMPLE_PAPER_TRADES",
+        "diagnostic_only": True,
+        "does_not_change_signals_or_risk": True,
+        "closed_trades": len(closed),
+        "cost_complete_trades": 0,
+        "status": "NO_CLOSED_TRADES" if not closed else "INCOMPLETE_COST_COVERAGE",
+        "scenarios": [],
+        "limitations": (
+            "Sensitivity analysis scales the configured slippage estimate; it is not "
+            "an exchange fill simulation and does not model nonlinear market impact."
+        ),
+    }
+    if not closed:
+        return base
+
+    rows = []
+    for trade in closed:
+        costs = trade.get("costs")
+        if not isinstance(costs, dict):
+            return base
+        before_funding = costs.get("net_pnl_before_funding")
+        fees = costs.get("fees")
+        slippage = costs.get("slippage_cost")
+        try:
+            before_funding = float(before_funding)
+            fees = float(fees)
+            slippage = float(slippage)
+        except (TypeError, ValueError, OverflowError):
+            return base
+        if not all(math.isfinite(x) for x in (before_funding, fees, slippage)):
+            return base
+        if fees < 0 or slippage < 0:
+            return base
+        funding_included = costs.get("funding_included") is True
+        funding_pnl = costs.get("funding_pnl")
+        net_pnl = costs.get("net_pnl")
+        if funding_included:
+            try:
+                funding_pnl = float(funding_pnl)
+                net_pnl = float(net_pnl)
+            except (TypeError, ValueError, OverflowError):
+                return base
+            if not math.isfinite(funding_pnl) or not math.isfinite(net_pnl):
+                return base
+            if not math.isclose(
+                net_pnl, before_funding + funding_pnl,
+                rel_tol=1e-8, abs_tol=1e-7,
+            ):
+                return base
+        else:
+            funding_pnl = None
+            net_pnl = None
+        rows.append({
+            "before_funding": before_funding,
+            "slippage": slippage,
+            "funding_included": funding_included,
+            "funding_pnl": funding_pnl,
+        })
+
+    all_funding = all(row["funding_included"] for row in rows)
+    base["cost_complete_trades"] = len(rows)
+    base["funding_complete_trades"] = sum(row["funding_included"] for row in rows)
+    base["status"] = "COMPLETE_WITH_FUNDING" if all_funding else "COMPLETE_BEFORE_FUNDING_ONLY"
+    for multiplier in multipliers:
+        before_funding_total = sum(
+            row["before_funding"] - row["slippage"] * (multiplier - 1.0)
+            for row in rows
+        )
+        scenario = {
+            "slippage_multiplier": multiplier,
+            "net_pnl_before_funding": round(before_funding_total, 8),
+            "net_pnl": (
+                round(before_funding_total + sum(row["funding_pnl"] for row in rows), 8)
+                if all_funding else None
+            ),
+        }
+        base["scenarios"].append(scenario)
+    base["interpretation"] = (
+        "Compare scenarios to assess sensitivity to worse slippage. "
+        "A positive result under these assumptions is not proof of future profitability."
+    )
+    return base

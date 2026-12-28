@@ -9,7 +9,7 @@ import pandas as pd
 
 from risk_engine import RiskEngine
 from position_sizing import calculate_position_size
-from backtest_statistics import evaluate_trade_sample
+from backtest_statistics import evaluate_trade_sample, evaluate_execution_cost_stress
 from profitability_evidence import evaluate_profitability_evidence
 from signal_context_diagnostics import summarize_signal_context
 from execution_cost_engine import ExecutionCostEngine
@@ -284,6 +284,7 @@ class WalkForwardBacktester:
                 for item in cost_records
             ),
             "profitability_evidence": evaluate_profitability_evidence(trades),
+            "execution_cost_stress": evaluate_execution_cost_stress(trades),
         }
 
     @classmethod
