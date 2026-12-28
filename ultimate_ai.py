@@ -40,6 +40,7 @@ from telegram_bot import TelegramBot
 from opportunity_audit import OpportunityAudit
 from paper_funding_reconciler import reconcile_closed_futures
 from execution_cost_engine import ExecutionCostEngine
+from instrument_review_diagnostics import audit_instrument_consistency
 
 
 logging.basicConfig(
@@ -2005,6 +2006,44 @@ class UltimateAI:
             if not isinstance(market_results, dict):
                 logger.error("Invalid market data response")
                 return
+
+            # Read-only field-level diagnostics for quarantined PAPER positions.
+            # This never releases reserved risk or reopens a REVIEW_REQUIRED trade.
+            try:
+                if hasattr(self.performance, "records_snapshot"):
+                    paper_records = self.performance.records_snapshot()
+                else:
+                    paper_records = getattr(self.performance, "records", [])
+                current_instruments = {}
+                for audit_market in self.MARKETS:
+                    audit_item = market_results.get(audit_market)
+                    if not isinstance(audit_item, dict) or audit_item.get("status") != "OK":
+                        current_instruments[audit_market] = None
+                        continue
+                    audit_rules = audit_item.get("trading_rules")
+                    if not isinstance(audit_rules, dict):
+                        audit_rules = {}
+                    current_instruments[audit_market] = {
+                        "data_source": audit_item.get("data_source"),
+                        "contract_symbol": audit_item.get("source_symbol"),
+                        "instrument_type": audit_rules.get("instrument_type"),
+                        "contract_multiplier": audit_rules.get("contract_multiplier"),
+                    }
+                instrument_audit = audit_instrument_consistency(
+                    paper_records, current_instruments
+                )
+                for finding in instrument_audit["findings"]:
+                    logger.warning(
+                        "PAPER INSTRUMENT REVIEW AUDIT | id=%s market=%s "
+                        "status=%s reasons=%s risk_reserved=%s",
+                        finding["signal_id"],
+                        finding["market"],
+                        finding["status"],
+                        ",".join(finding["reasons"]),
+                        finding["risk_reserved"],
+                    )
+            except Exception:
+                logger.exception("Read-only PAPER instrument review audit failed")
 
             now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
 
