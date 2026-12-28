@@ -143,6 +143,9 @@ class PaperMetrics:
         if record.get("mode") != "PAPER_ONLY":
             return None
 
+        if str(record.get("evaluation_status") or "").upper() == "INSTRUMENT_SOURCE_MISMATCH":
+            return None
+
         direction = record.get("direction")
 
         if direction not in ("LONG", "SHORT"):
@@ -275,6 +278,9 @@ class PaperMetrics:
             return None
 
         if record.get("mode") != "PAPER_ONLY" or record.get("status") != "CLOSED":
+            return None
+
+        if str(record.get("evaluation_status") or "").upper() == "INSTRUMENT_SOURCE_MISMATCH":
             return None
 
         cost_model = record.get("cost_model")
