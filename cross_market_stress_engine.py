@@ -32,8 +32,8 @@ class CrossMarketStressEngine:
 
     @staticmethod
     def _candles(item, market):
-        if not isinstance(item, dict):
-            raise ValueError(f"{market}: market payload unavailable")
+        if not isinstance(item, dict) or item.get("status") != "OK":
+            raise ValueError(f"{market}: verified market payload unavailable")
         if item.get("data_source") != "TOOBIT_PERPETUAL":
             raise ValueError(f"{market}: unverified futures source")
         if item.get("source_symbol") != EXPECTED_CONTRACTS[market]:
