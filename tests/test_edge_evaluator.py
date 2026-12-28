@@ -110,7 +110,10 @@ class EdgeEvaluatorTests(unittest.TestCase):
         report = evaluate_edge([record])
         row = report["joint_dimensions"][0]
         self.assertEqual(row["direction"], "UNKNOWN")
-        self.assertEqual(row["metrics"]["measured_signals"], 1)
+        # Unknown directions remain visible but are excluded from directional R metrics.
+        self.assertEqual(row["metrics"]["closed_signals"], 1)
+        self.assertEqual(row["metrics"]["measured_signals"], 0)
+        self.assertEqual(row["metrics"]["excluded_signals"], 1)
 
 
     def test_unknown_direction_is_not_merged_into_long_or_short(self):
