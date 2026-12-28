@@ -1049,18 +1049,29 @@ class PerformanceEngine:
         if not isinstance(enforce_four_hour_slot_uniqueness, bool):
             raise ValueError("Invalid enforce_four_hour_slot_uniqueness")
 
+        enforce_one_hour_slot_uniqueness = report.get(
+            "enforce_one_hour_slot_uniqueness", False
+        )
+        if not isinstance(enforce_one_hour_slot_uniqueness, bool):
+            raise ValueError("Invalid enforce_one_hour_slot_uniqueness")
+
+        slot_policy = None
         if enforce_four_hour_slot_uniqueness:
             if signal_timeframe != "4h":
                 raise ValueError("Four-hour slot limit only supports the 4h timeframe")
-            slot_seconds = 4 * 60 * 60
+            slot_policy = ("4h", 4 * 60 * 60)
+        if enforce_one_hour_slot_uniqueness:
+            if signal_timeframe != "1h":
+                raise ValueError("One-hour slot limit only supports the 1h timeframe")
+            slot_policy = ("1h", 60 * 60)
+
+        if slot_policy is not None:
+            slot_timeframe, slot_seconds = slot_policy
             current_slot = int(
                 datetime.now(timezone.utc).timestamp() // slot_seconds
             )
             for existing in self.records:
-                if (
-                    str(existing.get("market") or "").strip() != market
-                    or str(existing.get("timeframe") or "").strip().lower() != "4h"
-                ):
+                if str(existing.get("timeframe") or "").strip().lower() != slot_timeframe:
                     continue
                 try:
                     created = datetime.fromisoformat(
@@ -1073,15 +1084,15 @@ class PerformanceEngine:
                     )
                 except (TypeError, ValueError, OverflowError, OSError):
                     logger.warning(
-                        "Four-hour PAPER slot limit fails closed: invalid created_at for market=%s record_id=%s",
-                        market,
+                        "%s PAPER slot limit fails closed: invalid created_at for record_id=%s",
+                        slot_timeframe,
                         existing.get("id"),
                     )
                     return None
                 if existing_slot == current_slot:
                     logger.info(
-                        "Four-hour PAPER signal slot already used for market=%s",
-                        market,
+                        "%s PAPER signal slot already used globally",
+                        slot_timeframe,
                     )
                     return None
 
