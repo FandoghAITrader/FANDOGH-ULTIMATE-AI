@@ -26,6 +26,11 @@ def build_report(records, generated_at=None):
     by_market_timeframe_status = defaultdict(lambda: defaultdict(Counter))
     by_market_timeframe_reasons = defaultdict(lambda: defaultdict(Counter))
     samples = []
+    replay_status_counts = Counter()
+    replay_outcome_counts = Counter()
+    replay_by_market = defaultdict(Counter)
+    replay_plan_count = 0
+    replay_finalized_count = 0
     total_events = 0
     total_occurrences = 0
 
@@ -68,6 +73,23 @@ def build_report(records, generated_at=None):
             total_events += 1
         total_occurrences += occurrence_count
 
+        replay_plan = record.get("replay_plan")
+        replay_result = record.get("replay_result")
+        replay_status = _text(record.get("replay_status"), 60) or (
+            "PLAN_RECORDED" if isinstance(replay_plan, dict) else "NOT_ELIGIBLE"
+        )
+        replay_outcome = (
+            _text(replay_result.get("outcome"), 40)
+            if isinstance(replay_result, dict) else ""
+        )
+        replay_status_counts[replay_status] += 1
+        replay_by_market[market][replay_status] += 1
+        if isinstance(replay_plan, dict):
+            replay_plan_count += 1
+        if isinstance(replay_result, dict):
+            replay_finalized_count += 1
+            replay_outcome_counts[replay_outcome or "UNKNOWN"] += 1
+
         normalized.append({
             "market": market,
             "timeframe": timeframe,
@@ -77,6 +99,13 @@ def build_report(records, generated_at=None):
             "updated_at": _text(record.get("updated_at"), 80),
             "event_count": len([e for e in events if isinstance(e, dict)]),
             "occurrences": occurrence_count,
+            "replay_status": replay_status,
+            "replay_outcome": replay_outcome,
+            "replay_candles_examined": (
+                replay_result.get("candles_examined")
+                if isinstance(replay_result, dict) else len(record.get("replay_candles", []))
+                if isinstance(record.get("replay_candles"), list) else 0
+            ),
         })
 
     normalized.sort(key=lambda item: item["updated_at"], reverse=True)
@@ -112,6 +141,17 @@ def build_report(records, generated_at=None):
             "directions": dict(sorted(direction_counts.items())),
             "latest_statuses": dict(sorted(status_counts.items())),
             "event_statuses": dict(sorted(event_status_counts.items())),
+            "rejected_opportunity_replay": {
+                "plans_recorded": replay_plan_count,
+                "finalized_replays": replay_finalized_count,
+                "statuses": dict(sorted(replay_status_counts.items())),
+                "outcomes": dict(sorted(replay_outcome_counts.items())),
+                "market_statuses": {
+                    market: dict(sorted(counts.items()))
+                    for market, counts in sorted(replay_by_market.items())
+                },
+                "interpretation": "Counterfactual OHLC diagnostics only; not fills or realized PnL.",
+            },
             "top_latest_reasons": [
                 {"reason": reason, "count": count}
                 for reason, count in reason_counts.most_common(15)

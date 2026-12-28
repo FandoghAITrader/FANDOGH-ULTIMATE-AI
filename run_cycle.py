@@ -1145,6 +1145,28 @@ def run_cycle():
                             )
                             continue
 
+                        # Counterfactual replay is read-only and accepts only
+                        # the same verified Toobit USDT perpetual feed.
+                        audit = getattr(bot, "opportunity_audit", None)
+                        capture = getattr(audit, "capture_forward_candles", None)
+                        if callable(capture):
+                            capture_result = capture(
+                                market=market,
+                                timeframe=signal_timeframe,
+                                candles=candles.to_dict("records"),
+                                data_source=item.get("data_source"),
+                                instrument_type=trading_rules.get("instrument_type"),
+                                max_candles=96,
+                            )
+                            if capture_result.get("captured") or capture_result.get("completed"):
+                                logger.info(
+                                    "REJECTED OPPORTUNITY REPLAY | market=%s timeframe=%s captured=%s completed=%s pending=%s",
+                                    market, signal_timeframe,
+                                    capture_result.get("captured", 0),
+                                    capture_result.get("completed", 0),
+                                    capture_result.get("pending", 0),
+                                )
+
                         bot.evaluate_market_performance(
                             market, candles, timeframe=signal_timeframe,
                             instrument_context=instrument_context,

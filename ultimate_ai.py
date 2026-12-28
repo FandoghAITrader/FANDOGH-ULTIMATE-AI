@@ -877,10 +877,82 @@ class UltimateAI:
 
         return None
 
+    def build_replay_plan(self, market, direction, item, candle_time,
+                          indicators=None, timeframe_results=None):
+        """Build a counterfactual plan only when all exchange and level inputs are verified."""
+        try:
+            if market not in self.MARKETS or direction not in ("LONG", "SHORT"):
+                return None
+            if not isinstance(indicators, dict) or not isinstance(timeframe_results, dict):
+                return None
+            if item.get("data_source") != "TOOBIT_PERPETUAL":
+                return None
+            expected_symbol = {
+                "BTC/USD": "BTC-SWAP-USDT",
+                "XAU/USD": "XAU-SWAP-USDT",
+            }[market]
+            rules = item.get("trading_rules")
+            if (
+                not isinstance(rules, dict)
+                or item.get("source_symbol") != expected_symbol
+                or rules.get("symbol") != expected_symbol
+                or rules.get("instrument_type") != "USDT_PERPETUAL"
+            ):
+                return None
+            tick_size = item.get("tick_size")
+            atr = indicators.get("atr")
+            price = indicators.get("price")
+            if not self.valid_number(tick_size) or float(tick_size) <= 0:
+                return None
+            if not self.valid_number(atr) or float(atr) <= 0:
+                return None
+            if not self.valid_number(price) or float(price) <= 0:
+                return None
+
+            timeframe = str(item.get("signal_timeframe") or self.MAIN_TIMEFRAME).lower()
+            entry_timeframe = self.TIMEFRAME_ENTRY_MAP.get(timeframe)
+            entry_context = timeframe_results.get(entry_timeframe)
+            if not isinstance(entry_context, dict):
+                return None
+            entry = resolve_entry_price(
+                main_timeframe_price=price,
+                entry_timeframe_result=entry_context,
+                atr=atr,
+                max_deviation_atr=1.0,
+            )
+            levels = self.risk_engine.calculate(
+                direction=direction,
+                entry=entry,
+                atr=atr,
+                account_balance=self.PAPER_BALANCE,
+                tick_size=float(tick_size),
+            )
+            raw_time = float(candle_time)
+            if not math.isfinite(raw_time) or raw_time <= 0:
+                return None
+            decision_time = int(raw_time if raw_time >= 100_000_000_000 else raw_time * 1000)
+            return {
+                "opportunity_id": f"{market}|{timeframe}|{direction}|{candle_time}",
+                "market": market,
+                "direction": direction,
+                "timeframe": timeframe,
+                "data_source": "TOOBIT_PERPETUAL",
+                "instrument_type": "USDT_PERPETUAL",
+                "contract_symbol": expected_symbol,
+                "decision_time": decision_time,
+                "entry": levels["entry"],
+                "stop_loss": levels["stop_loss"],
+                "take_profits": list(levels["take_profits"]),
+                "mode": "PAPER_ONLY",
+                "plan_method": "FANDOGH_RISK_ENGINE_ATR_1_5",
+            }
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return None
+
     def record_opportunity(self, market, direction, item, status, reason,
                            indicators=None, strategy=None, timeframe_results=None,
                            decision=None):
-        """Persist each directional setup and its gate outcome without Telegram noise."""
+        """Persist directional gate outcomes and eligible replay plans without Telegram noise."""
         try:
             timeframe_results = timeframe_results if isinstance(timeframe_results, dict) else {}
             candle_time = self.resolve_signal_candle_time(
@@ -914,9 +986,22 @@ class UltimateAI:
             audit = getattr(self, "opportunity_audit", None)
             if audit is None:
                 return
+            replay_plan = None
+            if (
+                isinstance(status, str)
+                and (status.startswith("REJECTED_") or status.startswith("SUPPRESSED_"))
+                and direction in ("LONG", "SHORT")
+                and candle_time is not None
+            ):
+                replay_plan = self.build_replay_plan(
+                    market, direction, item, candle_time,
+                    indicators=indicators,
+                    timeframe_results=timeframe_results,
+                )
             audit.record(
                 market, direction, candle_time, status, reason, context,
                 timeframe=item.get("signal_timeframe", self.MAIN_TIMEFRAME),
+                replay_plan=replay_plan,
             )
         except Exception:
             logger.exception("%s: opportunity audit write failed", market)
@@ -936,16 +1021,6 @@ class UltimateAI:
         )
 
         market_stress = item.get("market_stress", {})
-        if isinstance(market_stress, dict) and market_stress.get("status") == "HALT":
-            logger.warning(
-                "%s %s: new PAPER signal blocked by market stress: %s",
-                market, signal_timeframe, market_stress.get("reasons", []),
-            )
-            self.record_opportunity(
-                market, "UNKNOWN", item, "REJECTED_MARKET_STRESS",
-                "; ".join(market_stress.get("reasons", [])),
-            )
-            return None
 
         age = item.get("age_minutes")
 
@@ -1100,6 +1175,22 @@ class UltimateAI:
         mtf = self.multi_timeframe.analyze(
             timeframe_data
         )
+
+        # A HALT blocks every PAPER entry, but read-only directional analysis
+        # continues so the rejected setup can be audited and replayed.
+        if isinstance(market_stress, dict) and market_stress.get("status") == "HALT":
+            logger.warning(
+                "%s %s: new PAPER signal blocked by market stress: %s",
+                market, signal_timeframe, market_stress.get("reasons", []),
+            )
+            if proposed_direction in ("LONG", "SHORT"):
+                self.record_opportunity(
+                    market, proposed_direction, item, "REJECTED_MARKET_STRESS",
+                    "; ".join(str(reason) for reason in market_stress.get("reasons", [])),
+                    indicators=indicators, strategy=strategy,
+                    timeframe_results=mtf.get("timeframes"),
+                )
+            return None
 
         if (
             structure.get("status") != "OK"
@@ -1496,6 +1587,12 @@ class UltimateAI:
         )
         if combined_environment_multiplier <= 0:
             logger.warning("%s: environment risk multiplier blocks new signal", market)
+            self.record_opportunity(
+                market, final_direction, item, "REJECTED_ENVIRONMENT_RISK",
+                "Combined market-stress and global-event risk multiplier is zero",
+                indicators=indicators, strategy=strategy,
+                timeframe_results=timeframe_results, decision=decision,
+            )
             return None
         adaptive_budget["pre_environment_risk_amount"] = adaptive_budget["risk_amount"]
         adaptive_budget["market_stress_multiplier"] = stress_multiplier
@@ -1512,6 +1609,12 @@ class UltimateAI:
             float(adaptive_budget["risk_multiplier"]) * combined_environment_multiplier, 6
         )
         if adaptive_budget["risk_amount"] <= 0:
+            self.record_opportunity(
+                market, final_direction, item, "REJECTED_ZERO_RISK_BUDGET",
+                "Environment-adjusted PAPER risk amount is not positive",
+                indicators=indicators, strategy=strategy,
+                timeframe_results=timeframe_results, decision=decision,
+            )
             return None
 
         risk = self.risk_engine.calculate(
@@ -1534,7 +1637,12 @@ class UltimateAI:
                 "%s: invalid risk calculation",
                 market,
             )
-
+            self.record_opportunity(
+                market, final_direction, item, "REJECTED_INVALID_RISK_PLAN",
+                "Risk engine output failed validation",
+                indicators=indicators, strategy=strategy,
+                timeframe_results=timeframe_results, decision=decision,
+            )
             return None
 
         trading_rules = item.get("trading_rules")
