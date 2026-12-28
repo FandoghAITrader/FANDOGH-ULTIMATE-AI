@@ -833,6 +833,11 @@ class DecisionEngine:
                 reasons.append(
                     "Transitional market regime reduces directional conviction"
                 )
+            elif regime_name == "VOLATILITY_COMPRESSION":
+                regime_factor = 0.90
+                reasons.append(
+                    "Volatility compression detected; directional conviction stays cautious until a confirmed breakout"
+                )
 
         factors["strategy"] = self.clamp(
             factors["strategy"] * regime_factor

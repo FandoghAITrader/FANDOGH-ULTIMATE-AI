@@ -180,6 +180,11 @@ class StrategyRegimeAdapter:
             "BREAKOUT": 0.60, "MEAN_REVERSION": 0.90,
             "VOLUME_CONFIRMATION": 0.90,
         },
+        "VOLATILITY_COMPRESSION": {
+            "TREND_FOLLOWING": 0.75, "MOMENTUM": 0.75,
+            "BREAKOUT": 1.15, "MEAN_REVERSION": 0.90,
+            "VOLUME_CONFIRMATION": 1.05,
+        },
     }
 
     def apply(self, strategy, market_regime):
