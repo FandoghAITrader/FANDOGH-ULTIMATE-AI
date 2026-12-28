@@ -64,6 +64,8 @@ class ExecutionCostEngine:
             "entry_quote_price": None,
             "entry_quote_mid": None,
             "entry_quote_spread_bps": None,
+            "entry_spread_atr": None,
+            "entry_adverse_vs_plan_atr": None,
             "entry_spread_cost_usdt": None,
             "entry_quote_adverse_cost_usdt": None,
             "entry_fee_rate": None,
@@ -139,6 +141,15 @@ class ExecutionCostEngine:
             if direction == "LONG"
             else max(0.0, entry - side_price)
         )
+        atr = cls._number(market_context.get("atr"))
+        spread_atr = (
+            (ask - bid) / atr
+            if atr is not None and atr > 0 else None
+        )
+        adverse_atr = (
+            adverse_price_delta / atr
+            if atr is not None and atr > 0 else None
+        )
         result.update({
             "execution_cost_status": "SPREAD_ONLY",
             "entry_quote_status": "OK",
@@ -146,6 +157,12 @@ class ExecutionCostEngine:
             "entry_quote_price": side_price,
             "entry_quote_mid": mid,
             "entry_quote_spread_bps": spread_bps,
+            "entry_spread_atr": (
+                round(spread_atr, 8) if spread_atr is not None else None
+            ),
+            "entry_adverse_vs_plan_atr": (
+                round(adverse_atr, 8) if adverse_atr is not None else None
+            ),
             "entry_spread_cost_usdt": spread_cost,
             "entry_quote_adverse_cost_usdt": underlying * adverse_price_delta,
         })
