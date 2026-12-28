@@ -361,7 +361,7 @@ def sentinel_health_markdown(report):
         f"- Independent incidents: {report['incident_count']}",
         "- Sentinel is supervisory/read-only; it does not execute repairs or merge PRs.",
     ])
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 def issue_body(incident, incidents=None, risk=None, sentinel_report=None):
     """Render a complete incident ledger plus evidence-based diagnosis."""
@@ -531,9 +531,6 @@ def main():
             break
 
     incidents = collect_independent_incidents(incidents)
-    sentinel_report = build_sentinel_health_report(
-        recent_runs=[], incidents=incidents, token=token, repo=repo
-    )
     # A high operational-risk score is an early warning, not a trading signal.
     if risk["level"] == "high" and not any(item["kind"] == "operational_risk_high" for item in incidents):
         incidents.append({
