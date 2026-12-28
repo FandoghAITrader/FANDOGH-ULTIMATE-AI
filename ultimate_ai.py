@@ -370,6 +370,7 @@ class UltimateAI:
 
     def portfolio_risk_budget(self):
         """Return a fail-closed risk budget using all unresolved paper positions."""
+        self._last_portfolio_budget_block_reason = "PORTFOLIO_RISK_STATE_UNAVAILABLE"
         try:
             records = self.performance.records_snapshot()
         except Exception:
@@ -390,6 +391,7 @@ class UltimateAI:
             or not self.valid_number(per_trade_cap)
             or per_trade_cap <= 0
         ):
+            self._last_portfolio_budget_block_reason = "INVALID_PORTFOLIO_RISK_CONFIGURATION"
             return None
 
         active_reserved = 0.0
@@ -411,6 +413,7 @@ class UltimateAI:
                     "Portfolio risk unavailable: active record %s has no position sizing",
                     record.get("id"),
                 )
+                self._last_portfolio_budget_block_reason = "ACTIVE_POSITION_RISK_METADATA_UNAVAILABLE"
                 return None
 
             reserved = position_size.get("risk_budget")
@@ -426,6 +429,7 @@ class UltimateAI:
                     "Portfolio risk unavailable: active record %s has invalid risk metadata",
                     record.get("id"),
                 )
+                self._last_portfolio_budget_block_reason = "ACTIVE_POSITION_RISK_METADATA_INVALID"
                 return None
 
             reserved = float(reserved)
@@ -495,6 +499,7 @@ class UltimateAI:
         remaining = aggregate_cap - active_reserved
         available = min(per_trade_cap, remaining)
         if available <= 0.005:
+            self._last_portfolio_budget_block_reason = "AGGREGATE_RISK_CAP_REACHED"
             logger.info(
                 "No portfolio risk budget remains: active=%.4f cap=%.4f "
                 "open_count=%d open_reserved=%.4f "
@@ -508,6 +513,7 @@ class UltimateAI:
             )
             return None
 
+        self._last_portfolio_budget_block_reason = None
         return {
             "active_reserved": round(active_reserved, 4),
             "open_reserved": round(open_reserved, 4),
@@ -1557,7 +1563,27 @@ class UltimateAI:
             return None
 
         portfolio_budget = self.portfolio_risk_budget()
-        watch_only_budget_blocked = portfolio_budget is None
+        portfolio_block_reason = (
+            getattr(self, "_last_portfolio_budget_block_reason", None)
+            if portfolio_budget is None else None
+        )
+        watch_only_budget_blocked = (
+            portfolio_budget is None
+            and portfolio_block_reason == "AGGREGATE_RISK_CAP_REACHED"
+        )
+        if portfolio_budget is None and not watch_only_budget_blocked:
+            logger.warning(
+                "%s: WATCH ONLY suppressed because portfolio risk state is not trustworthy: %s",
+                market, portfolio_block_reason or "UNKNOWN",
+            )
+            self.record_opportunity(
+                market, proposed_direction, item, "REJECTED_PORTFOLIO_RISK_STATE",
+                portfolio_block_reason or "Portfolio risk state unavailable",
+                indicators=indicators, strategy=strategy,
+                timeframe_results=timeframe_results, decision=decision,
+            )
+            return None
+
         if watch_only_budget_blocked:
             # Build transparent WATCH ONLY levels using the unchanged per-trade
             # PAPER risk ceiling. This amount is never reserved or registered.
@@ -1571,7 +1597,7 @@ class UltimateAI:
                 return None
             base_risk_amount = per_trade_risk_cap
             logger.info(
-                "%s: aggregate PAPER budget unavailable; evaluating WATCH ONLY candidate",
+                "%s: aggregate PAPER cap reached; evaluating non-trading WATCH ONLY candidate",
                 market,
             )
         else:
@@ -1717,17 +1743,23 @@ class UltimateAI:
             )
             return None
 
-        try:
-            position_size = calculate_position_size(risk, trading_rules)
-        except ValueError as error:
-            logger.info(
-                "%s: paper position sizing rejected: %s",
-                market,
-                error,
-            )
-            return None
+        if watch_only_budget_blocked:
+            # WATCH ONLY carries price levels, not an order quantity. Exchange
+            # minimum-quantity rules must not suppress a valid informational alert.
+            position_size = None
+            risk["position_size"] = None
+        else:
+            try:
+                position_size = calculate_position_size(risk, trading_rules)
+            except ValueError as error:
+                logger.info(
+                    "%s: paper position sizing rejected: %s",
+                    market,
+                    error,
+                )
+                return None
 
-        risk["position_size"] = position_size
+            risk["position_size"] = position_size
 
         reasons = [
             f"تحلیل اصلی بر اساس کندل بسته‌شده {signal_timeframe} انجام شده است.",
@@ -1990,21 +2022,31 @@ class UltimateAI:
             configured_cost_model = PaperMetrics.configured_cost_model(market)
         except (TypeError, ValueError) as cost_error:
             logger.warning("%s: invalid PAPER fee configuration for entry telemetry: %s", market, cost_error)
-        entry_cost = ExecutionCostEngine.estimate_entry(
-            market=market,
-            direction=final_direction,
-            planned_entry=risk.get("entry"),
-            position_size=position_size,
-            market_context=market_context,
-            fee_rate=(
-                configured_cost_model.get("fee_rate")
-                if isinstance(configured_cost_model, dict) else None
-            ),
-            fee_source=(
-                configured_cost_model.get("source")
-                if isinstance(configured_cost_model, dict) else None
-            ),
-        )
+        if watch_only_budget_blocked:
+            entry_cost = {
+                "execution_cost_status": "NOT_ESTIMATED_WATCH_ONLY",
+                "entry_quote_status": "NOT_APPLICABLE_WATCH_ONLY",
+                "entry_fee_status": "NOT_ESTIMATED_WATCH_ONLY",
+                "entry_spread_cost_usdt": None,
+                "entry_fee_estimate_usdt": None,
+                "depth_impact_status": "NOT_ESTIMATED_WATCH_ONLY",
+            }
+        else:
+            entry_cost = ExecutionCostEngine.estimate_entry(
+                market=market,
+                direction=final_direction,
+                planned_entry=risk.get("entry"),
+                position_size=position_size,
+                market_context=market_context,
+                fee_rate=(
+                    configured_cost_model.get("fee_rate")
+                    if isinstance(configured_cost_model, dict) else None
+                ),
+                fee_source=(
+                    configured_cost_model.get("source")
+                    if isinstance(configured_cost_model, dict) else None
+                ),
+            )
         market_context.update(entry_cost)
         logger.info(
             "%s PAPER ENTRY COST | status=%s quote_status=%s "
@@ -2018,8 +2060,13 @@ class UltimateAI:
         )
 
         self.record_opportunity(
-            market, final_direction, item, "APPROVED_PAPER_SIGNAL",
-            "All paper-signal gates passed",
+            market, final_direction, item,
+            "WATCH_ONLY_CANDIDATE" if watch_only_budget_blocked else "APPROVED_PAPER_SIGNAL",
+            (
+                "Technical setup passed; PAPER aggregate risk cap is exhausted. "
+                "No position was registered."
+                if watch_only_budget_blocked else "All paper-signal gates passed"
+            ),
             indicators=indicators, strategy=strategy,
             timeframe_results=timeframe_results, decision=decision,
         )
