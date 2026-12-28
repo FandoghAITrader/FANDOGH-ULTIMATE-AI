@@ -247,6 +247,48 @@ class PerformanceEngine:
         raise ValueError(f"Invalid JSON numeric constant: {value}")
 
     @classmethod
+    def _sanitize_market_context_value(cls, value, key, depth=0):
+        """Keep market context JSON-safe while allowing bounded nested evidence."""
+        if depth > 4:
+            raise ValueError(f"Market context nesting too deep: {key}")
+
+        if value is None or isinstance(value, (str, bool, int)):
+            return value
+
+        if isinstance(value, float):
+            if not math.isfinite(value):
+                raise ValueError(f"Non-finite market context value: {key}")
+            return value
+
+        if isinstance(value, (list, tuple)):
+            if len(value) > 20:
+                raise ValueError(f"Market context list too long: {key}")
+            return [
+                cls._sanitize_market_context_value(item, key, depth + 1)
+                for item in value
+            ]
+
+        if isinstance(value, dict):
+            if len(value) > 40:
+                raise ValueError(f"Market context object too large: {key}")
+            clean_object = {}
+            for nested_key, nested_value in value.items():
+                if (
+                    not isinstance(nested_key, str)
+                    or not nested_key
+                    or len(nested_key) > 100
+                ):
+                    raise ValueError(
+                        f"Invalid nested market context key: {key}"
+                    )
+                clean_object[nested_key] = cls._sanitize_market_context_value(
+                    nested_value, key, depth + 1
+                )
+            return clean_object
+
+        raise ValueError(f"Unsupported market context value: {key}")
+
+    @classmethod
     def sanitize_market_context(cls, context):
         if context is None:
             return {}
@@ -255,52 +297,10 @@ class PerformanceEngine:
             raise ValueError("Market context must be a dictionary")
 
         clean = {}
-
         for key, value in context.items():
             if key not in cls.MARKET_CONTEXT_FIELDS:
                 continue
-
-            if value is None or isinstance(value, (str, bool)):
-                clean[key] = value
-                continue
-
-            if isinstance(value, int):
-                clean[key] = value
-                continue
-
-            if isinstance(value, float):
-                if not math.isfinite(value):
-                    raise ValueError(
-                        f"Non-finite market context value: {key}"
-                    )
-                clean[key] = value
-                continue
-
-            if isinstance(value, (list, tuple)):
-                safe_items = []
-
-                for item in value[:20]:
-                    if item is None or isinstance(
-                        item, (str, bool, int)
-                    ):
-                        safe_items.append(item)
-                    elif isinstance(item, float):
-                        if not math.isfinite(item):
-                            raise ValueError(
-                                f"Non-finite list value: {key}"
-                            )
-                        safe_items.append(item)
-                    else:
-                        raise ValueError(
-                            f"Unsupported list value: {key}"
-                        )
-
-                clean[key] = safe_items
-                continue
-
-            raise ValueError(
-                f"Unsupported market context value: {key}"
-            )
+            clean[key] = cls._sanitize_market_context_value(value, key)
 
         return clean
 
