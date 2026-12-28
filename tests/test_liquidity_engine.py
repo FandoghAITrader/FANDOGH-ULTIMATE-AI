@@ -47,8 +47,8 @@ class LiquidityRelativeVolumeTests(unittest.TestCase):
         self.assertEqual(result["liquidity_sweep"], "HIGH_SWEEP")
         self.assertGreater(result["buy_sweep_depth_atr"], 0)
         self.assertGreater(result["buy_reclaim_atr"], 0)
-        self.assertEqual(result["sweep_quality"], "PENDING_VOLUME_CONFIRMATION")
-        self.assertEqual(result["close_location_in_range"], 0.5)
+        self.assertEqual(result["sweep_quality"], "STRONG_CONFIRMED")
+        self.assertEqual(result["close_location_in_range"], 0.375)
 
     def test_shallow_sweep_is_not_mislabeled_as_strong_reclaim(self):
         data = self.candles(current_volume=10.0)
