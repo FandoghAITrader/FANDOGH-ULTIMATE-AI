@@ -2536,9 +2536,19 @@ class UltimateAI:
                             if not isinstance(raw_regime_candles, (list, tuple, pd.DataFrame)):
                                 continue
                             try:
-                                regime_candles = self.normalize_candles(
-                                    raw_regime_candles
+                                # fetch_market_data has already validated and
+                                # closed-candle filtered each timeframe. Reuse
+                                # that data directly to avoid duplicate
+                                # normalization and preserve the main scan path.
+                                regime_candles = (
+                                    raw_regime_candles.copy()
+                                    if isinstance(raw_regime_candles, pd.DataFrame)
+                                    else pd.DataFrame(raw_regime_candles)
                                 )
+                                regime_candles.columns = [
+                                    str(column).strip().lower()
+                                    for column in regime_candles.columns
+                                ]
                                 regime_indicators = TechnicalIndicators.calculate(
                                     regime_candles
                                 )
