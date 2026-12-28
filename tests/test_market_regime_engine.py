@@ -73,6 +73,27 @@ class MarketRegimeEngineTests(unittest.TestCase):
         self.assertEqual(result["regime"], "HIGH_VOLATILITY")
         self.assertGreaterEqual(result["atr_ratio"], 1.8)
 
+    def test_detects_volatility_compression_after_contraction(self):
+        phase_one = 100.0 + 1.2 * np.sin(np.arange(50) * 1.5)
+        phase_two = 100.0 + 0.1 * np.sin(np.arange(30) * 1.5)
+        close = np.concatenate([phase_one, phase_two])
+        result = self.engine.analyze(
+            self.candles(close, spread=0.1),
+            {
+                "adx": 12.0,
+                "ema20": 100.01,
+                "ema50": 100.00,
+                "ema200": 99.99,
+                "plus_di": 18.0,
+                "minus_di": 17.0,
+            },
+        )
+        self.assertEqual(result["status"], "OK")
+        self.assertEqual(result["regime"], "VOLATILITY_COMPRESSION")
+        self.assertEqual(result["direction"], "UNKNOWN")
+        self.assertEqual(result["volatility_state"], "COMPRESSED")
+        self.assertLessEqual(result["atr_ratio"], 0.75)
+
     def test_missing_or_insufficient_data_is_unknown_not_fabricated(self):
         result = self.engine.analyze(
             self.candles(np.linspace(100.0, 110.0, 20)),
