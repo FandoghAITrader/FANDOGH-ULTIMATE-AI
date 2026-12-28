@@ -1164,13 +1164,50 @@ def register_approved_candidates(bot, candidates, now=None):
         watch_only_ranked = []
         for rank, (score, candidate) in enumerate(eligible, start=1):
             if candidate.get("watch_only") is True:
-                watch_only_ranked.append((score, candidate, rank))
+                watch_only_ranked.append((
+                    score, candidate, rank,
+                    "سقف ریسک تجمیعی PAPER تکمیل شده است؛ این فرصت فقط برای پایش گزارش می‌شود و معامله‌ای ثبت نمی‌شود.",
+                ))
                 _audit_candidate_selection(
                     bot, candidate, "RANKED_WATCH_ONLY",
                     "Candidate passed signal quality gates but aggregate PAPER risk budget is unavailable",
                     rank,
                 )
                 continue
+
+            # A same-market/timeframe OPEN or REVIEW_REQUIRED record is a
+            # deterministic uniqueness blocker. Surface the otherwise-valid
+            # candidate as informational WATCH ONLY instead of silently
+            # dropping it; never call registration or reserve risk.
+            active_duplicate = next((
+                record for record in records
+                if isinstance(record, dict)
+                and str(record.get("market") or "").strip() == str(candidate.get("market") or "").strip()
+                and str(record.get("timeframe") or "15m").strip().lower() == timeframe
+                and record.get("status") in ("OPEN", "REVIEW_REQUIRED")
+            ), None)
+            if active_duplicate is not None:
+                watch_candidate = dict(candidate)
+                watch_candidate["watch_only"] = True
+                duplicate_reason = (
+                    "یک موقعیت PAPER فعال یا نیازمند بررسی برای همین بازار و تایم‌فریم وجود دارد "
+                    f"(شناسه {active_duplicate.get('id', 'نامشخص')}، وضعیت {active_duplicate.get('status')}). "
+                    "برای جلوگیری از معامله تکراری، این فرصت فقط جهت پایش گزارش می‌شود؛ "
+                    "هیچ معامله یا ریسک جدیدی ثبت نمی‌شود."
+                )
+                watch_only_ranked.append((
+                    score, watch_candidate, rank, duplicate_reason,
+                ))
+                _audit_candidate_selection(
+                    bot, candidate, "RANKED_DUPLICATE_BLOCKED_WATCH_ONLY",
+                    duplicate_reason, rank,
+                )
+                logger.info(
+                    "Duplicate-blocked candidate ranked WATCH ONLY: timeframe=%s market=%s record_id=%s score=%.1f",
+                    timeframe, candidate["market"], active_duplicate.get("id"), score,
+                )
+                continue
+
             try:
                 signal_id = bot.register_and_send(candidate)
             except Exception:
@@ -1215,7 +1252,7 @@ def register_approved_candidates(bot, candidates, now=None):
             break
 
         if not selected and watch_only_ranked:
-            _, watch_candidate, watch_rank = watch_only_ranked[0]
+            _, watch_candidate, watch_rank, watch_reason = watch_only_ranked[0]
             audit = getattr(bot, "opportunity_audit", None)
             slot_check = getattr(audit, "has_timeframe_slot_status", None)
             already_sent = True
@@ -1231,10 +1268,6 @@ def register_approved_candidates(bot, candidates, now=None):
                     already_sent = True
 
             if not already_sent:
-                watch_reason = (
-                    "سقف ریسک تجمیعی PAPER تکمیل شده است؛ "
-                    "این فرصت فقط برای پایش گزارش می‌شود و معامله‌ای ثبت نمی‌شود."
-                )
                 if _send_watch_only_candidate(bot, watch_candidate, watch_reason):
                     _audit_candidate_selection(
                         bot, watch_candidate, "WATCH_ONLY_SENT",

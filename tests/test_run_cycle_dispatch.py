@@ -169,6 +169,52 @@ class RunCycleDispatchTests(unittest.TestCase):
         self.bot.performance.save.assert_called_once()
         self.bot.telegram.close.assert_called_once()
 
+    def test_active_duplicate_candidate_is_reported_watch_only_without_registration(self):
+        audit_record = Mock()
+        slot_check = Mock(return_value=False)
+        self.bot.opportunity_audit = SimpleNamespace(
+            record=audit_record,
+            has_timeframe_slot_status=slot_check,
+        )
+        self.bot.performance.records_snapshot.return_value = [{
+            "id": 7,
+            "market": "BTC/USD",
+            "timeframe": "4h",
+            "status": "REVIEW_REQUIRED",
+            "created_at": "2026-12-27T08:29:51+00:00",
+        }]
+        candidate = {
+            "market": "BTC/USD",
+            "signal": "SHORT",
+            "quality_score": 81.0,
+            "timeframe": "4h",
+            "signal_candle_time": int(time.time() * 1000),
+            "risk": {
+                "entry": 50000.0,
+                "stop_loss": 51000.0,
+                "take_profits": [48500.0, 48000.0, 47000.0],
+            },
+        }
+
+        registered = run_cycle.register_approved_candidates(
+            self.bot, [candidate]
+        )
+
+        self.assertEqual(registered, [])
+        self.bot.register_and_send.assert_not_called()
+        self.bot.telegram.send_status.assert_called_once()
+        message = self.bot.telegram.send_status.call_args.args[0]
+        self.assertIn("WATCH ONLY", message)
+        self.assertIn("BTC/USD", message)
+        self.assertIn("81.0/100", message)
+        self.assertIn("شناسه 7", message)
+        self.assertIn("REVIEW_REQUIRED", message)
+        self.assertIn("هیچ معامله یا ریسک جدیدی ثبت نمی‌شود", message)
+        statuses = [call.args[3] for call in audit_record.call_args_list]
+        self.assertIn("RANKED_DUPLICATE_BLOCKED_WATCH_ONLY", statuses)
+        self.assertIn("WATCH_ONLY_SENT", statuses)
+        slot_check.assert_called_once()
+
     def test_verified_perpetual_quote_context_is_forwarded_to_all_lifecycle_checks(self):
         run_cycle.run_cycle()
         calls = self.bot.evaluate_market_performance.call_args_list
