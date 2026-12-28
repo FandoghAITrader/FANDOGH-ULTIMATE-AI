@@ -191,6 +191,41 @@ class LiquidityEngine:
         else:
             sweep = "NONE"
 
+        # 3b. Sweep quality: normalize the excursion and reclaim by ATR
+        # calculated strictly from candles before the current candle.
+        # This is diagnostic evidence only; it does not approve or reject trades.
+        prior_ranges = []
+        for index in range(max(1, n - 15), n - 1):
+            prior_high = float(highs[index])
+            prior_low = float(lows[index])
+            prior_close = float(closes[index - 1])
+            prior_ranges.append(max(
+                prior_high - prior_low,
+                abs(prior_high - prior_close),
+                abs(prior_low - prior_close),
+            ))
+        sweep_atr = (
+            sum(prior_ranges) / len(prior_ranges)
+            if len(prior_ranges) == 14 else None
+        )
+        buy_sweep_depth_atr = None
+        buy_reclaim_atr = None
+        sell_sweep_depth_atr = None
+        sell_reclaim_atr = None
+        if sweep_atr is not None and math.isfinite(sweep_atr) and sweep_atr > 0:
+            if buy_sweep:
+                buy_sweep_depth_atr = (current_high - reference_high) / sweep_atr
+                buy_reclaim_atr = (reference_high - current_close) / sweep_atr
+            if sell_sweep:
+                sell_sweep_depth_atr = (reference_low - current_low) / sweep_atr
+                sell_reclaim_atr = (current_close - reference_low) / sweep_atr
+
+        candle_range = current_high - current_low
+        close_location = (
+            (current_close - current_low) / candle_range
+            if candle_range > 0 else None
+        )
+
         # 4. Relative volume confirmation.
         # Keep the raw ratio so the decision layer can grade a sweep
         # continuously instead of treating every volume spike as equal.
@@ -266,6 +301,41 @@ class LiquidityEngine:
 
             "liquidity_sweep": sweep,
 
+            "sweep_atr": round(sweep_atr, 8) if sweep_atr is not None else None,
+            "buy_sweep_depth_atr": (
+                round(buy_sweep_depth_atr, 4)
+                if buy_sweep_depth_atr is not None else None
+            ),
+            "buy_reclaim_atr": (
+                round(buy_reclaim_atr, 4)
+                if buy_reclaim_atr is not None else None
+            ),
+            "sell_sweep_depth_atr": (
+                round(sell_sweep_depth_atr, 4)
+                if sell_sweep_depth_atr is not None else None
+            ),
+            "sell_reclaim_atr": (
+                round(sell_reclaim_atr, 4)
+                if sell_reclaim_atr is not None else None
+            ),
+            "close_location_in_range": (
+                round(close_location, 4) if close_location is not None else None
+            ),
+            "sweep_quality": (
+                "AMBIGUOUS_BOTH_SIDES"
+                if buy_sweep and sell_sweep
+                else "UNCONFIRMED"
+                if sweep == "NONE"
+                else "INSUFFICIENT_ATR_HISTORY"
+                if sweep_atr is None or sweep_atr <= 0
+                else "WEAK_RECLAIM"
+                if (
+                    (buy_sweep and (buy_reclaim_atr or 0.0) < 0.10)
+                    or (sell_sweep and (sell_reclaim_atr or 0.0) < 0.10)
+                )
+                else "PENDING_VOLUME_CONFIRMATION"
+            ),
+
             "buy_sweep_levels": buy_sweep_levels,
             "sell_sweep_levels": sell_sweep_levels,
 
@@ -290,6 +360,14 @@ class LiquidityEngine:
             "sell_side_sweep": False,
 
             "liquidity_sweep": "NONE",
+
+            "sweep_atr": None,
+            "buy_sweep_depth_atr": None,
+            "buy_reclaim_atr": None,
+            "sell_sweep_depth_atr": None,
+            "sell_reclaim_atr": None,
+            "close_location_in_range": None,
+            "sweep_quality": "UNAVAILABLE",
 
             "buy_sweep_levels": [],
             "sell_sweep_levels": [],
