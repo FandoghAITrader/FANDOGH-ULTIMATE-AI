@@ -99,3 +99,15 @@ def test_invalid_execution_cost_is_unavailable():
 
     assert result["components"]["execution_cost"]["status"] == "UNAVAILABLE"
     assert result["score"] is None
+
+
+def test_invalid_adverse_cost_is_not_silently_ignored():
+    engine = OpportunityAssessmentEngine()
+    direction, liquidity, regime, cost = evidence()
+    cost["entry_adverse_vs_plan_atr"] = float("nan")
+
+    result = engine.evaluate(direction, liquidity, regime, cost)
+
+    assert result["components"]["execution_cost"]["status"] == "UNAVAILABLE"
+    assert result["components"]["execution_cost"]["reason"] == "INVALID_ADVERSE_ATR"
+    assert result["score"] is None
