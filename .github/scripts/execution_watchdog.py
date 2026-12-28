@@ -274,7 +274,7 @@ def issue_body(incident, incidents=None, risk=None):
         "to the allowlisted read-only Toobit order-book archive workflow. No trading "
         "workflow is dispatched, no PAPER records are changed, and no exchange orders are placed."
     )
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 def telegram_alert_delivered(body, incident_kind=None):
@@ -374,7 +374,56 @@ def main():
     recent_data = api_request(
         "GET", f"/repos/{repo}/actions/runs?branch=main&per_page=50", token
     )
-    risk = assess_operational_risk(recent_data.get("workflow_runs", []))
+    recent_runs = recent_data.get("workflow_runs", [])
+    risk = assess_operational_risk(recent_runs)
+
+    # Include other failed workflows independently, not only the three heartbeat monitors.
+    known_run_ids = {item.get("run_id") for item in incidents}
+    for run in recent_runs:
+        if (run.get("status") == "completed"
+                and run.get("conclusion") not in {"success", None}
+                and run.get("id") not in known_run_ids
+                and run.get("head_branch", "main") == "main"):
+            incidents.append({
+                "kind": "workflow_failure",
+                "run_id": run.get("id"),
+                "created_at": run.get("created_at"),
+                "conclusion": run.get("conclusion", "unknown"),
+                "url": run.get("html_url", ""),
+                "detail": f"Workflow failed: {run.get('name', 'unknown workflow')}.",
+            })
+            known_run_ids.add(run.get("id"))
+        if len(incidents) >= 10:
+            break
+
+    incidents = collect_independent_incidents(incidents)
+    # A high operational-risk score is an early warning, not a trading signal.
+    if risk["level"] == "high" and not any(item["kind"] == "operational_risk_high" for item in incidents):
+        incidents.append({
+            "kind": "operational_risk_high", "run_id": None,
+            "created_at": None, "conclusion": "risk threshold exceeded",
+            "url": f"https://github.com/{repo}/actions",
+            "detail": f"Operational risk is high: {risk['failed_runs']} failed runs in the last six hours.",
+        })
+
+    # Diagnose all incidents after collecting the independent event ledger.
+    for item in incidents:
+        if item.get("diagnosis"):
+            continue
+        run_id = item.get("run_id")
+        if run_id:
+            try:
+                jobs_data = api_request(
+                    "GET", f"/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100", token
+                )
+                item["diagnosis"] = diagnose_failure(
+                    {"name": item.get("kind", ""), "conclusion": item.get("conclusion", "")},
+                    jobs_data.get("jobs", []),
+                )
+            except (HTTPError, URLError, OSError, ValueError):
+                item["diagnosis"] = diagnose_failure(
+                    {"name": item.get("kind", ""), "conclusion": item.get("conclusion", "")}
+                )
     incident = next((item for item in incidents if "failed_run" in item["kind"]),
                     incidents[0] if incidents else None)
     alert_key = "+".join(sorted(item["kind"] for item in incidents)) or "recovered"
@@ -396,7 +445,7 @@ def main():
 
     body = issue_body(incident, incidents, risk)
     if existing:
-        if not telegram_alert_delivered(existing.get("body"), incident["kind"]):
+        if not telegram_alert_delivered(existing.get("body"), alert_key):
             # Retry a previously failed Telegram delivery instead of suppressing it.
             message = (
                 "🚨 هشدار سلامت فندق آلتیمیت\n"
@@ -406,7 +455,7 @@ def main():
                 + f"جزئیات: {existing.get('html_url') or incident['url']}"
             )
             telegram_send(message, os.getenv("BOT_TOKEN"), os.getenv("CHAT_ID"))
-        body += "\n\n" + f"<!-- fandogh-telegram-alert-delivered:{incident['kind']} -->"
+        body += "\n\n" + f"<!-- fandogh-telegram-alert-delivered:{alert_key} -->"
         api_request(
             "PATCH", f"/repos/{repo}/issues/{existing['number']}", token, {"body": body}
         )
@@ -427,7 +476,7 @@ def main():
     telegram_send(message, os.getenv("BOT_TOKEN"), os.getenv("CHAT_ID"))
     api_request(
         "PATCH", f"/repos/{repo}/issues/{issue['number']}", token,
-        {"body": body + "\n\n" + f"<!-- fandogh-telegram-alert-delivered:{incident['kind']} -->"},
+        {"body": body + "\n\n" + f"<!-- fandogh-telegram-alert-delivered:{alert_key} -->"},
     )
     print("FANDOGH watchdog: incident opened and Telegram alert sent.")
 
