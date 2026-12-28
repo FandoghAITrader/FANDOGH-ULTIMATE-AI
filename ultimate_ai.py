@@ -45,6 +45,7 @@ from telegram_bot import TelegramBot
 from opportunity_audit import OpportunityAudit
 from paper_funding_reconciler import reconcile_closed_futures
 from execution_cost_engine import ExecutionCostEngine
+from opportunity_assessment import OpportunityAssessmentEngine
 from paper_research_coordinator import PaperResearchCoordinator
 from instrument_review_diagnostics import audit_instrument_consistency
 
@@ -2114,6 +2115,21 @@ class UltimateAI:
                 ),
             )
         market_context.update(entry_cost)
+        opportunity_assessment = OpportunityAssessmentEngine().evaluate(
+            direction=final_direction,
+            liquidity=liquidity,
+            regime_consensus=regime_consensus,
+            execution_cost=entry_cost,
+        )
+        market_context["opportunity_assessment"] = opportunity_assessment
+        logger.info(
+            "%s UNIFIED PAPER OPPORTUNITY | status=%s score=%s coverage=%s components=%s",
+            market,
+            opportunity_assessment.get("status"),
+            opportunity_assessment.get("score"),
+            opportunity_assessment.get("coverage"),
+            opportunity_assessment.get("available_components"),
+        )
         logger.info(
             "%s PAPER ENTRY COST | status=%s quote_status=%s "
             "spread_cost_usdt=%s fee_estimate_usdt=%s depth_impact_status=%s",
