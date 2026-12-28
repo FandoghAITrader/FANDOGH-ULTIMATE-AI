@@ -351,7 +351,7 @@ class TelegramBot:
                     macro_headlines.append(f"{source_name}: {title}")
             environment_lines.append(
                 "رویدادهای مهم: " + (
-                    "\\n".join(macro_headlines)
+                    "\n".join(macro_headlines)
                     if macro_headlines else "رویداد مهم تازه‌ای شناسایی نشد"
                 )
             )
@@ -374,7 +374,7 @@ class TelegramBot:
             f"اثر عمق بازار: {depth_impact_text}\n"
             f"فاندینگ فعلی (تخمینی): {funding_text}\n"
             f"تسویه بعدی: {next_text}"
-            + ("\\n" + "\\n".join(environment_lines) if environment_lines else "")
+            + ("\n" + "\n".join(environment_lines) if environment_lines else "")
         )
         return self.send_message(message)
 
