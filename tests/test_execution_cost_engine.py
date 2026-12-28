@@ -16,6 +16,7 @@ class ExecutionCostEngineTests(unittest.TestCase):
             "book_mid_price": 65000.0,
             "book_time": self.now - 2_000,
             "book_age_seconds": 2.0,
+            "atr": 100.0,
             "depth_bid_quantity_20": 1000000.0,
             "depth_ask_quantity_20": 1000000.0,
             "depth_source": "TOOBIT_USDT_PERPETUAL_ORDER_BOOK_DEPTH",
@@ -39,6 +40,8 @@ class ExecutionCostEngineTests(unittest.TestCase):
         self.assertEqual(result["entry_quote_side"], "ASK")
         self.assertEqual(result["entry_quote_price"], 65001.0)
         self.assertAlmostEqual(result["entry_quote_spread_bps"], 0.3076923077)
+        self.assertAlmostEqual(result["entry_spread_atr"], 0.02)
+        self.assertAlmostEqual(result["entry_adverse_vs_plan_atr"], 0.01)
         self.assertAlmostEqual(result["entry_spread_cost_usdt"], 0.01)
         self.assertAlmostEqual(result["entry_quote_adverse_cost_usdt"], 0.01)
         self.assertAlmostEqual(result["entry_fee_estimate_usdt"], 0.520008)
@@ -60,6 +63,17 @@ class ExecutionCostEngineTests(unittest.TestCase):
         self.assertEqual(result["execution_cost_status"], "SPREAD_ONLY")
         self.assertEqual(result["entry_fee_status"], "NOT_CONFIGURED")
         self.assertIsNone(result["entry_fee_estimate_usdt"])
+
+    def test_spread_atr_is_unknown_when_atr_is_missing_or_invalid(self):
+        for atr in (None, 0.0, -1.0, float("nan")):
+            context = dict(self.context, atr=atr)
+            result = ExecutionCostEngine.estimate_entry(
+                "BTC/USD", "LONG", 65000.0, self.position, context,
+                now_ms=self.now,
+            )
+            self.assertEqual(result["entry_quote_status"], "OK")
+            self.assertIsNone(result["entry_spread_atr"])
+            self.assertIsNone(result["entry_adverse_vs_plan_atr"])
 
     def test_stale_book_is_rejected(self):
         context = dict(self.context, book_time=self.now - 121_000)
