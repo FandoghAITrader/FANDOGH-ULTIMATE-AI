@@ -10,6 +10,8 @@ from execution_watchdog import (
     evaluate_event,
     issue_body,
     scheduled_runs_with_event,
+    telegram_alert_delivered,
+    TELEGRAM_DELIVERY_MARKER,
 )
 
 
@@ -111,6 +113,13 @@ class ExecutionWatchdogTests(unittest.TestCase):
         }]
         merged = scheduled_runs_with_event(api_runs, "workflow_run", event_payload)
         self.assertIsNone(evaluate_event("schedule", {}, merged, self.now))
+
+
+    def test_failed_telegram_delivery_remains_retryable(self):
+        self.assertFalse(telegram_alert_delivered("incident created"))
+        self.assertTrue(
+            telegram_alert_delivered("incident created\\n" + TELEGRAM_DELIVERY_MARKER)
+        )
 
     def test_incident_body_is_read_only_and_contains_run_details(self):
         body = issue_body({
