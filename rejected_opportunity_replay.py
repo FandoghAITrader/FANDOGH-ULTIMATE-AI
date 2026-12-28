@@ -114,11 +114,43 @@ def replay_rejected_opportunity(opportunity, forward_candles, max_candles=96):
         "take_profits": targets,
         "candles_examined": len(candles),
         "targets_hit": [],
+        "entry_triggered": False,
+        "entry_trigger_candle_time": None,
         "outcome": "NO_FORWARD_DATA" if not candles else "UNRESOLVED",
         "ambiguous": False,
         "interpretation": "Counterfactual candle replay only; not an executable fill or realized PnL.",
     }
+    entry_triggered = False
     for candle in candles:
+        # A counterfactual position does not exist until the entry level is
+        # observed inside a post-decision candle's OHLC range.
+        if not entry_triggered:
+            entry_touched = candle["low"] <= entry <= candle["high"]
+            if not entry_touched:
+                continue
+
+            result["entry_triggered"] = True
+            result["entry_trigger_candle_time"] = candle["timestamp"]
+            entry_triggered = True
+
+            if direction == "LONG":
+                stop_hit = candle["low"] <= stop
+                hit_indices = [i for i, target in enumerate(targets) if candle["high"] >= target]
+            else:
+                stop_hit = candle["high"] >= stop
+                hit_indices = [i for i, target in enumerate(targets) if candle["low"] <= target]
+
+            # OHLC cannot reveal whether entry happened before the stop/target
+            # within this candle. Do not invent an intrabar sequence or fill.
+            if stop_hit or hit_indices:
+                result.update(
+                    outcome="AMBIGUOUS",
+                    ambiguous=True,
+                    terminal_candle_time=candle["timestamp"],
+                )
+                return result
+            continue
+
         if direction == "LONG":
             stop_hit = candle["low"] <= stop
             hit_indices = [i for i, target in enumerate(targets) if candle["high"] >= target]
@@ -143,6 +175,8 @@ def replay_rejected_opportunity(opportunity, forward_candles, max_candles=96):
 
     if candles:
         result["last_candle_time"] = candles[-1]["timestamp"]
+        if not entry_triggered:
+            result["outcome"] = "ENTRY_NOT_TRIGGERED"
     return result
 
 
@@ -162,6 +196,7 @@ def summarize_replays(results):
         "outcome_counts": dict(sorted(counts.items())),
         "ambiguous_excluded": counts.get("AMBIGUOUS", 0),
         "unresolved": counts.get("UNRESOLVED", 0) + counts.get("NO_FORWARD_DATA", 0),
+        "entry_not_triggered": counts.get("ENTRY_NOT_TRIGGERED", 0),
         "measured_terminal_outcomes": measured,
         "overfilter_assessment": "DESCRIPTIVE_ONLY",
         "warning": "Replay outcomes are counterfactual OHLC observations, not actual fills, net PnL, or proof of causality.",

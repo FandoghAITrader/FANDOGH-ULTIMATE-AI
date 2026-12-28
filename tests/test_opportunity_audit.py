@@ -109,7 +109,9 @@ class OpportunityAuditTests(unittest.TestCase):
             )
             rows = [
                 {"time": 1700000000000, "open": 100, "high": 101, "low": 99, "close": 100},
-                {"time": 1700003600000, "open": 100, "high": 106, "low": 99, "close": 105},
+                # First forward candle activates entry without touching any exit.
+                {"time": 1700003600000, "open": 100, "high": 104, "low": 99, "close": 102},
+                # Later candles reach targets only after entry activation.
                 {"time": 1700007200000, "open": 105, "high": 111, "low": 104, "close": 110},
                 {"time": 1700010800000, "open": 110, "high": 116, "low": 109, "close": 115},
             ]
