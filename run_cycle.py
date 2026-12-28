@@ -863,7 +863,6 @@ def register_approved_candidates(bot, candidates, now=None):
     # The 4h and 1h streams each have one global opportunity slot. A single
     # market must not consume a separate daily quota or block the other stream.
     for timeframe in ("4h", "1h"):
-        slot_width = 4 * 3600 if timeframe == "4h" else 3600
         current_slot = _timeframe_slot_key(current_time, timeframe)
         if current_slot is None:
             logger.error("Cannot calculate UTC slot for timeframe=%s; dispatch fails closed", timeframe)
