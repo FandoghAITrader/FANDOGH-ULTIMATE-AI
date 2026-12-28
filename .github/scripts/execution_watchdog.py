@@ -181,7 +181,7 @@ def evaluate_orderbook_archive_health(scheduled_runs, now=None):
 
 
 def should_dispatch_orderbook_archive(runs, now=None):
-    """Return whether the read-only archive collector needs a safe recovery dispatch."""
+    """Return whether the Toobit order-book data collector needs a safe recovery dispatch."""
     now = now or datetime.now(timezone.utc)
     candidates = [
         item for item in (runs or [])
@@ -223,7 +223,7 @@ def should_dispatch_orderbook_archive(runs, now=None):
 
 
 def dispatch_orderbook_archive(repo, token, runs, now=None):
-    """Dispatch only the read-only Toobit perpetual depth collector when stale."""
+    """Dispatch only the Toobit perpetual depth collection workflow when stale."""
     if not should_dispatch_orderbook_archive(runs, now=now):
         return False
     api_request(
@@ -276,8 +276,8 @@ def issue_body(incident):
         f"- Run ID: {incident.get('run_id') or 'n/a'}\n"
         f"- Details: {incident['detail']}\n"
         f"- Actions: {incident['url']}\n\n"
-        "Read-only monitor: it may dispatch only the read-only order-book archive "
-        "collector for recovery. It never dispatches the trading workflow, changes "
+        "Watchdog recovery may dispatch only the Toobit order-book data-collection "
+        "workflow. It never dispatches the trading workflow, changes "
         "PAPER records, or places exchange orders."
     )
 
