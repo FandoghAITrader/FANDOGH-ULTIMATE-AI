@@ -118,7 +118,7 @@ class MarketRegimeEngineTests(unittest.TestCase):
         self.assertNotIn("risk_multiplier", result)
 
     def test_insufficient_transition_history_is_explicit(self):
-        close = np.linspace(100.0, 110.0, 80)
+        close = np.linspace(100.0, 110.0, 60)
         data = self.candles(close)
         atr = pd.Series(np.full(len(data), 0.5), index=data.index)
         transition = self.engine._transition_diagnostics(
