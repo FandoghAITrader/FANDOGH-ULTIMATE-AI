@@ -317,6 +317,53 @@ class TelegramBot:
             next_text = "ناموجود"
 
         environment_lines = []
+        # The unified opportunity score is diagnostic telemetry, not a win
+        # probability and never a signal approval or risk instruction.
+        assessment = context.get("opportunity_assessment")
+        if (
+            isinstance(assessment, dict)
+            and assessment.get("mode") == "PAPER_ONLY"
+            and assessment.get("read_only") is True
+            and assessment.get("signal_impact") is False
+            and assessment.get("live_orders") is False
+        ):
+            assessment_status = str(assessment.get("status") or "UNAVAILABLE").upper()
+            coverage = assessment.get("coverage")
+            try:
+                coverage_value = float(coverage)
+                coverage_text = (
+                    f"{round(coverage_value * 3)}/3"
+                    if math.isfinite(coverage_value) and 0 <= coverage_value <= 1
+                    else "نامشخص"
+                )
+            except (TypeError, ValueError, OverflowError):
+                coverage_text = "نامشخص"
+
+            if assessment_status == "COMPLETE":
+                score = assessment.get("score")
+                try:
+                    score_value = float(score)
+                    score_text = (
+                        f"{score_value:.1f}/100".translate(PERSIAN_DIGITS)
+                        if math.isfinite(score_value) and 0 <= score_value <= 100
+                        else "ناموجود"
+                    )
+                except (TypeError, ValueError, OverflowError):
+                    score_text = "ناموجود"
+                assessment_label = "کامل"
+            elif assessment_status == "PARTIAL":
+                # Never display a composite score for incomplete evidence.
+                score_text = "محاسبه نشد"
+                assessment_label = "ناقص"
+            else:
+                score_text = "محاسبه نشد"
+                assessment_label = "ناموجود"
+
+            environment_lines.append(
+                "ارزیابی فرصت PAPER (تشخیصی؛ نه احتمال برد): "
+                f"{assessment_label} | امتیاز: {score_text} | پوشش شواهد: {coverage_text}"
+            )
+
         stress_status = context.get("market_stress_status")
         if stress_status:
             environment_lines.append(
