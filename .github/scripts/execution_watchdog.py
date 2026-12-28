@@ -179,9 +179,16 @@ def issue_body(incident):
     )
 
 
-def telegram_alert_delivered(body):
-    """Whether the incident notification was confirmed by Telegram."""
-    return TELEGRAM_DELIVERY_MARKER in (body or "")
+def telegram_alert_delivered(body, incident_kind=None):
+    """Whether this specific incident notification was confirmed by Telegram."""
+    body = body or ""
+    if not incident_kind:
+        return TELEGRAM_DELIVERY_MARKER in body
+    typed_marker = f"<!-- fandogh-telegram-alert-delivered:{incident_kind} -->"
+    if typed_marker in body:
+        return True
+    # Legacy marker confirms only the incident type already recorded in the issue.
+    return TELEGRAM_DELIVERY_MARKER in body and f"- Type: {incident_kind}" in body
 
 
 def find_open_alert(repo, token):
@@ -247,7 +254,7 @@ def main():
 
     body = issue_body(incident)
     if existing:
-        if not telegram_alert_delivered(existing.get("body")):
+        if not telegram_alert_delivered(existing.get("body"), incident["kind"]):
             # Retry a previously failed Telegram delivery instead of suppressing it.
             message = (
                 "🚨 هشدار سلامت فندق آلتیمیت\n"
@@ -257,7 +264,7 @@ def main():
                 f"جزئیات: {existing.get('html_url') or incident['url']}"
             )
             telegram_send(message, os.getenv("BOT_TOKEN"), os.getenv("CHAT_ID"))
-        body += "\n\n" + TELEGRAM_DELIVERY_MARKER
+        body += "\n\n" + f"<!-- fandogh-telegram-alert-delivered:{incident['kind']} -->"
         api_request(
             "PATCH", f"/repos/{repo}/issues/{existing['number']}", token, {"body": body}
         )
@@ -278,7 +285,7 @@ def main():
     telegram_send(message, os.getenv("BOT_TOKEN"), os.getenv("CHAT_ID"))
     api_request(
         "PATCH", f"/repos/{repo}/issues/{issue['number']}", token,
-        {"body": body + "\n\n" + TELEGRAM_DELIVERY_MARKER},
+        {"body": body + "\n\n" + f"<!-- fandogh-telegram-alert-delivered:{incident['kind']} -->"},
     )
     print("FANDOGH watchdog: incident opened and Telegram alert sent.")
 
