@@ -170,6 +170,28 @@ def audit_feed(root, market_key, interval, interval_ms, now_ms=None):
     }
 
 
+def _readiness_projection(feed, required_days):
+    """Estimate remaining uninterrupted collection time; never project unhealthy feeds."""
+    if (
+        feed.get("status") != "INTEGRITY_OK"
+        or feed.get("freshness_status") != "FRESH"
+        or not feed.get("last_closed_candle_utc")
+    ):
+        return {
+            "additional_contiguous_collection_days": None,
+            "estimated_ready_at_utc": None,
+            "estimate_status": "BLOCKED_UNHEALTHY_OR_MISSING_FEED",
+        }
+    remaining = max(0.0, required_days - float(feed["coverage_days"]))
+    last_closed = datetime.fromisoformat(feed["last_closed_candle_utc"])
+    estimated_ms = int((last_closed.timestamp() + remaining * 86_400) * 1000)
+    return {
+        "additional_contiguous_collection_days": round(remaining, 6),
+        "estimated_ready_at_utc": _utc(estimated_ms),
+        "estimate_status": "READY" if remaining == 0 else "CONDITIONAL_ON_CONTIGUOUS_COLLECTION",
+    }
+
+
 def _target_readiness(feed_lookup):
     targets = {}
     for target_name, target in BACKTEST_TARGETS.items():
@@ -186,24 +208,46 @@ def _target_readiness(feed_lookup):
                     and feed["freshness_status"] == "FRESH"
                     and feed["coverage_days"] >= required_days
                 )
+                projection = _readiness_projection(feed, required_days)
                 auxiliary[interval] = {
                     "required_coverage_days": required_days,
                     "available_coverage_days": feed["coverage_days"],
+                    "additional_contiguous_collection_days": projection["additional_contiguous_collection_days"],
+                    "estimated_ready_at_utc": projection["estimated_ready_at_utc"],
+                    "estimate_status": projection["estimate_status"],
                     "feed_status": feed["status"],
                     "freshness_status": feed["freshness_status"],
                     "ready": ready,
                 }
             market_ready = all(item["ready"] for item in auxiliary.values())
+            projected_dates = [
+                datetime.fromisoformat(item["estimated_ready_at_utc"])
+                for item in auxiliary.values()
+                if item["estimated_ready_at_utc"] is not None
+            ]
             market_results[market_key] = {
                 "auxiliary_archive_ready": market_ready,
+                "estimated_ready_at_utc": (
+                    max(projected_dates).isoformat() if len(projected_dates) == len(auxiliary) else None
+                ),
                 "feeds": auxiliary,
             }
+        target_ready = all(
+            item["auxiliary_archive_ready"] for item in market_results.values()
+        )
+        market_dates = [
+            datetime.fromisoformat(item["estimated_ready_at_utc"])
+            for item in market_results.values()
+            if item["estimated_ready_at_utc"] is not None
+        ]
         targets[target_name] = {
             "days": target["days"],
             "main_timeframe": target["main_timeframe"],
-            "auxiliary_archive_ready": all(
-                item["auxiliary_archive_ready"] for item in market_results.values()
+            "auxiliary_archive_ready": target_ready,
+            "estimated_ready_at_utc": (
+                max(market_dates).isoformat() if len(market_dates) == len(market_results) else None
             ),
+            "estimate_note": "Conditional projection assumes uninterrupted contiguous Toobit Futures archive collection; it is not a guarantee or a backtest pass.",
             "markets": market_results,
             "limitation": "Auxiliary archive readiness only; main-timeframe API history and funding completeness are checked by the production backtest itself.",
         }
