@@ -86,6 +86,11 @@ class PaperFundingIntegrationTests(unittest.TestCase):
                 "candles": [{"time": self.event_time, "open": 2500.0}],
                 "source": "TEST_MARK",
             }),
+            patch("run_paper_backtest.load_archived_mark_price_history", return_value={
+                "candles": [], "coverage_start_time": None,
+                "coverage_end_time": None, "gap_count": 0,
+                "source": "TEST_ARCHIVE",
+            }),
         ]
 
     def test_complete_historical_funding_updates_both_timeframe_summaries(self):
