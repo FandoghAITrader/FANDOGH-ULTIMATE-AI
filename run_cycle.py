@@ -1440,6 +1440,54 @@ def reconcile_closed_paper_funding(bot):
         logger.exception("Closed PAPER futures funding reconciliation failed")
         return {"eligible": 0, "updated": 0, "failed": 1}
 
+def build_cycle_health_summary(market_results, markets, analyzed_timeframes):
+    """Render a truthful per-market PAPER cycle health summary for GitHub Actions."""
+    market_results = market_results if isinstance(market_results, dict) else {}
+    available = [
+        market for market in markets
+        if isinstance(market_results.get(market), dict)
+        and market_results[market].get("status") == "OK"
+    ]
+    unavailable = [market for market in markets if market not in available]
+    if not available or analyzed_timeframes <= 0:
+        status = "FAILED"
+    elif unavailable:
+        status = "DEGRADED"
+    else:
+        status = "HEALTHY"
+
+    lines = [
+        "## FANDOGH PAPER cycle health",
+        "",
+        f"- Overall status: **{status}**",
+        f"- Successfully analyzed market/timeframes: **{analyzed_timeframes}**",
+        f"- Markets with valid source data: **{len(available)}/{len(markets)}**",
+        "",
+        "| Market | Data status | Detail |",
+        "|---|---|---|",
+    ]
+    for market in markets:
+        item = market_results.get(market)
+        if isinstance(item, dict) and item.get("status") == "OK":
+            detail = "Valid market data received"
+            market_status = "OK"
+        else:
+            error = item.get("error") if isinstance(item, dict) else None
+            detail = str(error or "Market data unavailable").replace("|", "/")
+            market_status = "ERROR"
+        lines.append(f"| {market} | {market_status} | {detail} |")
+    return "\n".join(lines)
+
+
+def append_github_step_summary(summary):
+    """Append cycle health to the Actions summary when running on GitHub."""
+    summary_path = os.getenv("GITHUB_STEP_SUMMARY")
+    if not summary_path:
+        return
+    with open(summary_path, "a", encoding="utf-8") as summary_file:
+        summary_file.write(summary + "\n")
+
+
 def run_cycle():
     bot = UltimateAI()
     performance_saved_before_report = False
@@ -1480,6 +1528,7 @@ def run_cycle():
 
         candidates = []
         market_status = []
+        analyzed_timeframes = 0
 
         now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
 
@@ -1602,6 +1651,7 @@ def run_cycle():
                             signal_item,
                             timeframe=signal_timeframe,
                         )
+                        analyzed_timeframes += 1
 
                         if payload is not None:
                             candidates.append(payload)
@@ -1629,6 +1679,17 @@ def run_cycle():
                     f"⚠️ {market}: خطا در آماده‌سازی داده "
                     f"({type(error).__name__})."
                 )
+
+        cycle_summary = build_cycle_health_summary(
+            market_results, bot.MARKETS, analyzed_timeframes
+        )
+        append_github_step_summary(cycle_summary)
+        logger.info("%s", cycle_summary)
+        if analyzed_timeframes <= 0:
+            raise RuntimeError(
+                "PAPER cycle produced no successful market/timeframe analysis; "
+                "marking the workflow failed instead of reporting a false green run."
+            )
 
         # Each market is independent: deliver every approved candidate.
         if candidates:
