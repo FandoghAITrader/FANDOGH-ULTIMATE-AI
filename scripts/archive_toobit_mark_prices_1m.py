@@ -25,8 +25,8 @@ SYMBOLS = {
 }
 INTERVAL = "1m"
 INTERVAL_MS = 60_000
-# The public endpoint returned a complete 16-day 1m window in the latest
-# verified probe. Bootstrap 1 day to leave a small retention safety margin.
+# The 1m endpoint is capped at 2,000 candles per request. Bootstrap one day
+# (1,440 candles) to stay within that cap and leave a safety margin.
 BOOTSTRAP_DAYS = 1
 PAGE_LIMIT = 2000
 MAX_PAGES = 100
