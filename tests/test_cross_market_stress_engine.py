@@ -137,7 +137,7 @@ class CrossMarketStressEngineTests(unittest.TestCase):
 
     def test_irregular_recent_candle_cadence_is_unknown(self):
         btc = self.payload("BTC/USD")
-        btc["candles"].loc[btc["candles"].index[-2], "time"] += 450_000
+        btc["candles"].loc[btc["candles"].index[-1], "time"] += 900_000
         result = self.engine.analyze({
             "BTC/USD": btc,
             "XAU/USD": self.payload("XAU/USD"),
