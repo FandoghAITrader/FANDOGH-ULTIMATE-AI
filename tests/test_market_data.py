@@ -105,6 +105,14 @@ class MarketDataValidationTests(unittest.TestCase):
 
         self.assertEqual(len(result), 60)
         self.assertEqual(get.call_count, 2)
+        self.assertEqual(
+            get.call_args_list[-1].kwargs["params"]["symbol"],
+            "BTC-SWAP-USDT",
+        )
+        self.assertEqual(
+            get.call_args_list[-1].args[0],
+            "https://api.toobit.com/quote/v1/klines",
+        )
         sleep.assert_called_once_with(1.0)
 
 
@@ -149,6 +157,32 @@ class MarketDataValidationTests(unittest.TestCase):
             _EXCHANGE_INFO_CACHE["expires_at"] = 0.0
             _EXCHANGE_INFO_CACHE["payload"] = None
 
+
+    def test_rejects_spot_symbol_configuration_before_network_request(self):
+        from unittest.mock import patch
+        from market_data import fetch_toobit, MARKET_SYMBOLS
+
+        with patch.dict(
+            MARKET_SYMBOLS,
+            {"BTC/USD": {"symbol": "BTCUSDT", "source": "TOOBIT_SPOT"}},
+        ):
+            with patch("market_data.SESSION.get") as get:
+                with self.assertRaisesRegex(ValueError, "exact approved Toobit"):
+                    fetch_toobit("BTC/USD", interval="1h", limit=60)
+                get.assert_not_called()
+
+    def test_rejects_perpetual_source_with_spot_symbol(self):
+        from unittest.mock import patch
+        from market_data import fetch_toobit, MARKET_SYMBOLS
+
+        with patch.dict(
+            MARKET_SYMBOLS,
+            {"BTC/USD": {"symbol": "BTCUSDT", "source": "TOOBIT_PERPETUAL"}},
+        ):
+            with patch("market_data.SESSION.get") as get:
+                with self.assertRaisesRegex(ValueError, "exact approved Toobit"):
+                    fetch_toobit("BTC/USD", interval="1h", limit=60)
+                get.assert_not_called()
 
 
 if __name__ == "__main__":
