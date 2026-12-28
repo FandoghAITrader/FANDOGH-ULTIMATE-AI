@@ -1,8 +1,9 @@
 """Historical Toobit funding settlement accounting for PAPER backtests.
 
-Funding is applied only from settled historical records and a one-minute mark-price
-candle whose timestamp matches the settlement minute. Its open is a minute-level
-proxy, not a tick-level settlement quote. Ambiguous intrabar exposure changes
+Funding is applied only from settled historical records and a mark-price candle
+whose timestamp exactly matches the settlement time. One-minute opens are preferred;
+15-minute opens are a fallback only at their exact bar-open settlement boundary.
+Neither is a tick-level settlement quote. Ambiguous intrabar exposure changes
 fail closed instead of inventing an execution order.
 """
 import math
@@ -27,8 +28,10 @@ def apply_historical_funding(
     """Return funding accounting for one closed perpetual trade.
 
     funding_pnl is signed cash flow: positive means received, negative means
-    paid. Mark-price candles must contain an exact settlement timestamp;
-    its open is used as a minute-level proxy, not a tick-level settlement quote.
+    paid. Mark-price candles must contain an exact settlement timestamp.
+    One-minute opens are preferred; a 15-minute open is accepted only when its
+    candle timestamp exactly equals the settlement time. No nearest-bar lookup
+    or interpolation is performed.
     """
     base = {
         "funding_included": False,
@@ -36,7 +39,7 @@ def apply_historical_funding(
         "net_pnl": None,
         "funding_payments": [],
         "funding_status": None,
-        "funding_source": "TOOBIT_HISTORICAL_SETTLEMENTS_AND_1M_MARK_OPEN_PROXY",
+        "funding_source": "TOOBIT_HISTORICAL_SETTLEMENTS_AND_EXACT_BOUNDARY_MARK_OPEN_PROXY",
     }
     if not isinstance(trade, dict) or trade.get("status") != "CLOSED":
         return {**base, "funding_status": "NOT_A_CLOSED_TRADE"}
@@ -94,23 +97,33 @@ def apply_historical_funding(
                 raise ValueError
         records = list(funding_records or [])
         mark_map = {}
+        interval_priority = {"1m": 0, "5m": 1, "15m": 2, None: 3}
         for candle in mark_price_candles or []:
             timestamp = candle.get("time")
             price = candle.get("open")
+            mark_interval = candle.get("interval")
+            if mark_interval not in interval_priority:
+                raise ValueError
             if (
                 isinstance(timestamp, int) and not isinstance(timestamp, bool)
                 and timestamp > 0 and _finite(price) and float(price) > 0
             ):
                 normalized_price = float(price)
-                if (
-                    timestamp in mark_map
-                    and not math.isclose(
-                        mark_map[timestamp], normalized_price,
-                        rel_tol=1e-12, abs_tol=1e-12,
-                    )
+                existing = mark_map.get(timestamp)
+                if existing is not None and not math.isclose(
+                    existing["price"], normalized_price,
+                    rel_tol=1e-12, abs_tol=1e-12,
                 ):
                     raise ValueError
-                mark_map[timestamp] = normalized_price
+                if (
+                    existing is None
+                    or interval_priority[mark_interval]
+                    < interval_priority[existing["interval"]]
+                ):
+                    mark_map[timestamp] = {
+                        "price": normalized_price,
+                        "interval": mark_interval,
+                    }
     except (TypeError, ValueError, AttributeError):
         return {**base, "funding_status": "INVALID_FUNDING_OR_MARK_DATA"}
 
@@ -173,9 +186,10 @@ def apply_historical_funding(
         if exposure_fraction <= 0:
             continue
 
-        mark = mark_map.get(settle_time)
-        if mark is None:
+        mark_data = mark_map.get(settle_time)
+        if mark_data is None:
             return {**base, "funding_status": "SETTLEMENT_MARK_PRICE_MISSING"}
+        mark = mark_data["price"]
 
         notional = quantity * exposure_fraction * mark
         cash_flow = (
@@ -189,6 +203,7 @@ def apply_historical_funding(
             "settle_time": settle_time,
             "settle_rate": rate,
             "mark_price": mark,
+            "mark_price_interval": mark_data["interval"],
             "underlying_quantity": quantity * exposure_fraction,
             "funding_pnl": round(cash_flow, 10),
             "funding_type": funding_type,
@@ -200,6 +215,6 @@ def apply_historical_funding(
         "funding_pnl": round(total, 10),
         "funding_payments": payments,
         "funding_status": "FUNDING_APPLIED",
-        "funding_source": "TOOBIT_HISTORICAL_SETTLEMENTS_AND_1M_MARK_OPEN_PROXY",
+        "funding_source": "TOOBIT_HISTORICAL_SETTLEMENTS_AND_EXACT_BOUNDARY_MARK_OPEN_PROXY",
         "net_pnl": round(final_net, 8),
     }
