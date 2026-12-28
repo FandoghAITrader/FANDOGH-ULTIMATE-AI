@@ -1449,9 +1449,10 @@ def build_cycle_health_summary(market_results, markets, analyzed_timeframes):
         and market_results[market].get("status") == "OK"
     ]
     unavailable = [market for market in markets if market not in available]
+    expected_timeframes = len(markets) * 2
     if not available or analyzed_timeframes <= 0:
         status = "FAILED"
-    elif unavailable:
+    elif unavailable or analyzed_timeframes < expected_timeframes:
         status = "DEGRADED"
     else:
         status = "HEALTHY"
