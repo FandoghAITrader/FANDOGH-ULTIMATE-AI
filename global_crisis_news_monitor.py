@@ -143,9 +143,15 @@ class GlobalCrisisNewsMonitor:
     @staticmethod
     def _categories(title):
         normalized = " ".join(str(title).lower().split())
+
+        def matches(term):
+            if " " in term:
+                return term in normalized
+            return re.search(r"\\b" + re.escape(term) + r"\\b", normalized) is not None
+
         return [
             category for category, terms in CATEGORY_TERMS.items()
-            if any(term in normalized for term in terms)
+            if any(matches(term) for term in terms)
         ]
 
     @staticmethod
