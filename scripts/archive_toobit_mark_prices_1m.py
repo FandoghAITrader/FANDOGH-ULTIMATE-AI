@@ -25,9 +25,9 @@ SYMBOLS = {
 }
 INTERVAL = "1m"
 INTERVAL_MS = 60_000
-# The 1m endpoint is capped at 2,000 candles per request. Bootstrap one day
-# (1,440 candles) to stay within that cap and leave a safety margin.
-BOOTSTRAP_DAYS = 1
+# The endpoint caps each response at 2,000 candles. Fetch the full 15-day
+# settlement-history window in bounded, non-overlapping pages.
+BOOTSTRAP_DAYS = 15
 PAGE_LIMIT = 2000
 MAX_PAGES = 100
 FIELDS = ("time", "open", "high", "low", "close")
