@@ -237,6 +237,14 @@ class WalkForwardBacktester:
             max_drawdown = max(max_drawdown, peak - equity)
 
         closed = [item for item in trades if item.get("status") == "CLOSED"]
+        quote_scenarios = [
+            item.get("quote_crossing_cost_scenario")
+            for item in closed
+            if isinstance(item.get("quote_crossing_cost_scenario"), dict)
+            and item["quote_crossing_cost_scenario"].get("status")
+            == "COMPLETE_QUOTE_CROSSING_ESTIMATE_BEFORE_FUNDING"
+        ]
+        quote_scenario_complete = bool(closed) and len(quote_scenarios) == len(closed)
         cost_records = [
             item["costs"] for item in closed
             if isinstance(item.get("costs"), dict)
@@ -281,6 +289,17 @@ class WalkForwardBacktester:
                 round(sum(item["net_pnl_before_funding"] for item in cost_records), 8)
                 if complete_cost_coverage else None
             ),
+            "quote_crossing_scenario_status": (
+                "COMPLETE_BEFORE_FUNDING" if quote_scenario_complete
+                else ("INCOMPLETE_COVERAGE" if closed else "NO_CLOSED_TRADES")
+            ),
+            "quote_crossing_scenario_trades": len(quote_scenarios),
+            "quote_crossing_scenario_missing_trades": len(closed) - len(quote_scenarios),
+            "quote_crossing_pnl_before_funding_usdt": (
+                round(sum(item["pnl_before_funding_usdt"] for item in quote_scenarios), 8)
+                if quote_scenario_complete else None
+            ),
+            "quote_crossing_net_pnl_usdt": None,
             "statistical_evaluation": evaluate_trade_sample(measured, measured_timestamps),
             "funding_excluded_trades": sum(
                 item.get("net_pnl") is None
@@ -538,6 +557,161 @@ class WalkForwardBacktester:
                 observations.append(base)
         return observations
 
+    @staticmethod
+    def _quote_crossing_cost_scenario(trade, cost_model):
+        """Estimate conservative quote-crossing PnL; never treat quotes as fills."""
+        base = {
+            "status": "UNAVAILABLE",
+            "scope": "OBSERVED_TOP_OF_BOOK_CROSSING_SCENARIO_NOT_EXECUTION",
+            "diagnostic_only": True,
+            "gross_pnl_theoretical_usdt": None,
+            "entry_adverse_cost_usdt": None,
+            "exit_adverse_cost_usdt": None,
+            "total_quote_adverse_cost_usdt": None,
+            "fees_estimate_usdt": None,
+            "pnl_before_funding_usdt": None,
+            "net_pnl_usdt": None,
+            "funding_status": "NOT_INCLUDED",
+            "market_impact_status": "NOT_ESTIMATED_UNVERIFIED_DEPTH_UNIT",
+        }
+        if not isinstance(trade, dict) or trade.get("status") != "CLOSED":
+            base["status"] = "NOT_CLOSED"
+            return base
+        costs = trade.get("costs")
+        entry = trade.get("entry_execution_observation")
+        exits = trade.get("exit_execution_observations")
+        if not isinstance(costs, dict) or not isinstance(entry, dict) or not isinstance(exits, list):
+            base["status"] = "QUOTE_EVIDENCE_MISSING"
+            return base
+        if (
+            entry.get("entry_quote_status") != "OK"
+            or entry.get("observation_type") != "ENTRY_TOP_OF_BOOK_OBSERVATION_NOT_EXECUTION"
+        ):
+            base["status"] = "ENTRY_QUOTE_UNAVAILABLE"
+            return base
+
+        reason = trade.get("reason")
+        highest = trade.get("highest_target_hit")
+        if isinstance(highest, bool) or not isinstance(highest, int) or not 0 <= highest <= 3:
+            base["status"] = "INVALID_EXIT_PATTERN"
+            return base
+        if reason == "TP3" and highest == 3:
+            expected = ["TP1", "TP2", "TP3"]
+        elif reason == "STOP_LOSS":
+            expected = [f"TP{i}" for i in range(1, highest + 1)] + ["STOP_LOSS"]
+        else:
+            base["status"] = "UNSUPPORTED_EXIT_PATTERN"
+            return base
+        by_level = {}
+        for observation in exits:
+            if isinstance(observation, dict) and observation.get("level") in expected:
+                level = observation["level"]
+                if level in by_level:
+                    base["status"] = "DUPLICATE_EXIT_QUOTE_OBSERVATION"
+                    return base
+                by_level[level] = observation
+        if any(level not in by_level for level in expected):
+            base["status"] = "INCOMPLETE_EXIT_QUOTE_COVERAGE"
+            return base
+        if any(
+            by_level[level].get("status") != "QUOTE_OBSERVED"
+            or by_level[level].get("observation_type")
+            != "POST_CANDLE_TOP_OF_BOOK_OBSERVATION_NOT_EXECUTION"
+            for level in expected
+        ):
+            base["status"] = "EXIT_QUOTE_UNAVAILABLE"
+            return base
+
+        def finite_nonnegative(value):
+            if isinstance(value, bool):
+                return None
+            try:
+                number = float(value)
+            except (TypeError, ValueError, OverflowError):
+                return None
+            return number if math.isfinite(number) and number >= 0 else None
+
+        gross = costs.get("gross_pnl")
+        entry_adverse = finite_nonnegative(entry.get("entry_quote_adverse_cost_usdt"))
+        exit_adverse_values = [
+            finite_nonnegative(by_level[level].get(
+                "adverse_vs_theoretical_exit_usdt_estimate"
+            ))
+            for level in expected
+        ]
+        if (
+            isinstance(gross, bool)
+            or not WalkForwardBacktester._finite(gross)
+            or entry_adverse is None
+            or any(value is None for value in exit_adverse_values)
+        ):
+            base["status"] = "INVALID_QUOTE_COST_EVIDENCE"
+            return base
+        total_quantity = (
+            finite_nonnegative(
+                trade.get("position_size", {}).get("underlying_quantity")
+            )
+            if isinstance(trade.get("position_size"), dict) else None
+        )
+        observed_quantity = sum(
+            finite_nonnegative(by_level[level].get("quantity_underlying")) or 0.0
+            for level in expected
+        )
+        if (
+            total_quantity is None or total_quantity <= 0
+            or not math.isclose(observed_quantity, total_quantity, rel_tol=1e-7, abs_tol=1e-10)
+        ):
+            base["status"] = "EXIT_QUANTITY_DOES_NOT_MATCH_POSITION"
+            return base
+
+        exit_adverse = sum(exit_adverse_values)
+        total_adverse = entry_adverse + exit_adverse
+        quote_adjusted_before_fees = float(gross) - total_adverse
+        base.update({
+            "gross_pnl_theoretical_usdt": round(float(gross), 8),
+            "entry_adverse_cost_usdt": round(entry_adverse, 8),
+            "exit_adverse_cost_usdt": round(exit_adverse, 8),
+            "total_quote_adverse_cost_usdt": round(total_adverse, 8),
+            "pnl_before_fees_and_funding_usdt": round(quote_adjusted_before_fees, 8),
+        })
+
+        configured_fee = (
+            cost_model.get("fee_rate")
+            if isinstance(cost_model, dict) else None
+        )
+        fee_values = [finite_nonnegative(entry.get("entry_fee_estimate_usdt"))]
+        fee_rates = [entry.get("entry_fee_rate")]
+        fee_valid = entry.get("entry_fee_status") == "ESTIMATED_FROM_EXPLICIT_RATE"
+        for level in expected:
+            observation = by_level[level]
+            fee_values.append(finite_nonnegative(observation.get("fee_estimate_usdt")))
+            fee_rates.append(observation.get("fee_rate"))
+            fee_valid = fee_valid and observation.get("fee_status") == "ESTIMATED_FROM_SNAPSHOTTED_RATE"
+        if configured_fee is None or not WalkForwardBacktester._finite(configured_fee):
+            fee_valid = False
+        else:
+            try:
+                configured_fee = float(configured_fee)
+            except (TypeError, ValueError, OverflowError):
+                fee_valid = False
+            if fee_valid:
+                fee_valid = all(
+                    WalkForwardBacktester._finite(rate)
+                    and math.isclose(float(rate), configured_fee, rel_tol=1e-10, abs_tol=1e-12)
+                    for rate in fee_rates
+                )
+        if not fee_valid or any(value is None for value in fee_values):
+            base["status"] = "COMPLETE_QUOTES_FEES_NOT_CONFIGURED"
+            return base
+        fees = sum(fee_values)
+        base.update({
+            "status": "COMPLETE_QUOTE_CROSSING_ESTIMATE_BEFORE_FUNDING",
+            "fees_estimate_usdt": round(fees, 8),
+            "pnl_before_funding_usdt": round(quote_adjusted_before_fees - fees, 8),
+            "net_pnl_usdt": None,
+        })
+        return base
+
     def run(
         self,
         candles,
@@ -763,6 +937,10 @@ class WalkForwardBacktester:
                 elif orderbook_archive_root is not None:
                     trade["exit_execution_observations"] = []
 
+                if orderbook_archive_root is not None:
+                    trade["quote_crossing_cost_scenario"] = (
+                        self._quote_crossing_cost_scenario(trade, cost_model)
+                    )
                 trade.update({
                     "market": market,
                     "timeframe": timeframe,
