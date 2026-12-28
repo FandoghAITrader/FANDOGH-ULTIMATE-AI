@@ -111,6 +111,22 @@ class DecisionEngineTests(unittest.TestCase):
             0.75,
         )
 
+    def test_volatility_compression_keeps_directional_conviction_cautious(self):
+        baseline = self.analyze()
+        compressed = self.analyze(
+            market_regime={
+                "status": "OK",
+                "regime": "VOLATILITY_COMPRESSION",
+                "direction": "UNKNOWN",
+            }
+        )
+        self.assertEqual(compressed["direction"], "LONG")
+        self.assertLess(compressed["confidence"], baseline["confidence"])
+        self.assertEqual(
+            compressed["score_breakdown"]["market_regime"]["factor"],
+            0.90,
+        )
+
     def test_missing_regime_context_preserves_existing_score(self):
         baseline = self.analyze()
         explicit_unknown = self.analyze(
