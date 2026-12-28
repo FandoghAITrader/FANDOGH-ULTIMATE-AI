@@ -11,7 +11,7 @@ class MarketRegimeEngine:
     probability or place orders.
     """
 
-    MIN_CANDLES = 34
+    MIN_CANDLES = 74
 
     def __init__(
         self,
@@ -127,11 +127,13 @@ class MarketRegimeEngine:
         ).max(axis=1)
         atr_series = true_range.rolling(14).mean().dropna()
 
-        if len(atr_series) < 21:
+        if len(atr_series) < 61:
             return self._unknown("INSUFFICIENT_ATR_HISTORY")
 
         current_atr = float(atr_series.iloc[-1])
-        baseline_atr = float(atr_series.iloc[-21:-1].median())
+        # Compare the latest ATR with a full 60-observation baseline. A short
+        # 20-bar baseline can absorb a sustained squeeze and miss compression.
+        baseline_atr = float(atr_series.iloc[-61:-1].median())
         if (
             not math.isfinite(current_atr)
             or not math.isfinite(baseline_atr)
