@@ -94,6 +94,41 @@ class MarketRegimeEngineTests(unittest.TestCase):
         self.assertEqual(result["volatility_state"], "COMPRESSED")
         self.assertLessEqual(result["atr_ratio"], 0.75)
 
+    def test_regime_transition_diagnostics_are_present_and_not_probability(self):
+        close = np.concatenate([
+            100.0 + 0.08 * np.sin(np.arange(55) * 1.7),
+            100.0 + np.linspace(0.0, 18.0, 25),
+        ])
+        result = self.engine.analyze(
+            self.candles(close, spread=0.25),
+            {
+                "adx": 27.0,
+                "ema20": 116.0,
+                "ema50": 112.0,
+                "ema200": 105.0,
+                "plus_di": 34.0,
+                "minus_di": 11.0,
+            },
+        )
+        self.assertIn("transition_state", result)
+        self.assertIn("transition_direction", result)
+        self.assertIn("transition_strength", result)
+        self.assertIn("adx_delta_5_candles", result["transition_metrics"])
+        self.assertNotIn("probability", result)
+        self.assertNotIn("risk_multiplier", result)
+
+    def test_insufficient_transition_history_is_explicit(self):
+        close = np.linspace(100.0, 110.0, 80)
+        data = self.candles(close)
+        atr = pd.Series(np.full(len(data), 0.5), index=data.index)
+        transition = self.engine._transition_diagnostics(
+            data, atr, "TRENDING"
+        )
+        self.assertEqual(
+            transition["transition_state"], "INSUFFICIENT_HISTORY"
+        )
+        self.assertEqual(transition["transition_direction"], "UNKNOWN")
+
     def test_missing_or_insufficient_data_is_unknown_not_fabricated(self):
         result = self.engine.analyze(
             self.candles(np.linspace(100.0, 110.0, 20)),
