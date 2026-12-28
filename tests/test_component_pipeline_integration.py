@@ -145,6 +145,26 @@ class ComponentPipelineIntegrationTests(unittest.TestCase):
         }
 
     @patch("ultimate_ai.TechnicalIndicators.calculate")
+    def test_exit_cost_context_uses_current_timeframe_atr(self, calculate):
+        calculate.return_value = {"atr": 2.5}
+        self.bot.performance = Mock()
+        self.bot.deliver_pending_notifications = Mock()
+        context = {
+            "data_source": "TOOBIT_PERPETUAL",
+            "contract_symbol": "BTC-SWAP-USDT",
+            "instrument_type": "USDT_PERPETUAL",
+        }
+
+        self.bot.evaluate_market_performance(
+            "BTC/USD", self.candles, timeframe="1h",
+            instrument_context=context,
+        )
+
+        kwargs = self.bot.performance.evaluate_open_signals.call_args.kwargs
+        self.assertEqual(kwargs["instrument_context"]["atr"], 2.5)
+        self.assertNotIn("atr", context)
+
+    @patch("ultimate_ai.TechnicalIndicators.calculate")
     def test_complete_component_pipeline(self, calculate):
         calculate.return_value = self.indicators
 
