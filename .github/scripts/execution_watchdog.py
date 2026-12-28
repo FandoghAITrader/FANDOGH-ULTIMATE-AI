@@ -1,0 +1,191 @@
+"""Read-only GitHub Actions watchdog for the FANDOGH PAPER scan workflow."""
+import json
+import os
+import sys
+from datetime import datetime, timedelta, timezone
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+WORKFLOW_NAME = "FANDOGH ULTIMATE AI"
+WORKFLOW_FILE = "run.yml"
+ALERT_TITLE = "[WATCHDOG] FANDOGH scheduled scans need attention"
+STALE_AFTER = timedelta(minutes=20)
+API_ROOT = "https://api.github.com"
+
+
+def parse_timestamp(value):
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+
+
+def evaluate_event(event_name, event_payload, scheduled_runs, now=None):
+    """Return incident details, or None when the scan service is healthy."""
+    now = now or datetime.now(timezone.utc)
+    if event_name == "workflow_run":
+        run = event_payload.get("workflow_run", {})
+        if run.get("name") != WORKFLOW_NAME or run.get("conclusion") == "success":
+            return None
+        return {
+            "kind": "failed_run", "run_id": run.get("id"),
+            "created_at": run.get("created_at"),
+            "conclusion": run.get("conclusion") or "unknown",
+            "url": run.get("html_url") or "",
+            "detail": "آخرین اجرای چرخه PAPER با شکست یا لغو مواجه شده است.",
+        }
+
+    candidates = [
+        item for item in (scheduled_runs or [])
+        if item.get("name") == WORKFLOW_NAME
+        and item.get("event") == "schedule"
+        and item.get("head_branch", "main") == "main"
+    ]
+    candidates.sort(
+        key=lambda item: parse_timestamp(item.get("created_at"))
+        or datetime.min.replace(tzinfo=timezone.utc),
+        reverse=True,
+    )
+    latest = candidates[0] if candidates else None
+    if latest is None:
+        repo = os.getenv("GITHUB_REPOSITORY", "FandoghAITrader/FANDOGH-ULTIMATE-AI")
+        return {
+            "kind": "missing_schedule", "run_id": None, "created_at": None,
+            "conclusion": "no scheduled runs found",
+            "url": f"https://github.com/{repo}/actions/workflows/{WORKFLOW_FILE}",
+            "detail": "هیچ اجرای زمان‌بندی‌شده‌ای برای چرخه PAPER پیدا نشد.",
+        }
+
+    created = parse_timestamp(latest.get("created_at"))
+    age = now - created if created else None
+    conclusion = latest.get("conclusion") or latest.get("status") or "unknown"
+    if latest.get("status") == "completed" and conclusion != "success":
+        detail, kind = "آخرین اجرای زمان‌بندی‌شده ناموفق بوده است.", "failed_run"
+    elif age is None or age > STALE_AFTER:
+        detail, kind = "از آخرین اجرای زمان‌بندی‌شده بیش از ۲۰ دقیقه گذشته است.", "stale_schedule"
+    else:
+        return None
+    return {
+        "kind": kind, "run_id": latest.get("id"),
+        "created_at": latest.get("created_at"), "conclusion": conclusion,
+        "url": latest.get("html_url") or "", "detail": detail,
+    }
+
+
+def api_request(method, path, token, payload=None):
+    body = json.dumps(payload).encode("utf-8") if payload is not None else None
+    request = Request(
+        API_ROOT + path, data=body, method=method,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "Authorization": "Bearer " + token,
+            "X-GitHub-Api-Version": "2022-11-28",
+            "Content-Type": "application/json",
+            "User-Agent": "FANDOGH-execution-watchdog",
+        },
+    )
+    with urlopen(request, timeout=15) as response:
+        raw = response.read()
+    return json.loads(raw.decode("utf-8")) if raw else {}
+
+
+def telegram_send(message, token, chat_id):
+    if not token or not chat_id:
+        raise RuntimeError("Telegram watchdog credentials are not configured")
+    body = urlencode({"chat_id": chat_id, "text": message}).encode("utf-8")
+    request = Request(
+        "https://api.telegram.org/bot" + token + "/sendMessage",
+        data=body, method="POST",
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    with urlopen(request, timeout=15) as response:
+        result = json.loads(response.read().decode("utf-8"))
+    if result.get("ok") is not True:
+        raise RuntimeError("Telegram rejected watchdog notification")
+
+
+def issue_body(incident):
+    return (
+        "FANDOGH ULTIMATE AI PAPER execution watchdog detected an incident.\n\n"
+        f"- Type: {incident['kind']}\n"
+        f"- Last scheduled run: {incident.get('created_at') or 'not found'}\n"
+        f"- Conclusion: {incident['conclusion']}\n"
+        f"- Run ID: {incident.get('run_id') or 'n/a'}\n"
+        f"- Details: {incident['detail']}\n"
+        f"- Actions: {incident['url']}\n\n"
+        "Read-only monitor: it does not dispatch the trading workflow, change "
+        "PAPER records, or place exchange orders."
+    )
+
+
+def find_open_alert(repo, token):
+    issues = api_request("GET", f"/repos/{repo}/issues?state=open&per_page=100", token)
+    return next(
+        (item for item in issues if not item.get("pull_request")
+         and item.get("title") == ALERT_TITLE),
+        None,
+    )
+
+
+def main():
+    token = os.environ["GITHUB_TOKEN"]
+    repo = os.environ["GITHUB_REPOSITORY"]
+    event_name = os.environ.get("GITHUB_EVENT_NAME", "")
+    with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as handle:
+        payload = json.load(handle)
+
+    if event_name == "workflow_run":
+        incident = evaluate_event(event_name, payload, [])
+    else:
+        query = urlencode({"event": "schedule", "branch": "main", "per_page": 20})
+        data = api_request(
+            "GET", f"/repos/{repo}/actions/workflows/{WORKFLOW_FILE}/runs?{query}", token
+        )
+        incident = evaluate_event("schedule", {}, data.get("workflow_runs", []))
+
+    existing = find_open_alert(repo, token)
+    if incident is None:
+        if existing:
+            api_request(
+                "PATCH", f"/repos/{repo}/issues/{existing['number']}", token,
+                {"state": "closed", "state_reason": "completed"},
+            )
+            telegram_send(
+                "✅ فندق: چرخه زمان‌بندی‌شده PAPER دوباره سالم اجرا شده است. هشدار قبلی بسته شد.",
+                os.getenv("BOT_TOKEN"), os.getenv("CHAT_ID"),
+            )
+        print("FANDOGH watchdog: no active incident.")
+        return
+
+    body = issue_body(incident)
+    if existing:
+        api_request(
+            "PATCH", f"/repos/{repo}/issues/{existing['number']}", token, {"body": body}
+        )
+        print("FANDOGH watchdog: existing incident updated; duplicate alert suppressed.")
+        return
+
+    issue = api_request(
+        "POST", f"/repos/{repo}/issues", token,
+        {"title": ALERT_TITLE, "body": body},
+    )
+    message = (
+        "🚨 هشدار سلامت فندق آلتیمیت\n"
+        f"{incident['detail']}\n"
+        f"آخرین اجرا: {incident.get('created_at') or 'پیدا نشد'}\n"
+        f"وضعیت: {incident['conclusion']}\n"
+        f"جزئیات: {issue.get('html_url') or incident['url']}"
+    )
+    telegram_send(message, os.getenv("BOT_TOKEN"), os.getenv("CHAT_ID"))
+    print("FANDOGH watchdog: incident opened and Telegram alert sent.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyError, ValueError, RuntimeError, HTTPError, URLError, OSError) as error:
+        print("FANDOGH watchdog failed: " + type(error).__name__, file=sys.stderr)
+        raise
