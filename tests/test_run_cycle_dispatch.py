@@ -112,6 +112,63 @@ class RunCycleDispatchTests(unittest.TestCase):
         self.bot.performance.save.assert_called_once()
         self.bot.telegram.close.assert_called_once()
 
+    def test_full_run_cycle_sends_best_watch_only_candidate_without_registering_risk(self):
+        audit_record = Mock()
+        slot_check = Mock(return_value=False)
+        self.bot.opportunity_audit = SimpleNamespace(
+            record=audit_record,
+            has_timeframe_slot_status=slot_check,
+        )
+        now_ms = int(time.time() * 1000)
+        btc_watch = {
+            "market": "BTC/USD",
+            "signal": "LONG",
+            "quality_score": 91.5,
+            "timeframe": "4h",
+            "signal_candle_time": now_ms,
+            "watch_only": True,
+            "risk": {
+                "entry": 50000.0,
+                "stop_loss": 49000.0,
+                "take_profits": [51500.0, 52000.0, 53000.0],
+            },
+        }
+        xau_watch = {
+            "market": "XAU/USD",
+            "signal": "SHORT",
+            "quality_score": 94.0,
+            "timeframe": "4h",
+            "signal_candle_time": now_ms,
+            "watch_only": True,
+            "risk": {
+                "entry": 2000.0,
+                "stop_loss": 2020.0,
+                "take_profits": [1970.0, 1960.0, 1940.0],
+            },
+        }
+        self.bot.analyze_market.side_effect = [
+            btc_watch, None, xau_watch, None,
+        ]
+
+        run_cycle.run_cycle()
+
+        self.bot.register_and_send.assert_not_called()
+        self.bot.telegram.send_status.assert_called_once()
+        message = self.bot.telegram.send_status.call_args.args[0]
+        self.assertIn("WATCH ONLY", message)
+        self.assertIn("XAU/USD", message)
+        self.assertIn("94.0/100", message)
+        self.assertIn("2,000.0000", message)
+        self.assertIn("2,020.0000", message)
+        self.assertIn("1,940.0000", message)
+        self.assertIn("معامله‌ای ثبت نمی‌شود", message)
+        slot_check.assert_called_once()
+        statuses = [call.args[3] for call in audit_record.call_args_list]
+        self.assertEqual(statuses.count("RANKED_WATCH_ONLY"), 2)
+        self.assertEqual(statuses.count("WATCH_ONLY_SENT"), 1)
+        self.bot.performance.save.assert_called_once()
+        self.bot.telegram.close.assert_called_once()
+
     def test_verified_perpetual_quote_context_is_forwarded_to_all_lifecycle_checks(self):
         run_cycle.run_cycle()
         calls = self.bot.evaluate_market_performance.call_args_list
