@@ -194,6 +194,49 @@ class PerformanceEngine:
 
         return True
 
+    @classmethod
+    def valid_production_perpetual_metadata(cls, market, position, market_context):
+        """Require immutable, internally consistent Toobit perpetual metadata for production PAPER entries."""
+        expected_symbols = {
+            "BTC/USD": "BTC-SWAP-USDT",
+            "XAU/USD": "XAU-SWAP-USDT",
+        }
+        expected_symbol = expected_symbols.get(market)
+        if expected_symbol is None or not isinstance(position, dict) or not isinstance(market_context, dict):
+            return False
+
+        source = str(market_context.get("data_source") or "").upper()
+        context_symbol = str(market_context.get("contract_symbol") or "").upper()
+        context_type = str(market_context.get("instrument_type") or "").upper()
+        position_symbol = str(position.get("symbol") or "").upper()
+        position_type = str(position.get("instrument_type") or "").upper()
+        quantity_unit = str(position.get("quantity_unit") or "").upper()
+        sizing_mode = str(position.get("sizing_mode") or "").upper()
+
+        context_multiplier = market_context.get("contract_multiplier")
+        position_multiplier = position.get("contract_multiplier")
+        if not (
+            source == "TOOBIT_PERPETUAL"
+            and context_symbol == expected_symbol
+            and context_type == "USDT_PERPETUAL"
+            and position_symbol == expected_symbol
+            and position_type == "USDT_PERPETUAL"
+            and quantity_unit == "CONTRACTS"
+            and sizing_mode == "PAPER_ONLY_EXCHANGE_RULES"
+            and cls.valid_number(context_multiplier)
+            and float(context_multiplier) > 0
+            and cls.valid_number(position_multiplier)
+            and float(position_multiplier) > 0
+            and math.isclose(
+                float(context_multiplier),
+                float(position_multiplier),
+                rel_tol=1e-9,
+                abs_tol=1e-12,
+            )
+        ):
+            return False
+        return True
+
     @staticmethod
     def now():
         return datetime.now(timezone.utc).isoformat()
@@ -915,9 +958,33 @@ class PerformanceEngine:
         if not market:
             raise ValueError("Invalid market")
 
+        # Production PAPER registrations are fail-closed: no signal may be
+        # persisted unless the source, exact contract and sizing metadata all
+        # agree. Legacy/generic engine callers remain available for unit tests
+        # and historical imports, but cannot enter the production pipeline.
+        aggregate_risk_cap = report.get("aggregate_risk_cap")
+        production_registration = (
+            report.get("enforce_market_uniqueness") is True
+            or aggregate_risk_cap is not None
+        )
+        if production_registration:
+            production_context = report.get("market_context")
+            candidate_size = risk.get("position_size")
+            if (
+                not self.valid_paper_position_size(candidate_size)
+                or not self.valid_production_perpetual_metadata(
+                    market, candidate_size, production_context
+                )
+            ):
+                logger.warning(
+                    "Production PAPER signal rejected: missing or inconsistent "
+                    "verified Toobit USDT perpetual metadata (market=%s)",
+                    market,
+                )
+                return None
+
         # Portfolio-aware paper signals reserve risk atomically while the
         # performance store is locked. Legacy/generic callers remain unchanged.
-        aggregate_risk_cap = report.get("aggregate_risk_cap")
         if aggregate_risk_cap is not None:
             if (
                 not self.valid_number(aggregate_risk_cap)
