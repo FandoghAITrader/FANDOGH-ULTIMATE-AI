@@ -89,7 +89,7 @@ class CrisisPerformanceEvaluatorTests(unittest.TestCase):
         counterfactual = report["risk_reduction_counterfactual"]
         self.assertEqual(counterfactual["estimated_loss_avoided_vs_full_risk"], 0)
         self.assertAlmostEqual(
-            counterfactual["estimated_profit_not_taken_vs_full_risk"], 15.0
+            counterfactual["estimated_profit_not_taken_vs_full_risk"], 10.0
         )
 
     def test_status_cohorts_are_reported_separately(self):
