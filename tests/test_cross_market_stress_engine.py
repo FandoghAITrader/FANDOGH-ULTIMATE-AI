@@ -12,7 +12,7 @@ class CrossMarketStressEngineTests(unittest.TestCase):
 
     @staticmethod
     def payload(market, spike=0.0, offset=0):
-        times = 1_700_000_000_000 + np.arange(61, dtype=np.int64) * 900_000
+        times = 1_700_000_100_000 + np.arange(61, dtype=np.int64) * 900_000
         times[-1] += offset
         close = np.full(61, 100.0)
         high = close + 0.1
@@ -115,9 +115,29 @@ class CrossMarketStressEngineTests(unittest.TestCase):
         self.assertEqual(result["status"], "UNKNOWN")
         self.assertEqual(result["risk_multiplier"], 0.75)
 
+    def test_off_grid_timestamp_is_unknown(self):
+        btc = self.payload("BTC/USD")
+        btc["candles"].loc[btc["candles"].index[-1], "time"] += 1
+        result = self.engine.analyze({
+            "BTC/USD": btc,
+            "XAU/USD": self.payload("XAU/USD"),
+        })
+        self.assertEqual(result["status"], "UNKNOWN")
+        self.assertIn("off the 15m UTC grid", result["reasons"][0])
+
+    def test_close_outside_high_low_is_unknown(self):
+        btc = self.payload("BTC/USD")
+        btc["candles"].loc[btc["candles"].index[-1], "close"] = 101.0
+        result = self.engine.analyze({
+            "BTC/USD": btc,
+            "XAU/USD": self.payload("XAU/USD"),
+        })
+        self.assertEqual(result["status"], "UNKNOWN")
+        self.assertIn("close is outside", result["reasons"][0])
+
     def test_irregular_recent_candle_cadence_is_unknown(self):
         btc = self.payload("BTC/USD")
-        btc["candles"].loc[btc["candles"].index[-2], "time"] += 450_000
+        btc["candles"].loc[btc["candles"].index[-1], "time"] += 900_000
         result = self.engine.analyze({
             "BTC/USD": btc,
             "XAU/USD": self.payload("XAU/USD"),

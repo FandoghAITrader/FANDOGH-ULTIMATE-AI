@@ -61,6 +61,10 @@ class CrossMarketStressEngine:
             raise ValueError(f"{market}: invalid candle structure")
         data["time"] = data["time"].astype("int64")
         data.loc[data["time"] < 100_000_000_000, "time"] *= 1000
+        if (data["time"] % CrossMarketStressEngine.EXPECTED_INTERVAL_MS != 0).any():
+            raise ValueError(f"{market}: candle timestamps are off the 15m UTC grid")
+        if ((data["close"] < data["low"]) | (data["close"] > data["high"])).any():
+            raise ValueError(f"{market}: close is outside candle high/low")
         if data["time"].duplicated().any():
             raise ValueError(f"{market}: duplicate candle timestamps")
         data = data.sort_values("time").reset_index(drop=True)
