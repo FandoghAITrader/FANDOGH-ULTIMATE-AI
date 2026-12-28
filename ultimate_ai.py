@@ -1488,8 +1488,11 @@ class UltimateAI:
             if self.valid_number(candidate_crisis_multiplier):
                 crisis_multiplier = min(1.0, max(0.0, float(candidate_crisis_multiplier)))
 
+        # Macro and geopolitical headline feeds can describe the same event.
+        # Apply the stricter external-event factor once to avoid double counting.
+        global_event_multiplier = min(macro_multiplier, crisis_multiplier)
         combined_environment_multiplier = (
-            stress_multiplier * macro_multiplier * crisis_multiplier
+            stress_multiplier * global_event_multiplier
         )
         if combined_environment_multiplier <= 0:
             logger.warning("%s: environment risk multiplier blocks new signal", market)
@@ -1498,6 +1501,7 @@ class UltimateAI:
         adaptive_budget["market_stress_multiplier"] = stress_multiplier
         adaptive_budget["global_macro_multiplier"] = macro_multiplier
         adaptive_budget["global_crisis_multiplier"] = crisis_multiplier
+        adaptive_budget["global_event_multiplier"] = global_event_multiplier
         adaptive_budget["environment_risk_multiplier"] = round(
             combined_environment_multiplier, 6
         )
