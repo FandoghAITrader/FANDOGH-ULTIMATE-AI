@@ -264,6 +264,7 @@ class WalkForwardBacktesterTests(unittest.TestCase):
             "symbol": "XAU-SWAP-USDT",
             "instrument_type": "USDT_PERPETUAL",
             "quantity_unit": "CONTRACTS",
+            "lot_size_unit": "BASE_ASSET",
             "contract_multiplier": "0.01",
             "min_trade_precision": "0.1",
             "min_qty": "0.01",
