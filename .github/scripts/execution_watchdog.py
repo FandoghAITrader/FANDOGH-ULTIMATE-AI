@@ -8,6 +8,11 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 WORKFLOW_NAME = "FANDOGH ULTIMATE AI"
+HEARTBEAT_WORKFLOW_NAMES = {
+    WORKFLOW_NAME,
+    "Toobit Low-Timeframe Candle Archive",
+    "Toobit Perpetual Order Book Archive",
+}
 WORKFLOW_FILE = "run.yml"
 ALERT_TITLE = "[WATCHDOG] FANDOGH scheduled scans need attention"
 STALE_AFTER = timedelta(minutes=20)
@@ -50,8 +55,9 @@ def evaluate_event(event_name, event_payload, scheduled_runs, now=None):
     if event_name == "workflow_run":
         run = event_payload.get("workflow_run", {})
         if (
-            run.get("name") != WORKFLOW_NAME
+            run.get("name") not in HEARTBEAT_WORKFLOW_NAMES
             or run.get("event") != "schedule"
+            or run.get("head_branch", "main") != "main"
         ):
             return None
 
@@ -164,8 +170,9 @@ def main():
     if event_name == "workflow_run":
         event_run = payload.get("workflow_run", {})
         if (
-            event_run.get("name") != WORKFLOW_NAME
+            event_run.get("name") not in HEARTBEAT_WORKFLOW_NAMES
             or event_run.get("event") != "schedule"
+            or event_run.get("head_branch", "main") != "main"
         ):
             print("FANDOGH watchdog: unrelated/manual workflow event ignored.")
             return
