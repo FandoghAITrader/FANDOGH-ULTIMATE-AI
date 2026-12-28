@@ -5,6 +5,8 @@ entry candle. Orders are simulated at the following candle's open. No live
 orders, exchange calls, or parameter optimization are performed here.
 """
 import math
+from statistics import median
+
 import pandas as pd
 
 from risk_engine import RiskEngine
@@ -375,7 +377,7 @@ class WalkForwardBacktester:
                 round(100.0 * positives / len(values), 2) if values else None
             ),
             "median_expectancy_gross_r": (
-                round(float(__import__("statistics").median(values)), 6)
+                round(float(median(values)), 6)
                 if values else None
             ),
             "worst_fold_expectancy_gross_r": round(min(values), 6) if values else None,
@@ -383,7 +385,7 @@ class WalkForwardBacktester:
             "funding_complete_net_folds": len(net_values),
             "positive_net_folds": sum(value > 0 for value in net_values),
             "median_net_pnl": (
-                round(float(__import__("statistics").median(net_values)), 8)
+                round(float(median(net_values)), 8)
                 if net_values else None
             ),
             "interpretation": (
