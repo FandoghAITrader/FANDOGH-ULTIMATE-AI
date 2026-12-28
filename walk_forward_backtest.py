@@ -452,6 +452,16 @@ class WalkForwardBacktester:
                     "entry_candle_time": int(frame.iloc[entry_index]["time"]),
                     "quality_score": candidate.get("quality_score"),
                     "strategy": candidate.get("strategy"),
+                    "signal_context": (
+                        dict(candidate.get("signal_context"))
+                        if isinstance(candidate.get("signal_context"), dict)
+                        else {}
+                    ),
+                    "signal_reasons": (
+                        list(candidate.get("signal_reasons"))
+                        if isinstance(candidate.get("signal_reasons"), (list, tuple))
+                        else []
+                    ),
                 })
                 fold_trades.append(trade)
                 all_trades.append(trade)
