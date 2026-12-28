@@ -11,6 +11,7 @@ from risk_engine import RiskEngine
 from position_sizing import calculate_position_size
 from backtest_statistics import evaluate_trade_sample
 from profitability_evidence import evaluate_profitability_evidence
+from signal_context_diagnostics import summarize_signal_context
 
 
 class WalkForwardBacktester:
@@ -518,6 +519,7 @@ class WalkForwardBacktester:
             "summary": summary,
             "summary_by_strategy": self._summarize_by_strategy(all_trades),
             "summary_by_execution_class": self._summarize_by_execution_class(all_trades),
+            "signal_context_diagnostics": summarize_signal_context(all_trades),
             "folds": folds,
             "trades": all_trades,
         }
