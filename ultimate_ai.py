@@ -19,6 +19,7 @@ from market_intelligence import MarketIntelligence
 from market_regime_engine import MarketRegimeEngine
 from market_stress_engine import MarketStressEngine
 from global_macro_event_monitor import GlobalMacroEventMonitor
+from global_crisis_news_monitor import GlobalCrisisNewsMonitor
 from strategy_regime_engine import (
     FakeBreakoutFilter,
     StrategyRegimeAdapter,
@@ -104,6 +105,7 @@ class UltimateAI:
         self.market_intelligence = MarketIntelligence()
         self.market_stress_engine = MarketStressEngine(require_live_context=True)
         self.global_macro_monitor = GlobalMacroEventMonitor()
+        self.global_crisis_monitor = GlobalCrisisNewsMonitor()
         self.liquidity_engine = LiquidityEngine()
         self.order_block_engine = OrderBlockEngine()
 
@@ -1473,19 +1475,33 @@ class UltimateAI:
                 stress_multiplier = min(1.0, max(0.0, float(candidate_multiplier)))
 
         global_macro = item.get("global_macro", {})
-        macro_multiplier = 0.75
-        if isinstance(global_macro, dict):
+        macro_multiplier = 1.0
+        if isinstance(global_macro, dict) and global_macro:
             candidate_macro_multiplier = global_macro.get("risk_multiplier", 0.75)
             if self.valid_number(candidate_macro_multiplier):
                 macro_multiplier = min(1.0, max(0.0, float(candidate_macro_multiplier)))
 
-        combined_environment_multiplier = stress_multiplier * macro_multiplier
+        global_crisis = item.get("global_crisis", {})
+        crisis_multiplier = 1.0
+        if isinstance(global_crisis, dict) and global_crisis:
+            candidate_crisis_multiplier = global_crisis.get("risk_multiplier", 0.9)
+            if self.valid_number(candidate_crisis_multiplier):
+                crisis_multiplier = min(1.0, max(0.0, float(candidate_crisis_multiplier)))
+
+        # Macro and geopolitical headline feeds can describe the same event.
+        # Apply the stricter external-event factor once to avoid double counting.
+        global_event_multiplier = min(macro_multiplier, crisis_multiplier)
+        combined_environment_multiplier = (
+            stress_multiplier * global_event_multiplier
+        )
         if combined_environment_multiplier <= 0:
             logger.warning("%s: environment risk multiplier blocks new signal", market)
             return None
         adaptive_budget["pre_environment_risk_amount"] = adaptive_budget["risk_amount"]
         adaptive_budget["market_stress_multiplier"] = stress_multiplier
         adaptive_budget["global_macro_multiplier"] = macro_multiplier
+        adaptive_budget["global_crisis_multiplier"] = crisis_multiplier
+        adaptive_budget["global_event_multiplier"] = global_event_multiplier
         adaptive_budget["environment_risk_multiplier"] = round(
             combined_environment_multiplier, 6
         )
@@ -1610,6 +1626,23 @@ class UltimateAI:
             "global_macro_failed_sources": (
                 global_macro.get("failed_sources", [])
                 if isinstance(global_macro, dict) else []
+            ),
+            "global_crisis_status": (
+                global_crisis.get("status")
+                if isinstance(global_crisis, dict) else None
+            ),
+            "global_crisis_risk_multiplier": crisis_multiplier,
+            "global_crisis_events": (
+                global_crisis.get("events", [])[:5]
+                if isinstance(global_crisis, dict) else []
+            ),
+            "global_crisis_successful_sources": (
+                global_crisis.get("successful_sources", [])
+                if isinstance(global_crisis, dict) else []
+            ),
+            "global_crisis_failed_sources": (
+                global_crisis.get("failed_sources", [])
+                if isinstance(global_crisis, dict) else []
             ),
 
             "trend": structure.get("trend"),
@@ -2093,6 +2126,28 @@ class UltimateAI:
                 macro_context.get("successful_sources"),
                 macro_context.get("failed_sources"),
             )
+            try:
+                crisis_context = self.global_crisis_monitor.assess()
+            except Exception:
+                logger.exception("Global crisis news monitor failed")
+                crisis_context = {
+                    "status": "UNKNOWN",
+                    "risk_multiplier": 0.9,
+                    "events": [],
+                    "successful_sources": [],
+                    "failed_sources": ["MONITOR_EXCEPTION"],
+                    "mode": "PAPER_ONLY",
+                }
+            logger.info(
+                "GLOBAL CRISIS RADAR | status=%s risk_multiplier=%s "
+                "corroborated=%s single_source=%s successful=%s failed=%s",
+                crisis_context.get("status"),
+                crisis_context.get("risk_multiplier"),
+                crisis_context.get("corroborated_event_count"),
+                crisis_context.get("single_source_event_count"),
+                crisis_context.get("successful_sources"),
+                crisis_context.get("failed_sources"),
+            )
 
             # Reconcile already-closed futures PAPER positions independently
             # of the live candle feed. Public historical data only; no orders.
@@ -2194,6 +2249,7 @@ class UltimateAI:
 
                 try:
                     item["global_macro"] = macro_context
+                    item["global_crisis"] = crisis_context
                     rules = item.get("trading_rules")
                     rules = rules if isinstance(rules, dict) else {}
                     instrument_context = {
