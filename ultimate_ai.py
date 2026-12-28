@@ -2460,6 +2460,21 @@ class UltimateAI:
                 continue
             rules = item.get("trading_rules")
             rules = rules if isinstance(rules, dict) else {}
+            expected_symbol = {
+                "BTC/USD": "BTC-SWAP-USDT",
+                "XAU/USD": "XAU-SWAP-USDT",
+            }[market]
+            # Do not let a valid-looking Futures feed from another contract
+            # contaminate the counterfactual replay history.
+            if (
+                item.get("source_symbol") != expected_symbol
+                or rules.get("symbol") != expected_symbol
+            ):
+                logger.warning(
+                    "%s rejected-opportunity replay capture skipped: contract provenance mismatch",
+                    market,
+                )
+                continue
             data_source = item.get("data_source")
             instrument_type = rules.get("instrument_type")
             timeframe_data = item.get("timeframes")
