@@ -324,6 +324,57 @@ class RunCyclePaperRReportTests(unittest.TestCase):
             report.index("معامله #INVALID"),
         )
 
+    def test_monitoring_report_shows_exact_instrument_metadata_evidence(self):
+        record = {
+            "id": 78,
+            "market": "BTC/USD",
+            "direction": "LONG",
+            "status": "REVIEW_REQUIRED",
+            "entry": 50000,
+            "stop_loss": 49000,
+            "take_profits": [51500, 52000, 53000],
+            "highest_target_hit": 0,
+            "evaluation_status": "INSTRUMENT_SOURCE_MISMATCH",
+            "market_context": {
+                "data_source": "TOOBIT_SPOT",
+                "contract_symbol": "BTCUSDT",
+                "instrument_type": "SPOT",
+                "contract_multiplier": 1.0,
+            },
+            "position_size": {
+                "risk_budget": 10.0,
+                "symbol": "BTCUSDT",
+                "instrument_type": "SPOT",
+                "quantity_unit": "BASE_ASSET",
+                "sizing_mode": "LEGACY",
+                "contract_multiplier": 1.0,
+            },
+        }
+        bot = self.make_bot([record])
+        market_results = {
+            "BTC/USD": {
+                "status": "OK",
+                "data_source": "TOOBIT_PERPETUAL",
+                "source_symbol": "BTC-SWAP-USDT",
+                "trading_rules": {
+                    "instrument_type": "USDT_PERPETUAL",
+                    "contract_multiplier": 0.001,
+                },
+            }
+        }
+
+        report = run_cycle.monitoring_report(bot, market_results)
+
+        self.assertIn("TOOBIT_SPOT", report)
+        self.assertIn("BTCUSDT", report)
+        self.assertIn("BASE_ASSET", report)
+        self.assertIn("LEGACY", report)
+        self.assertIn("BTC-SWAP-USDT", report)
+        self.assertIn("USDT_PERPETUAL", report)
+        self.assertIn("ریسک PAPER آن تا بررسی دستی آزاد نمی‌شود", report)
+        self.assertEqual(record["status"], "REVIEW_REQUIRED")
+        self.assertEqual(record["position_size"]["risk_budget"], 10.0)
+
     def test_monitoring_report_explains_ambiguous_signal(self):
         records = [
             {
