@@ -33,6 +33,8 @@ partial TP/stop/manual exit prices, the configured fee on entry and exit
 notional, and adverse slippage on both sides. Net R is normalized by the
 position's estimated stop-loss amount.
 
+Perpetual net PnL requires the exact Toobit contract symbol, contract quantity unit, multiplier, underlying-quantity reconciliation, explicit fee and slippage settings, and measured funding settlement for the full position. If any element is missing or invalid, only gross PnL is reported.
+
 These are PAPER estimates, not fills or a guarantee of actual execution costs.
 Use rates that match the actual Toobit product/account fee schedule. The two perpetual contracts may have different fee schedules; configure their
 rates independently.
