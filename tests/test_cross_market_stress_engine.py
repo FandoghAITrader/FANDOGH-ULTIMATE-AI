@@ -1,0 +1,120 @@
+import unittest
+
+import numpy as np
+import pandas as pd
+
+from cross_market_stress_engine import CrossMarketStressEngine
+
+
+class CrossMarketStressEngineTests(unittest.TestCase):
+    def setUp(self):
+        self.engine = CrossMarketStressEngine()
+
+    @staticmethod
+    def payload(market, spike=0.0, offset=0):
+        times = np.arange(1000, 1061, dtype=np.int64) * 900_000
+        times[-1] += offset
+        close = np.full(61, 100.0)
+        high = close + 0.1
+        low = close - 0.1
+        if spike:
+            high[-1] = 100.0 + spike / 2
+            low[-1] = 100.0 - spike / 2
+        return {
+            "status": "OK",
+            "data_source": "TOOBIT_PERPETUAL",
+            "source_symbol": (
+                "BTC-SWAP-USDT" if market == "BTC/USD" else "XAU-SWAP-USDT"
+            ),
+            "candles": pd.DataFrame({
+                "time": times,
+                "high": high,
+                "low": low,
+                "close": close,
+            }),
+        }
+
+    def test_quiet_synchronized_markets_are_normal(self):
+        result = self.engine.analyze({
+            "BTC/USD": self.payload("BTC/USD"),
+            "XAU/USD": self.payload("XAU/USD"),
+        })
+        self.assertEqual(result["status"], "NORMAL")
+        self.assertEqual(result["metrics"]["aligned_candles"], 61)
+
+    def test_synchronized_expansion_reduces_risk(self):
+        result = self.engine.analyze({
+            "BTC/USD": self.payload("BTC/USD", spike=1.0),
+            "XAU/USD": self.payload("XAU/USD", spike=1.0),
+        })
+        self.assertEqual(result["status"], "WATCH")
+        self.assertEqual(result["risk_multiplier"], 0.5)
+        self.assertIn(
+            "SYNCHRONIZED_BTC_XAU_VOLATILITY_EXPANSION",
+            result["reasons"],
+        )
+
+    def test_synchronized_extreme_expansion_halts_new_entries(self):
+        result = self.engine.analyze({
+            "BTC/USD": self.payload("BTC/USD", spike=2.0),
+            "XAU/USD": self.payload("XAU/USD", spike=2.0),
+        })
+        self.assertEqual(result["status"], "HALT")
+        self.assertEqual(result["risk_multiplier"], 0.0)
+
+    def test_single_market_spike_does_not_claim_systemic_stress(self):
+        result = self.engine.analyze({
+            "BTC/USD": self.payload("BTC/USD", spike=2.0),
+            "XAU/USD": self.payload("XAU/USD"),
+        })
+        self.assertEqual(result["status"], "NORMAL")
+        self.assertIn(
+            "NO_SYNCHRONIZED_CROSS_MARKET_STRESS",
+            result["reasons"],
+        )
+
+    def test_unsynchronized_latest_candles_are_unknown(self):
+        btc = self.payload("BTC/USD")
+        xau = self.payload("XAU/USD")
+        extra = btc["candles"].iloc[[-1]].copy()
+        extra["time"] += 900_000
+        btc["candles"] = pd.concat(
+            [btc["candles"], extra], ignore_index=True
+        )
+        result = self.engine.analyze({
+            "BTC/USD": btc,
+            "XAU/USD": xau,
+        })
+        self.assertEqual(result["status"], "UNKNOWN")
+        self.assertIn(
+            "LATEST_CLOSED_CANDLE_TIMESTAMPS_NOT_SYNCHRONIZED",
+            result["reasons"][0],
+        )
+
+    def test_spot_or_unverified_contract_is_rejected(self):
+        btc = self.payload("BTC/USD")
+        btc["data_source"] = "TOOBIT_SPOT"
+        result = self.engine.analyze({
+            "BTC/USD": btc,
+            "XAU/USD": self.payload("XAU/USD"),
+        })
+        self.assertEqual(result["status"], "UNKNOWN")
+        self.assertIn("unverified futures source", result["reasons"][0])
+
+    def test_insufficient_aligned_history_is_unknown(self):
+        btc = self.payload("BTC/USD")
+        xau = self.payload("XAU/USD")
+        btc["candles"] = btc["candles"].tail(20)
+        xau["candles"] = xau["candles"].tail(20)
+        result = self.engine.analyze({"BTC/USD": btc, "XAU/USD": xau})
+        self.assertEqual(result["status"], "UNKNOWN")
+        self.assertEqual(result["metrics"]["aligned_candles"], 20)
+
+    def test_missing_market_data_is_unknown_not_normal(self):
+        result = self.engine.analyze({"BTC/USD": self.payload("BTC/USD")})
+        self.assertEqual(result["status"], "UNKNOWN")
+        self.assertEqual(result["risk_multiplier"], 1.0)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -18,6 +18,7 @@ from signal_validator import SignalValidator
 from market_intelligence import MarketIntelligence
 from market_regime_engine import MarketRegimeEngine
 from market_stress_engine import MarketStressEngine
+from cross_market_stress_engine import CrossMarketStressEngine
 from global_macro_event_monitor import GlobalMacroEventMonitor
 from global_crisis_news_monitor import GlobalCrisisNewsMonitor
 from strategy_regime_engine import (
@@ -104,6 +105,7 @@ class UltimateAI:
 
         self.market_intelligence = MarketIntelligence()
         self.market_stress_engine = MarketStressEngine(require_live_context=True)
+        self.cross_market_stress_engine = CrossMarketStressEngine()
         self.global_macro_monitor = GlobalMacroEventMonitor()
         self.global_crisis_monitor = GlobalCrisisNewsMonitor()
         self.liquidity_engine = LiquidityEngine()
@@ -1192,6 +1194,28 @@ class UltimateAI:
                 )
             return None
 
+        cross_market_stress = item.get("cross_market_stress", {})
+        if (
+            isinstance(cross_market_stress, dict)
+            and cross_market_stress.get("status") == "HALT"
+        ):
+            logger.warning(
+                "%s %s: new PAPER signal blocked by synchronized cross-market stress: %s",
+                market, signal_timeframe, cross_market_stress.get("reasons", []),
+            )
+            if proposed_direction in ("LONG", "SHORT"):
+                self.record_opportunity(
+                    market, proposed_direction, item,
+                    "REJECTED_CROSS_MARKET_STRESS",
+                    "; ".join(
+                        str(reason)
+                        for reason in cross_market_stress.get("reasons", [])
+                    ),
+                    indicators=indicators, strategy=strategy,
+                    timeframe_results=mtf.get("timeframes"),
+                )
+            return None
+
         if (
             structure.get("status") != "OK"
             or liquidity.get("status") != "OK"
@@ -1579,11 +1603,24 @@ class UltimateAI:
             if self.valid_number(candidate_crisis_multiplier):
                 crisis_multiplier = min(1.0, max(0.0, float(candidate_crisis_multiplier)))
 
+        cross_market_stress = item.get("cross_market_stress", {})
+        cross_market_multiplier = 1.0
+        if isinstance(cross_market_stress, dict):
+            candidate_cross_multiplier = cross_market_stress.get(
+                "risk_multiplier", 1.0
+            )
+            if self.valid_number(candidate_cross_multiplier):
+                cross_market_multiplier = min(
+                    1.0, max(0.0, float(candidate_cross_multiplier))
+                )
+
         # Macro and geopolitical headline feeds can describe the same event.
         # Apply the stricter external-event factor once to avoid double counting.
         global_event_multiplier = min(macro_multiplier, crisis_multiplier)
         combined_environment_multiplier = (
-            stress_multiplier * global_event_multiplier
+            stress_multiplier
+            * cross_market_multiplier
+            * global_event_multiplier
         )
         if combined_environment_multiplier <= 0:
             logger.warning("%s: environment risk multiplier blocks new signal", market)
@@ -1596,6 +1633,7 @@ class UltimateAI:
             return None
         adaptive_budget["pre_environment_risk_amount"] = adaptive_budget["risk_amount"]
         adaptive_budget["market_stress_multiplier"] = stress_multiplier
+        adaptive_budget["cross_market_stress_multiplier"] = cross_market_multiplier
         adaptive_budget["global_macro_multiplier"] = macro_multiplier
         adaptive_budget["global_crisis_multiplier"] = crisis_multiplier
         adaptive_budget["global_event_multiplier"] = global_event_multiplier
@@ -1718,6 +1756,19 @@ class UltimateAI:
             "market_stress_metrics": (
                 market_stress.get("metrics", {})
                 if isinstance(market_stress, dict) else {}
+            ),
+            "cross_market_stress_status": (
+                cross_market_stress.get("status")
+                if isinstance(cross_market_stress, dict) else "UNKNOWN"
+            ),
+            "cross_market_stress_multiplier": cross_market_multiplier,
+            "cross_market_stress_reasons": (
+                cross_market_stress.get("reasons", [])
+                if isinstance(cross_market_stress, dict) else []
+            ),
+            "cross_market_stress_metrics": (
+                cross_market_stress.get("metrics", {})
+                if isinstance(cross_market_stress, dict) else {}
             ),
             "global_macro_status": (
                 global_macro.get("status")
@@ -2276,6 +2327,40 @@ class UltimateAI:
             if not isinstance(market_results, dict):
                 logger.error("Invalid market data response")
                 return
+
+            # Compare BTC and XAU only on exactly synchronized, closed Toobit
+            # perpetual candles. Missing/misaligned data remains UNKNOWN.
+            try:
+                cross_payloads = {
+                    cross_market: market_results.get(cross_market)
+                    for cross_market in self.MARKETS
+                }
+                cross_engine = getattr(
+                    self, "cross_market_stress_engine",
+                    CrossMarketStressEngine(),
+                )
+                cross_market_context = cross_engine.analyze(cross_payloads)
+                logger.info(
+                    "CROSS-MARKET SYSTEMIC STRESS | status=%s multiplier=%s "
+                    "reasons=%s metrics=%s",
+                    cross_market_context.get("status"),
+                    cross_market_context.get("risk_multiplier"),
+                    cross_market_context.get("reasons"),
+                    cross_market_context.get("metrics"),
+                )
+            except Exception:
+                logger.exception("Cross-market stress monitor failed")
+                cross_market_context = {
+                    "status": "UNKNOWN",
+                    "risk_multiplier": 1.0,
+                    "reasons": ["CROSS_MARKET_MONITOR_EXCEPTION"],
+                    "metrics": {},
+                    "mode": "PAPER_ONLY",
+                }
+            for cross_market in self.MARKETS:
+                cross_item = market_results.get(cross_market)
+                if isinstance(cross_item, dict) and cross_item.get("status") == "OK":
+                    cross_item["cross_market_stress"] = cross_market_context
 
             # Read-only field-level diagnostics for quarantined PAPER positions.
             # This never releases reserved risk or reopens a REVIEW_REQUIRED trade.
