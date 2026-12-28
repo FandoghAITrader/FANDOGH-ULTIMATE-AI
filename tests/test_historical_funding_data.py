@@ -134,6 +134,39 @@ class HistoricalFundingDataTests(unittest.TestCase):
         self.assertEqual(result["candles"][0]["close"], 2024.5)
         self.assertEqual(result["source"], "TOOBIT_HISTORICAL_MARK_PRICE_KLINES")
 
+    def test_mark_price_history_paginates_before_the_2000_candle_cap(self):
+        minute = 60_000
+        first_page = FakeResponse({"data": [
+            {"symbol": "BTC-SWAP-USDT", "time": self.start,
+             "open": "50000", "close": "50001"},
+            {"symbol": "BTC-SWAP-USDT", "time": self.start + minute,
+             "open": "50001", "close": "50002"},
+        ]})
+        second_page = FakeResponse({"data": [
+            {"symbol": "BTC-SWAP-USDT", "time": self.start + 2 * minute,
+             "open": "50002", "close": "50003"},
+        ]})
+        with patch(
+            "market_data._get_historical_page",
+            side_effect=[first_page, second_page],
+        ) as get:
+            result = fetch_historical_mark_prices(
+                "BTC/USD", self.start, self.start + 2 * minute,
+                interval="1m", limit=2,
+            )
+
+        self.assertEqual(
+            [row["time"] for row in result["candles"]],
+            [self.start, self.start + minute, self.start + 2 * minute],
+        )
+        self.assertEqual(len(get.call_args_list), 2)
+        first_params = get.call_args_list[0].args[0]
+        second_params = get.call_args_list[1].args[0]
+        self.assertEqual(first_params["from"], self.start)
+        self.assertEqual(first_params["to"], self.start + minute)
+        self.assertEqual(second_params["from"], self.start + 2 * minute)
+        self.assertEqual(second_params["to"], self.start + 2 * minute)
+
     def test_invalid_funding_record_is_rejected(self):
         response = FakeResponse([{
             "id": "5", "symbol": "WRONG", "settleTime": str(self.start),
