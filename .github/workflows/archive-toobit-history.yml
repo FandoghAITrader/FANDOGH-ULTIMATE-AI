@@ -6,9 +6,11 @@ on:
       - main
     paths:
       - "scripts/archive_toobit_history.py"
+      - "scripts/archive_toobit_mark_prices.py"
       - "market_data.py"
       - ".github/workflows/archive-toobit-history.yml"
       - "data/market_history/README.md"
+      - "data/mark_price_history/README.md"
   schedule:
     - cron: "*/15 * * * *"
   workflow_dispatch:
@@ -22,7 +24,7 @@ concurrency:
 
 jobs:
   archive:
-    name: Archive completed 5m and 15m candles
+    name: Archive 5m/15m contract candles and 15m mark prices
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -44,12 +46,16 @@ jobs:
         id: collect
         run: python scripts/archive_toobit_history.py
 
+      - name: Archive closed Toobit 15m perpetual mark prices for funding
+        id: collect-mark
+        run: python scripts/archive_toobit_mark_prices.py
+
       - name: Commit successful feed rows, even if another feed failed
         if: always()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/market_history
+          git add data/market_history data/mark_price_history
           if git diff --cached --quiet; then
             echo "No new closed candles to commit."
           else
