@@ -261,6 +261,25 @@ def evaluate_paper_trade_paths(trades: Iterable[dict], candles_by_key: dict) -> 
             "path_basis": "RECORDED_PAPER_LEVELS_AND_ARCHIVED_OHLC",
             "pnl_simulated": False,
         }
+        # A quarantined position is not a closed trade. Only replay it as an
+        # exit path when it already carries a recognized market-exit status.
+        # Instrument/source mismatches and other review reasons must not be
+        # counted as unreproducible exits merely because no SL/TP was touched.
+        recognized_exit_statuses = {
+            "STOP_LOSS_TOUCHED",
+            "TP3_TOUCHED",
+            "AMBIGUOUS_SAME_CANDLE",
+        }
+        if status == "REVIEW_REQUIRED" and evaluation not in recognized_exit_statuses:
+            results.append({
+                **base,
+                "evaluation_status": "REVIEW_REQUIRED_NOT_EXITED",
+                "reason": "QUARANTINED_POSITION_HAS_NO_RECORDED_MARKET_EXIT",
+                "last_evaluated_candle_time": _timestamp(
+                    trade.get("last_evaluated_candle_time")
+                ),
+            })
+            continue
         timeframe = str(trade.get("timeframe") or "").lower()
         interval = intervals.get(timeframe)
         signal_time = _timestamp(trade.get("signal_candle_time"))
