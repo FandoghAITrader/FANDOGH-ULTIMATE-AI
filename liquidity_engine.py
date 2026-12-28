@@ -39,9 +39,10 @@ class LiquidityEngine:
                 df[col], errors="coerce"
             )
 
-        df = df.dropna(
-            subset=required
-        ).reset_index(drop=True)
+        if df[required].isna().any().any():
+            return self.empty_result("Missing or non-numeric OHLC values")
+
+        df = df.reset_index(drop=True)
 
         if len(df) < 30:
             return self.empty_result("Insufficient candles")
@@ -57,12 +58,28 @@ class LiquidityEngine:
         invalid = (
             (df["high"] < df["low"])
             | (df["low"] <= 0)
+            | (df["close"] < df["low"])
+            | (df["close"] > df["high"])
         )
 
-        df = df.loc[~invalid].reset_index(drop=True)
+        if invalid.any():
+            return self.empty_result("Invalid OHLC candle structure")
 
-        if len(df) < 30:
-            return self.empty_result("Invalid OHLC values")
+        if "open" in df.columns:
+            open_values = pd.to_numeric(df["open"], errors="coerce")
+            if (
+                open_values.isna().any()
+                or not all(math.isfinite(float(value)) for value in open_values)
+                or (open_values <= 0).any()
+                or (open_values < df["low"]).any()
+                or (open_values > df["high"]).any()
+            ):
+                return self.empty_result("Invalid OHLC open values")
+
+        if "volume" in df.columns:
+            volume_values = pd.to_numeric(df["volume"], errors="coerce")
+            if (volume_values.dropna() < 0).any():
+                return self.empty_result("Negative candle volume")
 
         highs = df["high"].to_numpy(dtype=float)
         lows = df["low"].to_numpy(dtype=float)
