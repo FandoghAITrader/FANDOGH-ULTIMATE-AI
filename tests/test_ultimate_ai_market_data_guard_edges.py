@@ -31,6 +31,13 @@ class TestUltimateAIMarketDataGuardEdges(unittest.TestCase):
         self.item = {
             "candles": self.make_candles(),
             "age_minutes": 5.0,
+            "data_source": "TOOBIT_PERPETUAL",
+            "source_symbol": "BTC-SWAP-USDT",
+            "trading_rules": {
+                "symbol": "BTC-SWAP-USDT",
+                "instrument_type": "USDT_PERPETUAL",
+                "contract_multiplier": "0.001",
+            },
         }
 
     def assert_rejected_before_analysis(self, age):
