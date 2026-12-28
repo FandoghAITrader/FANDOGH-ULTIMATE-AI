@@ -485,5 +485,46 @@ class DecisionEngineTests(unittest.TestCase):
         )
 
 
+
+    def test_independent_evidence_gate_reports_breadth_and_applies_haircut(self):
+        result = self.analyze()
+        evidence = result["score_breakdown"]["independent_evidence"]
+        self.assertEqual(evidence["count"], 2)
+        self.assertEqual(evidence["available"], 4)
+        self.assertEqual(evidence["factor"], 0.90)
+        self.assertLess(
+            result["confidence"],
+            result["score_breakdown"]["raw_weighted_score"]["points"],
+        )
+
+    def test_four_independent_evidence_families_avoid_diversity_haircut(self):
+        result = self.analyze(
+            liquidity={
+                "liquidity_sweep": "LOW_SWEEP",
+                "relative_volume": 2.0,
+            },
+            order_blocks={
+                "nearest_demand": {"low": 99.8, "high": 100.2},
+            },
+        )
+        evidence = result["score_breakdown"]["independent_evidence"]
+        self.assertEqual(evidence["count"], 4)
+        self.assertEqual(evidence["factor"], 1.0)
+
+    def test_correlated_indicator_strength_alone_does_not_increase_evidence_breadth(self):
+        result = self.analyze(
+            indicators={
+                **self.indicators,
+                "adx": 45.0,
+                "rsi": 62.0,
+                "macd_histogram": 1.5,
+                "plus_di": 42.0,
+                "minus_di": 8.0,
+            }
+        )
+        evidence = result["score_breakdown"]["independent_evidence"]
+        self.assertEqual(evidence["count"], 2)
+        self.assertEqual(evidence["factor"], 0.90)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
