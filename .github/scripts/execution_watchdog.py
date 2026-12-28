@@ -202,7 +202,7 @@ def should_dispatch_orderbook_recovery(runs, now=None):
     age = now - created
     if latest.get("conclusion") == "success" and age <= ORDERBOOK_STALE_AFTER:
         return False
-    return age >= ORDERBOOK_RECOVERY_COOLDOWN or latest.get("conclusion") not in {"success", None}
+    return age >= ORDERBOOK_RECOVERY_COOLDOWN
 
 
 def api_request(method, path, token, payload=None):
