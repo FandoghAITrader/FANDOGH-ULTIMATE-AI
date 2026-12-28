@@ -462,5 +462,84 @@ class PerformanceLifecycleTests(unittest.TestCase):
         self.assertNotIn("final_exit_quote_observation", saved)
 
 
+    def test_tp1_then_later_stop_closes_long_as_mixed(self):
+        base_time = PerformanceEngine.timestamp_ms(self.record["created_at"])
+        first_candle = base_time + 300_000
+        second_candle = base_time + 600_000
+
+        first_events = self.engine.evaluate_open_signals(
+            market="BTC/USD",
+            candles=[{"time": first_candle, "high": 106, "low": 99}],
+            interval_ms=300_000,
+        )
+        self.assertEqual(
+            [(event["event"], event.get("level")) for event in first_events],
+            [("TARGET_HIT", "TP1")],
+        )
+        self.assertEqual(self.record["status"], "OPEN")
+        self.assertEqual(self.record["highest_target_hit"], 1)
+
+        second_events = self.engine.evaluate_open_signals(
+            market="BTC/USD",
+            candles=[{"time": second_candle, "high": 103, "low": 94}],
+            interval_ms=300_000,
+        )
+        self.assertEqual(
+            [(event["event"], event.get("level")) for event in second_events],
+            [("MIXED", "STOP_LOSS")],
+        )
+
+        saved = self.engine.records[0]
+        self.assertEqual(saved["status"], "CLOSED")
+        self.assertEqual(saved["result"], "MIXED")
+        self.assertEqual(saved["exit_price"], 95.0)
+        self.assertEqual(saved["highest_target_hit"], 1)
+        self.assertEqual(saved["exit_candle_time"], second_candle)
+
+    def test_tp1_then_later_stop_closes_short_as_mixed(self):
+        created_at = self.engine.now()
+        signal_id = self.engine.register_signal({
+            "market": "BTC/USD",
+            "direction": "SHORT",
+            "entry": 100,
+            "stop_loss": 105,
+            "take_profits": [95, 90, 85],
+            "confidence": 85,
+        })
+        record = next(item for item in self.engine.records if item["id"] == signal_id)
+        base_time = PerformanceEngine.timestamp_ms(record["created_at"])
+        first_candle = base_time + 300_000
+        second_candle = base_time + 600_000
+
+        first_events = self.engine.evaluate_open_signals(
+            market="BTC/USD",
+            candles=[{"time": first_candle, "high": 101, "low": 94}],
+            interval_ms=300_000,
+        )
+        self.assertEqual(
+            [(event["event"], event.get("level")) for event in first_events],
+            [("TARGET_HIT", "TP1")],
+        )
+        self.assertEqual(record["status"], "OPEN")
+        self.assertEqual(record["highest_target_hit"], 1)
+
+        second_events = self.engine.evaluate_open_signals(
+            market="BTC/USD",
+            candles=[{"time": second_candle, "high": 106, "low": 97}],
+            interval_ms=300_000,
+        )
+        self.assertEqual(
+            [(event["event"], event.get("level")) for event in second_events],
+            [("MIXED", "STOP_LOSS")],
+        )
+
+        saved = next(item for item in self.engine.records if item["id"] == signal_id)
+        self.assertEqual(saved["status"], "CLOSED")
+        self.assertEqual(saved["result"], "MIXED")
+        self.assertEqual(saved["exit_price"], 105.0)
+        self.assertEqual(saved["highest_target_hit"], 1)
+        self.assertEqual(saved["exit_candle_time"], second_candle)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
