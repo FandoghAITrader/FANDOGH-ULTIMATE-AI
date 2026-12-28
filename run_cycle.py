@@ -1453,7 +1453,10 @@ def save_performance_state_or_fail(performance, exception_active=False):
             ) from error
 
 
-def build_cycle_health_summary(\n    market_results, markets, analyzed_timeframes,\n    risk_budget_available=None, funding_reconciliation=None,\n):
+def build_cycle_health_summary(
+    market_results, markets, analyzed_timeframes,
+    risk_budget_available=None, funding_reconciliation=None,
+):
     """Render a truthful per-market PAPER cycle health summary for GitHub Actions."""
     market_results = market_results if isinstance(market_results, dict) else {}
     available = [
