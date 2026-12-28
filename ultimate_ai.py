@@ -1799,6 +1799,18 @@ class UltimateAI:
                 regime_consensus.get("reasons", [])
                 if isinstance(regime_consensus, dict) else []
             ),
+            "regime_transition_consensus_status": (
+                regime_consensus.get("transition_consensus_status", "UNKNOWN")
+                if isinstance(regime_consensus, dict) else "UNKNOWN"
+            ),
+            "regime_transition_consensus_alerts": (
+                regime_consensus.get("transition_alerts", [])
+                if isinstance(regime_consensus, dict) else []
+            ),
+            "regime_transition_timeframes": (
+                regime_consensus.get("timeframe_transitions", {})
+                if isinstance(regime_consensus, dict) else {}
+            ),
             "regime_consensus_timeframes": (
                 regime_consensus.get("timeframe_regimes", {})
                 if isinstance(regime_consensus, dict) else {}
