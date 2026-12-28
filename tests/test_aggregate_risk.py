@@ -9,6 +9,10 @@ from ultimate_ai import UltimateAI
 
 
 def paper_report(market="BTC/USD", budget=10.0, cap=20.0):
+    symbol = {
+        "BTC/USD": "BTC-SWAP-USDT",
+        "XAU/USD": "XAU-SWAP-USDT",
+    }[market]
     return {
         "market": market,
         "direction": "LONG",
@@ -16,18 +20,26 @@ def paper_report(market="BTC/USD", budget=10.0, cap=20.0):
         "stop_loss": 95.0,
         "take_profits": [105.0, 110.0, 115.0],
         "aggregate_risk_cap": cap,
+        "market_context": {
+            "data_source": "TOOBIT_PERPETUAL",
+            "contract_symbol": symbol,
+            "instrument_type": "USDT_PERPETUAL",
+            "contract_multiplier": 0.001,
+        },
         "risk": {
             "direction": "LONG",
             "entry": 100.0,
             "stop_loss": 95.0,
             "take_profits": [105.0, 110.0, 115.0],
             "position_size": {
-                "quantity": budget / 5.0,
-                "quantity_unit": "BASE_ASSET",
-                "underlying_quantity": budget / 5.0,
-                "estimated_stop_loss": budget * 0.95,
+                "quantity": budget * 200.0,
+                "quantity_unit": "CONTRACTS",
+                "underlying_quantity": budget * 0.2,
+                "contract_multiplier": 0.001,
+                "estimated_stop_loss": budget,
                 "risk_budget": budget,
-                "instrument_type": "SPOT",
+                "symbol": symbol,
+                "instrument_type": "USDT_PERPETUAL",
                 "sizing_mode": "PAPER_ONLY_EXCHANGE_RULES",
             },
         },
