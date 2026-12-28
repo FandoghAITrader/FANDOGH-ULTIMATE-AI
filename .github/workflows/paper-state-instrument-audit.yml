@@ -2,6 +2,9 @@ name: FANDOGH PAPER Instrument Audit
 
 on:
   workflow_dispatch:
+  workflow_run:
+    workflows: ["FANDOGH ULTIMATE AI"]
+    types: [completed]
   push:
     branches: [main]
     paths:
@@ -21,6 +24,7 @@ concurrency:
 
 jobs:
   read-only-audit:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.event == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
