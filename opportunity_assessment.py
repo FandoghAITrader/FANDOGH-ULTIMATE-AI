@@ -93,9 +93,11 @@ class OpportunityAssessmentEngine:
             return {"status": "UNAVAILABLE", "score": None, "reason": "SPREAD_ATR_UNAVAILABLE"}
         if raw_adverse_atr is not None and adverse_atr is None:
             return {"status": "UNAVAILABLE", "score": None, "reason": "INVALID_ADVERSE_ATR"}
-        if adverse_atr is not None and adverse_atr < 0:
+        if adverse_atr is None:
+            return {"status": "UNAVAILABLE", "score": None, "reason": "ADVERSE_ATR_UNAVAILABLE"}
+        if adverse_atr < 0:
             return {"status": "UNAVAILABLE", "score": None, "reason": "INVALID_ADVERSE_ATR"}
-        normalized_cost = max(spread_atr, adverse_atr or 0.0)
+        normalized_cost = max(spread_atr, adverse_atr)
         if normalized_cost <= 0.02:
             score = 100.0
         elif normalized_cost <= 0.05:
