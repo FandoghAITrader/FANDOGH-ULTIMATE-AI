@@ -8,11 +8,11 @@ Educational market-data analysis and paper-monitoring project for BTC and gold-r
 
 The scheduled workflow runs a controlled analysis cycle, validates incoming market data, computes technical features, evaluates the configured analysis components, records paper-monitoring events, sends approved paper signals and lifecycle notifications, and sends live monitoring updates for currently open or review-required paper positions in the configured Telegram chat. Historical performance details are not repeated in routine live reports; a compact monthly summary is generated separately for the previous UTC month.
 
-The project does not place real orders.
+The project does not place real orders. Spot market metadata, Spot sizing, Spot cost assumptions, and synthetic Spot-short simulations are rejected by the supported instrument and backtest boundaries.
 
 ## Instruments and data labels
 
-Both configured data sources are Toobit USDT-settled perpetual contracts:
+Both configured data sources and every supported paper-sizing/backtest path are restricted to Toobit USDT-settled perpetual contracts. Spot instruments and synthetic Spot shorts are not supported:
 
 - **BTC/USDT:** BTC-SWAP-USDT perpetual-contract market data, settled in USDT.
 - **Gold-related instrument:** XAU-SWAP-USDT perpetual-contract market data, settled in USDT.
@@ -133,7 +133,7 @@ The same four test commands are included in the scheduled preflight and regressi
 
 - Keep `run_cycle.py` as the single canonical workflow entry point.
 - Keep routine Telegram status reports live-only; reserve closed-trade performance summaries for the monthly workflow.
-- Preserve the Toobit USDT-perpetual-only boundary for both BTC-SWAP-USDT and XAU-SWAP-USDT.
+- Preserve the strict Toobit USDT-perpetual-only boundary for both BTC-SWAP-USDT and XAU-SWAP-USDT. Spot and synthetic-short execution paths are unsupported and must be rejected.
 - Do not weaken the read-only permission boundary of the analysis job.
 - Do not pass plaintext state between jobs or commit plaintext state to the repository.
 - Review dependency and GitHub Action updates before adopting them; run the full test suite after changes.

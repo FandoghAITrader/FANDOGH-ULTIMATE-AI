@@ -188,17 +188,17 @@ class WalkForwardBacktesterTests(unittest.TestCase):
         self.assertEqual(trade["exit_price"], 97.0)
         self.assertEqual(trade["gross_r"], -3.0)
 
-    def test_explicit_fee_and_slippage_costs_are_applied_for_spot(self):
+    def test_perpetual_fee_and_slippage_are_applied_but_net_is_withheld_for_funding(self):
         costs = self.engine._trade_costs(
             "LONG", 100.0, [105.0, 110.0, 115.0],
             {"underlying_quantity": 3.0},
             {"fee_rate": 0.001, "slippage_bps": 10, "source": "TEST"},
-            "SPOT",
+            "USDT_PERPETUAL",
         )
         self.assertIsNotNone(costs)
-        self.assertEqual(costs["net_pnl_status"], "SPOT_COSTS_APPLIED")
-        self.assertIsNotNone(costs["net_pnl"])
-        self.assertLess(costs["net_pnl"], costs["gross_pnl"])
+        self.assertEqual(costs["net_pnl_status"], "FUNDING_NOT_INCLUDED")
+        self.assertIsNone(costs["net_pnl"])
+        self.assertLess(costs["net_pnl_before_funding"], costs["gross_pnl"])
         self.assertGreater(costs["fees"], 0)
         self.assertGreater(costs["slippage_cost"], 0)
 
@@ -224,67 +224,29 @@ class WalkForwardBacktesterTests(unittest.TestCase):
         self.assertFalse(costs["funding_included"])
         self.assertEqual(costs["net_pnl_status"], "FUNDING_NOT_INCLUDED")
 
-    def test_exchange_rules_attach_realistic_position_size(self):
+    def test_spot_rules_are_rejected_by_backtest_simulator(self):
         frame = candles([
-            (100, 101, 99, 100),
-            (100, 101, 99, 100),
-            (100, 101, 99, 100),
-            (100, 101.2, 99.5, 101),
-            (101, 102.2, 100.5, 102),
-            (102, 103.2, 101.5, 103),
-            (103, 103.5, 102.5, 103),
-            (103, 103.5, 102.5, 103),
+            (100, 101, 99, 100), (100, 101, 99, 100),
+            (100, 101, 99, 100), (100, 101.2, 99.5, 101),
+            (101, 102.2, 100.5, 102), (102, 103.2, 101.5, 103),
+            (103, 103.5, 102.5, 103), (103, 103.5, 102.5, 103),
         ])
-        rules = {
-            "market": "BTC/USD",
-            "symbol": "BTCUSDT",
-            "instrument_type": "SPOT",
-            "quantity_unit": "BASE_ASSET",
-            "contract_multiplier": "1",
-            "min_qty": "0.1",
-            "max_qty": "100",
-            "underlying_step_size": "0.1",
-            "min_notional": "1",
-            "min_trade_amount": "0",
-            "max_trade_amount": "0",
-        }
-
+        spot_rules = {"market":"BTC/USD","symbol":"BTCUSDT","instrument_type":"SPOT","quantity_unit":"BASE_ASSET"}
         def provider(history):
-            return {"signal": "LONG", "atr": 1.0} if len(history) == 3 else {"signal": "WAIT"}
+            return {"signal":"LONG","atr":1.0} if len(history)==3 else {"signal":"WAIT"}
+        result = self.engine.run(frame,provider,"BTC/USD","1m",warmup=3,test_window=5,trading_rules=spot_rules)
+        self.assertEqual(result["trades"][0]["status"],"REJECTED")
+        self.assertEqual(result["trades"][0]["reason"],"NON_PERPETUAL_INSTRUMENT_REJECTED")
+        self.assertEqual(result["trades"][0]["execution_class"],"INVALID_INSTRUMENT_REJECTED")
 
-        result = self.engine.run(
-            frame, provider, "BTC/USD", "1m",
-            warmup=3, test_window=5, trading_rules=rules,
-        )
-        trade = result["trades"][0]
-        self.assertEqual(trade["status"], "CLOSED")
-        self.assertEqual(trade["position_size"]["quantity"], 10.0)
-        self.assertEqual(trade["position_size"]["underlying_quantity"], 10.0)
-        self.assertEqual(trade["position_size"]["sizing_mode"], "PAPER_ONLY_EXCHANGE_RULES")
-        self.assertEqual(result["position_sizing"], "TOOBIT_CURRENT_EXCHANGE_RULES")
-
-    def test_spot_short_is_evaluated_as_synthetic_paper_only(self):
-        frame = candles([
-            (100, 100.5, 99.5, 100),
-            (100, 100.5, 98.8, 99),
-            (99, 99.5, 97.8, 98),
-            (98, 98.5, 96.8, 97),
-            (97, 97.5, 96.5, 97),
-        ])
-        result = self.engine._simulate_trade(
-            frame, 0, "SHORT", 1.0, 1000.0, 1.0, None,
-            trading_rules={"instrument_type": "SPOT", "symbol": "BTCUSDT"},
-            cost_model={"fee_rate": 0.001, "slippage_bps": 2.0},
-        )
-        self.assertEqual(result["status"], "CLOSED")
-        self.assertEqual(result["reason"], "TP3")
-        self.assertEqual(result["position_size"]["instrument_type"], "PAPER_SYNTHETIC_SHORT")
-        self.assertEqual(result["position_size"]["sizing_mode"], "PAPER_ONLY_SYNTHETIC_SHORT")
-        self.assertIsNone(result["costs"]["net_pnl"])
-        self.assertEqual(
-            result["costs"]["net_pnl_status"],
-            "SYNTHETIC_SHORT_BORROW_COST_EXCLUDED",
-        )
+    def test_spot_short_is_rejected_not_synthesized(self):
+        frame = candles([(100,100.5,99.5,100),(100,100.5,98.8,99),(99,99.5,97.8,98),(98,98.5,96.8,97),(97,97.5,96.5,97)])
+        result = self.engine._simulate_trade(frame,0,"SHORT",1.0,1000.0,1.0,None,
+            trading_rules={"instrument_type":"SPOT","symbol":"BTCUSDT"},
+            cost_model={"fee_rate":0.001,"slippage_bps":2.0})
+        self.assertEqual(result["status"],"REJECTED")
+        self.assertEqual(result["reason"],"NON_PERPETUAL_INSTRUMENT_REJECTED")
+        self.assertIsNone(result["position_size"])
 
     def test_gold_contract_multiplier_is_applied_to_paper_size(self):
         frame = candles([
@@ -302,6 +264,7 @@ class WalkForwardBacktesterTests(unittest.TestCase):
             "symbol": "XAU-SWAP-USDT",
             "instrument_type": "USDT_PERPETUAL",
             "quantity_unit": "CONTRACTS",
+            "lot_size_unit": "BASE_ASSET",
             "contract_multiplier": "0.01",
             "min_trade_precision": "0.1",
             "min_qty": "0.01",
@@ -323,41 +286,19 @@ class WalkForwardBacktesterTests(unittest.TestCase):
         self.assertEqual(size["underlying_quantity"], 10.0)
         self.assertEqual(size["contract_multiplier"], 0.01)
 
-    def test_exchange_minimum_rejects_unfillable_paper_position(self):
-        frame = candles([
-            (100, 101, 99, 100),
-            (100, 101, 99, 100),
-            (100, 101, 99, 100),
-            (100, 101.2, 99.5, 101),
-            (101, 102.2, 100.5, 102),
-            (102, 103.2, 101.5, 103),
-        ])
-        rules = {
-            "market": "BTC/USD",
-            "symbol": "BTCUSDT",
-            "instrument_type": "SPOT",
-            "quantity_unit": "BASE_ASSET",
-            "contract_multiplier": "1",
-            "min_qty": "20",
-            "max_qty": "100",
-            "underlying_step_size": "0.1",
-            "min_notional": "1",
-            "min_trade_amount": "0",
-            "max_trade_amount": "0",
-        }
-
+    def test_perpetual_exchange_minimum_rejects_unfillable_paper_position(self):
+        frame = candles([(100,101,99,100),(100,101,99,100),(100,101,99,100),(100,101.2,99.5,101),(101,102.2,100.5,102),(102,103.2,101.5,103)])
+        rules = {"market":"BTC/USD","symbol":"BTC-SWAP-USDT","instrument_type":"USDT_PERPETUAL",
+            "quantity_unit":"CONTRACTS","lot_size_unit":"BASE_ASSET","contract_multiplier":"0.001",
+            "min_trade_precision":"0.1","min_qty":"20","max_qty":"100","underlying_step_size":"0.1","min_notional":"0"}
         def provider(history):
-            return {"signal": "LONG", "atr": 1.0} if len(history) == 3 else {"signal": "WAIT"}
-
-        result = self.engine.run(
-            frame, provider, "BTC/USD", "1m",
-            warmup=3, test_window=3, trading_rules=rules,
-        )
-        trade = result["trades"][0]
-        self.assertEqual(trade["status"], "REJECTED")
-        self.assertEqual(trade["reason"], "EXCHANGE_POSITION_SIZE_REJECTED")
+            return {"signal":"LONG","atr":1.0} if len(history)==3 else {"signal":"WAIT"}
+        result=self.engine.run(frame,provider,"BTC/USD","1m",warmup=3,test_window=3,trading_rules=rules)
+        trade=result["trades"][0]
+        self.assertEqual(trade["status"],"REJECTED")
+        self.assertEqual(trade["reason"],"EXCHANGE_POSITION_SIZE_REJECTED")
         self.assertIsNone(trade["position_size"])
-        self.assertEqual(result["summary"]["rejected_entries"], 1)
+        self.assertEqual(result["summary"]["rejected_entries"],1)
 
     def test_summary_withholds_net_pnl_when_any_closed_trade_has_no_costs(self):
         summary = self.engine._summarize([
@@ -423,53 +364,16 @@ class WalkForwardBacktesterTests(unittest.TestCase):
             )
 
 
-    def test_execution_class_summary_separates_spot_from_synthetic_and_perpetual(self):
+    def test_execution_class_summary_never_creates_spot_or_synthetic_buckets(self):
         trades = [
-            {
-                "status": "CLOSED", "gross_r": 1.0,
-                "execution_class": "SPOT_EXECUTABLE",
-                "costs": {
-                    "net_pnl": 4.0, "net_pnl_before_funding": 4.0,
-                    "funding_included": False,
-                    "net_pnl_status": "SPOT_COSTS_APPLIED",
-                },
-            },
-            {
-                "status": "CLOSED", "gross_r": -1.0,
-                "execution_class": "SYNTHETIC_RESEARCH",
-                "costs": {
-                    "net_pnl": None, "net_pnl_before_funding": -5.0,
-                    "funding_included": False,
-                    "net_pnl_status": "SYNTHETIC_SHORT_BORROW_COST_EXCLUDED",
-                },
-            },
-            {
-                "status": "CLOSED", "gross_r": 0.5,
-                "execution_class": "PERPETUAL_PAPER",
-                "costs": {
-                    "net_pnl": None, "net_pnl_before_funding": 2.0,
-                    "funding_included": False,
-                    "net_pnl_status": "FUNDING_NOT_INCLUDED",
-                },
-            },
+            {"status":"CLOSED","gross_r":1.0,"execution_class":"PERPETUAL_PAPER"},
+            {"status":"CLOSED","gross_r":-1.0,"execution_class":"SPOT_EXECUTABLE"},
+            {"status":"CLOSED","gross_r":0.5,"execution_class":"SYNTHETIC_RESEARCH"},
         ]
-
-        summary = self.engine._summarize_by_execution_class(trades)
-
-        self.assertEqual(set(summary), {
-            "SPOT_EXECUTABLE", "SYNTHETIC_RESEARCH", "PERPETUAL_PAPER"
-        })
-        self.assertEqual(summary["SPOT_EXECUTABLE"]["net_pnl"], 4.0)
-        self.assertEqual(
-            summary["SYNTHETIC_RESEARCH"]["net_pnl_status"],
-            "SYNTHETIC_SHORT_BORROW_COST_EXCLUDED",
-        )
-        self.assertIsNone(summary["SYNTHETIC_RESEARCH"]["net_pnl"])
-        self.assertEqual(
-            summary["PERPETUAL_PAPER"]["net_pnl_status"],
-            "FUNDING_NOT_INCLUDED",
-        )
-        self.assertIsNone(summary["PERPETUAL_PAPER"]["net_pnl"])
+        summary=self.engine._summarize_by_execution_class(trades)
+        self.assertEqual(set(summary),{"PERPETUAL_PAPER","UNCLASSIFIED"})
+        self.assertNotIn("SPOT_EXECUTABLE",summary)
+        self.assertNotIn("SYNTHETIC_RESEARCH",summary)
 
 
 if __name__ == "__main__":
