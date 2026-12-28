@@ -1,11 +1,13 @@
 """Read-only GitHub Actions health collector for FANDOGH SENTINEL X."""
 from __future__ import annotations
 
+import io
 import json
 import os
 import sys
 import urllib.error
 import urllib.request
+import zipfile
 from datetime import datetime, timezone
 
 ROOT = "https://api.github.com"
@@ -36,6 +38,76 @@ def github_get(path: str, token: str):
     with urllib.request.urlopen(request, timeout=20) as response:
         return json.loads(response.read().decode("utf-8"))
 
+
+
+def fetch_orderbook_quality_report(repository: str, run_id: int, token: str):
+    """Read the order-book quality artifact; workflow success alone is insufficient."""
+    artifacts = github_get(
+        f"/repos/{repository}/actions/runs/{run_id}/artifacts?per_page=100", token
+    ).get("artifacts", [])
+    artifact = next(
+        (item for item in artifacts
+         if item.get("name") == "toobit-orderbook-quality-report"
+         and not item.get("expired")),
+        None,
+    )
+    if not artifact or not artifact.get("archive_download_url"):
+        return None
+    request = urllib.request.Request(
+        artifact["archive_download_url"],
+        headers={"Authorization": f"Bearer {token}", "User-Agent": USER_AGENT},
+    )
+    with urllib.request.urlopen(request, timeout=30) as response:
+        payload = response.read()
+    with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+        candidates = [
+            name for name in archive.namelist()
+            if name.endswith("orderbook_archive_quality_report.json")
+        ]
+        if len(candidates) != 1:
+            return None
+        return json.loads(archive.read(candidates[0]).decode("utf-8"))
+
+
+def apply_orderbook_quality(checks, report):
+    """Downgrade a green archive workflow when its actual coverage artifact is weak."""
+    item = next(
+        (check for check in checks
+         if check.get("name") == "Toobit Perpetual Order Book Archive"),
+        None,
+    )
+    if item is None:
+        return checks
+    if not isinstance(report, dict):
+        if item.get("status") == "healthy":
+            item["status"] = "degraded"
+        item["detail"] += "; quality artifact unavailable, coverage not verified"
+        return checks
+    overall = report.get("overall_status")
+    markets = report.get("markets") or []
+    both_regular = (
+        len(markets) >= 2
+        and all(
+            market.get("status") == "FRESH_AND_REGULAR"
+            and market.get("cadence_ok") is True
+            and market.get("freshness_ok") is True
+            for market in markets
+            if market.get("market") in {"BTC", "XAU"}
+        )
+        and {market.get("market") for market in markets} >= {"BTC", "XAU"}
+    )
+    if overall == "INTEGRITY_ERROR":
+        item["status"] = "failed"
+        item["severity"] = "critical"
+    elif overall != "INTEGRITY_OK_FRESH_REGULAR" or not both_regular:
+        if item.get("status") == "healthy":
+            item["status"] = "degraded"
+    item["detail"] += (
+        f"; archive_quality={overall or 'unknown'}; "
+        f"btc_xau_regular={both_regular}; "
+        f"depth_quantity_unit={report.get('markets', [{}])[0].get('depth_quantity_unit', 'unknown')}"
+    )
+    return checks
 
 def parse_time(value):
     if not value:
@@ -136,6 +208,19 @@ def main():
     data = github_get(f"/repos/{repository}/actions/runs?branch=main&per_page=100", token)
     runs = data.get("workflow_runs", [])
     checks = build_checks(runs)
+    orderbook_check = next(
+        (item for item in checks
+         if item.get("name") == "Toobit Perpetual Order Book Archive"),
+        None,
+    )
+    if orderbook_check and orderbook_check.get("run_id"):
+        try:
+            quality = fetch_orderbook_quality_report(
+                repository, orderbook_check["run_id"], token
+            )
+        except (urllib.error.URLError, OSError, ValueError, zipfile.BadZipFile, KeyError):
+            quality = None
+        apply_orderbook_quality(checks, quality)
     from watchdog_supervisor import build_supervisor_report
     report = build_supervisor_report(checks, [])
     markdown = render_markdown(report)
