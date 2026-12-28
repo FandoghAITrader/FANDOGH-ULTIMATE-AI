@@ -67,7 +67,7 @@ class FailureTriageTests(unittest.TestCase):
                "event": "push", "head_sha": "abc", "html_url": "https://example/run"}
         api.side_effect = [
             {"workflow_runs": [run]},
-            {"issues": []},
+            [],
             {"jobs": [{"name": "tests", "conclusion": "failure", "steps": [
                 {"name": "Run tests", "conclusion": "failure"}]}]},
             {"html_url": "https://github.com/example/issues/77"},
@@ -83,7 +83,7 @@ class FailureTriageTests(unittest.TestCase):
                "status": "completed", "conclusion": "failure",
                "created_at": (self.now - timedelta(minutes=1)).isoformat()}
         title = failure_triage.issue_title(run)
-        api.side_effect = [{"workflow_runs": [run]}, {"issues": [{"title": title}]}]
+        api.side_effect = [{"workflow_runs": [run]}, [{"title": title}]]
         result = failure_triage.triage_failures("owner/repo", "token", now=self.now)
         self.assertEqual(result["created"], [])
         self.assertEqual(result["already_reported"], [9011])
