@@ -238,6 +238,66 @@ class ResearchPipelineTests(unittest.TestCase):
 
 
 
+    def test_instrument_provenance_audit_separates_legacy_missing_from_mismatch(self):
+        from research_pipeline import audit_trade_instrument_provenance
+        trades = [
+            {
+                "id": 1, "market": "BTC/USD", "status": "OPEN",
+                "market_context": {
+                    "data_source": "TOOBIT_PERPETUAL",
+                    "contract_symbol": "BTC-SWAP-USDT",
+                },
+                "position_size": {
+                    "symbol": "BTC-SWAP-USDT",
+                    "instrument_type": "USDT_PERPETUAL",
+                    "contract_multiplier": 0.001,
+                },
+            },
+            {
+                "id": 2, "market": "XAU/USD", "status": "CLOSED",
+                "market_context": {"data_source": "TOOBIT_SPOT"},
+                "position_size": {
+                    "symbol": "XAUUSDT", "instrument_type": "SPOT",
+                    "contract_multiplier": 1,
+                },
+            },
+            {
+                "id": 3, "market": "BTC/USD", "status": "CLOSED",
+                "market_context": {}, "position_size": {},
+            },
+        ]
+        result = audit_trade_instrument_provenance(trades)
+        self.assertEqual(result["audited_trade_count"], 3)
+        self.assertEqual(result["finding_count"], 2)
+        self.assertEqual(
+            result["classification_counts"],
+            {"EXPLICIT_MISMATCH": 1, "LEGACY_PROVENANCE_INCOMPLETE": 1},
+        )
+        mismatch = next(x for x in result["findings"] if x["trade_id"] == 2)
+        self.assertIn("DATA_SOURCE_MISMATCH", mismatch["mismatch_reasons"])
+        self.assertIn("POSITION_SYMBOL_MISMATCH", mismatch["mismatch_reasons"])
+        self.assertIn("INSTRUMENT_TYPE_MISMATCH", mismatch["mismatch_reasons"])
+        legacy = next(x for x in result["findings"] if x["trade_id"] == 3)
+        self.assertEqual(legacy["classification"], "LEGACY_PROVENANCE_INCOMPLETE")
+        self.assertTrue(result["read_only"])
+        self.assertFalse(result["trade_status_changed"])
+        self.assertFalse(result["risk_reservations_changed"])
+
+    def test_report_exposes_read_only_instrument_provenance_audit(self):
+        trade = {
+            "id": 4, "market": "BTC/USD", "status": "CLOSED",
+            "market_context": {"data_source": "TOOBIT_PERPETUAL",
+                               "contract_symbol": "BTC-SWAP-USDT"},
+            "position_size": {"symbol": "BTC-SWAP-USDT",
+                              "instrument_type": "USDT_PERPETUAL",
+                              "contract_multiplier": 0.001},
+        }
+        report = build_research_report([], [trade], Path("."), [])
+        audit = report["instrument_provenance_diagnostics"]
+        self.assertEqual(audit["audited_trade_count"], 1)
+        self.assertEqual(audit["finding_count"], 0)
+        self.assertTrue(audit["read_only"])
+
     def test_research_archive_mapping_uses_only_toobit_perpetual_contracts(self):
         self.assertEqual(MARKET_DIR, {
             "BTC/USD": "BTC_USDT_PERPETUAL",
