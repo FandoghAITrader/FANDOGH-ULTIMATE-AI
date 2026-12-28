@@ -1,4 +1,5 @@
 import unittest
+from datetime import datetime, timezone
 from unittest.mock import Mock
 
 from run_cycle import log_portfolio_risk_snapshot, register_approved_candidates
@@ -54,6 +55,79 @@ class RegisterApprovedCandidatesTests(unittest.TestCase):
         self.assertEqual(register_approved_candidates(self.bot, []), [])
         self.bot.register_and_send.assert_not_called()
 
+    def _timeframe_bot(self, records=None):
+        bot = Mock()
+        bot.MARKETS = ["BTC/USD", "XAU/USD"]
+        bot.performance.records_snapshot.return_value = records or []
+        bot.register_and_send.side_effect = [101, 102, 103, 104]
+        return bot
+
+    def test_selects_one_best_candidate_globally_for_each_timeframe_slot(self):
+        bot = self._timeframe_bot()
+        now = datetime(2026, 12, 28, 12, 30, tzinfo=timezone.utc)
+        candidates = [
+            {"market": "BTC/USD", "signal": "LONG", "timeframe": "4h", "quality_score": 82, "signal_candle_time": "2026-12-28T08:00:00Z"},
+            {"market": "XAU/USD", "signal": "SHORT", "timeframe": "4h", "quality_score": 91, "signal_candle_time": "2026-12-28T08:00:00Z"},
+            {"market": "BTC/USD", "signal": "SHORT", "timeframe": "1h", "quality_score": 80, "signal_candle_time": "2026-12-28T12:00:00Z"},
+            {"market": "XAU/USD", "signal": "LONG", "timeframe": "1h", "quality_score": 88, "signal_candle_time": "2026-12-28T12:00:00Z"},
+        ]
+
+        result = register_approved_candidates(bot, candidates, now=now)
+
+        self.assertEqual(result, [101, 102])
+        self.assertEqual(
+            [(call.args[0]["market"], call.args[0]["timeframe"]) for call in bot.register_and_send.call_args_list],
+            [("XAU/USD", "4h"), ("XAU/USD", "1h")],
+        )
+
+    def test_existing_four_hour_slot_blocks_only_four_hour_stream(self):
+        bot = self._timeframe_bot([{
+            "id": 8, "market": "BTC/USD", "timeframe": "4h",
+            "created_at": "2026-12-28T12:05:00Z",
+        }])
+        now = datetime(2026, 12, 28, 12, 30, tzinfo=timezone.utc)
+        candidates = [
+            {"market": "XAU/USD", "signal": "LONG", "timeframe": "4h", "quality_score": 95},
+            {"market": "BTC/USD", "signal": "SHORT", "timeframe": "1h", "quality_score": 80},
+        ]
+
+        result = register_approved_candidates(bot, candidates, now=now)
+
+        self.assertEqual(result, [101])
+        bot.register_and_send.assert_called_once_with(candidates[1])
+
+    def test_new_four_hour_slot_allows_new_best_candidate(self):
+        bot = self._timeframe_bot([{
+            "id": 8, "market": "BTC/USD", "timeframe": "4h",
+            "created_at": "2026-12-28T11:59:00Z",
+        }])
+        now = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
+        candidate = {
+            "market": "XAU/USD", "signal": "SHORT", "timeframe": "4h",
+            "quality_score": 90, "signal_candle_time": "2026-12-28T12:00:00Z",
+        }
+
+        result = register_approved_candidates(bot, [candidate], now=now)
+
+        self.assertEqual(result, [101])
+        bot.register_and_send.assert_called_once_with(candidate)
+
+    def test_same_signal_candle_is_not_reused_in_a_later_slot(self):
+        bot = self._timeframe_bot([{
+            "id": 8, "market": "BTC/USD", "timeframe": "4h",
+            "created_at": "2026-12-28T08:10:00Z",
+            "signal_candle_time": "2026-12-28T08:00:00Z",
+        }])
+        now = datetime(2026, 12, 28, 12, 10, tzinfo=timezone.utc)
+        candidate = {
+            "market": "BTC/USD", "signal": "LONG", "timeframe": "4h",
+            "quality_score": 90, "signal_candle_time": "2026-12-28T08:00:00Z",
+        }
+
+        result = register_approved_candidates(bot, [candidate], now=now)
+
+        self.assertEqual(result, [])
+        bot.register_and_send.assert_not_called()
 
 
 class PortfolioRiskTelemetryTests(unittest.TestCase):

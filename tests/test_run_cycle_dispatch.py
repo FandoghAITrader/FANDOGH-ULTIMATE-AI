@@ -128,7 +128,7 @@ class RunCycleDispatchTests(unittest.TestCase):
         self.assertEqual(context["book_mid_price"], 100.0)
         self.assertEqual(context["book_time"], self.market_results["BTC/USD"]["book_time"])
 
-    def test_only_highest_quality_candidate_is_registered_per_market_and_timeframe(self):
+    def test_only_highest_quality_candidate_is_registered_globally_per_timeframe(self):
         candidates = [
             {"market": "BTC/USD", "signal": "LONG", "quality_score": 72, "timeframe": "4h"},
             {"market": "XAU/USD", "signal": "SHORT", "quality_score": 91, "timeframe": "4h"},
@@ -137,14 +137,12 @@ class RunCycleDispatchTests(unittest.TestCase):
         ]
         self.bot.register_and_send.side_effect = [11, 12, 13, 14]
         registered = run_cycle.register_approved_candidates(self.bot, candidates)
-        self.assertEqual(registered, [11, 12, 13, 14])
-        self.assertEqual(self.bot.register_and_send.call_count, 4)
+        self.assertEqual(registered, [11, 12])
+        self.assertEqual(self.bot.register_and_send.call_count, 2)
         self.assertEqual(
             self.bot.register_and_send.call_args_list,
             [
-                unittest.mock.call(candidates[0]),
                 unittest.mock.call(candidates[1]),
-                unittest.mock.call(candidates[2]),
                 unittest.mock.call(candidates[3]),
             ],
         )
@@ -204,17 +202,15 @@ class RunCycleDispatchTests(unittest.TestCase):
             "quality_score": 90, "timeframe": "4h",
         }
 
-        with self.assertLogs("FANDOGH_CYCLE", level="WARNING") as captured:
+        with self.assertLogs("FANDOGH_CYCLE", level="INFO") as captured:
             registered = run_cycle.register_approved_candidates(self.bot, [candidate])
 
         self.assertEqual(registered, [])
         self.bot.register_and_send.assert_not_called()
         diagnostic = "\\n".join(captured.output)
-        self.assertIn("DAILY_SLOT_BLOCKER", diagnostic)
+        self.assertIn("TIMEFRAME_SLOT_OCCUPIED", diagnostic)
         self.assertIn("record_id=17", diagnostic)
         self.assertIn("market=XAU/USD", diagnostic)
-        self.assertIn("status=CLOSED", diagnostic)
-        self.assertIn("evaluation_status=STOP_LOSS", diagnostic)
 
     def test_no_candidate_does_not_send_repetitive_status(self):
         self.bot.analyze_market.return_value = None
@@ -230,7 +226,7 @@ class RunCycleDispatchTests(unittest.TestCase):
         self.bot.telegram.close.assert_called_once()
 
 
-    def test_selects_best_candidate_independently_for_each_market_and_timeframe(self):
+    def test_selects_best_candidate_globally_for_each_market_timeframe(self):
         audit_record = Mock()
         self.bot.opportunity_audit = SimpleNamespace(record=audit_record)
         candidates = [
@@ -243,18 +239,16 @@ class RunCycleDispatchTests(unittest.TestCase):
 
         registered = run_cycle.register_approved_candidates(self.bot, candidates)
 
-        self.assertEqual(registered, [41, 42, 43, 44])
+        self.assertEqual(registered, [41, 42])
         self.assertEqual(
             self.bot.register_and_send.call_args_list,
             [
-                unittest.mock.call(candidates[0]),
                 unittest.mock.call(candidates[1]),
-                unittest.mock.call(candidates[2]),
                 unittest.mock.call(candidates[3]),
             ],
         )
         statuses = [call.args[3] for call in audit_record.call_args_list]
-        self.assertEqual(statuses.count("SELECTED_DAILY_CANDIDATE"), 4)
+        self.assertEqual(statuses.count("SELECTED_TIMEFRAME_CANDIDATE"), 2)
 
     def test_registration_exception_on_best_candidate_falls_back_and_is_audited(self):
         audit_record = Mock()
@@ -277,10 +271,10 @@ class RunCycleDispatchTests(unittest.TestCase):
         self.assertEqual(self.bot.register_and_send.call_count, 2)
         statuses = [call.args[3] for call in audit_record.call_args_list]
         self.assertIn("REGISTRATION_FAILED", statuses)
-        self.assertIn("SELECTED_DAILY_CANDIDATE", statuses)
+        self.assertIn("SELECTED_TIMEFRAME_CANDIDATE", statuses)
         selected = next(
             call for call in audit_record.call_args_list
-            if call.args[3] == "SELECTED_DAILY_CANDIDATE"
+            if call.args[3] == "SELECTED_TIMEFRAME_CANDIDATE"
         )
         self.assertEqual(selected.kwargs["context"]["rank"], 2)
 
@@ -311,8 +305,8 @@ class RunCycleDispatchTests(unittest.TestCase):
         self.assertEqual(registered, [61])
         self.bot.register_and_send.assert_called_once_with(one_hour)
         statuses = [call.args[3] for call in audit_record.call_args_list]
-        self.assertIn("SKIPPED_DAILY_SLOT", statuses)
-        self.assertIn("SELECTED_DAILY_CANDIDATE", statuses)
+        self.assertIn("SKIPPED_TIMEFRAME_SLOT", statuses)
+        self.assertIn("SELECTED_TIMEFRAME_CANDIDATE", statuses)
 
     def test_invalid_candidate_scores_are_audited_without_blocking_valid_candidate(self):
         audit_record = Mock()
@@ -343,9 +337,9 @@ class RunCycleDispatchTests(unittest.TestCase):
         self.bot.register_and_send.assert_called_once_with(valid)
         statuses = [call.args[3] for call in audit_record.call_args_list]
         self.assertEqual(statuses.count("REJECTED_SELECTOR_VALIDATION"), 2)
-        self.assertIn("SELECTED_DAILY_CANDIDATE", statuses)
+        self.assertIn("SELECTED_TIMEFRAME_CANDIDATE", statuses)
 
-    def test_existing_trade_blocks_only_its_own_market_and_timeframe(self):
+    def test_existing_trade_blocks_the_global_timeframe_slot(self):
         from datetime import datetime, timezone
         self.bot.performance.records_snapshot.return_value = [{
             "id": 99,
@@ -360,18 +354,18 @@ class RunCycleDispatchTests(unittest.TestCase):
 
         registered = run_cycle.register_approved_candidates(self.bot, [btc, gold])
 
-        self.assertEqual(registered, [101])
-        self.bot.register_and_send.assert_called_once_with(btc)
+        self.assertEqual(registered, [])
+        self.bot.register_and_send.assert_not_called()
 
-    def test_both_markets_can_register_independent_daily_slots(self):
+    def test_only_one_best_candidate_is_registered_across_both_markets_per_slot(self):
         btc = {"market": "BTC/USD", "signal": "LONG", "quality_score": 82, "timeframe": "1h"}
         gold = {"market": "XAU/USD", "signal": "SHORT", "quality_score": 88, "timeframe": "1h"}
         self.bot.register_and_send.side_effect = [201, 202]
 
         registered = run_cycle.register_approved_candidates(self.bot, [btc, gold])
 
-        self.assertEqual(registered, [201, 202])
-        self.assertEqual(self.bot.register_and_send.call_count, 2)
+        self.assertEqual(registered, [201])
+        self.bot.register_and_send.assert_called_once_with(gold)
 
 
 if __name__ == "__main__":
