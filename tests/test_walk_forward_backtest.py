@@ -388,5 +388,40 @@ class WalkForwardBacktesterTests(unittest.TestCase):
         self.assertNotIn("SYNTHETIC_RESEARCH",summary)
 
 
+
+    def test_summary_by_regime_keeps_regimes_separate(self):
+        trades = [
+            {"status": "CLOSED", "gross_r": 1.0, "signal_context": {"market_regime": "TREND"}},
+            {"status": "CLOSED", "gross_r": -1.0, "signal_context": {"market_regime": "RANGE"}},
+            {"status": "CLOSED", "gross_r": 0.5, "signal_context": {"market_regime": "TREND"}},
+        ]
+        result = self.engine._summarize_by_regime(trades)
+        self.assertEqual(result["TREND"]["closed_trades"], 2)
+        self.assertEqual(result["RANGE"]["closed_trades"], 1)
+        self.assertAlmostEqual(result["TREND"]["expectancy_gross_r"], 0.75)
+        self.assertEqual(result["RANGE"]["expectancy_gross_r"], -1.0)
+
+    def test_fold_stability_reports_consistency_and_separates_funded_net(self):
+        folds = [
+            {"trades": {"closed_trades": 2, "expectancy_gross_r": 1.0,
+                        "net_pnl_status": "COMPLETE_WITH_HISTORICAL_FUNDING", "net_pnl": 8.0}},
+            {"trades": {"closed_trades": 1, "expectancy_gross_r": -0.5,
+                        "net_pnl_status": "FUNDING_NOT_INCLUDED", "net_pnl": None}},
+            {"trades": {"closed_trades": 3, "expectancy_gross_r": 0.5,
+                        "net_pnl_status": "COMPLETE_WITH_HISTORICAL_FUNDING", "net_pnl": 2.0}},
+        ]
+        result = self.engine._summarize_fold_stability(folds)
+        self.assertEqual(result["measured_folds"], 3)
+        self.assertEqual(result["positive_expectancy_folds"], 2)
+        self.assertEqual(result["positive_expectancy_fold_rate_percent"], 66.67)
+        self.assertEqual(result["median_expectancy_gross_r"], 0.5)
+        self.assertEqual(result["funding_complete_net_folds"], 2)
+        self.assertEqual(result["median_net_pnl"], 5.0)
+
+    def test_fold_stability_withholds_empty_fold_sample(self):
+        result = self.engine._summarize_fold_stability([{"trades": {"closed_trades": 0}}])
+        self.assertEqual(result["status"], "NO_MEASURED_FOLDS")
+        self.assertIsNone(result["median_expectancy_gross_r"])
+
 if __name__ == "__main__":
     unittest.main()
