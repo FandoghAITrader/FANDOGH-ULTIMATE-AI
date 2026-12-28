@@ -282,20 +282,28 @@ class GlobalCrisisNewsMonitor:
                     ],
                 })
             elif source_ids:
-                latest = min(group["articles"], key=lambda x: x["age_minutes"])
+                latest_articles = sorted(
+                    group["articles"], key=lambda x: x["age_minutes"]
+                )[:3]
+                confidence = (
+                    "SINGLE_SOURCE" if len(source_ids) == 1
+                    else "UNCONFIRMED_MULTI_SOURCE"
+                )
                 events.append({
                     "category": category,
-                    "confidence": "SINGLE_SOURCE",
+                    "confidence": confidence,
                     "source_count": len(source_ids),
-                    "sources": [latest["source"]],
+                    "sources": sorted({
+                        article["source"] for article in latest_articles
+                    }),
                     "anchors": [],
                     "headlines": [{
-                        "source": latest["source"],
-                        "title": latest["title"],
-                        "url": latest["url"],
-                        "published_at": latest["published_at"],
-                        "age_minutes": latest["age_minutes"],
-                    }],
+                        "source": article["source"],
+                        "title": article["title"],
+                        "url": article["url"],
+                        "published_at": article["published_at"],
+                        "age_minutes": article["age_minutes"],
+                    } for article in latest_articles],
                 })
 
         events.sort(key=lambda event: (
@@ -311,10 +319,14 @@ class GlobalCrisisNewsMonitor:
         single_source = sum(
             1 for event in events if event["confidence"] == "SINGLE_SOURCE"
         )
+        unconfirmed_multi_source = sum(
+            1 for event in events
+            if event["confidence"] == "UNCONFIRMED_MULTI_SOURCE"
+        )
 
         if corroborated:
             status, multiplier = "WATCH", 0.55
-        elif single_source:
+        elif single_source or unconfirmed_multi_source:
             status, multiplier = "WATCH", 0.9
         elif not successful_sources:
             status, multiplier = "UNKNOWN", 0.9
@@ -331,6 +343,7 @@ class GlobalCrisisNewsMonitor:
             "events": events[:10],
             "corroborated_event_count": corroborated,
             "single_source_event_count": single_source,
+            "unconfirmed_multi_source_event_count": unconfirmed_multi_source,
             "checked_at": now.isoformat(),
             "mode": "PAPER_ONLY",
             "directional_bias": None,
