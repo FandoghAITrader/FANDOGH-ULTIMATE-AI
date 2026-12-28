@@ -1,0 +1,109 @@
+import os
+import sys
+import unittest
+from datetime import datetime, timedelta, timezone
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".github", "scripts"))
+from watchdog_supervisor import (
+    aggregate_health,
+    build_supervisor_report,
+    evaluate_component,
+    incident_fingerprint,
+    remediation_decision,
+)
+
+
+class SentinelSupervisorTests(unittest.TestCase):
+    def setUp(self):
+        self.now = datetime(2026, 12, 29, 0, 0, tzinfo=timezone.utc)
+
+    def test_all_fresh_healthy_checks_are_healthy(self):
+        checks = [
+            {"name": "telegram", "status": "healthy", "observed_at": self.now.isoformat(), "max_age_seconds": 60},
+            {"name": "market_data", "status": "healthy", "observed_at": self.now.isoformat(), "max_age_seconds": 120},
+        ]
+        self.assertEqual(aggregate_health(checks, self.now)["overall"], "healthy")
+
+    def test_unknown_or_missing_checks_never_count_as_healthy(self):
+        self.assertEqual(aggregate_health([], self.now)["overall"], "unknown")
+        self.assertEqual(aggregate_health([{"name": "unknown"}], self.now)["overall"], "unknown")
+        self.assertEqual(aggregate_health([
+            {"name": "good", "status": "healthy"},
+            {"name": "not_measured", "status": "unknown"},
+        ], self.now)["overall"], "degraded")
+
+    def test_stale_healthy_check_is_degraded(self):
+        old = self.now - timedelta(seconds=121)
+        result = evaluate_component({
+            "name": "depth_archive", "status": "healthy",
+            "observed_at": old.isoformat(), "max_age_seconds": 120,
+        }, self.now)
+        self.assertTrue(result["stale"])
+        self.assertEqual(result["status"], "degraded")
+
+    def test_failed_check_makes_overall_failed(self):
+        result = aggregate_health([
+            {"name": "data", "status": "healthy"},
+            {"name": "risk", "status": "failed", "severity": "high"},
+        ], self.now)
+        self.assertEqual(result["overall"], "failed")
+        self.assertEqual(result["worst_component"], "risk")
+
+    def test_invalid_status_is_unknown_not_healthy(self):
+        result = evaluate_component({"name": "module", "status": "greenish"}, self.now)
+        self.assertEqual(result["status"], "unknown")
+
+    def test_archive_retry_policy_is_narrow_and_never_executes(self):
+        decision = remediation_decision(
+            "Toobit Perpetual Order Book Archive", "schedule", "main",
+            "failure", 1, 120, "retry_failed_jobs",
+        )
+        self.assertEqual(decision["decision"], "eligible_for_bounded_retry")
+        self.assertFalse(decision["execute"])
+
+    def test_archive_retry_rejects_repeated_attempt_old_run_and_manual_event(self):
+        base = ("Toobit Low-Timeframe Candle Archive", "schedule", "main", "failure", 1, 120)
+        self.assertEqual(remediation_decision(*base[:-2], 2, 120)["decision"], "diagnose_only")
+        self.assertEqual(remediation_decision(*base[:-1], 901)["decision"], "diagnose_only")
+        self.assertEqual(remediation_decision(base[0], "workflow_dispatch", *base[2:])["decision"], "diagnose_only")
+
+    def test_paper_workflow_never_gets_auto_retry(self):
+        result = remediation_decision(
+            "FANDOGH ULTIMATE AI", "schedule", "main", "failure", 1, 60,
+            "retry_failed_jobs",
+        )
+        self.assertEqual(result["decision"], "diagnose_and_prepare_pr")
+        self.assertFalse(result["execute"])
+
+    def test_forbidden_actions_are_blocked(self):
+        for action in ("place_order", "enable_live_trading", "ingest_spot_data",
+                       "release_quarantined_risk", "force_push"):
+            with self.subTest(action=action):
+                result = remediation_decision("unknown", "schedule", "main",
+                                              "failure", 1, 10, action)
+                self.assertEqual(result["decision"], "blocked")
+
+    def test_incident_fingerprint_is_stable_and_distinguishes_runs(self):
+        incident = {"kind": "failed_run", "run_id": 12, "conclusion": "failure"}
+        self.assertEqual(incident_fingerprint(incident), incident_fingerprint(dict(incident)))
+        self.assertNotEqual(incident_fingerprint(incident),
+                            incident_fingerprint(dict(incident, run_id=13)))
+
+    def test_report_deduplicates_incidents_and_declares_safety_invariants(self):
+        incident = {"kind": "archive_failed", "run_id": 55, "detail": "timeout"}
+        report = build_supervisor_report(
+            [{"name": "archive", "status": "healthy", "observed_at": self.now.isoformat(),
+              "max_age_seconds": 600}],
+            [incident, dict(incident)], self.now,
+        )
+        self.assertEqual(report["product"], "FANDOGH SENTINEL X")
+        self.assertEqual(report["incident_count"], 1)
+        self.assertFalse(report["autonomous_execution"])
+        self.assertFalse(report["paper_state_mutation"])
+        self.assertFalse(report["exchange_order_access"])
+        self.assertFalse(report["spot_data_allowed"])
+        self.assertTrue(report["merge_requires_approval"])
+
+
+if __name__ == "__main__":
+    unittest.main()
