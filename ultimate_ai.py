@@ -81,7 +81,8 @@ class UltimateAI:
 
     PAPER_BALANCE = 1000.0
     # Total reserved stop-loss risk across OPEN and REVIEW_REQUIRED paper positions.
-    MAX_AGGREGATE_RISK_PERCENT = 2.0
+    # Increased to 5% for PAPER capacity only; per-trade risk remains capped separately.
+    MAX_AGGREGATE_RISK_PERCENT = 5.0
     # Stop creating new PAPER entries after realized UTC-day losses reach 2%.
     DAILY_LOSS_LIMIT_PERCENT = 2.0
 
