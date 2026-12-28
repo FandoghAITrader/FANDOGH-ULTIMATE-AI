@@ -356,6 +356,48 @@ class TelegramBot:
                 )
             )
 
+        crisis_status = context.get("global_crisis_status")
+        if crisis_status:
+            crisis_status = str(crisis_status).upper()
+            crisis_multiplier = context.get("global_crisis_risk_multiplier")
+            try:
+                crisis_multiplier_value = float(crisis_multiplier)
+                crisis_risk_text = (
+                    f"{crisis_multiplier_value:.2f}x"
+                    if math.isfinite(crisis_multiplier_value)
+                    and 0 <= crisis_multiplier_value <= 1 else "نامشخص"
+                )
+            except (TypeError, ValueError, OverflowError):
+                crisis_risk_text = "نامشخص"
+            environment_lines.append(
+                f"رادار بحران‌های جهانی: {crisis_status} | ضریب ریسک: {crisis_risk_text}"
+            )
+
+            crisis_events = context.get("global_crisis_events", [])
+            if not isinstance(crisis_events, (list, tuple)):
+                crisis_events = []
+            crisis_headlines = []
+            for event in crisis_events[:2]:
+                if not isinstance(event, dict):
+                    continue
+                headlines = event.get("headlines", [])
+                if not isinstance(headlines, (list, tuple)) or not headlines:
+                    continue
+                headline = headlines[0]
+                if isinstance(headline, dict) and headline.get("title"):
+                    confidence = str(event.get("confidence") or "UNCONFIRMED")
+                    category = str(event.get("category") or "GLOBAL_EVENT")
+                    title = " ".join(str(headline.get("title")).split())[:120]
+                    crisis_headlines.append(
+                        f"{category}/{confidence}: {title}"
+                    )
+            environment_lines.append(
+                "هشدارهای خبری: " + (
+                    "\n".join(crisis_headlines)
+                    if crisis_headlines else "هشدار تأییدشده‌ای وجود ندارد"
+                )
+            )
+
         message = (
             f"{symbol} | {timeframe} | {direction}\n"
             f"امتیاز کیفیت: {score_text}\n"
