@@ -77,7 +77,7 @@ class FailureTriageTests(unittest.TestCase):
         )
         with open(workflow_path, encoding="utf-8") as workflow_file:
             workflow = workflow_file.read()
-        triggers = workflow.split("permissions:", 1)[0]
+        triggers = workflow.split("on:", 1)[1].split("permissions:", 1)[0]
         for workflow_name in (
             "FANDOGH Failure Triage",
             "FANDOGH Execution Watchdog",
