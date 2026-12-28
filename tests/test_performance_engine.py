@@ -57,6 +57,64 @@ class PerformanceEngineTests(unittest.TestCase):
             "low": low,
         }]
 
+    def test_nested_strategy_votes_are_persisted_and_reloaded(self):
+        strategy_votes = [
+            {
+                "name": "TREND_FOLLOWING",
+                "direction": "SHORT",
+                "score": 3.0,
+                "reasons": ["EMA20 below EMA50", "Price below VWAP"],
+            },
+            {
+                "name": "MOMENTUM",
+                "direction": "SHORT",
+                "score": 2.0,
+                "reasons": ["RSI bearish"],
+            },
+        ]
+        signal_id = self.engine.register_signal({
+            "market": "BTC/USD",
+            "signal": "SHORT",
+            "strategy": "MULTI_STRATEGY",
+            "quality_score": 82.5,
+            "risk": {
+                "entry": 100.0,
+                "stop_loss": 105.0,
+                "take_profits": [95.0, 90.0, 85.0],
+            },
+            "market_context": {
+                "strategy_votes": strategy_votes,
+                "valid_timeframes": ["4h", "1h", "15m"],
+            },
+        })
+
+        self.assertEqual(signal_id, 1)
+        reloaded = PerformanceEngine(filename=self.filename)
+        self.assertIsNone(reloaded.load_error)
+        self.assertEqual(
+            reloaded.records[0]["market_context"]["strategy_votes"],
+            strategy_votes,
+        )
+
+    def test_nested_market_context_rejects_non_finite_numbers(self):
+        with self.assertRaisesRegex(ValueError, "Non-finite"):
+            PerformanceEngine.sanitize_market_context({
+                "strategy_votes": [{"score": float("nan")}],
+            })
+
+    def test_nested_market_context_rejects_unsupported_objects(self):
+        with self.assertRaisesRegex(ValueError, "Unsupported"):
+            PerformanceEngine.sanitize_market_context({
+                "strategy_votes": [{"unexpected": object()}],
+            })
+
+    def test_nested_market_context_enforces_depth_limit(self):
+        value = {"a": {"b": {"c": {"d": {"e": "too deep"}}}}}
+        with self.assertRaisesRegex(ValueError, "nesting too deep"):
+            PerformanceEngine.sanitize_market_context({
+                "strategy_votes": [value],
+            })
+
     def test_signal_is_saved_and_reloaded(self):
         signal_id = self.register_long()
         self.assertEqual(signal_id, 1)
