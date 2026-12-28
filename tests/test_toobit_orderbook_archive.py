@@ -8,6 +8,19 @@ from scripts.archive_toobit_orderbook import append_snapshot, normalize_snapshot
 
 
 class ToobitOrderBookArchiveTests(unittest.TestCase):
+    def test_archive_writers_share_one_repository_lock_and_retry_push_races(self):
+        root = Path(__file__).resolve().parents[1]
+        orderbook = (root / ".github" / "workflows" / "archive-toobit-orderbook.yml").read_text(encoding="utf-8")
+        candles = (root / ".github" / "workflows" / "archive-toobit-history.yml").read_text(encoding="utf-8")
+        shared_group = "group: toobit-shared-main-archive-writer"
+        self.assertIn(shared_group, orderbook)
+        self.assertIn(shared_group, candles)
+        for workflow in (orderbook, candles):
+            self.assertIn("git fetch origin main", workflow)
+            self.assertIn("git rebase origin/main", workflow)
+            self.assertIn("for attempt in 1 2 3", workflow)
+            self.assertIn("git rebase --abort", workflow)
+
     def test_scheduled_collection_is_offset_from_top_of_hour(self):
         workflow = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "archive-toobit-orderbook.yml"
         content = workflow.read_text(encoding="utf-8")
