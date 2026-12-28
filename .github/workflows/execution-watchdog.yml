@@ -14,7 +14,7 @@ on:
       - ".github/workflows/execution-watchdog.yml"
 
 permissions:
-  actions: read
+  actions: write
   contents: read
   issues: write
 
