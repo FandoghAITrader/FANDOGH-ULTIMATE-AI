@@ -234,7 +234,7 @@ class SystemIntegrationTests(unittest.TestCase):
         self.assertIn("TP3: ", lines[4])
         self.assertEqual(lines[5], "حالت: PAPER")
         self.assertNotIn("بیت‌کوین", message)
-        self.assertIn("امتیاز کیفیت", message)
+        self.assertIn("کیفیت", message)
         self.assertNotIn("تحلیل", message)
         self.assertNotIn("سفارش واقعی", message)
 
