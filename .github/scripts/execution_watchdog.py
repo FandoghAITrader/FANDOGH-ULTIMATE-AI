@@ -14,6 +14,9 @@ HEARTBEAT_WORKFLOW_NAMES = {
     "Toobit Perpetual Order Book Archive",
 }
 WORKFLOW_FILE = "run.yml"
+ARCHIVE_WORKFLOW_NAME = "Toobit Low-Timeframe Candle Archive"
+ARCHIVE_WORKFLOW_FILE = "archive-toobit-history.yml"
+ARCHIVE_STALE_AFTER = timedelta(minutes=35)
 ALERT_TITLE = "[WATCHDOG] FANDOGH scheduled scans need attention"
 STALE_AFTER = timedelta(minutes=20)
 API_ROOT = "https://api.github.com"
@@ -99,6 +102,36 @@ def evaluate_event(event_name, event_payload, scheduled_runs, now=None):
         "url": latest.get("html_url") or "", "detail": detail,
     }
 
+def evaluate_archive_health(scheduled_runs, now=None):
+    """Detect failed or missing scheduled Toobit archive runs independently."""
+    now = now or datetime.now(timezone.utc)
+    candidates = [
+        item for item in (scheduled_runs or [])
+        if item.get("name") == ARCHIVE_WORKFLOW_NAME
+        and item.get("event") == "schedule"
+        and item.get("head_branch", "main") == "main"
+    ]
+    candidates.sort(key=lambda item: parse_timestamp(item.get("created_at")) or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
+    latest = candidates[0] if candidates else None
+    repo = os.getenv("GITHUB_REPOSITORY", "FandoghAITrader/FANDOGH-ULTIMATE-AI")
+    if latest is None:
+        return {"kind": "archive_missing_schedule", "run_id": None, "created_at": None,
+                "conclusion": "no scheduled archive runs found",
+                "url": f"https://github.com/{repo}/actions/workflows/{ARCHIVE_WORKFLOW_FILE}",
+                "detail": "هیچ اجرای زمان‌بندی‌شده‌ای برای آرشیو کندل‌های Toobit پیدا نشد."}
+    created = parse_timestamp(latest.get("created_at"))
+    age = now - created if created else None
+    conclusion = latest.get("conclusion") or latest.get("status") or "unknown"
+    if latest.get("status") == "completed" and conclusion != "success":
+        kind, detail = "archive_failed_run", "آخرین اجرای زمان‌بندی‌شدهٔ آرشیو Toobit ناموفق بوده است."
+    elif age is None or age > ARCHIVE_STALE_AFTER:
+        kind, detail = "archive_stale_schedule", "از آخرین اجرای زمان‌بندی‌شدهٔ آرشیو Toobit بیش از ۳۵ دقیقه گذشته است."
+    else:
+        return None
+    return {"kind": kind, "run_id": latest.get("id"), "created_at": latest.get("created_at"),
+            "conclusion": conclusion,
+            "url": latest.get("html_url") or f"https://github.com/{repo}/actions/workflows/{ARCHIVE_WORKFLOW_FILE}",
+            "detail": detail}
 
 def api_request(method, path, token, payload=None):
     body = json.dumps(payload).encode("utf-8") if payload is not None else None
@@ -146,9 +179,16 @@ def issue_body(incident):
     )
 
 
-def telegram_alert_delivered(body):
-    """Whether the incident notification was confirmed by Telegram."""
-    return TELEGRAM_DELIVERY_MARKER in (body or "")
+def telegram_alert_delivered(body, incident_kind=None):
+    """Whether this specific incident notification was confirmed by Telegram."""
+    body = body or ""
+    if not incident_kind:
+        return TELEGRAM_DELIVERY_MARKER in body
+    typed_marker = f"<!-- fandogh-telegram-alert-delivered:{incident_kind} -->"
+    if typed_marker in body:
+        return True
+    # Legacy marker confirms only the incident type already recorded in the issue.
+    return TELEGRAM_DELIVERY_MARKER in body and f"- Type: {incident_kind}" in body
 
 
 def find_open_alert(repo, token):
@@ -187,7 +227,15 @@ def main():
     scheduled_runs = scheduled_runs_with_event(
         data.get("workflow_runs", []), event_name, payload
     )
-    incident = evaluate_event("schedule", {}, scheduled_runs)
+    primary_incident = evaluate_event("schedule", {}, scheduled_runs)
+    archive_query = urlencode({"event": "schedule", "branch": "main", "per_page": 20})
+    archive_data = api_request(
+        "GET", f"/repos/{repo}/actions/workflows/{ARCHIVE_WORKFLOW_FILE}/runs?{archive_query}", token
+    )
+    archive_incident = evaluate_archive_health(archive_data.get("workflow_runs", []))
+    incidents = [item for item in (primary_incident, archive_incident) if item]
+    incident = next((item for item in incidents if "failed_run" in item["kind"]),
+                    incidents[0] if incidents else None)
 
     existing = find_open_alert(repo, token)
     if incident is None:
@@ -206,7 +254,7 @@ def main():
 
     body = issue_body(incident)
     if existing:
-        if not telegram_alert_delivered(existing.get("body")):
+        if not telegram_alert_delivered(existing.get("body"), incident["kind"]):
             # Retry a previously failed Telegram delivery instead of suppressing it.
             message = (
                 "🚨 هشدار سلامت فندق آلتیمیت\n"
@@ -216,7 +264,7 @@ def main():
                 f"جزئیات: {existing.get('html_url') or incident['url']}"
             )
             telegram_send(message, os.getenv("BOT_TOKEN"), os.getenv("CHAT_ID"))
-        body += "\n\n" + TELEGRAM_DELIVERY_MARKER
+        body += "\n\n" + f"<!-- fandogh-telegram-alert-delivered:{incident['kind']} -->"
         api_request(
             "PATCH", f"/repos/{repo}/issues/{existing['number']}", token, {"body": body}
         )
@@ -237,7 +285,7 @@ def main():
     telegram_send(message, os.getenv("BOT_TOKEN"), os.getenv("CHAT_ID"))
     api_request(
         "PATCH", f"/repos/{repo}/issues/{issue['number']}", token,
-        {"body": body + "\n\n" + TELEGRAM_DELIVERY_MARKER},
+        {"body": body + "\n\n" + f"<!-- fandogh-telegram-alert-delivered:{incident['kind']} -->"},
     )
     print("FANDOGH watchdog: incident opened and Telegram alert sent.")
 

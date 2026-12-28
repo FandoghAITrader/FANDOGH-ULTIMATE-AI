@@ -8,6 +8,7 @@ sys.path.insert(
 )
 from execution_watchdog import (
     evaluate_event,
+    evaluate_archive_health,
     issue_body,
     scheduled_runs_with_event,
     telegram_alert_delivered,
@@ -153,10 +154,12 @@ class ExecutionWatchdogTests(unittest.TestCase):
         self.assertIsNone(evaluate_event("workflow_run", payload, [], self.now))
 
     def test_failed_telegram_delivery_remains_retryable(self):
-        self.assertFalse(telegram_alert_delivered("incident created"))
-        self.assertTrue(
-            telegram_alert_delivered("incident created\\n" + TELEGRAM_DELIVERY_MARKER)
-        )
+        self.assertFalse(telegram_alert_delivered("incident created", "stale_schedule"))
+        legacy = "incident created\\n- Type: stale_schedule\\n" + TELEGRAM_DELIVERY_MARKER
+        self.assertTrue(telegram_alert_delivered(legacy, "stale_schedule"))
+        self.assertFalse(telegram_alert_delivered(legacy, "archive_stale_schedule"))
+        typed = "incident created\\n<!-- fandogh-telegram-alert-delivered:archive_stale_schedule -->"
+        self.assertTrue(telegram_alert_delivered(typed, "archive_stale_schedule"))
 
     def test_incident_body_is_read_only_and_contains_run_details(self):
         body = issue_body({
@@ -168,6 +171,31 @@ class ExecutionWatchdogTests(unittest.TestCase):
         self.assertIn("Read-only", body)
         self.assertIn("does not dispatch", body)
 
+    def test_recent_scheduled_archive_run_is_healthy(self):
+        runs = [{"name": "Toobit Low-Timeframe Candle Archive", "event": "schedule", "head_branch": "main", "status": "completed", "conclusion": "success", "created_at": (self.now - timedelta(minutes=20)).isoformat(), "id": 301}]
+        self.assertIsNone(evaluate_archive_health(runs, self.now))
+
+    def test_stale_scheduled_archive_run_creates_incident(self):
+        runs = [{"name": "Toobit Low-Timeframe Candle Archive", "event": "schedule", "head_branch": "main", "status": "completed", "conclusion": "success", "created_at": (self.now - timedelta(minutes=36)).isoformat(), "id": 302}]
+        incident = evaluate_archive_health(runs, self.now)
+        self.assertEqual(incident["kind"], "archive_stale_schedule")
+        self.assertEqual(incident["run_id"], 302)
+
+    def test_failed_scheduled_archive_run_creates_incident_immediately(self):
+        runs = [{"name": "Toobit Low-Timeframe Candle Archive", "event": "schedule", "head_branch": "main", "status": "completed", "conclusion": "failure", "created_at": (self.now - timedelta(minutes=2)).isoformat(), "id": 303}]
+        incident = evaluate_archive_health(runs, self.now)
+        self.assertEqual(incident["kind"], "archive_failed_run")
+
+    def test_missing_scheduled_archive_run_creates_incident(self):
+        self.assertEqual(evaluate_archive_health([], self.now)["kind"], "archive_missing_schedule")
+
+    def test_manual_and_push_archive_runs_do_not_count_as_schedule(self):
+        runs = [{"name": "Toobit Low-Timeframe Candle Archive", "event": "workflow_dispatch", "head_branch": "main", "created_at": self.now.isoformat()}, {"name": "Toobit Low-Timeframe Candle Archive", "event": "push", "head_branch": "main", "created_at": self.now.isoformat()}]
+        self.assertEqual(evaluate_archive_health(runs, self.now)["kind"], "archive_missing_schedule")
+
+    def test_archive_run_on_non_main_branch_is_ignored(self):
+        runs = [{"name": "Toobit Low-Timeframe Candle Archive", "event": "schedule", "head_branch": "feature/test", "status": "completed", "conclusion": "success", "created_at": self.now.isoformat()}]
+        self.assertEqual(evaluate_archive_health(runs, self.now)["kind"], "archive_missing_schedule")
 
 if __name__ == "__main__":
     unittest.main()
