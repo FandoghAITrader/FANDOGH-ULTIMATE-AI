@@ -72,5 +72,23 @@ class MarketDataNumericSafetyTests(unittest.TestCase):
             validate_data(frame, "BTC/USD", "5m", now_ms=now)
 
 
+    def test_rejects_missing_ohlcv_value_instead_of_dropping_candle(self):
+        frame, now = self.make_frame()
+        frame.loc[frame.index[-1], "close"] = float("nan")
+
+        with self.assertRaisesRegex(ValueError, "missing candle values"):
+            validate_data(frame, "BTC/USD", "5m", now_ms=now)
+
+    def test_rejects_malformed_exchange_row_instead_of_silently_skipping(self):
+        from market_data import _normalize_candle_rows
+
+        rows = [
+            [1_999_999_940_000, "100", "102", "99", "101", "10"],
+            [1_999_999_945_000, "100", "102", "99", "NaN", "10"],
+        ]
+
+        with self.assertRaisesRegex(ValueError, "malformed Toobit candle row"):
+            _normalize_candle_rows(rows, "BTC/USD")
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
