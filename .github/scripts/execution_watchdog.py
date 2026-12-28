@@ -7,6 +7,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from watchdog_intelligence import diagnose_failure, assess_operational_risk, collect_independent_incidents
+
 WORKFLOW_NAME = "FANDOGH ULTIMATE AI"
 HEARTBEAT_WORKFLOW_NAMES = {
     WORKFLOW_NAME,
@@ -237,18 +239,43 @@ def telegram_send(message, token, chat_id):
         raise RuntimeError("Telegram rejected watchdog notification")
 
 
-def issue_body(incident):
-    return (
-        "FANDOGH ULTIMATE AI PAPER execution watchdog detected an incident.\n\n"
-        f"- Type: {incident['kind']}\n"
-        f"- Last scheduled run: {incident.get('created_at') or 'not found'}\n"
-        f"- Conclusion: {incident['conclusion']}\n"
-        f"- Run ID: {incident.get('run_id') or 'n/a'}\n"
-        f"- Details: {incident['detail']}\n"
-        f"- Actions: {incident['url']}\n\n"
-        "Read-only monitor: it does not dispatch the trading workflow, change "
-        "PAPER records, or place exchange orders."
+def issue_body(incident, incidents=None, risk=None):
+    """Render a complete incident ledger plus evidence-based diagnosis."""
+    items = incidents or [incident]
+    lines = ["FANDOGH ULTIMATE AI PAPER execution watchdog report.", ""]
+    for item in items:
+        lines.extend([
+            f"## {item['kind']}",
+            f"- Last run: {item.get('created_at') or 'not found'}",
+            f"- Conclusion: {item.get('conclusion', 'unknown')}",
+            f"- Run ID: {item.get('run_id') or 'n/a'}",
+            f"- Details: {item.get('detail', 'No detail available.')}",
+            f"- Actions: {item.get('url', '')}",
+        ])
+        diagnosis = item.get("diagnosis")
+        if diagnosis:
+            lines.extend([
+                f"- Diagnosis: {diagnosis['category']} (heuristic confidence: {diagnosis['confidence']})",
+                f"- Evidence: {', '.join(diagnosis['evidence']) or 'No explicit log evidence'}",
+                f"- Suggested safe action: {diagnosis['recommended_action']}",
+            ])
+        lines.append("")
+    if risk:
+        lines.extend([
+            "## Operational risk (6-hour window)",
+            f"- Level: {risk['level']} | heuristic score: {risk['score']}/100",
+            f"- Failure trend: {risk['failure_trend']} (recent 3h: {risk['recent_3h_failures']}, prior 3h: {risk['prior_3h_failures']})",
+            f"- Runs observed: {risk['runs_observed']} | completed: {risk['completed_runs']} | failures: {risk['failed_runs']}",
+            f"- Repeated workflows: {risk['repeated_workflows'] or 'none'}",
+            f"- Note: {risk['description']}",
+            "",
+        ])
+    lines.append(
+        "Read-only monitor: it does not dispatch the trading workflow, change PAPER records, or place exchange orders. "
+        "Safe recovery dispatch is restricted to the allowlisted read-only Toobit order-book archive workflow. "
+        "Source-code repairs remain test-gated and are prepared for review rather than silently merged."
     )
+    return "\n".join(lines)
 
 
 def telegram_alert_delivered(body, incident_kind=None):
@@ -324,13 +351,77 @@ def main():
             {"ref": "main"},
         )
         print("FANDOGH watchdog: dispatched read-only Toobit perpetual order-book recovery.")
-    incidents = [
-        item for item in (
-            primary_incident, archive_incident, orderbook_incident
-        ) if item
-    ]
+    incidents = collect_independent_incidents([
+        primary_incident, archive_incident, orderbook_incident
+    ])
+
+    recent_data = api_request(
+        "GET", f"/repos/{repo}/actions/runs?branch=main&per_page=50", token
+    )
+    recent_runs = recent_data.get("workflow_runs", [])
+    risk = assess_operational_risk(recent_runs)
+
+    # Include other failed workflows independently, not only the three heartbeat monitors.
+    known_run_ids = {item.get("run_id") for item in incidents}
+    for run in recent_runs:
+        run_created = parse_timestamp(run.get("created_at"))
+        run_is_recent = run_created is not None and timedelta(0) <= datetime.now(timezone.utc) - run_created <= timedelta(hours=6)
+        if (run_is_recent
+                and run.get("status") == "completed"
+                and run.get("conclusion") not in {"success", None}
+                and run.get("id") not in known_run_ids
+                and run.get("head_branch", "main") == "main"):
+            incidents.append({
+                "kind": "workflow_failure",
+                "workflow_name": run.get("name", "unknown workflow"),
+                "run_id": run.get("id"),
+                "created_at": run.get("created_at"),
+                "conclusion": run.get("conclusion", "unknown"),
+                "url": run.get("html_url", ""),
+                "detail": f"Workflow failed: {run.get('name', 'unknown workflow')}.",
+            })
+            known_run_ids.add(run.get("id"))
+        if len(incidents) >= 10:
+            break
+
+    incidents = collect_independent_incidents(incidents)
+    # A high operational-risk score is an early warning, not a trading signal.
+    if risk["level"] == "high" and not any(item["kind"] == "operational_risk_high" for item in incidents):
+        incidents.append({
+            "kind": "operational_risk_high", "run_id": None,
+            "created_at": None, "conclusion": "risk threshold exceeded",
+            "url": f"https://github.com/{repo}/actions",
+            "detail": f"Operational risk is high: {risk['failed_runs']} failed runs in the last six hours.",
+        })
+    elif risk["level"] == "watch" and risk["failure_trend"] == "increasing" and risk["recent_3h_failures"] >= 2:
+        incidents.append({
+            "kind": "operational_risk_rising", "run_id": None,
+            "created_at": None, "conclusion": "failure trend rising",
+            "url": f"https://github.com/{repo}/actions",
+            "detail": f"Early warning: {risk['recent_3h_failures']} failures in the latest three hours versus {risk['prior_3h_failures']} in the previous three hours.",
+        })
+
+    # Diagnose all incidents after collecting the independent event ledger.
+    for item in incidents:
+        if item.get("diagnosis"):
+            continue
+        run_id = item.get("run_id")
+        if run_id:
+            try:
+                jobs_data = api_request(
+                    "GET", f"/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100", token
+                )
+                item["diagnosis"] = diagnose_failure(
+                    {"name": item.get("workflow_name") or item.get("kind", ""), "conclusion": item.get("conclusion", "")},
+                    jobs_data.get("jobs", []),
+                )
+            except (HTTPError, URLError, OSError, ValueError):
+                item["diagnosis"] = diagnose_failure(
+                    {"name": item.get("kind", ""), "conclusion": item.get("conclusion", "")}
+                )
     incident = next((item for item in incidents if "failed_run" in item["kind"]),
                     incidents[0] if incidents else None)
+    alert_key = "+".join(sorted(f"{item['kind']}:{item.get('run_id') or 'none'}" for item in incidents)) or "recovered"
 
     existing = find_open_alert(repo, token)
     if incident is None:
@@ -347,19 +438,19 @@ def main():
         print("FANDOGH watchdog: no active incident.")
         return
 
-    body = issue_body(incident)
+    body = issue_body(incident, incidents, risk)
     if existing:
-        if not telegram_alert_delivered(existing.get("body"), incident["kind"]):
+        if not telegram_alert_delivered(existing.get("body"), alert_key):
             # Retry a previously failed Telegram delivery instead of suppressing it.
             message = (
                 "🚨 هشدار سلامت فندق آلتیمیت\n"
-                f"{incident['detail']}\n"
-                f"آخرین اجرا: {incident.get('created_at') or 'پیدا نشد'}\n"
-                f"وضعیت: {incident['conclusion']}\n"
-                f"جزئیات: {existing.get('html_url') or incident['url']}"
+                f"تعداد رخدادهای مستقل: {len(incidents)}\n"
+                + "\n".join(f"- {item['kind']}: {item['detail']}" for item in incidents)
+                + f"\nریسک عملیاتی ۶ ساعت اخیر: {risk['level']} ({risk['failed_runs']} خطا)\n"
+                + f"جزئیات: {existing.get('html_url') or incident['url']}"
             )
             telegram_send(message, os.getenv("BOT_TOKEN"), os.getenv("CHAT_ID"))
-        body += "\n\n" + f"<!-- fandogh-telegram-alert-delivered:{incident['kind']} -->"
+        body += "\n\n" + f"<!-- fandogh-telegram-alert-delivered:{alert_key} -->"
         api_request(
             "PATCH", f"/repos/{repo}/issues/{existing['number']}", token, {"body": body}
         )
@@ -372,15 +463,15 @@ def main():
     )
     message = (
         "🚨 هشدار سلامت فندق آلتیمیت\n"
-        f"{incident['detail']}\n"
-        f"آخرین اجرا: {incident.get('created_at') or 'پیدا نشد'}\n"
-        f"وضعیت: {incident['conclusion']}\n"
-        f"جزئیات: {issue.get('html_url') or incident['url']}"
+        f"تعداد رخدادهای مستقل: {len(incidents)}\n"
+        + "\n".join(f"- {item['kind']}: {item['detail']}" for item in incidents)
+        + f"\nریسک عملیاتی ۶ ساعت اخیر: {risk['level']} ({risk['failed_runs']} خطا)\n"
+        + f"جزئیات: {issue.get('html_url') or incident['url']}"
     )
     telegram_send(message, os.getenv("BOT_TOKEN"), os.getenv("CHAT_ID"))
     api_request(
         "PATCH", f"/repos/{repo}/issues/{issue['number']}", token,
-        {"body": body + "\n\n" + f"<!-- fandogh-telegram-alert-delivered:{incident['kind']} -->"},
+        {"body": body + "\n\n" + f"<!-- fandogh-telegram-alert-delivered:{alert_key} -->"},
     )
     print("FANDOGH watchdog: incident opened and Telegram alert sent.")
 
