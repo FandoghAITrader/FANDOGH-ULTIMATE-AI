@@ -2,7 +2,43 @@ import unittest
 from datetime import datetime, timezone
 from unittest.mock import Mock
 
-from run_cycle import log_portfolio_risk_snapshot, register_approved_candidates
+from run_cycle import (
+    build_cycle_health_summary,
+    log_portfolio_risk_snapshot,
+    register_approved_candidates,
+)
+
+
+class CycleHealthSummaryTests(unittest.TestCase):
+    def test_all_markets_unavailable_is_failed_not_green(self):
+        summary = build_cycle_health_summary(
+            {"BTC/USD": {"status": "ERROR", "error": "timeout"},
+             "XAU/USD": {"status": "ERROR", "error": "stale"}},
+            ["BTC/USD", "XAU/USD"],
+            analyzed_timeframes=0,
+        )
+        self.assertIn("Overall status: **FAILED**", summary)
+        self.assertIn("BTC/USD | ERROR | timeout", summary)
+        self.assertIn("XAU/USD | ERROR | stale", summary)
+
+    def test_partial_market_availability_is_degraded(self):
+        summary = build_cycle_health_summary(
+            {"BTC/USD": {"status": "OK"},
+             "XAU/USD": {"status": "ERROR", "error": "market closed"}},
+            ["BTC/USD", "XAU/USD"],
+            analyzed_timeframes=2,
+        )
+        self.assertIn("Overall status: **DEGRADED**", summary)
+        self.assertIn("2/2", summary)
+
+    def test_both_markets_with_successful_analysis_are_healthy(self):
+        summary = build_cycle_health_summary(
+            {"BTC/USD": {"status": "OK"}, "XAU/USD": {"status": "OK"}},
+            ["BTC/USD", "XAU/USD"],
+            analyzed_timeframes=4,
+        )
+        self.assertIn("Overall status: **HEALTHY**", summary)
+        self.assertIn("4/2", summary)
 
 
 class RegisterApprovedCandidatesTests(unittest.TestCase):
