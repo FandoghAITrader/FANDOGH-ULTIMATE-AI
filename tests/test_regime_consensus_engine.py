@@ -199,6 +199,55 @@ class RegimeConsensusEngineTests(unittest.TestCase):
             "COMPRESSION_RELEASE",
         )
 
+    def test_single_higher_timeframe_compression_release_reduces_risk(self):
+        four_hour = self.regime()
+        four_hour.update({
+            "transition_state": "COMPRESSION_RELEASE",
+            "transition_direction": "UNKNOWN",
+            "transition_strength": "HIGH",
+        })
+        result = self.engine.analyze({
+            "4h": four_hour,
+            "1h": self.regime(),
+        })
+        self.assertEqual(result["transition_risk_multiplier"], 0.9)
+        self.assertEqual(result["risk_multiplier"], 0.9)
+        self.assertIn(
+            "ONE_HIGHER_TIMEFRAME_COMPRESSION_RELEASE_RISK_HAIRCUT",
+            result["reasons"],
+        )
+
+    def test_multi_timeframe_compression_release_reduces_risk_more(self):
+        snapshots = []
+        for _ in range(2):
+            snapshot = self.regime()
+            snapshot.update({
+                "transition_state": "COMPRESSION_RELEASE",
+                "transition_direction": "UNKNOWN",
+                "transition_strength": "HIGH",
+            })
+            snapshots.append(snapshot)
+        result = self.engine.analyze({"4h": snapshots[0], "1h": snapshots[1]})
+        self.assertEqual(result["transition_risk_multiplier"], 0.85)
+        self.assertEqual(result["risk_multiplier"], 0.85)
+
+    def test_single_early_directional_transition_gets_small_haircut(self):
+        four_hour = self.regime()
+        four_hour.update({
+            "transition_state": "RANGE_TO_TREND_EARLY",
+            "transition_direction": "BULLISH",
+            "transition_strength": "MODERATE",
+        })
+        result = self.engine.analyze({
+            "4h": four_hour,
+            "1h": self.regime(),
+        })
+        self.assertEqual(result["transition_risk_multiplier"], 0.95)
+        self.assertIn(
+            "SINGLE_HIGHER_TIMEFRAME_EARLY_TREND_RISK_HAIRCUT",
+            result["reasons"],
+        )
+
     def test_lower_timeframe_compression_reduces_risk_slightly(self):
         result = self.engine.analyze({
             "4h": self.regime(),
