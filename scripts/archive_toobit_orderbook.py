@@ -1,0 +1,172 @@
+"""Read-only archive of Toobit USDT perpetual order-book snapshots."""
+import csv
+import json
+import math
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+import requests
+
+BASE_URL = "https://api.toobit.com/quote/v1/depth"
+TIMEOUT_SECONDS = 20
+BOOK_LIMIT = 20
+MAX_AGE_SECONDS = 120.0
+ROOT = Path("data/order_book_history")
+MARKETS = {
+    "BTC_USDT_PERPETUAL": ("BTC/USD", "BTC-SWAP-USDT"),
+    "XAU_USDT_PERPETUAL": ("XAU/USD", "XAU-SWAP-USDT"),
+}
+FIELDS = [
+    "timestamp_ms", "timestamp_utc", "market", "symbol",
+    "best_bid", "best_ask", "mid_price", "spread_bps",
+    "bid_levels_json", "ask_levels_json", "quantity_unit",
+]
+QUANTITY_UNIT = "UNVERIFIED_BY_PUBLIC_SPEC"
+
+
+def _number(value, label):
+    if isinstance(value, bool) or value is None:
+        raise ValueError(f"Invalid {label}")
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError) as error:
+        raise ValueError(f"Invalid {label}") from error
+    if not math.isfinite(number) or number <= 0:
+        raise ValueError(f"Invalid {label}")
+    return number
+
+
+def normalize_snapshot(payload, market, symbol, now_ms, max_age_seconds=MAX_AGE_SECONDS):
+    """Validate exchange timestamp, exact perpetual contract and ordered depth."""
+    expected = next((configured for _, (name, configured) in MARKETS.items() if name == market), None)
+    if expected is None:
+        raise ValueError("Unsupported market")
+    if symbol != expected:
+        raise ValueError("Order-book contract does not match market")
+    if not isinstance(payload, dict):
+        raise ValueError("Invalid Toobit depth response")
+    try:
+        timestamp = int(float(payload.get("t")))
+    except (TypeError, ValueError, OverflowError) as error:
+        raise ValueError("Invalid order-book timestamp") from error
+    if timestamp <= 0:
+        raise ValueError("Invalid order-book timestamp")
+    age_seconds = (int(now_ms) - timestamp) / 1000.0
+    if age_seconds < -5.0:
+        raise ValueError("Toobit order-book timestamp is in the future")
+    if age_seconds > float(max_age_seconds):
+        raise ValueError(f"Stale Toobit order-book snapshot: {age_seconds:.1f}s")
+
+    def parse_levels(raw, side):
+        if not isinstance(raw, list) or len(raw) < 5:
+            raise ValueError(f"Insufficient {side} depth levels")
+        levels = []
+        for level in raw[:BOOK_LIMIT]:
+            if not isinstance(level, (list, tuple)) or len(level) < 2:
+                raise ValueError(f"Malformed {side} depth level")
+            levels.append([
+                _number(level[0], f"{side} price"),
+                _number(level[1], f"{side} quantity"),
+            ])
+        return levels
+
+    bids = parse_levels(payload.get("b"), "bid")
+    asks = parse_levels(payload.get("a"), "ask")
+    if any(bids[i][0] < bids[i + 1][0] for i in range(len(bids) - 1)):
+        raise ValueError("Bid levels are not sorted high-to-low")
+    if any(asks[i][0] > asks[i + 1][0] for i in range(len(asks) - 1)):
+        raise ValueError("Ask levels are not sorted low-to-high")
+    best_bid, best_ask = bids[0][0], asks[0][0]
+    if best_bid >= best_ask:
+        raise ValueError("Invalid or crossed Toobit order book")
+    mid = (best_bid + best_ask) / 2.0
+    utc = datetime.fromtimestamp(timestamp / 1000.0, tz=timezone.utc)
+    return {
+        "timestamp_ms": timestamp,
+        "timestamp_utc": utc.isoformat(),
+        "market": market,
+        "symbol": symbol,
+        "best_bid": best_bid,
+        "best_ask": best_ask,
+        "mid_price": mid,
+        "spread_bps": (best_ask - best_bid) / mid * 10_000.0,
+        "bid_levels_json": json.dumps(bids, separators=(",", ":")),
+        "ask_levels_json": json.dumps(asks, separators=(",", ":")),
+        "quantity_unit": QUANTITY_UNIT,
+    }
+
+
+def fetch_snapshot(session, market, symbol, now_ms):
+    response = session.get(
+        BASE_URL,
+        params={"symbol": symbol, "limit": BOOK_LIMIT},
+        timeout=TIMEOUT_SECONDS,
+    )
+    response.raise_for_status()
+    return normalize_snapshot(response.json(), market, symbol, now_ms)
+
+
+def append_snapshot(root, snapshot):
+    """Idempotently append a validated snapshot to a UTC daily partition."""
+    timestamp = int(snapshot["timestamp_ms"])
+    day = datetime.fromtimestamp(timestamp / 1000.0, tz=timezone.utc).strftime("%Y-%m-%d")
+    market_key = next(
+        key for key, (market, symbol) in MARKETS.items()
+        if market == snapshot["market"] and symbol == snapshot["symbol"]
+    )
+    path = Path(root) / market_key / "5m" / f"{day}.csv"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    existing = {}
+    if path.exists():
+        with path.open("r", newline="", encoding="utf-8") as handle:
+            for row in csv.DictReader(handle):
+                existing[int(row["timestamp_ms"])] = row
+    previous = existing.get(timestamp)
+    if previous is not None:
+        for field in ("best_bid", "best_ask", "mid_price", "spread_bps"):
+            if not math.isclose(float(previous[field]), float(snapshot[field]), rel_tol=1e-10, abs_tol=1e-10):
+                raise ValueError("Conflicting order-book snapshot at identical exchange timestamp")
+        return {"status": "ALREADY_ARCHIVED", "path": str(path), "added": 0}
+    existing[timestamp] = snapshot
+    temporary = path.with_suffix(".csv.tmp")
+    with temporary.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=FIELDS)
+        writer.writeheader()
+        for key in sorted(existing):
+            writer.writerow(existing[key])
+    temporary.replace(path)
+    return {"status": "ARCHIVED", "path": str(path), "added": 1}
+
+
+def main():
+    session = requests.Session()
+    session.headers.update({"User-Agent": "FANDOGH-ULTIMATE-AI/2.0"})
+    now_ms = int(datetime.now(tz=timezone.utc).timestamp() * 1000)
+    errors = []
+    for _, (market, symbol) in MARKETS.items():
+        try:
+            snapshot = fetch_snapshot(session, market, symbol, now_ms)
+            result = append_snapshot(ROOT, snapshot)
+            result.update({
+                "market": market, "symbol": symbol,
+                "timestamp_utc": snapshot["timestamp_utc"],
+                "spread_bps": round(snapshot["spread_bps"], 6),
+                "quantity_unit": QUANTITY_UNIT,
+            })
+            print(json.dumps(result, sort_keys=True))
+        except Exception as error:
+            message = {"market": market, "symbol": symbol, "status": "ERROR", "error": str(error)}
+            errors.append(message)
+            print(json.dumps(message, sort_keys=True), file=sys.stderr)
+    print(json.dumps({
+        "archive": "TOOBIT_USDT_PERPETUAL_ORDER_BOOK",
+        "read_only": True, "snapshot_interval_target": "5m",
+        "feeds_failed": len(errors), "quantity_unit": QUANTITY_UNIT,
+    }, sort_keys=True))
+    if errors:
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()
