@@ -1727,7 +1727,9 @@ class UltimateAI:
             "market_context": payload.get("market_context", {}),
             "notification_status": "PENDING",
             "enforce_market_uniqueness": True,
-            "enforce_daily_timeframe_uniqueness": str(payload.get("timeframe") or "").lower() in ("1h", "4h"),
+            "enforce_daily_timeframe_uniqueness": False,
+            "enforce_one_hour_slot_uniqueness": str(payload.get("timeframe") or "").lower() == "1h",
+            "enforce_four_hour_slot_uniqueness": str(payload.get("timeframe") or "").lower() == "4h",
             "cost_model": PaperMetrics.configured_cost_model(payload.get("market")),
             "notification_reasons": list(
                 payload.get("reasons", [])
@@ -2075,6 +2077,7 @@ class UltimateAI:
                 logger.exception("Read-only PAPER instrument review audit failed")
 
             now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+            signal_candidates = []
 
             for market in self.MARKETS:
                 item = market_results.get(market)
@@ -2163,7 +2166,7 @@ class UltimateAI:
                                 market, signal_item, timeframe=signal_timeframe
                             )
                             if payload is not None:
-                                self.register_and_send(payload)
+                                signal_candidates.append(payload)
 
                         except Exception:
                             logger.exception(
@@ -2173,6 +2176,31 @@ class UltimateAI:
 
                 except Exception:
                     logger.exception("%s market cycle failed", market)
+
+            # Compare BTC and XAU candidates before dispatch.
+            # Select one best 4h signal globally per UTC four-hour slot,
+            # plus one exceptional 1h signal globally per UTC hour.
+            for candidate_timeframe in ("4h", "1h"):
+                eligible = [
+                    candidate for candidate in signal_candidates
+                    if str(candidate.get("timeframe") or "").lower()
+                    == candidate_timeframe
+                ]
+                if not eligible:
+                    continue
+                best_candidate = max(
+                    eligible,
+                    key=lambda candidate: float(candidate.get("quality_score", 0.0)),
+                )
+                logger.info(
+                    "SIGNAL DISPATCH | timeframe=%s selected=%s %s score=%s candidates=%d",
+                    candidate_timeframe,
+                    best_candidate.get("market"),
+                    best_candidate.get("signal"),
+                    best_candidate.get("quality_score"),
+                    len(eligible),
+                )
+                self.register_and_send(best_candidate)
 
         finally:
             try:

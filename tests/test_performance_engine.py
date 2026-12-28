@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from datetime import datetime, timezone
 
 from performance_engine import PerformanceEngine
 from paper_metrics import PaperMetrics
@@ -506,24 +507,24 @@ class PerformanceEngineTests(unittest.TestCase):
                 },
             }
 
-        first = self.engine.register_signal(report("BTC/USD", "4h"))
+        first = self.engine.register_signal(report("BTC/USD", "1h"))
         self.assertEqual(first, 1)
         self.engine.records[0]["status"] = "CLOSED"
         self.engine.save()
 
         # The same market/timeframe remains capped even after closure.
-        self.assertIsNone(self.engine.register_signal(report("BTC/USD", "4h")))
+        self.assertIsNone(self.engine.register_signal(report("BTC/USD", "1h")))
 
-        # A different market has its own independent daily slot.
-        self.assertEqual(self.engine.register_signal(report("XAU/USD", "4h")), 2)
-        self.assertEqual(self.engine.register_signal(report("XAU/USD", "1h")), 3)
+        # A different market has its own independent daily slot, but only once.
+        self.assertEqual(self.engine.register_signal(report("XAU/USD", "1h")), 2)
+        self.assertIsNone(self.engine.register_signal(report("XAU/USD", "1h")))
 
     def test_daily_limit_fails_closed_on_invalid_existing_creation_timestamp(self):
         report = {
             "market": "BTC/USD",
             "signal": "LONG",
             "strategy": "DAILY_LIMIT_TEST",
-            "timeframe": "4h",
+            "timeframe": "1h",
             "enforce_daily_timeframe_uniqueness": True,
             "risk": {
                 "entry": 100.0,
@@ -559,6 +560,134 @@ class PerformanceEngineTests(unittest.TestCase):
             "market": "BTC/USD", "signal": "LONG", "timeframe": "15m",
             "enforce_daily_timeframe_uniqueness": True,
             "risk": {"entry": 100.0, "stop_loss": 95.0, "take_profits": [105.0, 110.0, 115.0]},
+        }
+        with self.assertRaises(ValueError):
+            self.engine.register_signal(report)
+
+    def test_four_hour_slot_limit_allows_new_signal_in_next_slot(self):
+        report = {
+            "market": "BTC/USD",
+            "signal": "LONG",
+            "strategy": "FOUR_HOUR_SLOT_TEST",
+            "timeframe": "4h",
+            "enforce_four_hour_slot_uniqueness": True,
+            "risk": {
+                "entry": 100.0,
+                "stop_loss": 95.0,
+                "take_profits": [105.0, 110.0, 115.0],
+            },
+        }
+        first = self.engine.register_signal(report)
+        self.assertEqual(first, 1)
+        self.assertIsNone(self.engine.register_signal(report))
+
+        # Move the first record into the preceding UTC four-hour slot.
+        now = datetime.now(timezone.utc)
+        current_slot_start = int(now.timestamp() // 14400) * 14400
+        previous_slot = datetime.fromtimestamp(
+            current_slot_start - 1, tz=timezone.utc
+        ).isoformat()
+        self.engine.records[0]["created_at"] = previous_slot
+        self.engine.save()
+
+        self.assertEqual(self.engine.register_signal(report), 2)
+
+    def test_four_hour_slot_limit_is_global_across_markets(self):
+        def report(market):
+            return {
+                "market": market,
+                "signal": "LONG",
+                "strategy": "FOUR_HOUR_SLOT_TEST",
+                "timeframe": "4h",
+                "enforce_four_hour_slot_uniqueness": True,
+                "risk": {
+                    "entry": 100.0,
+                    "stop_loss": 95.0,
+                    "take_profits": [105.0, 110.0, 115.0],
+                },
+            }
+
+        self.assertEqual(self.engine.register_signal(report("BTC/USD")), 1)
+        self.assertIsNone(self.engine.register_signal(report("XAU/USD")))
+
+    def test_four_hour_slot_limit_fails_closed_on_invalid_timestamp(self):
+        report = {
+            "market": "BTC/USD",
+            "signal": "LONG",
+            "strategy": "FOUR_HOUR_SLOT_TEST",
+            "timeframe": "4h",
+            "enforce_four_hour_slot_uniqueness": True,
+            "risk": {
+                "entry": 100.0,
+                "stop_loss": 95.0,
+                "take_profits": [105.0, 110.0, 115.0],
+            },
+        }
+        self.assertEqual(self.engine.register_signal(report), 1)
+        self.engine.records[0]["created_at"] = "not-a-valid-timestamp"
+        self.engine.save()
+        self.assertIsNone(self.engine.register_signal(report))
+
+    def test_one_hour_slot_limit_is_global_and_resets_next_hour(self):
+        def report(market):
+            return {
+                "market": market,
+                "signal": "LONG",
+                "strategy": "ONE_HOUR_SLOT_TEST",
+                "timeframe": "1h",
+                "enforce_one_hour_slot_uniqueness": True,
+                "risk": {
+                    "entry": 100.0,
+                    "stop_loss": 95.0,
+                    "take_profits": [105.0, 110.0, 115.0],
+                },
+            }
+
+        self.assertEqual(self.engine.register_signal(report("BTC/USD")), 1)
+        self.assertIsNone(self.engine.register_signal(report("XAU/USD")))
+
+        now = datetime.now(timezone.utc)
+        current_slot_start = int(now.timestamp() // 3600) * 3600
+        previous_slot = datetime.fromtimestamp(
+            current_slot_start - 1, tz=timezone.utc
+        ).isoformat()
+        self.engine.records[0]["created_at"] = previous_slot
+        self.engine.save()
+
+        self.assertEqual(self.engine.register_signal(report("XAU/USD")), 2)
+
+    def test_one_hour_slot_limit_fails_closed_on_invalid_timestamp(self):
+        report = {
+            "market": "BTC/USD",
+            "signal": "LONG",
+            "strategy": "ONE_HOUR_SLOT_TEST",
+            "timeframe": "1h",
+            "enforce_one_hour_slot_uniqueness": True,
+            "risk": {
+                "entry": 100.0,
+                "stop_loss": 95.0,
+                "take_profits": [105.0, 110.0, 115.0],
+            },
+        }
+        self.assertEqual(self.engine.register_signal(report), 1)
+        self.engine.records[0]["created_at"] = "not-a-valid-timestamp"
+        self.engine.save()
+        self.assertIsNone(self.engine.register_signal({
+            **report,
+            "market": "XAU/USD",
+        }))
+
+    def test_four_hour_slot_limit_rejects_unsupported_timeframe(self):
+        report = {
+            "market": "BTC/USD",
+            "signal": "LONG",
+            "timeframe": "1h",
+            "enforce_four_hour_slot_uniqueness": True,
+            "risk": {
+                "entry": 100.0,
+                "stop_loss": 95.0,
+                "take_profits": [105.0, 110.0, 115.0],
+            },
         }
         with self.assertRaises(ValueError):
             self.engine.register_signal(report)

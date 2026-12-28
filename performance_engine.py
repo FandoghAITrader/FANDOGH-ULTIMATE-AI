@@ -1007,8 +1007,8 @@ class PerformanceEngine:
             raise ValueError("Invalid enforce_daily_timeframe_uniqueness")
 
         if enforce_daily_timeframe_uniqueness:
-            if signal_timeframe not in ("1h", "4h"):
-                raise ValueError("Daily signal limit only supports 1h and 4h")
+            if signal_timeframe != "1h":
+                raise ValueError("Daily signal limit only supports the 1h timeframe")
             today_utc = datetime.now(timezone.utc).date()
             for existing in self.records:
                 existing_market = str(existing.get("market") or "").strip()
@@ -1040,6 +1040,59 @@ class PerformanceEngine:
                         "Daily PAPER signal limit reached for market=%s timeframe=%s",
                         market,
                         signal_timeframe,
+                    )
+                    return None
+
+        enforce_four_hour_slot_uniqueness = report.get(
+            "enforce_four_hour_slot_uniqueness", False
+        )
+        if not isinstance(enforce_four_hour_slot_uniqueness, bool):
+            raise ValueError("Invalid enforce_four_hour_slot_uniqueness")
+
+        enforce_one_hour_slot_uniqueness = report.get(
+            "enforce_one_hour_slot_uniqueness", False
+        )
+        if not isinstance(enforce_one_hour_slot_uniqueness, bool):
+            raise ValueError("Invalid enforce_one_hour_slot_uniqueness")
+
+        slot_policy = None
+        if enforce_four_hour_slot_uniqueness:
+            if signal_timeframe != "4h":
+                raise ValueError("Four-hour slot limit only supports the 4h timeframe")
+            slot_policy = ("4h", 4 * 60 * 60)
+        if enforce_one_hour_slot_uniqueness:
+            if signal_timeframe != "1h":
+                raise ValueError("One-hour slot limit only supports the 1h timeframe")
+            slot_policy = ("1h", 60 * 60)
+
+        if slot_policy is not None:
+            slot_timeframe, slot_seconds = slot_policy
+            current_slot = int(
+                datetime.now(timezone.utc).timestamp() // slot_seconds
+            )
+            for existing in self.records:
+                if str(existing.get("timeframe") or "").strip().lower() != slot_timeframe:
+                    continue
+                try:
+                    created = datetime.fromisoformat(
+                        str(existing.get("created_at")).replace("Z", "+00:00")
+                    )
+                    if created.tzinfo is None:
+                        created = created.replace(tzinfo=timezone.utc)
+                    existing_slot = int(
+                        created.astimezone(timezone.utc).timestamp() // slot_seconds
+                    )
+                except (TypeError, ValueError, OverflowError, OSError):
+                    logger.warning(
+                        "%s PAPER slot limit fails closed: invalid created_at for record_id=%s",
+                        slot_timeframe,
+                        existing.get("id"),
+                    )
+                    return None
+                if existing_slot == current_slot:
+                    logger.info(
+                        "%s PAPER signal slot already used globally",
+                        slot_timeframe,
                     )
                     return None
 

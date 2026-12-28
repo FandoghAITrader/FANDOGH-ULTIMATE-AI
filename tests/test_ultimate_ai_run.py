@@ -55,13 +55,44 @@ class UltimateAIRunTests(unittest.TestCase):
     @patch("ultimate_ai.fetch_market_data")
     def test_run_registers_only_approved_payloads(self, fetch_data):
         fetch_data.return_value = self.market_results()
-        approved_payload = {"market": "BTC/USD", "signal": "LONG"}
+        approved_payload = {"market": "BTC/USD", "signal": "LONG", "timeframe": "4h", "quality_score": 82.0}
         self.bot.analyze_market.side_effect = [approved_payload, None, None, None]
         self.bot.run()
         self.bot.register_and_send.assert_called_once_with(approved_payload)
         self.assertEqual(self.bot.analyze_market.call_count, len(UltimateAI.MARKETS) * 2)
         self.bot.performance.save.assert_called_once()
         self.bot.telegram.close.assert_called_once()
+
+    @patch("ultimate_ai.fetch_market_data")
+    def test_run_dispatches_best_candidate_per_timeframe_across_both_markets(self, fetch_data):
+        fetch_data.return_value = self.market_results()
+        btc_four_hour = {
+            "market": "BTC/USD", "signal": "LONG",
+            "timeframe": "4h", "quality_score": 74.0,
+        }
+        btc_hourly = {
+            "market": "BTC/USD", "signal": "SHORT",
+            "timeframe": "1h", "quality_score": 91.0,
+        }
+        xau_four_hour = {
+            "market": "XAU/USD", "signal": "SHORT",
+            "timeframe": "4h", "quality_score": 89.0,
+        }
+        xau_hourly = {
+            "market": "XAU/USD", "signal": "LONG",
+            "timeframe": "1h", "quality_score": 80.0,
+        }
+        self.bot.analyze_market.side_effect = [
+            btc_four_hour, btc_hourly, xau_four_hour, xau_hourly,
+        ]
+
+        self.bot.run()
+
+        self.bot.register_and_send.assert_has_calls([
+            call(xau_four_hour),
+            call(btc_hourly),
+        ])
+        self.assertEqual(self.bot.register_and_send.call_count, 2)
 
     @patch("ultimate_ai.fetch_market_data")
     def test_run_saves_and_closes_after_market_data_failure(self, fetch_data):
