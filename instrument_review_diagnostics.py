@@ -150,6 +150,23 @@ def audit_instrument_consistency(records, current_contexts):
                     "MISMATCH_OR_UNAVAILABLE" if current_reasons
                     else "MATCHES_CURRENT_CONTEXT"
                 ),
+                "historical_entry_metadata_details": {
+                    "data_source": previous.get("data_source"),
+                    "contract_symbol": previous.get("contract_symbol"),
+                    "instrument_type": previous.get("instrument_type"),
+                    "contract_multiplier": previous.get("contract_multiplier"),
+                    "position_symbol": position.get("symbol"),
+                    "position_instrument_type": position.get("instrument_type"),
+                    "quantity_unit": position.get("quantity_unit"),
+                    "sizing_mode": position.get("sizing_mode"),
+                    "position_contract_multiplier": position.get("contract_multiplier"),
+                },
+                "current_contract_details": {
+                    "data_source": current.get("data_source"),
+                    "contract_symbol": current.get("contract_symbol"),
+                    "instrument_type": current.get("instrument_type"),
+                    "contract_multiplier": current.get("contract_multiplier"),
+                },
                 "reasons": all_reasons,
             })
 
