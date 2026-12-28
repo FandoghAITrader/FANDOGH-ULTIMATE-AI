@@ -62,15 +62,28 @@ class ExecutionWatchdogTests(unittest.TestCase):
             evaluate_event("schedule", {}, runs, self.now)["kind"], "missing_schedule"
         )
 
-    def test_failed_primary_workflow_event_creates_incident(self):
+    def test_cancelled_primary_workflow_event_is_not_an_incident(self):
         payload = {"workflow_run": {
             "name": "FANDOGH ULTIMATE AI", "event": "schedule",
             "id": 126, "status": "completed", "head_branch": "main", "conclusion": "cancelled",
             "created_at": "2026-12-28T15:59:00Z",
             "html_url": "https://github.com/example/run/126",
         }}
-        incident = evaluate_event("workflow_run", payload, [], self.now)
-        self.assertEqual(incident["kind"], "failed_run")
+        self.assertIsNone(evaluate_event("workflow_run", payload, [], self.now))
+
+    def test_cancelled_runs_are_not_actionable_workflow_failures(self):
+        self.assertFalse(is_actionable_workflow_failure({
+            "status": "completed", "conclusion": "cancelled"
+        }))
+        self.assertFalse(is_actionable_workflow_failure({
+            "status": "completed", "conclusion": "skipped"
+        }))
+        self.assertTrue(is_actionable_workflow_failure({
+            "status": "completed", "conclusion": "failure"
+        }))
+        self.assertTrue(is_actionable_workflow_failure({
+            "status": "completed", "conclusion": "timed_out"
+        }))
 
     def test_successful_primary_scheduled_event_is_quiet(self):
         payload = {"workflow_run": {
