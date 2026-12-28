@@ -23,6 +23,19 @@ class ArchiveIntegrityAuditTests(unittest.TestCase):
         self.assertIn('cron: "4,19,34,49 * * * *"', content)
         self.assertNotIn('cron: "*/15 * * * *"', content)
 
+    def test_archive_writers_share_one_repository_lock_and_retry_push_races(self):
+        root = Path(__file__).resolve().parents[1]
+        orderbook = (root / ".github" / "workflows" / "archive-toobit-orderbook.yml").read_text(encoding="utf-8")
+        candles = (root / ".github" / "workflows" / "archive-toobit-history.yml").read_text(encoding="utf-8")
+        shared_group = "group: toobit-shared-main-archive-writer"
+        self.assertIn(shared_group, orderbook)
+        self.assertIn(shared_group, candles)
+        for workflow in (orderbook, candles):
+            self.assertIn("git fetch origin main", workflow)
+            self.assertIn("git rebase origin/main", workflow)
+            self.assertIn("for attempt in 1 2 3", workflow)
+            self.assertIn("git rebase --abort", workflow)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
