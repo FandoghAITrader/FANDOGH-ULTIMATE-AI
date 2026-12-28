@@ -55,7 +55,8 @@ class ArchiveIntegrityAuditTests(unittest.TestCase):
         self.assertEqual(report["status"], "INTEGRITY_OK")
         self.assertEqual(report["row_count"], 2)
         self.assertEqual(report["gap_count"], 0)
-        self.assertFalse(report["backtest_ready"])
+        self.assertEqual(report["integrity_status"], "INTEGRITY_OK")
+        self.assertEqual(report["freshness_status"], "FRESH")
         self.assertLess(report["coverage_days"], REQUIRED_BACKTEST_DAYS)
 
     def test_missing_candle_is_reported(self):
