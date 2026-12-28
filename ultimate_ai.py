@@ -2043,6 +2043,24 @@ class UltimateAI:
                 instrument_audit = audit_instrument_consistency(
                     paper_records, current_instruments
                 )
+                tracked_review_required = sum(
+                    1 for record in paper_records
+                    if isinstance(record, dict)
+                    and record.get("market") in ("BTC/USD", "XAU/USD")
+                    and record.get("status") == "REVIEW_REQUIRED"
+                    and record.get("evaluation_status") == "INSTRUMENT_SOURCE_MISMATCH"
+                )
+                logger.info(
+                    "PAPER INSTRUMENT REVIEW AUDIT SUMMARY | records=%d "
+                    "tracked_review_required=%d findings=%d market_counts=%s "
+                    "reason_counts=%s current_contexts=%s",
+                    len(paper_records),
+                    tracked_review_required,
+                    instrument_audit["finding_count"],
+                    instrument_audit["market_counts"],
+                    instrument_audit["reason_counts"],
+                    current_instruments,
+                )
                 for finding in instrument_audit["findings"]:
                     logger.warning(
                         "PAPER INSTRUMENT REVIEW AUDIT | id=%s market=%s "
