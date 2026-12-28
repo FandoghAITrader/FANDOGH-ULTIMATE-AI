@@ -226,7 +226,7 @@ class RunCycleDispatchTests(unittest.TestCase):
         self.bot.telegram.close.assert_called_once()
 
 
-    def test_selects_best_candidate_independently_for_each_market_and_timeframe(self):
+    def test_selects_best_candidate_globally_for_each_market_timeframe(self):
         audit_record = Mock()
         self.bot.opportunity_audit = SimpleNamespace(record=audit_record)
         candidates = [
@@ -239,13 +239,11 @@ class RunCycleDispatchTests(unittest.TestCase):
 
         registered = run_cycle.register_approved_candidates(self.bot, candidates)
 
-        self.assertEqual(registered, [41, 42, 43, 44])
+        self.assertEqual(registered, [41, 42])
         self.assertEqual(
             self.bot.register_and_send.call_args_list,
             [
-                unittest.mock.call(candidates[0]),
                 unittest.mock.call(candidates[1]),
-                unittest.mock.call(candidates[2]),
                 unittest.mock.call(candidates[3]),
             ],
         )
