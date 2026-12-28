@@ -117,6 +117,7 @@ def fetch_exchange_info(force_refresh=False):
 
 def fetch_market_rules(market, force_refresh=False):
     """Return validated current price and quantity rules for one market."""
+    require_perpetual_market_config(market)
     if market not in MARKET_SYMBOLS:
         raise ValueError(f"Unsupported market: {market}")
     exchange_info = fetch_exchange_info(force_refresh=force_refresh)
@@ -143,6 +144,7 @@ def fetch_market_tick_size(market, force_refresh=False):
     Only the configured Toobit USDT perpetual contract is accepted. Missing,
     ambiguous, inactive, or malformed metadata is rejected.
     """
+    require_perpetual_market_config(market)
     if market not in MARKET_SYMBOLS:
         raise ValueError(f"Unsupported market: {market}")
 
@@ -403,6 +405,7 @@ def fetch_live_contract_price(market, now_ms=None):
     Fetch the latest traded price for a Toobit perpetual contract.
     The ticker timestamp is validated; stale or malformed quotes are rejected.
     """
+    require_perpetual_market_config(market)
     if market not in MARKET_SYMBOLS or MARKET_SYMBOLS[market]["source"] != "TOOBIT_PERPETUAL":
         raise ValueError(f"Live contract ticker is not configured for {market}")
 
@@ -465,6 +468,7 @@ def fetch_live_contract_price(market, now_ms=None):
 
 def fetch_live_mark_price(market, now_ms=None):
     """Fetch and freshness-check the current Toobit USDT-M perpetual mark price."""
+    require_perpetual_market_config(market)
     if market not in MARKET_SYMBOLS or MARKET_SYMBOLS[market]["source"] != "TOOBIT_PERPETUAL":
         raise ValueError(f"Mark price is not configured for {market}")
 
@@ -508,6 +512,7 @@ def fetch_live_mark_price(market, now_ms=None):
 
 def fetch_live_order_book_depth(market, now_ms=None, limit=20):
     """Fetch a fresh USDT-M perpetual depth snapshot and compute quantity imbalance."""
+    require_perpetual_market_config(market)
     if market not in MARKET_SYMBOLS or MARKET_SYMBOLS[market]["source"] != "TOOBIT_PERPETUAL":
         raise ValueError(f"Order-book depth is not configured for {market}")
     if isinstance(limit, bool) or limit not in (5, 10, 20, 50, 100):
@@ -578,6 +583,7 @@ def fetch_live_order_book_depth(market, now_ms=None, limit=20):
 
 def fetch_live_best_bid_ask(market, now_ms=None):
     """Fetch a fresh Toobit perpetual top-of-book quote and calculate spread."""
+    require_perpetual_market_config(market)
     if market not in MARKET_SYMBOLS or MARKET_SYMBOLS[market]["source"] != "TOOBIT_PERPETUAL":
         raise ValueError(f"Order-book quote is not configured for {market}")
 
@@ -642,6 +648,7 @@ def fetch_live_best_bid_ask(market, now_ms=None):
 
 def fetch_current_funding_rate(market, now_ms=None):
     """Fetch the current funding quote and validate its next settlement window."""
+    require_perpetual_market_config(market)
     if market not in MARKET_SYMBOLS or MARKET_SYMBOLS[market]["source"] != "TOOBIT_PERPETUAL":
         raise ValueError(f"Funding rate is not configured for {market}")
 
@@ -719,6 +726,7 @@ def _funding_period_to_ms(value):
 
 def fetch_historical_funding_rates(market, start_time_ms, end_time_ms, limit=1000, max_pages=1000):
     """Fetch settled Toobit USDT-M funding records using the documented ID cursor."""
+    require_perpetual_market_config(market)
     if market not in MARKET_SYMBOLS:
         raise ValueError(f"Unsupported market: {market}")
     if MARKET_SYMBOLS[market]["source"] != "TOOBIT_PERPETUAL":
@@ -832,6 +840,7 @@ def fetch_historical_funding_rates(market, start_time_ms, end_time_ms, limit=100
 
 def fetch_historical_mark_prices(market, start_time_ms, end_time_ms, interval="1h", limit=2000, max_pages=1000):
     """Fetch Toobit mark-price candles for settlement-time notional valuation."""
+    require_perpetual_market_config(market)
     if market not in MARKET_SYMBOLS:
         raise ValueError(f"Unsupported market: {market}")
     if MARKET_SYMBOLS[market]["source"] != "TOOBIT_PERPETUAL":
@@ -947,6 +956,7 @@ def load_archived_mark_price_history(
     }
     if market not in archive_keys or market not in MARKET_SYMBOLS:
         raise ValueError(f"Unsupported mark-price archive market: {market}")
+    require_perpetual_market_config(market)
     if MARKET_SYMBOLS[market]["source"] != "TOOBIT_PERPETUAL":
         raise ValueError("Mark-price archive is restricted to perpetual markets")
     if end_time_ms < start_time_ms:
