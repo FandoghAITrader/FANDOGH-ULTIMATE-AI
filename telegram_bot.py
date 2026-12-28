@@ -332,7 +332,7 @@ class TelegramBot:
             try:
                 coverage_value = float(coverage)
                 coverage_text = (
-                    f"{round(coverage_value * 3)}/3"
+                    f"{round(coverage_value * 3)}/3".translate(PERSIAN_DIGITS)
                     if math.isfinite(coverage_value) and 0 <= coverage_value <= 1
                     else "نامشخص"
                 )
@@ -343,25 +343,25 @@ class TelegramBot:
                 score = assessment.get("score")
                 try:
                     score_value = float(score)
-                    score_text = (
+                    assessment_score_text = (
                         f"{score_value:.1f}/100".translate(PERSIAN_DIGITS)
                         if math.isfinite(score_value) and 0 <= score_value <= 100
                         else "ناموجود"
                     )
                 except (TypeError, ValueError, OverflowError):
-                    score_text = "ناموجود"
+                    assessment_score_text = "ناموجود"
                 assessment_label = "کامل"
             elif assessment_status == "PARTIAL":
                 # Never display a composite score for incomplete evidence.
-                score_text = "محاسبه نشد"
+                assessment_score_text = "محاسبه نشد"
                 assessment_label = "ناقص"
             else:
-                score_text = "محاسبه نشد"
+                assessment_score_text = "محاسبه نشد"
                 assessment_label = "ناموجود"
 
             environment_lines.append(
                 "ارزیابی فرصت PAPER (تشخیصی؛ نه احتمال برد): "
-                f"{assessment_label} | امتیاز: {score_text} | پوشش شواهد: {coverage_text}"
+                f"{assessment_label} | امتیاز: {assessment_score_text} | پوشش شواهد: {coverage_text}"
             )
 
         stress_status = context.get("market_stress_status")
