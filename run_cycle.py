@@ -1115,6 +1115,75 @@ def register_approved_candidates(bot, candidates, now=None):
             )
             for candidate in pair_candidates:
                 _audit_candidate_selection(bot, candidate, "SKIPPED_TIMEFRAME_SLOT", reason)
+
+            # A full global slot must block another PAPER registration, but it
+            # must not hide the best otherwise-valid opportunity. Surface one
+            # deduplicated WATCH ONLY alert without reserving risk or mutating
+            # the active PAPER position.
+            audit = getattr(bot, "opportunity_audit", None)
+            slot_check = getattr(audit, "has_timeframe_slot_status", None)
+            already_sent = True
+            if callable(slot_check):
+                try:
+                    already_sent = bool(
+                        slot_check(timeframe, current_slot, "WATCH_ONLY_SENT")
+                    )
+                except Exception:
+                    logger.exception(
+                        "WATCH ONLY slot deduplication check failed; suppressing alert"
+                    )
+                    already_sent = True
+
+            if not already_sent:
+                ranked_watch = []
+                for candidate in pair_candidates:
+                    raw_score = candidate.get("quality_score")
+                    if isinstance(raw_score, bool):
+                        continue
+                    try:
+                        score = float(raw_score)
+                    except (TypeError, ValueError, OverflowError):
+                        continue
+                    if not math.isfinite(score) or not minimum_score <= score <= 100.0:
+                        continue
+                    watch_candidate = dict(candidate)
+                    watch_candidate["watch_only"] = True
+                    ranked_watch.append((score, watch_candidate))
+
+                ranked_watch.sort(key=lambda item: (
+                    -item[0],
+                    str(item[1].get("market", "")),
+                    str(item[1].get("signal", "")),
+                    str(item[1].get("signal_candle_time", "")),
+                ))
+
+                for rank, (score, watch_candidate) in enumerate(ranked_watch, start=1):
+                    _audit_candidate_selection(
+                        bot, watch_candidate, "RANKED_SLOT_BLOCKED_WATCH_ONLY",
+                        "Global PAPER timeframe slot is already occupied; candidate is informational only",
+                        rank,
+                    )
+                    if _send_watch_only_candidate(
+                        bot,
+                        watch_candidate,
+                        f"سهمیه جهانی {timeframe} قبلاً توسط سیگنال PAPER دیگری اشغال شده است؛ "
+                        "این فرصت فقط برای پایش گزارش می‌شود و معامله جدیدی ثبت نمی‌شود.",
+                    ):
+                        _audit_candidate_selection(
+                            bot, watch_candidate, "WATCH_ONLY_SENT",
+                            "Best validated candidate surfaced while the global PAPER timeframe slot was occupied",
+                            rank,
+                        )
+                        logger.info(
+                            "Slot-blocked best candidate delivered WATCH ONLY: timeframe=%s market=%s score=%.1f slot=%s",
+                            timeframe, watch_candidate["market"], score, current_slot,
+                        )
+                        break
+                    _audit_candidate_selection(
+                        bot, watch_candidate, "WATCH_ONLY_DELIVERY_FAILED",
+                        "Candidate could not be validated or Telegram did not confirm delivery",
+                        rank,
+                    )
             continue
 
         eligible = []
