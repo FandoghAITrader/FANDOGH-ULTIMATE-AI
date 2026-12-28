@@ -2465,7 +2465,22 @@ class UltimateAI:
             if timeframe is not None:
                 evaluation_args["timeframe"] = timeframe
             if instrument_context is not None:
-                evaluation_args["instrument_context"] = instrument_context
+                exit_context = dict(instrument_context)
+                try:
+                    current_indicators = TechnicalIndicators.calculate(candles)
+                    exit_context["atr"] = (
+                        current_indicators.get("atr")
+                        if isinstance(current_indicators, dict) else None
+                    )
+                except Exception:
+                    # Missing ATR must remain unknown; quote observations are
+                    # still valid, but no normalized spread metric is fabricated.
+                    logger.exception(
+                        "%s: current ATR unavailable for exit-cost normalization",
+                        market,
+                    )
+                    exit_context["atr"] = None
+                evaluation_args["instrument_context"] = exit_context
             self.performance.evaluate_open_signals(**evaluation_args)
 
             self.deliver_pending_notifications()

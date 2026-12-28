@@ -17,6 +17,7 @@ class ExecutionCostEngineTests(unittest.TestCase):
             "book_time": self.now - 2_000,
             "book_age_seconds": 2.0,
             "atr": 100.0,
+            "atr": 100.0,
             "depth_bid_quantity_20": 1000000.0,
             "depth_ask_quantity_20": 1000000.0,
             "depth_source": "TOOBIT_USDT_PERPETUAL_ORDER_BOOK_DEPTH",
@@ -120,6 +121,8 @@ class ExecutionCostEngineTests(unittest.TestCase):
         self.assertEqual(result["quote_side"], "BID")
         self.assertEqual(result["quote_price"], 64999.0)
         self.assertAlmostEqual(result["spread_cost_usdt_estimate"], 0.0033)
+        self.assertAlmostEqual(result["spread_atr"], 0.02)
+        self.assertAlmostEqual(result["adverse_vs_theoretical_exit_atr"], 0.11)
         self.assertAlmostEqual(result["adverse_vs_theoretical_exit_usdt_estimate"], 0.0363)
         self.assertAlmostEqual(result["fee_estimate_usdt"], 0.0033 * 64999.0 * 0.0008)
         self.assertEqual(result["observation_type"], "POST_CANDLE_TOP_OF_BOOK_OBSERVATION_NOT_EXECUTION")
@@ -136,7 +139,20 @@ class ExecutionCostEngineTests(unittest.TestCase):
         self.assertEqual(result["status"], "QUOTE_OBSERVED")
         self.assertEqual(result["quote_side"], "ASK")
         self.assertEqual(result["quote_price"], 65001.0)
+        self.assertAlmostEqual(result["spread_atr"], 0.02)
 
+
+    def test_exit_atr_metrics_remain_unknown_without_valid_atr(self):
+        candle_time = self.now - 62_000
+        for atr in (None, 0.0, -1.0, float("nan")):
+            context = dict(self.context, atr=atr, book_time=candle_time + 62_000)
+            result = ExecutionCostEngine.estimate_exit_observation(
+                "BTC/USD", "LONG", 65000.0, 0.0033,
+                self.position, context, candle_time, 60_000, now_ms=self.now,
+            )
+            self.assertEqual(result["status"], "QUOTE_OBSERVED")
+            self.assertIsNone(result["spread_atr"])
+            self.assertIsNone(result["adverse_vs_theoretical_exit_atr"])
 
     def test_exit_quote_far_from_candle_close_is_not_used(self):
         candle_time = self.now - 300_000

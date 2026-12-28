@@ -210,6 +210,8 @@ class ExecutionCostEngine:
             "quote_price": None,
             "quote_mid": None,
             "spread_bps": None,
+            "spread_atr": None,
+            "adverse_vs_theoretical_exit_atr": None,
             "spread_cost_usdt_estimate": None,
             "fee_rate": None,
             "fee_estimate_usdt": None,
@@ -293,12 +295,25 @@ class ExecutionCostEngine:
             if direction == "LONG"
             else max(0.0, side_price - theoretical)
         )
+        atr = cls._number(market_context.get("atr"))
+        spread_atr = (
+            (ask - bid) / atr
+            if atr is not None and atr > 0 else None
+        )
+        adverse_atr = (
+            adverse_delta / atr
+            if atr is not None and atr > 0 else None
+        )
         result.update({
             "status": "QUOTE_OBSERVED",
             "quote_side": "BID" if direction == "LONG" else "ASK",
             "quote_price": side_price,
             "quote_mid": mid,
             "spread_bps": spread_bps,
+            "spread_atr": round(spread_atr, 8) if spread_atr is not None else None,
+            "adverse_vs_theoretical_exit_atr": (
+                round(adverse_atr, 8) if adverse_atr is not None else None
+            ),
             "spread_cost_usdt_estimate": spread_cost,
             "adverse_vs_theoretical_exit_usdt_estimate": underlying * adverse_delta,
             "book_time": book_time,
