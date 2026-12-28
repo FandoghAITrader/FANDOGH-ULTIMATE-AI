@@ -847,15 +847,31 @@ class DecisionEngine:
         # 16. Final weighted quality score
         # --------------------------------------------------
 
-        weighted_score = sum(
+        raw_weighted_score = sum(
             self.WEIGHTS[name] * factors[name]
             for name in self.WEIGHTS
         )
 
-        weighted_score = max(
-            0.0,
-            min(100.0, weighted_score)
-        )
+        # Prevent a stack of correlated technical indicators from looking
+        # like broad confirmation. Only independently-derived structure,
+        # higher-timeframe, liquidity and order-block evidence count here.
+        independent_evidence = {
+            "market_structure": factors["structure"] >= 0.80,
+            "higher_timeframe": factors["mtf"] >= 0.75,
+            "liquidity": factors["liquidity"] >= 0.80,
+            "order_block": factors["order_block"] >= 0.80,
+        }
+        evidence_count = sum(independent_evidence.values())
+        diversity_factor = {
+            0: 0.75,
+            1: 0.82,
+            2: 0.90,
+            3: 0.96,
+            4: 1.00,
+        }[evidence_count]
+
+        weighted_score = raw_weighted_score * diversity_factor
+        weighted_score = max(0.0, min(100.0, weighted_score))
 
         breakdown = {
             name: {
@@ -866,6 +882,17 @@ class DecisionEngine:
                 )
             }
             for name in self.WEIGHTS
+        }
+        breakdown["independent_evidence"] = {
+            "count": evidence_count,
+            "available": len(independent_evidence),
+            "factor": round(diversity_factor, 3),
+            "families": dict(independent_evidence),
+            "description": "Independent confirmation breadth; not a probability",
+        }
+        breakdown["raw_weighted_score"] = {
+            "points": round(raw_weighted_score, 2),
+            "weight": 0.0,
         }
         breakdown["market_regime"] = {
             "regime": regime_name,
@@ -885,7 +912,12 @@ class DecisionEngine:
         }
 
         reasons.append(
-            f"Weighted quality score: {weighted_score:.1f}/100"
+            f"Independent confirmation: {evidence_count}/4 evidence families "
+            f"(quality multiplier {diversity_factor:.2f})"
+        )
+        reasons.append(
+            f"Weighted quality score: {weighted_score:.1f}/100 "
+            f"(raw {raw_weighted_score:.1f})"
         )
         reasons.append(
             f"EMA distance: {ema_distance:.2f} ATR"

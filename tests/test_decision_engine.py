@@ -454,9 +454,17 @@ class DecisionEngineTests(unittest.TestCase):
             1.0,
         )
         self.assertGreater(strong["confidence"], ordinary["confidence"])
+        ordinary_raw = ordinary["score_breakdown"]["raw_weighted_score"]["points"]
+        strong_raw = strong["score_breakdown"]["raw_weighted_score"]["points"]
+        ordinary_multiplier = ordinary["score_breakdown"]["independent_evidence"]["factor"]
+        strong_multiplier = strong["score_breakdown"]["independent_evidence"]["factor"]
+        expected_delta = (
+            strong_raw * strong_multiplier
+            - ordinary_raw * ordinary_multiplier
+        )
         self.assertAlmostEqual(
             strong["confidence"] - ordinary["confidence"],
-            3.5,
+            expected_delta,
             places=1,
         )
 
@@ -484,6 +492,47 @@ class DecisionEngineTests(unittest.TestCase):
             0.2,
         )
 
+
+
+    def test_independent_evidence_gate_reports_breadth_and_applies_haircut(self):
+        result = self.analyze()
+        evidence = result["score_breakdown"]["independent_evidence"]
+        self.assertEqual(evidence["count"], 2)
+        self.assertEqual(evidence["available"], 4)
+        self.assertEqual(evidence["factor"], 0.90)
+        self.assertLess(
+            result["confidence"],
+            result["score_breakdown"]["raw_weighted_score"]["points"],
+        )
+
+    def test_four_independent_evidence_families_avoid_diversity_haircut(self):
+        result = self.analyze(
+            liquidity={
+                "liquidity_sweep": "LOW_SWEEP",
+                "relative_volume": 2.0,
+            },
+            order_blocks={
+                "nearest_demand": {"low": 99.8, "high": 100.2},
+            },
+        )
+        evidence = result["score_breakdown"]["independent_evidence"]
+        self.assertEqual(evidence["count"], 4)
+        self.assertEqual(evidence["factor"], 1.0)
+
+    def test_correlated_indicator_strength_alone_does_not_increase_evidence_breadth(self):
+        result = self.analyze(
+            indicators={
+                **self.indicators,
+                "adx": 45.0,
+                "rsi": 62.0,
+                "macd_histogram": 1.5,
+                "plus_di": 42.0,
+                "minus_di": 8.0,
+            }
+        )
+        evidence = result["score_breakdown"]["independent_evidence"]
+        self.assertEqual(evidence["count"], 2)
+        self.assertEqual(evidence["factor"], 0.90)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
