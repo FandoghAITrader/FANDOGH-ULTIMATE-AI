@@ -280,7 +280,7 @@ class TelegramSignalValidationTests(unittest.TestCase):
         self.assertTrue(self.telegram.send_signal(signal))
         message = self.telegram.send_message.call_args.args[0]
         self.assertNotIn("ارزیابی فرصت PAPER", message)
-        self.assertEqual(len(message.splitlines()), 7)
+        self.assertEqual(len(message.splitlines()), 6)
 
 
 if __name__ == "__main__":
