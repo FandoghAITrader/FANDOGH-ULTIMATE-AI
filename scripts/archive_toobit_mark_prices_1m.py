@@ -210,21 +210,24 @@ def collect_feed(session, root, symbol_key, symbol, now_ms):
         (now_ms - BOOTSTRAP_DAYS * DAY_MS) // INTERVAL_MS
     ) * INTERVAL_MS
     if latest is None:
-        start_ms = retention_floor
-        mode = "bootstrap"
-    elif earliest is not None and earliest > retention_floor:
-        # Existing archives may predate a longer bootstrap horizon. Backfill
-        # from the retention floor instead of assuming latest == full coverage.
-        start_ms = retention_floor
-        mode = "backfill"
+        # Toobit caps each response at 2,000 candles and does not provide
+        # a reliable 15-day 1m backfill in one request. Bootstrap the newest
+        # complete API-sized window, then grow the archive incrementally.
+        start_ms = max(
+            retention_floor,
+            end_ms - (PAGE_LIMIT - 1) * INTERVAL_MS,
+        )
+        mode = "bootstrap_recent_window"
     else:
-        start_ms = latest + INTERVAL_MS
-        mode = "incremental"
-        if start_ms < retention_floor:
+        if latest < retention_floor:
             raise RuntimeError(
                 f"MARK_ARCHIVE_GAP_UNRECOVERABLE: {symbol} latest archived "
                 "mark candle is older than the conservative API window"
             )
+        # Do not repeatedly request an unavailable 15-day historical window.
+        # Each successful scheduled run extends the contiguous archive.
+        start_ms = latest + INTERVAL_MS
+        mode = "incremental"
     if start_ms > end_ms:
         return {
             "symbol": symbol, "interval": INTERVAL, "mode": mode,
