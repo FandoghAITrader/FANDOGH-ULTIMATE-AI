@@ -118,16 +118,6 @@ class ResearchOptimizationEngineTests(unittest.TestCase):
             "signal_candle_time": signal, "last_evaluated_candle_time": exit_time,
             "entry": 100, "stop_loss": 98, "take_profits": [102, 104, 106],
             "highest_target_hit": 0,
-            "exit_price": 98,
-            "market_context": {
-                "data_source": "TOOBIT_PERPETUAL",
-                "contract_symbol": "BTC-SWAP-USDT",
-            },
-            "position_size": {
-                "instrument_type": "PERPETUAL",
-                "symbol": "BTC-SWAP-USDT",
-                "contract_multiplier": 1,
-            },
         }
         rows = [candle(signal, 100, 101, 99, 100),
                 candle(exit_time, 100, 103, 97, 101)]
