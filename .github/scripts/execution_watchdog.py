@@ -393,6 +393,13 @@ def main():
             "url": f"https://github.com/{repo}/actions",
             "detail": f"Operational risk is high: {risk['failed_runs']} failed runs in the last six hours.",
         })
+    elif risk["level"] == "watch" and risk["failure_trend"] == "increasing" and risk["recent_3h_failures"] >= 2:
+        incidents.append({
+            "kind": "operational_risk_rising", "run_id": None,
+            "created_at": None, "conclusion": "failure trend rising",
+            "url": f"https://github.com/{repo}/actions",
+            "detail": f"Early warning: {risk['recent_3h_failures']} failures in the latest three hours versus {risk['prior_3h_failures']} in the previous three hours.",
+        })
 
     # Diagnose all incidents after collecting the independent event ledger.
     for item in incidents:
@@ -414,7 +421,7 @@ def main():
                 )
     incident = next((item for item in incidents if "failed_run" in item["kind"]),
                     incidents[0] if incidents else None)
-    alert_key = "+".join(sorted(item["kind"] for item in incidents)) or "recovered"
+    alert_key = "+".join(sorted(f"{item['kind']}:{item.get('run_id') or 'none'}" for item in incidents)) or "recovered"
 
     existing = find_open_alert(repo, token)
     if incident is None:
