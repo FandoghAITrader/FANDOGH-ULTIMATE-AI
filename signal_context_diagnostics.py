@@ -49,6 +49,99 @@ def _outcome_summary(items):
     }
 
 
+def _strategy_vote_attribution(trades):
+    """Describe which recorded strategy votes aligned with each closed trade."""
+    groups = {}
+    records_with_votes = 0
+    records_missing_votes = 0
+    observation_count = 0
+
+    for trade_index, trade in enumerate(trades):
+        if not isinstance(trade, dict):
+            continue
+        context = trade.get("signal_context")
+        votes = context.get("strategy_votes") if isinstance(context, dict) else None
+        if not isinstance(votes, list) or not votes:
+            records_missing_votes += 1
+            continue
+        records_with_votes += 1
+        actual = str(trade.get("direction") or "").upper()
+        for vote in votes:
+            if not isinstance(vote, dict):
+                continue
+            name = str(vote.get("name") or "").strip().upper()
+            if not name:
+                continue
+            direction = str(vote.get("direction") or "WAIT").upper()
+            if actual not in ("LONG", "SHORT") or direction not in ("LONG", "SHORT"):
+                alignment = "NEUTRAL"
+            elif direction == actual:
+                alignment = "ALIGNED"
+            else:
+                alignment = "OPPOSED"
+            weight = _number(vote.get("regime_weight"))
+            group = groups.setdefault(name, {}).setdefault(alignment, [])
+            group.append({
+                "trade_index": trade_index,
+                "trade": trade,
+                "raw_direction": str(vote.get("raw_direction") or "UNKNOWN").upper(),
+                "effective_direction": direction,
+                "regime_weight": weight,
+                "breakout_validation_status": (
+                    str(vote.get("breakout_validation_status") or "UNKNOWN").upper()
+                ),
+            })
+            observation_count += 1
+
+    summaries = {}
+    for name, alignments in sorted(groups.items()):
+        summaries[name] = {}
+        for alignment, observations in sorted(alignments.items()):
+            closed = [
+                item for item in observations
+                if item["trade"].get("status") == "CLOSED"
+                and _number(item["trade"].get("gross_r")) is not None
+            ]
+            gross = [_number(item["trade"].get("gross_r")) for item in closed]
+            weights = [
+                item["regime_weight"] for item in observations
+                if item["regime_weight"] is not None
+            ]
+            summaries[name][alignment] = {
+                "vote_observations": len(observations),
+                "closed_trade_observations": len(closed),
+                "unresolved_or_nonclosed_observations": (
+                    len(observations) - len(closed)
+                ),
+                "wins": sum(value > 0 for value in gross),
+                "losses": sum(value < 0 for value in gross),
+                "win_rate_percent": (
+                    round(100.0 * sum(value > 0 for value in gross) / len(gross), 2)
+                    if gross else None
+                ),
+                "expectancy_gross_r": (
+                    round(sum(gross) / len(gross), 6) if gross else None
+                ),
+                "average_regime_weight": (
+                    round(sum(weights) / len(weights), 4) if weights else None
+                ),
+                "funding_adjusted_net_pnl": None,
+            }
+
+    return {
+        "status": "AVAILABLE" if observation_count else "NO_RECORDED_STRATEGY_VOTES",
+        "trade_records_with_votes": records_with_votes,
+        "trade_records_missing_votes": records_missing_votes,
+        "vote_observations": observation_count,
+        "by_strategy_and_alignment": summaries,
+        "interpretation": (
+            "Descriptive vote attribution only. A strategy vote is not an independent "
+            "trade or causal contribution. Outcomes are gross R; this report does not "
+            "change strategy weights, signal thresholds, risk, or profitability evidence."
+        ),
+    }
+
+
 def summarize_signal_context(trades):
     """Group PAPER outcomes by the context recorded at signal generation."""
     dimensions = {
@@ -114,6 +207,7 @@ def summarize_signal_context(trades):
             for name, buckets in sorted(grouped.items())
             if buckets
         },
+        "strategy_vote_attribution": _strategy_vote_attribution(trades),
         "guardrail": (
             "Groups are descriptive and may overlap across dimensions. "
             "Do not infer a reliable edge from small samples or use these buckets "
