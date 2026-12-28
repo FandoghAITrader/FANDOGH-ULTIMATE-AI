@@ -117,6 +117,10 @@ class PortfolioRiskBudgetTests(unittest.TestCase):
         ]
         result = self.bot.portfolio_risk_budget()
         self.assertEqual(result["active_reserved"], 15.0)
+        self.assertEqual(result["open_reserved"], 15.0)
+        self.assertEqual(result["review_required_reserved"], 0.0)
+        self.assertEqual(result["open_count"], 1)
+        self.assertEqual(result["review_required_count"], 0)
         self.assertEqual(result["available"], 5.0)
 
     def test_review_required_position_counts_toward_portfolio_cap(self):
@@ -125,6 +129,29 @@ class PortfolioRiskBudgetTests(unittest.TestCase):
         ]
         result = self.bot.portfolio_risk_budget()
         self.assertEqual(result["available"], 10.0)
+        self.assertEqual(result["open_reserved"], 0.0)
+        self.assertEqual(result["review_required_reserved"], 10.0)
+        self.assertEqual(result["open_count"], 0)
+        self.assertEqual(result["review_required_count"], 1)
+
+
+    def test_portfolio_reservation_breakdown_separates_open_and_review_required(self):
+        self.bot.performance.records_snapshot.return_value = [
+            self.active_record("OPEN", 6.0),
+            self.active_record("REVIEW_REQUIRED", 4.0),
+        ]
+
+        result = self.bot.portfolio_risk_budget()
+
+        self.assertEqual(result["active_reserved"], 10.0)
+        self.assertEqual(result["open_reserved"], 6.0)
+        self.assertEqual(result["review_required_reserved"], 4.0)
+        self.assertEqual(result["open_count"], 1)
+        self.assertEqual(result["review_required_count"], 1)
+        self.assertEqual(
+            result["active_reserved"],
+            result["open_reserved"] + result["review_required_reserved"],
+        )
 
     def test_missing_active_position_metadata_fails_closed(self):
         self.bot.performance.records_snapshot.return_value = [
