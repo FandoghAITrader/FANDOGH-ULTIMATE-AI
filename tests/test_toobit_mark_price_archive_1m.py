@@ -104,9 +104,40 @@ class ToobitMarkPriceArchiveTests(unittest.TestCase):
             session.calls[1]["from"], self.base + 2 * INTERVAL_MS
         )
 
+    def test_empty_archive_bootstraps_only_latest_api_sized_window(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            now_ms = self.base + 10_000 * INTERVAL_MS
+            end_ms = (now_ms // INTERVAL_MS) * INTERVAL_MS - INTERVAL_MS
+            start_ms = end_ms - (2000 - 1) * INTERVAL_MS
+            candles = [
+                {
+                    "time": timestamp,
+                    "open": "100", "high": "102", "low": "99", "close": "101",
+                }
+                for timestamp in range(start_ms, end_ms + INTERVAL_MS, INTERVAL_MS)
+            ]
+            with patch(
+                "scripts.archive_toobit_mark_prices_1m.fetch_history",
+                return_value=(candles, []),
+            ) as fetch:
+                result = collect_feed(
+                    FakeSession([]), root, "BTC_USDT_PERPETUAL",
+                    self.symbol, now_ms,
+                )
+            self.assertEqual(result["mode"], "bootstrap_recent_window")
+            self.assertEqual(result["downloaded"], 2000)
+            self.assertEqual(fetch.call_args.args[2], start_ms)
+            self.assertEqual(earliest_archived_timestamp(root, "BTC_USDT_PERPETUAL"), start_ms)
+            self.assertEqual(latest_archived_timestamp(root, "BTC_USDT_PERPETUAL"), end_ms)
+
     def test_collect_feed_rejects_leading_gap_without_archiving_partial_rows(self):
         now_ms = self.base + BOOTSTRAP_DAYS * 86_400_000 + 2 * INTERVAL_MS
-        start_ms = ((now_ms - BOOTSTRAP_DAYS * 86_400_000) // INTERVAL_MS) * INTERVAL_MS
+        end_ms = (now_ms // INTERVAL_MS) * INTERVAL_MS - INTERVAL_MS
+        start_ms = max(
+            ((now_ms - BOOTSTRAP_DAYS * 86_400_000) // INTERVAL_MS) * INTERVAL_MS,
+            end_ms - (2000 - 1) * INTERVAL_MS,
+        )
         partial = [{
             "time": start_ms + INTERVAL_MS,
             "open": "100", "high": "102", "low": "99", "close": "101",
@@ -125,14 +156,15 @@ class ToobitMarkPriceArchiveTests(unittest.TestCase):
                     )
             self.assertFalse(list(Path(directory).rglob("*.csv")))
 
-    def test_existing_short_archive_is_backfilled_to_full_bootstrap_horizon(self):
+    def test_existing_short_archive_appends_incrementally_instead_of_rebackfilling(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             now_ms = self.base + 5 * INTERVAL_MS
-            start_ms = self.base + 2 * INTERVAL_MS
+            existing_time = self.base + 2 * INTERVAL_MS
             end_ms = self.base + 4 * INTERVAL_MS
+            start_ms = existing_time + INTERVAL_MS
             append_archive(root, "BTC_USDT_PERPETUAL", [{
-                "time": end_ms,
+                "time": existing_time,
                 "open": "100", "high": "102", "low": "99", "close": "101",
             }])
             candles = [
@@ -142,9 +174,7 @@ class ToobitMarkPriceArchiveTests(unittest.TestCase):
                 }
                 for timestamp in range(start_ms, end_ms + INTERVAL_MS, INTERVAL_MS)
             ]
-            with patch("scripts.archive_toobit_mark_prices_1m.DAY_MS", 3 * INTERVAL_MS), patch(
-                "scripts.archive_toobit_mark_prices_1m.BOOTSTRAP_DAYS", 1
-            ), patch(
+            with patch("scripts.archive_toobit_mark_prices_1m.PAGE_LIMIT", 2), patch(
                 "scripts.archive_toobit_mark_prices_1m.fetch_history",
                 return_value=(candles, []),
             ) as fetch:
@@ -152,10 +182,10 @@ class ToobitMarkPriceArchiveTests(unittest.TestCase):
                     FakeSession([]), root, "BTC_USDT_PERPETUAL",
                     self.symbol, now_ms,
                 )
-            self.assertEqual(result["mode"], "backfill")
-            self.assertEqual(result["downloaded"], 3)
+            self.assertEqual(result["mode"], "incremental")
+            self.assertEqual(result["downloaded"], 2)
             self.assertEqual(fetch.call_args.args[2], start_ms)
-            self.assertEqual(earliest_archived_timestamp(root, "BTC_USDT_PERPETUAL"), start_ms)
+            self.assertEqual(earliest_archived_timestamp(root, "BTC_USDT_PERPETUAL"), existing_time)
             self.assertEqual(latest_archived_timestamp(root, "BTC_USDT_PERPETUAL"), end_ms)
 
     def test_archive_is_idempotent_and_latest_timestamp_is_readable(self):

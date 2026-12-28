@@ -26,8 +26,9 @@ SYMBOLS = {
 INTERVAL = "1m"
 INTERVAL_MS = 60_000
 DAY_MS = 86_400_000
-# The endpoint caps each response at 2,000 candles. Fetch the full 15-day
-# settlement-history window in bounded, non-overlapping pages.
+# Keep a rolling 15-day archive, but bootstrap only the newest API-sized
+# window. The public endpoint's 2,000-row cap does not expose a complete
+# 15-day 1m history in one retrievable range; scheduled runs grow it safely.
 BOOTSTRAP_DAYS = 15
 PAGE_LIMIT = 2000
 MAX_PAGES = 100
@@ -209,22 +210,29 @@ def collect_feed(session, root, symbol_key, symbol, now_ms):
     retention_floor = (
         (now_ms - BOOTSTRAP_DAYS * DAY_MS) // INTERVAL_MS
     ) * INTERVAL_MS
+    recent_window_start = max(
+        retention_floor,
+        end_ms - (PAGE_LIMIT - 1) * INTERVAL_MS,
+    )
     if latest is None:
-        start_ms = retention_floor
-        mode = "bootstrap"
-    elif earliest is not None and earliest > retention_floor:
-        # Existing archives may predate a longer bootstrap horizon. Backfill
-        # from the retention floor instead of assuming latest == full coverage.
-        start_ms = retention_floor
-        mode = "backfill"
+        # Bootstrap only the newest API-sized window, then grow the archive.
+        start_ms = recent_window_start
+        mode = "bootstrap_recent_window"
+    elif earliest is not None and earliest > recent_window_start:
+        # A previous short bootstrap can be safely extended backwards only
+        # within the newest API-sized window; older history is not fabricated.
+        start_ms = recent_window_start
+        mode = "backfill_recent_window"
     else:
-        start_ms = latest + INTERVAL_MS
-        mode = "incremental"
-        if start_ms < retention_floor:
+        if latest < retention_floor:
             raise RuntimeError(
                 f"MARK_ARCHIVE_GAP_UNRECOVERABLE: {symbol} latest archived "
                 "mark candle is older than the conservative API window"
             )
+        # Do not repeatedly request an unavailable 15-day historical window.
+        # Each successful scheduled run extends the contiguous archive.
+        start_ms = latest + INTERVAL_MS
+        mode = "incremental"
     if start_ms > end_ms:
         return {
             "symbol": symbol, "interval": INTERVAL, "mode": mode,
