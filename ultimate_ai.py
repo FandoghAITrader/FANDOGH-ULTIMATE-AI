@@ -2010,10 +2010,21 @@ class UltimateAI:
             # Read-only field-level diagnostics for quarantined PAPER positions.
             # This never releases reserved risk or reopens a REVIEW_REQUIRED trade.
             try:
-                if hasattr(self.performance, "records_snapshot"):
-                    paper_records = self.performance.records_snapshot()
-                else:
-                    paper_records = getattr(self.performance, "records", [])
+                snapshot_method = getattr(self.performance, "records_snapshot", None)
+                paper_records = (
+                    snapshot_method() if callable(snapshot_method) else None
+                )
+                if not isinstance(paper_records, (list, tuple)):
+                    # Test doubles and older adapters may expose a non-callable
+                    # or unconfigured snapshot method. Fall back only to a
+                    # concrete in-memory list; never pass a mock/object into
+                    # the diagnostic engine.
+                    fallback_records = getattr(self.performance, "records", [])
+                    paper_records = (
+                        fallback_records
+                        if isinstance(fallback_records, (list, tuple))
+                        else []
+                    )
                 current_instruments = {}
                 for audit_market in self.MARKETS:
                     audit_item = market_results.get(audit_market)
