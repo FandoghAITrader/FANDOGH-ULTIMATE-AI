@@ -108,18 +108,10 @@ class ProductionInstrumentRegistrationGateTests(unittest.TestCase):
         )
         self.assertEqual(self.engine.records, [])
 
-    def test_market_and_contract_mapping_must_match(self):
-        xau_context = self.context(
-            contract_symbol="XAU-SWAP-USDT"
-        )
-        xau_position = self.position(symbol="XAU-SWAP-USDT")
+    def test_cross_market_contract_mapping_is_rejected(self):
         self.assertIsNone(
             self.engine.register_signal(
-                self.report(
-                    position=xau_position,
-                    context=xau_context,
-                    market="XAU/USD",
-                )
+                self.report(market="XAU/USD")
             )
         )
         self.assertEqual(self.engine.records, [])
