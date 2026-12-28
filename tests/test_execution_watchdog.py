@@ -58,9 +58,17 @@ class ExecutionWatchdogTests(unittest.TestCase):
         self.assertEqual(incident["kind"], "failed_run")
         self.assertEqual(incident["run_id"], 126)
 
-    def test_successful_primary_workflow_event_is_quiet(self):
+    def test_successful_primary_scheduled_event_is_quiet(self):
         payload = {"workflow_run": {
-            "name": "FANDOGH ULTIMATE AI", "conclusion": "success",
+            "name": "FANDOGH ULTIMATE AI", "event": "schedule",
+            "conclusion": "success",
+        }}
+        self.assertIsNone(evaluate_event("workflow_run", payload, [], self.now))
+
+    def test_manual_primary_workflow_event_is_ignored(self):
+        payload = {"workflow_run": {
+            "name": "FANDOGH ULTIMATE AI", "event": "workflow_dispatch",
+            "conclusion": "failure",
         }}
         self.assertIsNone(evaluate_event("workflow_run", payload, [], self.now))
 
