@@ -21,6 +21,24 @@ class LiquidityRelativeVolumeTests(unittest.TestCase):
             data["volume"] = [10.0] * 29 + [current_volume]
         return pd.DataFrame(data)
 
+    def test_invalid_close_outside_candle_range_fails_closed(self):
+        data = self.candles()
+        data.loc[data.index[-1], "close"] = 105.0
+
+        result = self.engine.analyze(data)
+
+        self.assertEqual(result["status"], "UNAVAILABLE")
+        self.assertIn("Invalid OHLC candle structure", result["reasons"])
+
+    def test_negative_volume_fails_closed(self):
+        data = self.candles()
+        data.loc[data.index[-1], "volume"] = -1.0
+
+        result = self.engine.analyze(data)
+
+        self.assertEqual(result["status"], "UNAVAILABLE")
+        self.assertIn("Negative candle volume", result["reasons"])
+
     def test_relative_volume_is_reported_for_confirmed_volume(self):
         result = self.engine.analyze(self.candles())
         self.assertEqual(result["relative_volume"], 2.0)
