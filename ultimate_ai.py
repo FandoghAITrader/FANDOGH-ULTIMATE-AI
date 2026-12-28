@@ -2631,7 +2631,9 @@ class UltimateAI:
                         )
                         item["regime_consensus"] = {
                             "status": "UNKNOWN",
-                            "risk_multiplier": 1.0,
+                            # A failed consensus monitor must not imply
+                            # normal market conditions.
+                            "risk_multiplier": 0.75,
                             "reasons": ["REGIME_CONSENSUS_MONITOR_EXCEPTION"],
                             "timeframe_regimes": {},
                             "mode": "PAPER_ONLY",
