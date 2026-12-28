@@ -7,8 +7,8 @@ Net paper PnL is calculated only when both repository variables below are set:
 
 For each market, configure its own pair of repository variables:
 
-- BTC spot: `PAPER_BTC_FEE_RATE` and `PAPER_BTC_SLIPPAGE_BPS`.
-- XAU perpetual: `PAPER_XAU_FEE_RATE` and `PAPER_XAU_SLIPPAGE_BPS`.
+- BTC USDT perpetual: `PAPER_BTC_FEE_RATE` and `PAPER_BTC_SLIPPAGE_BPS`.
+- XAU USDT perpetual: `PAPER_XAU_FEE_RATE` and `PAPER_XAU_SLIPPAGE_BPS`.
 
 The fee variable is the fee fraction per side (use the exact decimal rate from
 the exchange schedule for that account and product). The slippage variable is
@@ -33,7 +33,8 @@ partial TP/stop/manual exit prices, the configured fee on entry and exit
 notional, and adverse slippage on both sides. Net R is normalized by the
 position's estimated stop-loss amount.
 
+Perpetual net PnL requires the exact Toobit contract symbol, contract quantity unit, multiplier, underlying-quantity reconciliation, explicit fee and slippage settings, and measured funding settlement for the full position. If any element is missing or invalid, only gross PnL is reported.
+
 These are PAPER estimates, not fills or a guarantee of actual execution costs.
-Use rates that match the actual Toobit product/account fee schedule. Spot and
-perpetual contract fee schedules may differ; one shared setting is therefore
-only appropriate if the same rate applies to both configured markets.
+Use rates that match the actual Toobit product/account fee schedule. The two perpetual contracts may have different fee schedules; configure their
+rates independently.

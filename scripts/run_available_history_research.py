@@ -11,8 +11,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 FEEDS = {
-    ("BTC_USDT_SPOT", "5m"): 300_000,
-    ("BTC_USDT_SPOT", "15m"): 900_000,
+    ("BTC_USDT_PERPETUAL", "5m"): 300_000,
+    ("BTC_USDT_PERPETUAL", "15m"): 900_000,
     ("XAU_USDT_PERPETUAL", "5m"): 300_000,
     ("XAU_USDT_PERPETUAL", "15m"): 900_000,
 }

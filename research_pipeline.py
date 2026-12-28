@@ -24,7 +24,7 @@ from research_optimization_engine import (
 
 INTERVAL_MS = {"15m": 900_000, "1h": 3_600_000, "4h": 14_400_000}
 MARKET_DIR = {
-    "BTC/USD": "BTC_USDT_SPOT",
+    "BTC/USD": "BTC_USDT_PERPETUAL",
     "XAU/USD": "XAU_USDT_PERPETUAL",
 }
 REQUIRED = ("time", "open", "high", "low", "close", "volume")
@@ -340,9 +340,10 @@ def build_research_report(opportunities, trades, archive_root: Path, folds=None)
         net = PaperMetrics.trade_net_metrics(trade)
         position = trade.get("position_size")
         instrument_type = position.get("instrument_type") if isinstance(position, dict) else None
-        # The current cost calculator does not include perpetual funding.
-        # Keep fee/slippage observations, but withhold net R for derivatives.
-        net_is_complete = bool(net) and instrument_type == "SPOT"
+        # PaperMetrics returns a net result for supported Toobit perpetuals only
+        # when exact contract sizing, explicit fees/slippage, and complete funding
+        # evidence are present. Incomplete perpetual costs stay gross-only.
+        net_is_complete = bool(net) and instrument_type == "USDT_PERPETUAL"
         row["gross_r"] = gross_r
         row["net_r"] = net.get("net_r") if net_is_complete else None
         row["fees"] = net.get("fees") if net else None

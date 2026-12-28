@@ -37,3 +37,12 @@ that Toobit no longer serves. A genuine 90-day backtest still requires verified
 historical lower-timeframe coverage. Do not treat a shorter archive as a
 90-day dataset, and do not mix another exchange's prices into Toobit results
 without a separately labelled data-source methodology.
+
+
+## Legacy Spot partitions
+
+A legacy `BTC_USDT_SPOT` directory may remain in repository history or older
+checkouts. It is not part of the verified Toobit Futures archive and must not be
+consumed by current FANDOGH signal analysis, research, or backtests. The only
+eligible archive partitions for BTC and XAU are the two `*_USDT_PERPETUAL`
+directories listed above.
