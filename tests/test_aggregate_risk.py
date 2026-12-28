@@ -103,7 +103,7 @@ class PortfolioRiskBudgetTests(unittest.TestCase):
     def setUp(self):
         self.bot = UltimateAI.__new__(UltimateAI)
         self.bot.PAPER_BALANCE = 1000.0
-        self.bot.MAX_AGGREGATE_RISK_PERCENT = 2.0
+        self.bot.MAX_AGGREGATE_RISK_PERCENT = 5.0
         self.bot.risk_engine = SimpleNamespace(max_risk_percent=1.0)
         self.bot.performance = Mock()
         self.bot.performance.records_snapshot.return_value = []
@@ -121,15 +121,25 @@ class PortfolioRiskBudgetTests(unittest.TestCase):
     def test_empty_portfolio_allows_one_percent_per_trade(self):
         result = self.bot.portfolio_risk_budget()
         self.assertEqual(result["available"], 10.0)
-        self.assertEqual(result["aggregate_cap"], 20.0)
+        self.assertEqual(result["aggregate_cap"], 50.0)
+
+    def test_existing_twenty_dollars_of_reserved_risk_still_allows_one_trade(self):
+        self.bot.performance.records_snapshot.return_value = [
+            self.active_record("REVIEW_REQUIRED", 10.0),
+            self.active_record("REVIEW_REQUIRED", 10.0),
+        ]
+        result = self.bot.portfolio_risk_budget()
+        self.assertEqual(result["active_reserved"], 20.0)
+        self.assertEqual(result["aggregate_cap"], 50.0)
+        self.assertEqual(result["available"], 10.0)
 
     def test_existing_position_leaves_residual_portfolio_budget(self):
         self.bot.performance.records_snapshot.return_value = [
-            self.active_record("OPEN", 15.0)
+            self.active_record("OPEN", 45.0)
         ]
         result = self.bot.portfolio_risk_budget()
-        self.assertEqual(result["active_reserved"], 15.0)
-        self.assertEqual(result["open_reserved"], 15.0)
+        self.assertEqual(result["active_reserved"], 45.0)
+        self.assertEqual(result["open_reserved"], 45.0)
         self.assertEqual(result["review_required_reserved"], 0.0)
         self.assertEqual(result["open_count"], 1)
         self.assertEqual(result["review_required_count"], 0)
@@ -213,7 +223,7 @@ class PortfolioRiskBudgetTests(unittest.TestCase):
     def test_full_portfolio_budget_logs_and_rejects_without_releasing_risk(self):
         self.bot.performance.records_snapshot.return_value = [
             self.active_record("OPEN", 10.0),
-            self.active_record("REVIEW_REQUIRED", 10.0),
+            self.active_record("REVIEW_REQUIRED", 40.0),
         ]
         result = self.bot.portfolio_risk_budget()
         self.assertIsNone(result)
