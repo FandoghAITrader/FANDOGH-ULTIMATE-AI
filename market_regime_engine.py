@@ -21,6 +21,9 @@ class MarketRegimeEngine:
         minimum_trend_efficiency=0.35,
         maximum_range_efficiency=0.35,
         maximum_range_ema_spread_atr=0.50,
+        compression_atr_ratio=0.75,
+        compression_max_adx=20.0,
+        compression_max_ema_spread_atr=0.65,
     ):
         self.trend_adx = float(trend_adx)
         self.range_adx = float(range_adx)
@@ -30,6 +33,11 @@ class MarketRegimeEngine:
         self.maximum_range_ema_spread_atr = float(
             maximum_range_ema_spread_atr
         )
+        self.compression_atr_ratio = float(compression_atr_ratio)
+        self.compression_max_adx = float(compression_max_adx)
+        self.compression_max_ema_spread_atr = float(
+            compression_max_ema_spread_atr
+        )
 
         values = (
             self.trend_adx,
@@ -38,6 +46,9 @@ class MarketRegimeEngine:
             self.minimum_trend_efficiency,
             self.maximum_range_efficiency,
             self.maximum_range_ema_spread_atr,
+            self.compression_atr_ratio,
+            self.compression_max_adx,
+            self.compression_max_ema_spread_atr,
         )
         if (
             any(not math.isfinite(value) for value in values)
@@ -46,6 +57,9 @@ class MarketRegimeEngine:
             or not 0 <= self.minimum_trend_efficiency <= 1
             or not 0 <= self.maximum_range_efficiency <= 1
             or self.maximum_range_ema_spread_atr < 0
+            or not 0 < self.compression_atr_ratio < 1
+            or not self.range_adx < self.compression_max_adx < self.trend_adx
+            or self.compression_max_ema_spread_atr <= 0
         ):
             raise ValueError("Invalid market regime configuration")
 
@@ -175,6 +189,17 @@ class MarketRegimeEngine:
             regime = "HIGH_VOLATILITY"
             reasons.append("Current ATR is elevated versus its recent baseline")
         elif (
+            atr_ratio <= self.compression_atr_ratio
+            and adx <= self.compression_max_adx
+            and ema_spread_atr <= self.compression_max_ema_spread_atr
+            and trend_efficiency <= self.maximum_range_efficiency
+        ):
+            regime = "VOLATILITY_COMPRESSION"
+            direction = "UNKNOWN"
+            reasons.append(
+                "Volatility compression detected; breakout direction remains unknown"
+            )
+        elif (
             adx >= self.trend_adx
             and direction in ("BULLISH", "BEARISH")
             and trend_efficiency >= self.minimum_trend_efficiency
@@ -200,5 +225,10 @@ class MarketRegimeEngine:
             "atr_ratio": round(atr_ratio, 4),
             "trend_efficiency": round(trend_efficiency, 4),
             "ema_spread_atr": round(ema_spread_atr, 4),
+            "volatility_state": (
+                "COMPRESSED" if regime == "VOLATILITY_COMPRESSION"
+                else "EXPANDING" if regime == "HIGH_VOLATILITY"
+                else "BASELINE"
+            ),
             "reasons": reasons,
         }
