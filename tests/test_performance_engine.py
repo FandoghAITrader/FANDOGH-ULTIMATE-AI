@@ -524,7 +524,7 @@ class PerformanceEngineTests(unittest.TestCase):
             "market": "BTC/USD",
             "signal": "LONG",
             "strategy": "DAILY_LIMIT_TEST",
-            "timeframe": "4h",
+            "timeframe": "1h",
             "enforce_daily_timeframe_uniqueness": True,
             "risk": {
                 "entry": 100.0,
