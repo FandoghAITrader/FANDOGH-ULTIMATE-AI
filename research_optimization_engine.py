@@ -272,6 +272,60 @@ def evaluate_paper_trade_paths(trades: Iterable[dict], candles_by_key: dict) -> 
             "recorded_exit_candle_time": _timestamp(
                 trade.get("last_evaluated_candle_time")
             ),
+            "recorded_execution": {
+                "created_at": _timestamp(trade.get("created_at")),
+                "closed_at": _timestamp(trade.get("closed_at")),
+                "entry_candle_time": _timestamp(trade.get("entry_candle_time")),
+                "exit_candle_time": _timestamp(trade.get("exit_candle_time")),
+                "candle_interval_ms": (
+                    int(trade["candle_interval_ms"])
+                    if _finite(trade.get("candle_interval_ms")) else None
+                ),
+                "exit_price": (
+                    float(trade["exit_price"])
+                    if _finite(trade.get("exit_price")) else None
+                ),
+                "target_hit_candle_times": (
+                    [_timestamp(value) for value in trade["target_hit_candle_times"]]
+                    if isinstance(trade.get("target_hit_candle_times"), list) else None
+                ),
+            },
+            "instrument_provenance": {
+                "data_source": (
+                    trade.get("market_context", {}).get("data_source")
+                    if isinstance(trade.get("market_context"), dict) else None
+                ),
+                "contract_symbol": (
+                    trade.get("market_context", {}).get("contract_symbol")
+                    if isinstance(trade.get("market_context"), dict) else None
+                ),
+                "instrument_type": (
+                    trade.get("position_size", {}).get("instrument_type")
+                    if isinstance(trade.get("position_size"), dict) else None
+                ),
+                "position_symbol": (
+                    trade.get("position_size", {}).get("symbol")
+                    if isinstance(trade.get("position_size"), dict) else None
+                ),
+                "contract_multiplier": (
+                    float(trade["position_size"]["contract_multiplier"])
+                    if isinstance(trade.get("position_size"), dict)
+                    and _finite(trade["position_size"].get("contract_multiplier"))
+                    else None
+                ),
+            },
+            "final_exit_quote_observation": (
+                {
+                    key: trade["final_exit_quote_observation"].get(key)
+                    for key in (
+                        "status", "observation_type", "quote_side", "quote_price",
+                        "quote_mid", "spread_bps", "book_time",
+                        "book_age_seconds", "quote_delay_after_candle_close_seconds",
+                    )
+                }
+                if isinstance(trade.get("final_exit_quote_observation"), dict)
+                else None
+            ),
             "path_basis": "RECORDED_PAPER_LEVELS_AND_ARCHIVED_OHLC",
             "pnl_simulated": False,
         }
