@@ -74,6 +74,16 @@ class FailureTriageTests(unittest.TestCase):
         self.assertTrue(diagnosis["is_heuristic"])
         self.assertIn("run root test suite", diagnosis["evidence"])
 
+    def test_unclassified_failed_step_does_not_inflate_diagnostic_confidence(self):
+        diagnosis = failure_triage.diagnose_failure(
+            {"name": "Unfamiliar workflow"},
+            [{"name": "job", "conclusion": "failure",
+              "steps": [{"name": "Run opaque command", "conclusion": "failure"}]}],
+        )
+        self.assertEqual(diagnosis["category"], "unknown")
+        self.assertEqual(diagnosis["confidence"], "low")
+        self.assertTrue(diagnosis["evidence"])
+
     def test_issue_body_includes_diagnostic_hypothesis_and_safety_boundary(self):
         run = {"id": 9030, "name": "Regression", "event": "push",
                "head_branch": "main", "head_sha": "abc", "conclusion": "failure"}
