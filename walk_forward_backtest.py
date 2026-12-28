@@ -10,6 +10,7 @@ import pandas as pd
 from risk_engine import RiskEngine
 from position_sizing import calculate_position_size
 from backtest_statistics import evaluate_trade_sample
+from profitability_evidence import evaluate_profitability_evidence
 
 
 class WalkForwardBacktester:
@@ -278,6 +279,7 @@ class WalkForwardBacktester:
                 item.get("net_pnl") is None
                 for item in cost_records
             ),
+            "profitability_evidence": evaluate_profitability_evidence(trades),
         }
 
     @classmethod
