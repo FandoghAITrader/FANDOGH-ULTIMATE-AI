@@ -73,6 +73,9 @@ STOP_WORDS = {
     "crisis", "attack", "attacks", "war", "conflict", "military",
     "sanctions", "bank", "banks", "financial", "energy", "supply",
     "earthquake", "flood", "flooding", "cyberattack", "cyber",
+    "missile", "missiles", "strike", "strikes", "airstrike", "airstrikes",
+    "air", "attack", "attacks", "bombing", "bombings", "invasion",
+    "ceasefire", "hostilities", "embargo", "sanctions", "blockade",
 }
 
 
