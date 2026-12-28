@@ -7,6 +7,11 @@ on:
   schedule:
     - cron: "*/15 * * * *"
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/scripts/execution_watchdog.py"
+      - ".github/workflows/execution-watchdog.yml"
 
 permissions:
   actions: read

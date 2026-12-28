@@ -12,6 +12,7 @@ WORKFLOW_FILE = "run.yml"
 ALERT_TITLE = "[WATCHDOG] FANDOGH scheduled scans need attention"
 STALE_AFTER = timedelta(minutes=20)
 API_ROOT = "https://api.github.com"
+TELEGRAM_DELIVERY_MARKER = "<!-- fandogh-telegram-alert-delivered -->"
 
 
 def parse_timestamp(value):
@@ -139,6 +140,11 @@ def issue_body(incident):
     )
 
 
+def telegram_alert_delivered(body):
+    """Whether the incident notification was confirmed by Telegram."""
+    return TELEGRAM_DELIVERY_MARKER in (body or "")
+
+
 def find_open_alert(repo, token):
     issues = api_request("GET", f"/repos/{repo}/issues?state=open&per_page=100", token)
     return next(
@@ -179,23 +185,35 @@ def main():
     existing = find_open_alert(repo, token)
     if incident is None:
         if existing:
-            api_request(
-                "PATCH", f"/repos/{repo}/issues/{existing['number']}", token,
-                {"state": "closed", "state_reason": "completed"},
-            )
+            # Do not mark the incident recovered until Telegram confirms delivery.
             telegram_send(
                 "✅ فندق: چرخه زمان‌بندی‌شده PAPER دوباره سالم اجرا شده است. هشدار قبلی بسته شد.",
                 os.getenv("BOT_TOKEN"), os.getenv("CHAT_ID"),
+            )
+            api_request(
+                "PATCH", f"/repos/{repo}/issues/{existing['number']}", token,
+                {"state": "closed", "state_reason": "completed"},
             )
         print("FANDOGH watchdog: no active incident.")
         return
 
     body = issue_body(incident)
     if existing:
+        if not telegram_alert_delivered(existing.get("body")):
+            # Retry a previously failed Telegram delivery instead of suppressing it.
+            message = (
+                "🚨 هشدار سلامت فندق آلتیمیت\n"
+                f"{incident['detail']}\n"
+                f"آخرین اجرا: {incident.get('created_at') or 'پیدا نشد'}\n"
+                f"وضعیت: {incident['conclusion']}\n"
+                f"جزئیات: {existing.get('html_url') or incident['url']}"
+            )
+            telegram_send(message, os.getenv("BOT_TOKEN"), os.getenv("CHAT_ID"))
+        body += "\n\n" + TELEGRAM_DELIVERY_MARKER
         api_request(
             "PATCH", f"/repos/{repo}/issues/{existing['number']}", token, {"body": body}
         )
-        print("FANDOGH watchdog: existing incident updated; duplicate alert suppressed.")
+        print("FANDOGH watchdog: incident updated; Telegram delivery confirmed.")
         return
 
     issue = api_request(
@@ -210,6 +228,10 @@ def main():
         f"جزئیات: {issue.get('html_url') or incident['url']}"
     )
     telegram_send(message, os.getenv("BOT_TOKEN"), os.getenv("CHAT_ID"))
+    api_request(
+        "PATCH", f"/repos/{repo}/issues/{issue['number']}", token,
+        {"body": body + "\n\n" + TELEGRAM_DELIVERY_MARKER},
+    )
     print("FANDOGH watchdog: incident opened and Telegram alert sent.")
 
 
