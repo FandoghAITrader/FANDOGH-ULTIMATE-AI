@@ -151,22 +151,24 @@ def evaluate_orderbook_archive_health(scheduled_runs, now=None):
         or datetime.min.replace(tzinfo=timezone.utc),
         reverse=True,
     )
-    latest = candidates[0] if candidates else None
+    # A queued or running recovery must not close an existing incident.
+    completed = [item for item in candidates if item.get("status") == "completed"]
+    latest = completed[0] if completed else None
     repo = os.getenv("GITHUB_REPOSITORY", "FandoghAITrader/FANDOGH-ULTIMATE-AI")
     if latest is None:
         return {
             "kind": "orderbook_missing_schedule", "run_id": None,
             "created_at": None, "conclusion": "no scheduled order-book runs found",
             "url": f"https://github.com/{repo}/actions/workflows/{ORDERBOOK_WORKFLOW_FILE}",
-            "detail": "هیچ اجرای زمان‌بندی‌شده‌ای برای آرشیو دفتر سفارش Futures توبیت پیدا نشد.",
+            "detail": "هیچ اجرای موفقی برای آرشیو دفتر سفارش Futures توبیت پیدا نشد.",
         }
     created = parse_timestamp(latest.get("created_at"))
     age = now - created if created else None
     conclusion = latest.get("conclusion") or latest.get("status") or "unknown"
     if latest.get("status") == "completed" and conclusion != "success":
-        kind, detail = "orderbook_failed_run", "آخرین اجرای زمان‌بندی‌شدهٔ آرشیو دفتر سفارش Futures توبیت ناموفق بوده است."
+        kind, detail = "orderbook_failed_run", "آخرین اجرای آرشیو دفتر سفارش Futures توبیت ناموفق بوده است."
     elif age is None or age > ORDERBOOK_STALE_AFTER:
-        kind, detail = "orderbook_stale_schedule", "از آخرین اجرای زمان‌بندی‌شدهٔ آرشیو دفتر سفارش Futures توبیت بیش از ۲۰ دقیقه گذشته است."
+        kind, detail = "orderbook_stale_schedule", "از آخرین اجرای موفق آرشیو دفتر سفارش Futures توبیت بیش از ۱۲ دقیقه گذشته است."
     else:
         return None
     return {
