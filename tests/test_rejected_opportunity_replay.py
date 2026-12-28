@@ -30,15 +30,46 @@ def candle(ts, o, h, l, c):
 class RejectedOpportunityReplayTests(unittest.TestCase):
     def test_long_target_sequence(self):
         result = replay_rejected_opportunity(setup(), [
-            candle(2000, 100, 106, 99, 105),
-            candle(3000, 105, 111, 104, 110),
+            candle(2000, 100, 104, 99, 103),
+            candle(3000, 103, 106, 102, 105),
+            candle(4000, 105, 111, 104, 110),
         ])
         self.assertEqual(result["outcome"], "TP2")
         self.assertEqual(result["targets_hit"], [1, 2])
 
     def test_short_stop(self):
-        result = replay_rejected_opportunity(setup("SHORT"), [candle(2000, 100, 106, 99, 104)])
+        result = replay_rejected_opportunity(setup("SHORT"), [
+            candle(2000, 100, 101, 99, 100),
+            candle(3000, 100, 106, 99, 104),
+        ])
         self.assertEqual(result["outcome"], "STOP_LOSS")
+
+    def test_targets_before_entry_do_not_count_as_a_trade(self):
+        result = replay_rejected_opportunity(setup(), [
+            candle(2000, 108, 112, 106, 110),
+            candle(3000, 110, 115, 107, 112),
+        ])
+        self.assertEqual(result["outcome"], "ENTRY_NOT_TRIGGERED")
+        self.assertFalse(result["entry_triggered"])
+        self.assertEqual(result["targets_hit"], [])
+
+    def test_entry_and_target_in_same_candle_is_ambiguous(self):
+        result = replay_rejected_opportunity(setup(), [
+            candle(2000, 103, 106, 99, 105),
+        ])
+        self.assertEqual(result["outcome"], "AMBIGUOUS")
+        self.assertTrue(result["entry_triggered"])
+        self.assertTrue(result["ambiguous"])
+
+    def test_entry_then_target_on_later_candle_is_counted(self):
+        result = replay_rejected_opportunity(setup(), [
+            candle(2000, 102, 104, 99, 103),
+            candle(3000, 103, 106, 102, 105),
+            candle(4000, 105, 111, 104, 110),
+        ])
+        self.assertEqual(result["outcome"], "TP2")
+        self.assertTrue(result["entry_triggered"])
+        self.assertEqual(result["targets_hit"], [1, 2])
 
     def test_same_candle_stop_and_first_target_is_ambiguous(self):
         result = replay_rejected_opportunity(setup(), [candle(2000, 100, 106, 94, 101)])
