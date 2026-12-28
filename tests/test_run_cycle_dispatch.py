@@ -363,6 +363,78 @@ class RunCycleDispatchTests(unittest.TestCase):
         self.assertEqual(run_cycle.register_approved_candidates(self.bot, [candidate]), [])
         self.bot.register_and_send.assert_not_called()
 
+    def test_occupied_global_slot_surfaces_best_candidate_as_deduplicated_watch_only(self):
+        from datetime import datetime, timezone
+
+        audit_record = Mock()
+        slot_check = Mock(return_value=False)
+        self.bot.opportunity_audit = SimpleNamespace(
+            record=audit_record,
+            has_timeframe_slot_status=slot_check,
+        )
+        self.bot.performance.records_snapshot.return_value = [{
+            "id": 31,
+            "market": "BTC/USD",
+            "timeframe": "4h",
+            "status": "OPEN",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }]
+        lower = {
+            "market": "BTC/USD", "signal": "LONG", "quality_score": 82.0,
+            "timeframe": "4h", "signal_candle_time": int(time.time() * 1000),
+            "risk": {"entry": 50000, "stop_loss": 49000,
+                     "take_profits": [51000, 52000, 53000]},
+        }
+        best = {
+            "market": "XAU/USD", "signal": "SHORT", "quality_score": 94.0,
+            "timeframe": "4h", "signal_candle_time": int(time.time() * 1000),
+            "risk": {"entry": 2000, "stop_loss": 2020,
+                     "take_profits": [1980, 1960, 1940]},
+        }
+
+        registered = run_cycle.register_approved_candidates(self.bot, [lower, best])
+
+        self.assertEqual(registered, [])
+        self.bot.register_and_send.assert_not_called()
+        self.bot.telegram.send_status.assert_called_once()
+        message = self.bot.telegram.send_status.call_args.args[0]
+        self.assertIn("WATCH ONLY", message)
+        self.assertIn("XAU/USD", message)
+        self.assertIn("94.0/100", message)
+        self.assertIn("سهمیه جهانی 4h", message)
+        self.assertIn("هیچ معامله یا ریسک PAPER ثبت نمی‌شود", message)
+        slot_check.assert_called_once()
+        statuses = [call.args[3] for call in audit_record.call_args_list]
+        self.assertIn("RANKED_SLOT_BLOCKED_WATCH_ONLY", statuses)
+        self.assertIn("WATCH_ONLY_SENT", statuses)
+
+    def test_occupied_global_slot_suppresses_duplicate_watch_only_alert(self):
+        from datetime import datetime, timezone
+
+        self.bot.opportunity_audit = SimpleNamespace(
+            record=Mock(),
+            has_timeframe_slot_status=Mock(return_value=True),
+        )
+        self.bot.performance.records_snapshot.return_value = [{
+            "id": 32,
+            "market": "BTC/USD",
+            "timeframe": "1h",
+            "status": "OPEN",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }]
+        candidate = {
+            "market": "XAU/USD", "signal": "SHORT", "quality_score": 90.0,
+            "timeframe": "1h", "signal_candle_time": int(time.time() * 1000),
+            "risk": {"entry": 2000, "stop_loss": 2020,
+                     "take_profits": [1980, 1960, 1940]},
+        }
+
+        registered = run_cycle.register_approved_candidates(self.bot, [candidate])
+
+        self.assertEqual(registered, [])
+        self.bot.register_and_send.assert_not_called()
+        self.bot.telegram.send_status.assert_not_called()
+
     def test_daily_slot_blocker_log_identifies_the_exact_record(self):
         from datetime import datetime, timezone
 
