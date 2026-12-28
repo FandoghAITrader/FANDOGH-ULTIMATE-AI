@@ -60,6 +60,30 @@ _EXCHANGE_INFO_CACHE = {
 }
 
 
+EXPECTED_PERPETUAL_SYMBOLS = {
+    "BTC/USD": "BTC-SWAP-USDT",
+    "XAU/USD": "XAU-SWAP-USDT",
+}
+
+
+def require_perpetual_market_config(market):
+    """Fail closed unless the configured feed is the exact approved Toobit contract."""
+    expected_symbol = EXPECTED_PERPETUAL_SYMBOLS.get(market)
+    config = MARKET_SYMBOLS.get(market)
+    if expected_symbol is None or not isinstance(config, dict):
+        raise ValueError(f"Unsupported perpetual market: {market}")
+    if (
+        config.get("source") != "TOOBIT_PERPETUAL"
+        or config.get("symbol") != expected_symbol
+        or not expected_symbol.endswith("-SWAP-USDT")
+    ):
+        raise ValueError(
+            f"{market}: only the exact approved Toobit USDT perpetual symbol "
+            f"{expected_symbol} is allowed"
+        )
+    return config
+
+
 def fetch_exchange_info(force_refresh=False):
     """Fetch and briefly cache Toobit's public symbol trading rules."""
     now = time.monotonic()
@@ -1017,7 +1041,7 @@ def fetch_toobit(market, interval=MAIN_INTERVAL, limit=500):
     if interval not in INTERVALS:
         raise ValueError(f"Unsupported interval: {interval}")
 
-    config = MARKET_SYMBOLS[market]
+    config = require_perpetual_market_config(market)
 
     # Live scans run frequently; transient network/rate-limit failures must
     # not discard an otherwise recoverable market cycle. Reuse the bounded
@@ -1129,7 +1153,7 @@ def fetch_historical_toobit(
     if max_pages < 1:
         raise ValueError("max_pages must be positive")
 
-    config = MARKET_SYMBOLS[market]
+    config = require_perpetual_market_config(market)
     interval_ms = INTERVALS[interval]
     cursor = start_time_ms
     pages = 0
@@ -1314,8 +1338,8 @@ def fetch_market_data():
                     f"({age_minutes:.1f} minutes)"
                 )
 
-            # A signal is not allowed unless the current exchange tick size
-            # for this exact spot/contract symbol is available and valid.
+            # A signal is not allowed unless current exchange tick size
+            # for this exact approved perpetual contract is available and valid.
             trading_rules = fetch_market_rules(market)
             tick_size = float(trading_rules["tick_size"])
 
