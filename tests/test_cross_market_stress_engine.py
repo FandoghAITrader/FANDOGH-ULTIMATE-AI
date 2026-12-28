@@ -15,6 +15,7 @@ class CrossMarketStressEngineTests(unittest.TestCase):
         times = 1_700_000_100_000 + np.arange(61, dtype=np.int64) * 900_000
         times[-1] += offset
         close = np.full(61, 100.0)
+        open_price = close.copy()
         high = close + 0.1
         low = close - 0.1
         if spike:
@@ -28,6 +29,7 @@ class CrossMarketStressEngineTests(unittest.TestCase):
             ),
             "candles": pd.DataFrame({
                 "time": times,
+                "open": open_price,
                 "high": high,
                 "low": low,
                 "close": close,
@@ -59,6 +61,18 @@ class CrossMarketStressEngineTests(unittest.TestCase):
             "BTC/USD": self.payload("BTC/USD", spike=2.0),
             "XAU/USD": self.payload("XAU/USD", spike=2.0),
         })
+        self.assertEqual(result["status"], "HALT")
+        self.assertEqual(result["risk_multiplier"], 0.0)
+
+    def test_synchronized_opening_gaps_are_detected_as_systemic_stress(self):
+        btc = self.payload("BTC/USD")
+        xau = self.payload("XAU/USD")
+        for payload in (btc, xau):
+            last = payload["candles"].index[-1]
+            payload["candles"].loc[last, ["open", "high", "low", "close"]] = [
+                102.0, 102.1, 101.9, 102.0
+            ]
+        result = self.engine.analyze({"BTC/USD": btc, "XAU/USD": xau})
         self.assertEqual(result["status"], "HALT")
         self.assertEqual(result["risk_multiplier"], 0.0)
 
@@ -124,6 +138,16 @@ class CrossMarketStressEngineTests(unittest.TestCase):
         })
         self.assertEqual(result["status"], "UNKNOWN")
         self.assertIn("off the 15m UTC grid", result["reasons"][0])
+
+    def test_open_outside_high_low_is_unknown(self):
+        btc = self.payload("BTC/USD")
+        btc["candles"].loc[btc["candles"].index[-1], "open"] = 101.0
+        result = self.engine.analyze({
+            "BTC/USD": btc,
+            "XAU/USD": self.payload("XAU/USD"),
+        })
+        self.assertEqual(result["status"], "UNKNOWN")
+        self.assertIn("invalid candle structure", result["reasons"][0])
 
     def test_close_outside_high_low_is_unknown(self):
         btc = self.payload("BTC/USD")
