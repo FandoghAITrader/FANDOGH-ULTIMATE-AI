@@ -381,6 +381,10 @@ class UltimateAI:
             return None
 
         active_reserved = 0.0
+        open_reserved = 0.0
+        review_required_reserved = 0.0
+        open_count = 0
+        review_required_count = 0
         active_positions = []
         for record in records:
             if (
@@ -414,6 +418,12 @@ class UltimateAI:
 
             reserved = float(reserved)
             active_reserved += reserved
+            if record.get("status") == "OPEN":
+                open_reserved += reserved
+                open_count += 1
+            else:
+                review_required_reserved += reserved
+                review_required_count += 1
             active_positions.append({
                 "id": record.get("id"),
                 "market": record.get("market", "UNKNOWN"),
@@ -436,10 +446,16 @@ class UltimateAI:
             })
 
         logger.info(
-            "PORTFOLIO RISK SNAPSHOT | active_positions=%d reserved=%.4f cap=%.4f",
+            "PORTFOLIO RISK SNAPSHOT | active_positions=%d reserved=%.4f cap=%.4f "
+            "open_count=%d open_reserved=%.4f "
+            "review_required_count=%d review_required_reserved=%.4f",
             len(active_positions),
             active_reserved,
             aggregate_cap,
+            open_count,
+            open_reserved,
+            review_required_count,
+            review_required_reserved,
         )
         for position in active_positions:
             logger.info(
@@ -468,14 +484,24 @@ class UltimateAI:
         available = min(per_trade_cap, remaining)
         if available <= 0.005:
             logger.info(
-                "No portfolio risk budget remains: active=%.4f cap=%.4f",
+                "No portfolio risk budget remains: active=%.4f cap=%.4f "
+                "open_count=%d open_reserved=%.4f "
+                "review_required_count=%d review_required_reserved=%.4f",
                 active_reserved,
                 aggregate_cap,
+                open_count,
+                open_reserved,
+                review_required_count,
+                review_required_reserved,
             )
             return None
 
         return {
-            "active_reserved": active_reserved,
+            "active_reserved": round(active_reserved, 4),
+            "open_reserved": round(open_reserved, 4),
+            "review_required_reserved": round(review_required_reserved, 4),
+            "open_count": open_count,
+            "review_required_count": review_required_count,
             "aggregate_cap": aggregate_cap,
             "available": round(available, 2),
             "active_positions": active_positions,
