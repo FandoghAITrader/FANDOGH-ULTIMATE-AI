@@ -15,6 +15,10 @@ WATCHED = {
     "FANDOGH Failure Triage": 30 * 60,
     "Toobit Perpetual Order Book Archive": 15 * 60,
     "Toobit Low-Timeframe Candle Archive": 30 * 60,
+    "Toobit Archive Integrity Audit": 26 * 60 * 60,
+}
+WORKFLOW_EVENTS = {
+    "Toobit Archive Integrity Audit": {"schedule", "workflow_run"},
 }
 USER_AGENT = "FANDOGH-SENTINEL-X"
 
@@ -51,7 +55,7 @@ def build_checks(runs, now=None):
             run for run in runs
             if run.get("name") == name
             and run.get("head_branch") == "main"
-            and run.get("event") == "schedule"
+            and run.get("event") in WORKFLOW_EVENTS.get(name, {"schedule"})
         ]
         latest = max(
             candidates,
@@ -80,7 +84,8 @@ def build_checks(runs, now=None):
             "observed_at": created.isoformat() if created else None,
             "max_age_seconds": max_age,
             "detail": (
-                f"latest scheduled run status={latest.get('status')}, "
+                f"latest qualifying run event={latest.get('event')}, "
+                f"status={latest.get('status')}, "
                 f"conclusion={conclusion}, age_seconds={age}, "
                 f"run_id={latest.get('id')}"
             ),
