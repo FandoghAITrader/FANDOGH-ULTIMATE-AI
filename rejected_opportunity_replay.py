@@ -9,6 +9,11 @@ from datetime import datetime, timezone
 
 SUPPORTED_MARKETS = {"BTC/USD", "XAU/USD"}
 SUPPORTED_SOURCE = "TOOBIT_PERPETUAL"
+SUPPORTED_CONTRACTS = {
+    "BTC/USD": "BTC-SWAP-USDT",
+    "XAU/USD": "XAU-SWAP-USDT",
+}
+SUPPORTED_INSTRUMENT_TYPE = "USDT_PERPETUAL"
 
 
 def _number(value, name):
@@ -59,8 +64,13 @@ def replay_rejected_opportunity(opportunity, forward_candles, max_candles=96):
         raise ValueError("unsupported market")
     if opportunity.get("data_source") != SUPPORTED_SOURCE:
         raise ValueError("replay requires Toobit perpetual provenance")
-    if opportunity.get("instrument_type") not in ("PERPETUAL", "USDT_PERPETUAL"):
-        raise ValueError("replay requires a perpetual instrument")
+    if opportunity.get("instrument_type") != SUPPORTED_INSTRUMENT_TYPE:
+        raise ValueError("replay requires a Toobit USDT perpetual instrument")
+    expected_contract = SUPPORTED_CONTRACTS[opportunity["market"]]
+    if opportunity.get("contract_symbol") != expected_contract:
+        raise ValueError("replay requires the exact configured Toobit contract")
+    if opportunity.get("mode") != "PAPER_ONLY":
+        raise ValueError("replay is restricted to PAPER_ONLY opportunities")
     if not isinstance(max_candles, int) or isinstance(max_candles, bool) or max_candles < 1:
         raise ValueError("max_candles must be a positive integer")
 
@@ -97,6 +107,7 @@ def replay_rejected_opportunity(opportunity, forward_candles, max_candles=96):
         "direction": direction,
         "data_source": SUPPORTED_SOURCE,
         "instrument_type": opportunity["instrument_type"],
+        "contract_symbol": expected_contract,
         "decision_time": decision_ts,
         "entry": entry,
         "stop_loss": stop,
