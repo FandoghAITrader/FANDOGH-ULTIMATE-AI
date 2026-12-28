@@ -113,7 +113,18 @@ class CrossMarketStressEngineTests(unittest.TestCase):
     def test_missing_market_data_is_unknown_not_normal(self):
         result = self.engine.analyze({"BTC/USD": self.payload("BTC/USD")})
         self.assertEqual(result["status"], "UNKNOWN")
-        self.assertEqual(result["risk_multiplier"], 1.0)
+        self.assertEqual(result["risk_multiplier"], 0.75)
+
+    def test_irregular_recent_candle_cadence_is_unknown(self):
+        btc = self.payload("BTC/USD")
+        btc["candles"].loc[btc["candles"].index[-2], "time"] -= 900_000
+        result = self.engine.analyze({
+            "BTC/USD": btc,
+            "XAU/USD": self.payload("XAU/USD"),
+        })
+        self.assertEqual(result["status"], "UNKNOWN")
+        self.assertEqual(result["risk_multiplier"], 0.75)
+        self.assertIn("irregular 15m candle", result["reasons"][0])
 
 
 if __name__ == "__main__":
