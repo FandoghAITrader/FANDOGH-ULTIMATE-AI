@@ -914,9 +914,9 @@ def fetch_historical_mark_prices(market, start_time_ms, end_time_ms, interval="1
 
 
 def load_archived_mark_price_history(
-    market, start_time_ms, end_time_ms, root="data/mark_price_history"
+    market, start_time_ms, end_time_ms, root="data/mark_price_history", interval="15m"
 ):
-    """Load exact Toobit 15m perpetual mark candles from the local archive."""
+    """Load exact Toobit 1m or 15m perpetual mark candles from the local archive."""
     archive_keys = {
         "BTC/USD": "BTC_USDT_PERPETUAL",
         "XAU/USD": "XAU_USDT_PERPETUAL",
@@ -928,15 +928,17 @@ def load_archived_mark_price_history(
     if end_time_ms < start_time_ms:
         raise ValueError("Mark-price archive end precedes start")
 
-    interval_ms = 900_000
+    if interval not in ("1m", "15m"):
+        raise ValueError("Mark-price archive interval must be 1m or 15m")
+    interval_ms = 60_000 if interval == "1m" else 900_000
     symbol = MARKET_SYMBOLS[market]["symbol"]
-    directory = Path(root) / archive_keys[market] / "15m"
+    directory = Path(root) / archive_keys[market] / interval
     candles_by_time = {}
     if not directory.exists():
         return {
             "market": market,
             "symbol": symbol,
-            "interval": "15m",
+            "interval": interval,
             "candles": [],
             "coverage_start_time": None,
             "coverage_end_time": None,
@@ -980,7 +982,7 @@ def load_archived_mark_price_history(
                     "open": open_price,
                     "close": close,
                     "symbol": symbol,
-                    "interval": "15m",
+                    "interval": interval,
                 }
                 existing = candles_by_time.get(timestamp)
                 if existing and not np.isclose(
@@ -999,7 +1001,7 @@ def load_archived_mark_price_history(
     return {
         "market": market,
         "symbol": symbol,
-        "interval": "15m",
+        "interval": interval,
         "candles": candles,
         "coverage_start_time": candles[0]["time"] if candles else None,
         "coverage_end_time": candles[-1]["time"] if candles else None,
