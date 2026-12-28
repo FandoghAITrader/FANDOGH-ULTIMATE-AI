@@ -125,6 +125,56 @@ class OpportunityAuditTests(unittest.TestCase):
             self.assertEqual(stored["replay_result"]["outcome"], "TP3")
             self.assertEqual(audit.replay_summary()["outcome_counts"], {"TP3": 1})
 
+    def test_forward_capture_rejects_candles_overlapping_decision_candle(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "opportunities.json"
+            audit = OpportunityAudit(str(path))
+            decision_time = 1700000000000
+            plan = {
+                "market": "BTC/USD", "direction": "LONG", "timeframe": "1h",
+                "data_source": "TOOBIT_PERPETUAL",
+                "instrument_type": "USDT_PERPETUAL",
+                "contract_symbol": "BTC-SWAP-USDT",
+                "mode": "PAPER_ONLY",
+                "decision_time": decision_time,
+                "entry": 100.0, "stop_loss": 90.0,
+                "take_profits": [110.0, 120.0, 130.0],
+            }
+            audit.record(
+                "BTC/USD", "LONG", decision_time,
+                "REJECTED_MARKET_STRESS", "stress",
+                timeframe="1h", replay_plan=plan,
+            )
+
+            # This candle is fully closed now, but it began before the
+            # decision candle closed and therefore overlaps pre-decision data.
+            overlapping = {
+                "time": decision_time + 1_800_000,
+                "open": 100, "high": 102, "low": 99, "close": 101,
+            }
+            rejected = audit.capture_forward_candles(
+                "BTC/USD", "1h", [overlapping],
+                data_source="TOOBIT_PERPETUAL",
+                instrument_type="USDT_PERPETUAL",
+                completed_before_ms=decision_time + 7_200_000,
+            )
+            self.assertEqual(rejected["captured"], 0)
+
+            # The first candle beginning at the decision candle's close is valid.
+            first_forward = dict(overlapping, time=decision_time + 3_600_000)
+            accepted = audit.capture_forward_candles(
+                "BTC/USD", "1h", [first_forward],
+                data_source="TOOBIT_PERPETUAL",
+                instrument_type="USDT_PERPETUAL",
+                completed_before_ms=decision_time + 7_200_000,
+            )
+            self.assertEqual(accepted["captured"], 1)
+            stored = json.loads(path.read_text(encoding="utf-8"))[0]
+            self.assertEqual(
+                stored["replay_candles"][0]["timestamp"],
+                decision_time + 3_600_000,
+            )
+
     def test_forward_capture_waits_until_candle_is_fully_closed(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "opportunities.json"
