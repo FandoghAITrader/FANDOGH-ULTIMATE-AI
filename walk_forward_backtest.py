@@ -14,6 +14,7 @@ from profitability_evidence import evaluate_profitability_evidence
 from signal_context_diagnostics import summarize_signal_context
 from execution_cost_engine import ExecutionCostEngine
 from orderbook_archive_loader import load_orderbook_snapshot
+from orderbook_observation_diagnostics import summarize_orderbook_observations
 
 
 class WalkForwardBacktester:
@@ -593,6 +594,7 @@ class WalkForwardBacktester:
             "summary_by_strategy": self._summarize_by_strategy(all_trades),
             "summary_by_execution_class": self._summarize_by_execution_class(all_trades),
             "signal_context_diagnostics": summarize_signal_context(all_trades),
+            "orderbook_observation_diagnostics": summarize_orderbook_observations(all_trades),
             "folds": folds,
             "trades": all_trades,
         }
