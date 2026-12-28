@@ -5,7 +5,7 @@ on:
     workflows: ["FANDOGH ULTIMATE AI", "Toobit Low-Timeframe Candle Archive", "Toobit Perpetual Order Book Archive"]
     types: [completed]
   schedule:
-    - cron: "*/15 * * * *"
+    - cron: "*/5 * * * *"
   workflow_dispatch:
   push:
     branches: [main]
@@ -14,7 +14,7 @@ on:
       - ".github/workflows/execution-watchdog.yml"
 
 permissions:
-  actions: read
+  actions: write
   contents: read
   issues: write
 
