@@ -282,7 +282,7 @@ class ComponentPipelineIntegrationTests(unittest.TestCase):
         self.assertIn("TP1:", message)
         self.assertIn("TP2:", message)
         self.assertIn("TP3:", message)
-        self.assertEqual(len(message.splitlines()), 19)
+        self.assertEqual(len(message.splitlines()), 20)
 
         self.assertEqual(payload["risk"]["mode"], "PAPER_ONLY")
         self.assertEqual(len(payload["risk"]["take_profits"]), 3)
