@@ -1,5 +1,7 @@
+import csv
 import logging
 import time
+from pathlib import Path
 import requests
 import pandas as pd
 import numpy as np
@@ -906,6 +908,101 @@ def fetch_historical_mark_prices(market, start_time_ms, end_time_ms, interval="1
         "coverage_start_time": candles[0]["time"] if candles else None,
         "coverage_end_time": candles[-1]["time"] if candles else None,
         "source": "TOOBIT_HISTORICAL_MARK_PRICE_KLINES",
+    }
+
+
+def load_archived_mark_price_history(
+    market, start_time_ms, end_time_ms, root="data/mark_price_history"
+):
+    """Load exact Toobit 15m perpetual mark candles from the local archive."""
+    archive_keys = {
+        "BTC/USD": "BTC_USDT_PERPETUAL",
+        "XAU/USD": "XAU_USDT_PERPETUAL",
+    }
+    if market not in archive_keys or market not in MARKET_SYMBOLS:
+        raise ValueError(f"Unsupported mark-price archive market: {market}")
+    if MARKET_SYMBOLS[market]["source"] != "TOOBIT_PERPETUAL":
+        raise ValueError("Mark-price archive is restricted to perpetual markets")
+    if end_time_ms < start_time_ms:
+        raise ValueError("Mark-price archive end precedes start")
+
+    interval_ms = 900_000
+    symbol = MARKET_SYMBOLS[market]["symbol"]
+    directory = Path(root) / archive_keys[market] / "15m"
+    candles_by_time = {}
+    if not directory.exists():
+        return {
+            "market": market,
+            "symbol": symbol,
+            "interval": "15m",
+            "candles": [],
+            "coverage_start_time": None,
+            "coverage_end_time": None,
+            "gap_count": 0,
+            "source": "TOOBIT_PERPETUAL_MARK_PRICE_ARCHIVE",
+        }
+
+    for path in sorted(directory.glob("*.csv")):
+        with path.open("r", newline="", encoding="utf-8") as handle:
+            reader = csv.DictReader(handle)
+            expected_fields = ("time", "open", "high", "low", "close")
+            if tuple(reader.fieldnames or ()) != expected_fields:
+                raise ValueError(f"Invalid mark-price archive header: {path}")
+            for row in reader:
+                try:
+                    timestamp = int(row["time"])
+                    open_price, high, low, close = (
+                        float(row[key]) for key in ("open", "high", "low", "close")
+                    )
+                except (KeyError, TypeError, ValueError, OverflowError) as error:
+                    raise ValueError(
+                        f"Malformed mark-price archive row: {path}"
+                    ) from error
+                values = (open_price, high, low, close)
+                if (
+                    timestamp <= 0 or timestamp % interval_ms != 0
+                    or not all(np.isfinite(value) and value > 0 for value in values)
+                    or high < low or high < max(open_price, close)
+                    or low > min(open_price, close)
+                ):
+                    raise ValueError(f"Invalid mark-price archive candle: {path}")
+                partition_day = time.strftime(
+                    "%Y-%m-%d", time.gmtime(timestamp / 1000)
+                )
+                if path.stem != partition_day:
+                    raise ValueError(f"Wrong UTC mark-price archive partition: {path}")
+                if not start_time_ms <= timestamp <= end_time_ms:
+                    continue
+                candle = {
+                    "time": timestamp,
+                    "open": open_price,
+                    "close": close,
+                    "symbol": symbol,
+                    "interval": "15m",
+                }
+                existing = candles_by_time.get(timestamp)
+                if existing and not np.isclose(
+                    existing["open"], open_price, rtol=1e-12, atol=1e-12
+                ):
+                    raise ValueError(
+                        f"Conflicting archived mark prices at {timestamp}"
+                    )
+                candles_by_time[timestamp] = candle
+
+    candles = [candles_by_time[key] for key in sorted(candles_by_time)]
+    gap_count = sum(
+        1 for previous, current in zip(candles, candles[1:])
+        if current["time"] - previous["time"] != interval_ms
+    )
+    return {
+        "market": market,
+        "symbol": symbol,
+        "interval": "15m",
+        "candles": candles,
+        "coverage_start_time": candles[0]["time"] if candles else None,
+        "coverage_end_time": candles[-1]["time"] if candles else None,
+        "gap_count": gap_count,
+        "source": "TOOBIT_PERPETUAL_MARK_PRICE_ARCHIVE",
     }
 
 
