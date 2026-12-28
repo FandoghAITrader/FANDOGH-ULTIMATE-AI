@@ -196,9 +196,14 @@ class OpportunityAudit:
                     or target.get("replay_result") is not None
                 ):
                     continue
+                expected_symbol = {
+                    "BTC/USD": "BTC-SWAP-USDT",
+                    "XAU/USD": "XAU-SWAP-USDT",
+                }[market]
                 if (
                     plan.get("data_source") != "TOOBIT_PERPETUAL"
                     or plan.get("instrument_type") != "USDT_PERPETUAL"
+                    or plan.get("contract_symbol") != expected_symbol
                 ):
                     continue
                 try:
