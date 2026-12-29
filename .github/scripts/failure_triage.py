@@ -196,7 +196,10 @@ def fetch_failed_job_log_excerpt(repo, jobs, token):
         except (HTTPError, URLError, OSError, ValueError, RuntimeError,
                 EOFError, zipfile.BadZipFile, zlib.error):
             continue
-    return redact_log_excerpt("\n".join(excerpts))[:MAX_TOTAL_LOG_BYTES]
+    redacted = redact_log_excerpt("\n".join(excerpts))
+    # Bound encoded bytes, not Unicode code points: malformed UTF-8 can expand
+    # after replacement decoding and exceed the raw archive byte budget.
+    return redacted.encode("utf-8")[:MAX_TOTAL_LOG_BYTES].decode("utf-8", errors="ignore")
 
 def issue_title(run):
     name = run.get("name") or run.get("path") or "GitHub Actions workflow"
