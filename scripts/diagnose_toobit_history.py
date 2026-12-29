@@ -5,6 +5,8 @@ from datetime import datetime, timezone
 
 import requests
 
+from market_data import TIMEFRAME_MIN_CANDLES, fetch_toobit
+
 URL = "https://api.toobit.com/quote/v1/klines"
 SYMBOLS = {"BTC/USD": "BTC-SWAP-USDT", "XAU/USD": "XAU-SWAP-USDT"}
 INTERVALS = {"5m": 300_000, "15m": 900_000}
@@ -91,6 +93,42 @@ def main():
             latest_end = (now_ms // interval_ms) * interval_ms
             probe(symbol, interval, interval_ms, "latest_1000", latest_start, latest_end)
             probe(symbol, interval, interval_ms, "latest_without_time_range")
+
+
+    # Exercise the exact production live-fetch path, not only raw endpoint probes.
+    # This is read-only and verifies the 250-candle 15m warmup on approved Futures.
+    failures = []
+    for market, symbol in SYMBOLS.items():
+        try:
+            frame = fetch_toobit(market, interval="15m", limit=500)
+            result = {
+                "probe": "production_live_fetch",
+                "market": market,
+                "symbol": symbol,
+                "interval": "15m",
+                "status": "OK",
+                "candles": len(frame),
+                "minimum_required": TIMEFRAME_MIN_CANDLES["15m"],
+                "first_candle_ms": int(frame["time"].iloc[0]),
+                "last_candle_ms": int(frame["time"].iloc[-1]),
+                "source": "TOOBIT_USDT_PERPETUAL",
+            }
+            print(json.dumps(result, sort_keys=True))
+            if len(frame) < TIMEFRAME_MIN_CANDLES["15m"]:
+                failures.append(f"{market}: only {len(frame)} candles")
+        except Exception as error:
+            message = f"{market}: {type(error).__name__}: {error}"
+            failures.append(message)
+            print(json.dumps({
+                "probe": "production_live_fetch",
+                "market": market,
+                "symbol": symbol,
+                "interval": "15m",
+                "status": "ERROR",
+                "error": message,
+            }, sort_keys=True))
+    if failures:
+        raise RuntimeError("Production Futures candle smoke test failed: " + " | ".join(failures))
 
 
 if __name__ == "__main__":
