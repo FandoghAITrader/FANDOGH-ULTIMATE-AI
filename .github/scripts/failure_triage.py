@@ -95,10 +95,10 @@ def redact_log_excerpt(value):
     """Bound diagnostic logs and redact common credential/token shapes."""
     text = str(value or "")[-50_000:]
     patterns = (
-        (r"(?i)(authorization\\s*:\\s*(?:bearer|token)\\s+)[^\\s]+", r"\\1[REDACTED]"),
-        (r"(?i)((?:token|api[_-]?key|secret|password)\\s*[=:]\\s*)[^\\s,;]+", r"\\1[REDACTED]"),
-        (r"\\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\\b", "[REDACTED_GITHUB_TOKEN]"),
-        (r"\\b[0-9]{6,}:[A-Za-z0-9_-]{20,}\\b", "[REDACTED_BOT_TOKEN]"),
+        (r"(?i)(authorization\s*:\s*(?:bearer|token)\s+)[^\s]+", r"\1[REDACTED]"),
+        (r"(?i)((?:token|api[_-]?key|secret|password)\s*[=:]\s*)[^\s,;]+", r"\1[REDACTED]"),
+        (r"\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b", "[REDACTED_GITHUB_TOKEN]"),
+        (r"\b[0-9]{6,}:[A-Za-z0-9_-]{20,}\b", "[REDACTED_BOT_TOKEN]"),
     )
     for pattern, replacement in patterns:
         text = re.sub(pattern, replacement, text)
@@ -130,13 +130,14 @@ def fetch_failed_job_log_excerpt(repo, jobs, token):
                 for name in archive.namelist()[:100]:
                     with archive.open(name) as handle:
                         raw = handle.read(120_000)
-                    excerpts.append("FAILED JOB LOG: " + str(job.get("name") or job_id) + "\\n"
+                    excerpts.append("FAILED JOB LOG: " + str(job.get("name") or job_id) + "\n"
                                     + raw.decode("utf-8", errors="replace"))
         except (HTTPError, URLError, OSError, ValueError, zipfile.BadZipFile):
             continue
         if sum(len(item) for item in excerpts) >= 50_000:
             break
-    return redact_log_excerpt("\\n".join(excerpts))
+    return redact_log_excerpt("\n".join(excerpts))
+
 
 def issue_title(run):
     name = run.get("name") or run.get("path") or "GitHub Actions workflow"
