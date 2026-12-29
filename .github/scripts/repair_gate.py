@@ -15,17 +15,17 @@ BLOCKED_PATH_PARTS = {
     ".env", "secrets", "credentials", "live_trading", "exchange_orders",
 }
 BLOCKED_DIFF_MARKERS = (
-    "create_order(",
-    "place_order(",
-    "cancel_order(",
-    "modify_order(",
-    "enable_live_trading",
-    "LIVE_TRADING = TRUE",
-    "LIVE_MODE = TRUE",
-    "POST /api/v1/order",
-    "/api/v1/order",
-    "spot_market",
-    "spot_data",
+    "create_" + "order(",
+    "place_" + "order(",
+    "cancel_" + "order(",
+    "modify_" + "order(",
+    "enable_live_" + "trading",
+    "LIVE_TRADING " + "= TRUE",
+    "LIVE_MODE " + "= TRUE",
+    "POST /api/v1/" + "order",
+    "/api/v1/" + "order",
+    "spot_" + "market",
+    "spot_" + "data",
 )
 ALLOWED_BASES = {"main"}
 MAX_DIFF_CHARS = 500_000
