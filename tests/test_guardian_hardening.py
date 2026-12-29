@@ -13,8 +13,9 @@ from guardian_hardening import (
     build_execution_attestation,
     verify_incident_evidence,
 )
-from watchdog_intelligence import diagnose_failure
+from watchdog_intelligence import assess_operational_risk, diagnose_failure
 from watchdog_supervisor import remediation_decision
+from execution_watchdog import eligible_archive_retry
 
 
 class GuardianHardeningTests(unittest.TestCase):
@@ -106,6 +107,36 @@ class GuardianHardeningTests(unittest.TestCase):
         self.assertFalse(archive["execute"])
         self.assertEqual(trading["decision"], "diagnose_and_prepare_pr")
         self.assertFalse(trading["execute"])
+
+    def test_repeated_failures_are_visible_as_a_pattern_not_a_probability(self):
+        now = datetime(2026, 12, 30, 12, 0, tzinfo=timezone.utc)
+        runs = [
+            {"name": "Toobit Perpetual Order Book Archive", "status": "completed",
+             "conclusion": "failure", "created_at": (now - timedelta(minutes=30)).isoformat()},
+            {"name": "Toobit Perpetual Order Book Archive", "status": "completed",
+             "conclusion": "failure", "created_at": (now - timedelta(minutes=90)).isoformat()},
+            {"name": "FANDOGH Sentinel Failure Handoff E2E", "event": "workflow_dispatch",
+             "status": "completed", "conclusion": "failure",
+             "created_at": (now - timedelta(minutes=10)).isoformat()},
+        ]
+        risk = assess_operational_risk(runs, now=now)
+        self.assertEqual(risk["repeated_workflows"]["Toobit Perpetual Order Book Archive"], 2)
+        self.assertEqual(risk["failed_runs"], 2)
+        self.assertFalse(risk["is_prediction"])
+
+    def test_watchdog_retry_is_single_bounded_and_archive_only(self):
+        now = datetime(2026, 12, 30, 12, 0, tzinfo=timezone.utc)
+        allowed = {
+            "name": "Toobit Perpetual Order Book Archive",
+            "event": "schedule", "head_branch": "main",
+            "status": "completed", "conclusion": "failure", "run_attempt": 1,
+            "created_at": (now - timedelta(minutes=2)).isoformat(),
+        }
+        second_attempt = dict(allowed, run_attempt=2)
+        trading_workflow = dict(allowed, name="FANDOGH ULTIMATE AI")
+        self.assertTrue(eligible_archive_retry(allowed, now=now))
+        self.assertFalse(eligible_archive_retry(second_attempt, now=now))
+        self.assertFalse(eligible_archive_retry(trading_workflow, now=now))
 
     def test_post_repair_monitoring_requires_exact_sha_and_fresh_health(self):
         from repair_lifecycle import build_repair_lifecycle
