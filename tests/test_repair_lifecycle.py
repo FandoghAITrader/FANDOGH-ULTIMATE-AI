@@ -7,7 +7,7 @@ from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".github", "scripts"))
-from repair_lifecycle import build_repair_lifecycle, load_sentinel_incident
+from repair_lifecycle import build_repair_lifecycle, build_pull_request_url, load_sentinel_incident
 
 
 class RepairLifecycleTests(unittest.TestCase):
@@ -30,6 +30,12 @@ class RepairLifecycleTests(unittest.TestCase):
         }
         self.pr = {"url": "https://github.com/example/repo/pull/1", "base": "main",
                    "merged": False}
+
+    def test_workflow_run_without_pr_number_does_not_emit_fake_pr_url(self):
+        self.assertEqual(build_pull_request_url("https://github.com", "owner/repo", ""), "")
+        self.assertEqual(build_pull_request_url("https://github.com", "owner/repo", "0"), "")
+        self.assertEqual(build_pull_request_url("https://github.com", "owner/repo", "296"),
+                         "https://github.com/owner/repo/pull/296")
 
     def test_all_five_stages_are_ordered_and_review_gated(self):
         report = build_repair_lifecycle(self.diagnosis, self.proposal, self.validation,
@@ -129,6 +135,25 @@ class RepairLifecycleTests(unittest.TestCase):
             }), encoding="utf-8")
             payload = load_sentinel_incident(str(payload_path.relative_to(Path.cwd())))
             self.assertEqual(payload["run"]["id"], 88)
+
+    def test_sentinel_payload_loader_rejects_malformed_jobs_and_boolean_schema(self):
+        base = {
+            "schema_version": 1,
+            "incident": {"kind": "failed_run", "run_id": 90, "conclusion": "failure"},
+            "run": {"id": 90, "status": "completed", "conclusion": "failure"},
+            "jobs": None,
+            "log_excerpt": "",
+        }
+        with tempfile.TemporaryDirectory(dir=os.getcwd()) as folder:
+            payload_path = Path(folder) / "malformed.json"
+            payload_path.write_text(json.dumps(base), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                load_sentinel_incident(str(payload_path.relative_to(Path.cwd())))
+            base["schema_version"] = True
+            base["jobs"] = []
+            payload_path.write_text(json.dumps(base), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                load_sentinel_incident(str(payload_path.relative_to(Path.cwd())))
 
     def test_sentinel_payload_loader_rejects_mismatched_run_identity(self):
         with tempfile.TemporaryDirectory(dir=os.getcwd()) as folder:

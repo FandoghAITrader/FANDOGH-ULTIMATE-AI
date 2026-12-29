@@ -41,6 +41,21 @@ class ExecutionWatchdogTests(unittest.TestCase):
         successful = dict(run, conclusion="success")
         self.assertIsNone(build_repair_evidence_envelope(incident, successful, []))
 
+    def test_repair_evidence_envelope_stays_within_loader_size_limits(self):
+        incident = {"kind": "workflow_failure", "run_id": 43, "conclusion": "failure"}
+        run = {"id": 43, "status": "completed", "conclusion": "failure"}
+        jobs = [
+            {"name": "J" * 300, "steps": [
+                {"name": "S" * 300, "status": "completed", "conclusion": "failure"}
+                for _ in range(12)
+            ]}
+            for _ in range(25)
+        ]
+        envelope = build_repair_evidence_envelope(incident, run, jobs, "x" * 50_000)
+        self.assertEqual(len(envelope["jobs"]), 20)
+        self.assertEqual(len(envelope["jobs"][0]["steps"]), 10)
+        self.assertLess(len(json.dumps(envelope).encode("utf-8")), 100_000)
+
     def test_repair_evidence_writer_only_publishes_run_backed_incidents(self):
         incident = {"kind": "workflow_failure", "run_id": 42, "conclusion": "failure", "detail": "failed"}
         run = {"id": 42, "name": "archive", "status": "completed", "conclusion": "failure"}

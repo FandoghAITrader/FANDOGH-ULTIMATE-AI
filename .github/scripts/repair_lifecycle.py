@@ -104,7 +104,8 @@ def build_repair_lifecycle(diagnosis=None, proposal=None, validation=None,
         "status": "passed" if proposal_ok else "blocked",
         "changed_files": paths,
         "reasons": proposal_reasons + ([] if proposal.get("patch_ref") else ["patch_reference_missing"]),
-        "detail": "A bounded candidate patch is identified; no patch is generated or applied by this coordinator.",
+        "detail": ("A bounded candidate patch is identified; no patch is generated or applied by this coordinator."
+                   if proposal_ok else "Proposal is blocked until evidence-backed diagnosis, a safe candidate diff, and a patch reference are available."),
     })
 
     test_results = validation.get("tests") if isinstance(validation.get("tests"), dict) else {}
@@ -189,7 +190,7 @@ def load_sentinel_incident(path_value):
         payload = json.load(handle)
     if not isinstance(payload, dict):
         raise ValueError("Sentinel incident payload must be a JSON object.")
-    if payload.get("schema_version") != 1:
+    if type(payload.get("schema_version")) is not int or payload.get("schema_version") != 1:
         raise ValueError("Unsupported Sentinel incident payload schema.")
     if not isinstance(payload.get("incident"), dict) or not isinstance(payload.get("run"), dict):
         raise ValueError("Sentinel payload requires incident and run objects.")
@@ -204,14 +205,28 @@ def load_sentinel_incident(path_value):
     if incident.get("conclusion") != run.get("conclusion"):
         raise ValueError("Sentinel incident and run conclusions do not match.")
     jobs = payload.get("jobs", [])
-    if len(jobs) > 100:
-        raise ValueError("Sentinel payload contains too many jobs.")
     if not isinstance(jobs, list) or not all(isinstance(item, dict) for item in jobs):
         raise ValueError("Sentinel jobs must be a list of objects.")
+    if len(jobs) > 20:
+        raise ValueError("Sentinel payload contains too many jobs.")
+    for job in jobs:
+        steps = job.get("steps", [])
+        if not isinstance(steps, list) or len(steps) > 10:
+            raise ValueError("Sentinel job steps exceed the bounded envelope limit.")
+        if not all(isinstance(step, dict) for step in steps):
+            raise ValueError("Sentinel job steps must be objects.")
     log_excerpt = payload.get("log_excerpt", "")
     if not isinstance(log_excerpt, str) or len(log_excerpt) > 50_000:
         raise ValueError("Sentinel log excerpt must be text no longer than 50 KB.")
     return payload
+
+
+def build_pull_request_url(server, repository, number):
+    """Return a PR URL only when a real positive PR number is available."""
+    value = str(number or "").strip()
+    if not value.isdigit() or int(value) <= 0 or not repository:
+        return ""
+    return str(server or "https://github.com").rstrip("/") + "/" + str(repository).strip("/") + "/pull/" + value
 
 
 def main():
@@ -241,14 +256,17 @@ def main():
                 "evidence": [type(exc).__name__],
                 "confidence": "low",
             }
+    pr_url = build_pull_request_url(
+        os.getenv("GITHUB_SERVER_URL", "https://github.com"),
+        os.getenv("GITHUB_REPOSITORY", ""),
+        os.getenv("GITHUB_PR_NUMBER", ""),
+    )
     report = build_repair_lifecycle(
         diagnosis=diagnosis,
         proposal={"patch_ref": os.getenv("GITHUB_SHA", ""), "changed_files": changed, "diff": diff},
         validation={"tests": {name: tests_ok for name in REQUIRED_TESTS},
                     "diff_reviewed": os.getenv("FANDOGH_DIFF_REVIEWED") == "true"},
-        pull_request={"url": os.getenv("GITHUB_SERVER_URL", "https://github.com") + "/" +
-                      os.getenv("GITHUB_REPOSITORY", "") + "/pull/" +
-                      os.getenv("GITHUB_PR_NUMBER", ""), "base": "main", "merged": False},
+        pull_request={"url": pr_url, "base": "main", "merged": False},
     )
     report["candidate_diff_sha256"] = digest
     with open("repair-lifecycle-report.json", "w", encoding="utf-8") as handle:
