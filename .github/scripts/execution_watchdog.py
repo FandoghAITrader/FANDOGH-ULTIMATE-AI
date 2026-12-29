@@ -64,13 +64,26 @@ def parse_timestamp(value):
         return None
 
 
+def _workflow_runs(payload):
+    """Normalize untrusted Actions API payloads to a list of run objects."""
+    if not isinstance(payload, dict):
+        return []
+    runs = payload.get("workflow_runs")
+    if not isinstance(runs, list):
+        return []
+    return [run for run in runs if isinstance(run, dict)]
+
+
 def scheduled_runs_with_event(scheduled_runs, event_name, event_payload):
     """Include the triggering scheduled run without trusting event delivery order."""
-    runs = list(scheduled_runs or [])
+    runs = [run for run in scheduled_runs if isinstance(run, dict)] if isinstance(scheduled_runs, list) else []
+    event_payload = event_payload if isinstance(event_payload, dict) else {}
     if event_name != "workflow_run":
         return runs
 
     event_run = event_payload.get("workflow_run", {})
+    if not isinstance(event_run, dict):
+        return runs
     if (
         event_run.get("name") != WORKFLOW_NAME
         or event_run.get("event") != "schedule"
@@ -87,8 +100,11 @@ def scheduled_runs_with_event(scheduled_runs, event_name, event_payload):
 def evaluate_event(event_name, event_payload, scheduled_runs, now=None):
     """Return incident details for the newest scheduled run, or None if healthy."""
     now = now or datetime.now(timezone.utc)
+    event_payload = event_payload if isinstance(event_payload, dict) else {}
     if event_name == "workflow_run":
         run = event_payload.get("workflow_run", {})
+        if not isinstance(run, dict):
+            return None
         if (
             run.get("name") not in HEARTBEAT_WORKFLOW_NAMES
             or run.get("event") != "schedule"
@@ -100,8 +116,8 @@ def evaluate_event(event_name, event_payload, scheduled_runs, now=None):
     scheduled_runs = scheduled_runs_with_event(scheduled_runs, event_name, event_payload)
 
     candidates = [
-        item for item in (scheduled_runs or [])
-        if item.get("name") == WORKFLOW_NAME
+        item for item in (scheduled_runs if isinstance(scheduled_runs, list) else [])
+        if isinstance(item, dict) and item.get("name") == WORKFLOW_NAME
         and item.get("event") == "schedule"
         and item.get("head_branch", "main") == "main"
         and item.get("conclusion") != "cancelled"
@@ -148,8 +164,8 @@ def evaluate_archive_health(scheduled_runs, now=None):
     """Detect failed or missing scheduled Toobit archive runs independently."""
     now = now or datetime.now(timezone.utc)
     candidates = [
-        item for item in (scheduled_runs or [])
-        if item.get("name") == ARCHIVE_WORKFLOW_NAME
+        item for item in (scheduled_runs if isinstance(scheduled_runs, list) else [])
+        if isinstance(item, dict) and item.get("name") == ARCHIVE_WORKFLOW_NAME
         and item.get("event") == "schedule"
         and item.get("head_branch", "main") == "main"
         and item.get("conclusion") != "cancelled"
@@ -180,8 +196,8 @@ def should_dispatch_archive_recovery(runs, now=None):
     """Throttle recovery; manual success does not count as a scheduled heartbeat."""
     now = now or datetime.now(timezone.utc)
     candidates = [
-        item for item in (runs or [])
-        if item.get("name") == ARCHIVE_WORKFLOW_NAME
+        item for item in (runs if isinstance(runs, list) else [])
+        if isinstance(item, dict) and item.get("name") == ARCHIVE_WORKFLOW_NAME
         and item.get("event") in {"schedule", "workflow_dispatch", "push"}
         and item.get("head_branch", "main") == "main"
     ]
@@ -208,8 +224,8 @@ def evaluate_orderbook_archive_health(scheduled_runs, now=None):
     """Detect missing, failed, or stale scheduled Toobit perpetual depth collection."""
     now = now or datetime.now(timezone.utc)
     candidates = [
-        item for item in (scheduled_runs or [])
-        if item.get("name") == ORDERBOOK_WORKFLOW_NAME
+        item for item in (scheduled_runs if isinstance(scheduled_runs, list) else [])
+        if isinstance(item, dict) and item.get("name") == ORDERBOOK_WORKFLOW_NAME
         and item.get("event") == "schedule"
         and item.get("head_branch", "main") == "main"
         and item.get("conclusion") != "cancelled"
@@ -249,8 +265,8 @@ def should_dispatch_orderbook_recovery(runs, now=None):
     """Throttle recovery dispatches and never overlap an active collector run."""
     now = now or datetime.now(timezone.utc)
     candidates = [
-        item for item in (runs or [])
-        if item.get("name") == ORDERBOOK_WORKFLOW_NAME
+        item for item in (runs if isinstance(runs, list) else [])
+        if isinstance(item, dict) and item.get("name") == ORDERBOOK_WORKFLOW_NAME
         and item.get("event") in {"schedule", "workflow_dispatch", "push"}
         and item.get("head_branch", "main") == "main"
     ]
@@ -656,8 +672,11 @@ def telegram_alert_delivered(body, incident_kind=None):
 
 def find_open_alert(repo, token):
     issues = api_request("GET", f"/repos/{repo}/issues?state=open&per_page=100", token)
+    if not isinstance(issues, list):
+        return None
     return next(
-        (item for item in issues if not item.get("pull_request")
+        (item for item in issues if isinstance(item, dict)
+         and not item.get("pull_request")
          and item.get("title") == ALERT_TITLE),
         None,
     )
@@ -670,8 +689,12 @@ def main():
     with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as handle:
         payload = json.load(handle)
 
+    payload = payload if isinstance(payload, dict) else {}
     if event_name == "workflow_run":
         event_run = payload.get("workflow_run", {})
+        if not isinstance(event_run, dict):
+            print("FANDOGH watchdog: malformed workflow event ignored.")
+            return
         if (
             event_run.get("name") not in HEARTBEAT_WORKFLOW_NAMES
             or event_run.get("event") not in {"schedule", "workflow_dispatch"}
@@ -688,20 +711,20 @@ def main():
         "GET", f"/repos/{repo}/actions/workflows/{WORKFLOW_FILE}/runs?{query}", token
     )
     scheduled_runs = scheduled_runs_with_event(
-        data.get("workflow_runs", []), event_name, payload
+        _workflow_runs(data), event_name, payload
     )
     primary_incident = evaluate_event("schedule", {}, scheduled_runs)
     archive_query = urlencode({"event": "schedule", "branch": "main", "per_page": 20})
     archive_data = api_request(
         "GET", f"/repos/{repo}/actions/workflows/{ARCHIVE_WORKFLOW_FILE}/runs?{archive_query}", token
     )
-    archive_runs = archive_data.get("workflow_runs", [])
+    archive_runs = _workflow_runs(archive_data)
     archive_incident = evaluate_archive_health(archive_runs)
     archive_recovery_query = urlencode({"branch": "main", "per_page": 20})
     archive_recovery_data = api_request(
         "GET", f"/repos/{repo}/actions/workflows/{ARCHIVE_WORKFLOW_FILE}/runs?{archive_recovery_query}", token
     )
-    archive_recovery_runs = archive_recovery_data.get("workflow_runs", [])
+    archive_recovery_runs = _workflow_runs(archive_recovery_data)
     latest_archive_run = max(
         (item for item in archive_runs
          if item.get("name") == ARCHIVE_WORKFLOW_NAME
@@ -729,7 +752,7 @@ def main():
         f"/repos/{repo}/actions/workflows/{ORDERBOOK_WORKFLOW_FILE}/runs?{orderbook_query}",
         token,
     )
-    orderbook_runs = orderbook_data.get("workflow_runs", [])
+    orderbook_runs = _workflow_runs(orderbook_data)
     orderbook_incident = evaluate_orderbook_archive_health(orderbook_runs)
     latest_orderbook_run = max(
         (item for item in orderbook_runs
@@ -742,7 +765,7 @@ def main():
     if latest_orderbook_run and maybe_retry_archive_run(latest_orderbook_run, token, repo):
         print("FANDOGH watchdog: order-book retry requested; awaiting workflow_run confirmation.")
     if orderbook_incident and should_dispatch_orderbook_recovery(
-        orderbook_data.get("workflow_runs", [])
+        orderbook_runs
     ):
         api_request(
             "POST",
@@ -758,7 +781,7 @@ def main():
     recent_data = api_request(
         "GET", f"/repos/{repo}/actions/runs?branch=main&per_page=50", token
     )
-    recent_runs = recent_data.get("workflow_runs", [])
+    recent_runs = _workflow_runs(recent_data)
     risk = assess_operational_risk(recent_runs)
 
     # Include other failed workflows independently, not only the three heartbeat monitors.
