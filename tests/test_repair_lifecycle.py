@@ -69,6 +69,20 @@ class RepairLifecycleTests(unittest.TestCase):
                 report = build_repair_lifecycle(self.diagnosis, self.proposal, validation, self.pr, now=self.now)
                 self.assertEqual(report["stages"][2]["status"], "blocked")
 
+    def test_live_order_markers_are_detected_with_whitespace_variants(self):
+        for diff in (
+            "+ live_trading=True",
+            "+ live_mode =\\n True",
+            "+ place_order \\n (symbol, quantity)",
+            "+ create_order\\t(",
+        ):
+            with self.subTest(diff=diff):
+                proposal = dict(self.proposal, diff=diff)
+                report = build_repair_lifecycle(
+                    self.diagnosis, proposal, self.validation, self.pr, now=self.now
+                )
+                self.assertEqual(report["stages"][1]["status"], "blocked")
+
     def test_changed_file_paths_reject_traversal_absolute_and_malformed_values(self):
         for paths in ("src/engine.py", None, ["../outside.py"], ["/etc/passwd"],
                       ["src/../secrets/token"], [None]):
