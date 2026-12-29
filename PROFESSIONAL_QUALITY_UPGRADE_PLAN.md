@@ -28,6 +28,7 @@ The audit is read-only. It reports evidence and unresolved gates; it does not co
 4. **Historical data and walk-forward validation**
    - Verify source, instrument, timestamps, candle closure, gaps, duplicates, timezone, mark/last-price semantics, and funding coverage.
    - Use chronological train/validation/test partitions and a final untouched holdout. Prevent look-ahead and parameter leakage.
+   - A target-aware preflight now blocks PAPER backtests unless the selected market/timeframe has fresh, contiguous auxiliary history. A weekly 60-day 4h run is scheduled; the existing 16-day 1h evidence run remains scheduled separately.
    - Exit: documented 90-day-or-longer coverage where available, multi-regime evaluation, data-quality report, and reproducible artifacts. Insufficient source history must remain an explicit limitation.
 
 5. **Strategy independence and signal quality**
