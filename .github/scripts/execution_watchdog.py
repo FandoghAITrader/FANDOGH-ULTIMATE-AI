@@ -398,14 +398,20 @@ def build_repair_evidence_envelope(incident, run, jobs=(), log_excerpt=''):
     if run.get("status") != "completed" or run.get("conclusion") not in ACTIONABLE_FAILURE_CONCLUSIONS:
         return None
     run_id = run.get("id")
-    if not isinstance(run_id, int) or run_id <= 0:
+    if not isinstance(run_id, int) or isinstance(run_id, bool) or run_id <= 0:
+        return None
+    incident_run_id = incident.get("run_id")
+    if incident_run_id is not None and incident_run_id != run_id:
         return None
     safe_jobs = []
-    for job in list(jobs or [])[:20]:
+    jobs = jobs if isinstance(jobs, list) else []
+    for job in jobs[:20]:
         if not isinstance(job, dict):
             continue
         safe_steps = []
-        for step in list(job.get("steps") or [])[:10]:
+        steps = job.get("steps")
+        steps = steps if isinstance(steps, list) else []
+        for step in steps[:10]:
             if isinstance(step, dict):
                 safe_steps.append({
                     "name": str(step.get("name") or "")[:120],
@@ -442,12 +448,17 @@ def build_repair_evidence_envelope(incident, run, jobs=(), log_excerpt=''):
 
 def write_repair_evidence_envelope(incidents, recent_runs, output_path="sentinel-incident.json"):
     """Write only an actionable, run-backed incident; omit the file when healthy."""
+    recent_runs = recent_runs if isinstance(recent_runs, list) else []
+    incidents = incidents if isinstance(incidents, list) else []
     run_by_id = {
-        item.get("id"): item for item in (recent_runs or [])
-        if isinstance(item, dict) and isinstance(item.get("id"), int)
+        item.get("id"): item for item in recent_runs
+        if isinstance(item, dict)
+        and isinstance(item.get("id"), int)
+        and not isinstance(item.get("id"), bool)
+        and item.get("id") > 0
     }
     candidate = next((
-        item for item in (incidents or [])
+        item for item in incidents
         if isinstance(item, dict)
         and item.get("run_id") in run_by_id
         and item.get("conclusion") in ACTIONABLE_FAILURE_CONCLUSIONS
@@ -752,7 +763,8 @@ def main():
                 jobs_data = api_request(
                     "GET", f"/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100", token
                 )
-                item["_evidence_jobs"] = jobs_data.get("jobs", [])
+                raw_jobs = jobs_data.get("jobs", []) if isinstance(jobs_data, dict) else []
+                item["_evidence_jobs"] = raw_jobs if isinstance(raw_jobs, list) else []
                 item["_evidence_log_excerpt"] = fetch_failed_job_log_excerpt(
                     repo, item["_evidence_jobs"], token
                 )
