@@ -313,14 +313,37 @@ class ExecutionWatchdogTests(unittest.TestCase):
         incident = evaluate_orderbook_archive_health([], self.now)
         self.assertEqual(incident["kind"], "orderbook_missing_schedule")
 
-    def test_recent_successful_manual_orderbook_recovery_is_healthy(self):
+    def test_recent_manual_orderbook_recovery_does_not_count_as_scheduled_heartbeat(self):
         runs = [{
             "name": "Toobit Perpetual Order Book Archive",
             "event": "workflow_dispatch", "head_branch": "main",
             "status": "completed", "conclusion": "success",
             "created_at": (self.now - timedelta(minutes=3)).isoformat(),
         }]
-        self.assertIsNone(evaluate_orderbook_archive_health(runs, self.now))
+        incident = evaluate_orderbook_archive_health(runs, self.now)
+        self.assertEqual(incident["kind"], "orderbook_missing_schedule")
+        # Recovery throttling still considers dispatch runs to prevent overlap.
+        self.assertFalse(should_dispatch_orderbook_recovery(runs, self.now))
+
+    def test_recent_manual_recovery_does_not_hide_stale_scheduled_heartbeat(self):
+        runs = [
+            {
+                "name": "Toobit Perpetual Order Book Archive",
+                "event": "workflow_dispatch", "head_branch": "main",
+                "status": "completed", "conclusion": "success",
+                "created_at": (self.now - timedelta(minutes=3)).isoformat(),
+            },
+            {
+                "name": "Toobit Perpetual Order Book Archive",
+                "event": "schedule", "head_branch": "main",
+                "status": "completed", "conclusion": "success",
+                "created_at": (self.now - timedelta(minutes=25)).isoformat(),
+                "id": 404,
+            },
+        ]
+        incident = evaluate_orderbook_archive_health(runs, self.now)
+        self.assertEqual(incident["kind"], "orderbook_stale_schedule")
+        self.assertEqual(incident["run_id"], 404)
         self.assertFalse(should_dispatch_orderbook_recovery(runs, self.now))
 
     def test_orderbook_recovery_dispatches_when_archive_is_stale(self):
@@ -337,6 +360,23 @@ class ExecutionWatchdogTests(unittest.TestCase):
             "name": "Toobit Perpetual Order Book Archive",
             "event": "workflow_dispatch", "head_branch": "main",
             "status": "in_progress", "created_at": (self.now - timedelta(minutes=1)).isoformat(),
+        }]
+        self.assertFalse(should_dispatch_orderbook_recovery(runs, self.now))
+
+    def test_push_triggered_archive_run_also_prevents_recovery_overlap(self):
+        runs = [{
+            "name": "Toobit Perpetual Order Book Archive",
+            "event": "push", "head_branch": "main",
+            "status": "in_progress", "created_at": (self.now - timedelta(minutes=1)).isoformat(),
+        }]
+        self.assertFalse(should_dispatch_orderbook_recovery(runs, self.now))
+
+    def test_recent_successful_push_archive_run_throttles_recovery_dispatch(self):
+        runs = [{
+            "name": "Toobit Perpetual Order Book Archive",
+            "event": "push", "head_branch": "main",
+            "status": "completed", "conclusion": "success",
+            "created_at": (self.now - timedelta(minutes=3)).isoformat(),
         }]
         self.assertFalse(should_dispatch_orderbook_recovery(runs, self.now))
 
