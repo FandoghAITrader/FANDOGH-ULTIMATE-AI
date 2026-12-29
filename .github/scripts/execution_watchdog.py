@@ -1,8 +1,10 @@
 """Read-only GitHub Actions watchdog for the FANDOGH PAPER scan workflow."""
 import json
 import os
+import re
 import sys
 import zipfile
+from io import BytesIO
 from datetime import datetime, timedelta, timezone
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -287,7 +289,57 @@ def maybe_retry_archive_run(run, token, repo, now=None):
     )
     return True
 
-def build_repair_evidence_envelope(incident, run, jobs=()):
+def redact_log_excerpt(value):
+    """Bound diagnostic logs and redact common credential/token shapes."""
+    text = str(value or "")[-50_000:]
+    patterns = (
+        (r"(?i)(authorization\s*:\s*(?:bearer|token)\s+)[^\s]+", r"\1[REDACTED]"),
+        (r"(?i)((?:token|api[_-]?key|secret|password)\s*[=:]\s*)[^\s,;]+", r"\1[REDACTED]"),
+        (r"\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b", "[REDACTED_GITHUB_TOKEN]"),
+        (r"\b[0-9]{6,}:[A-Za-z0-9_-]{20,}\b", "[REDACTED_BOT_TOKEN]"),
+    )
+    for pattern, replacement in patterns:
+        text = re.sub(pattern, replacement, text)
+    return text[-50_000:]
+
+
+def fetch_failed_job_log_excerpt(repo, jobs, token):
+    """Fetch only failed-job logs, with strict download and output bounds."""
+    excerpts = []
+    for job in list(jobs or [])[:100]:
+        if not isinstance(job, dict) or job.get("conclusion") != "failure":
+            continue
+        job_id = job.get("id")
+        if not isinstance(job_id, int) or job_id <= 0:
+            continue
+        request = Request(
+            API_ROOT + "/repos/" + repo + "/actions/jobs/" + str(job_id) + "/logs",
+            headers={
+                "Accept": "application/vnd.github+json",
+                "Authorization": "Bearer " + token,
+                "X-GitHub-Api-Version": "2022-11-28",
+                "User-Agent": "FANDOGH-execution-watchdog",
+            },
+        )
+        try:
+            with urlopen(request, timeout=20) as response:
+                archive_bytes = response.read(4_000_001)
+            if len(archive_bytes) > 4_000_000:
+                continue
+            with zipfile.ZipFile(BytesIO(archive_bytes)) as archive:
+                for name in archive.namelist()[:100]:
+                    with archive.open(name) as handle:
+                        raw = handle.read(120_000)
+                    excerpt = raw.decode("utf-8", errors="replace")
+                    excerpts.append("FAILED JOB LOG: " + str(job.get("name") or job_id) + "\n" + excerpt)
+        except (HTTPError, URLError, OSError, ValueError, zipfile.BadZipFile):
+            continue
+        if sum(len(item) for item in excerpts) >= 50_000:
+            break
+    return redact_log_excerpt("\n".join(excerpts))
+
+
+def build_repair_evidence_envelope(incident, run, jobs=(), log_excerpt=''):
     """Build a bounded, machine-readable handoff for the guarded repair workflow."""
     if not isinstance(incident, dict) or not isinstance(run, dict):
         return None
@@ -332,8 +384,7 @@ def build_repair_evidence_envelope(incident, run, jobs=()):
             "html_url": run.get("html_url") or incident.get("url") or "",
         },
         "jobs": safe_jobs,
-        # No synthetic log text: the repair gate must not mistake metadata for raw logs.
-        "log_excerpt": "",
+        "log_excerpt": redact_log_excerpt(log_excerpt),
     }
 
 
@@ -353,7 +404,8 @@ def write_repair_evidence_envelope(incidents, recent_runs, output_path="sentinel
         return False
     run = run_by_id[candidate["run_id"]]
     jobs = candidate.get("_evidence_jobs") or []
-    envelope = build_repair_evidence_envelope(candidate, run, jobs)
+    log_excerpt = candidate.get("_evidence_log_excerpt") or ""
+    envelope = build_repair_evidence_envelope(candidate, run, jobs, log_excerpt)
     if envelope is None:
         return False
     with open(output_path, "w", encoding="utf-8") as handle:
@@ -633,12 +685,17 @@ def main():
                     "GET", f"/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100", token
                 )
                 item["_evidence_jobs"] = jobs_data.get("jobs", [])
+                item["_evidence_log_excerpt"] = fetch_failed_job_log_excerpt(
+                    repo, item["_evidence_jobs"], token
+                )
                 item["diagnosis"] = diagnose_failure(
                     {"name": item.get("workflow_name") or item.get("kind", ""), "conclusion": item.get("conclusion", "")},
                     item["_evidence_jobs"],
+                    item["_evidence_log_excerpt"],
                 )
             except (HTTPError, URLError, OSError, ValueError):
                 item["_evidence_jobs"] = []
+                item["_evidence_log_excerpt"] = ""
                 item["diagnosis"] = diagnose_failure(
                     {"name": item.get("kind", ""), "conclusion": item.get("conclusion", "")}
                 )
