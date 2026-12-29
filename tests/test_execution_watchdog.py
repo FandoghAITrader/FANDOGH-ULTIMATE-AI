@@ -206,6 +206,22 @@ class ExecutionWatchdogTests(unittest.TestCase):
         with patch("execution_watchdog.api_request", return_value={"unexpected": "shape"}):
             self.assertIsNone(find_open_alert("owner/repo", "token"))
 
+    def test_archive_retry_rejects_boolean_attempt_and_invalid_run_ids(self):
+        run = {
+            "name": "Toobit Low-Timeframe Candle Archive",
+            "event": "schedule", "head_branch": "main",
+            "status": "completed", "conclusion": "failure",
+            "run_attempt": True, "id": 123,
+            "created_at": (self.now - timedelta(minutes=1)).isoformat(),
+        }
+        self.assertFalse(eligible_archive_retry(run, self.now))
+        valid_attempt = dict(run, run_attempt=1)
+        self.assertFalse(eligible_archive_retry(dict(valid_attempt, id=True), self.now))
+
+    def test_telegram_delivery_marker_handles_non_string_body(self):
+        self.assertFalse(telegram_alert_delivered(42))
+        self.assertFalse(telegram_alert_delivered({"body": "marker"}))
+
     def test_recent_successful_scheduled_run_is_healthy(self):
         runs = [{
             "name": "FANDOGH ULTIMATE AI", "event": "schedule",
