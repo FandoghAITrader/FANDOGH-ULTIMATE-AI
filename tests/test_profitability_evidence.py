@@ -34,6 +34,23 @@ class ProfitabilityEvidenceTests(unittest.TestCase):
         self.assertEqual(result["status"], "INSUFFICIENT_SAMPLE")
         self.assertTrue(result["net_cost_and_funding_complete"])
 
+    @patch("profitability_evidence.evaluate_trade_sample")
+    def test_profitability_uses_actual_stop_risk_not_risk_allowance(self, evaluate):
+        evaluate.return_value = {
+            "bootstrap_day_count": 1,
+            "statistical_status": "INSUFFICIENT_INDEPENDENT_TIME_CLUSTERS",
+            "expectancy_95_ci_r": None,
+        }
+        trades = [funded_trade(i, 2.0) for i in range(30)]
+        for trade in trades:
+            trade["risk_budget"] = 100.0
+            trade["position_size"] = {
+                "risk_budget": 100.0,
+                "estimated_stop_loss": 50.0,
+            }
+        result = evaluate_profitability_evidence(trades)
+        self.assertEqual(result["net_expectancy_r"], 0.04)
+
     def test_small_fully_costed_sample_remains_insufficient(self):
         trades = [funded_trade(i, 2.0 if i % 3 else -1.0) for i in range(29)]
         result = evaluate_profitability_evidence(trades)
