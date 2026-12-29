@@ -149,5 +149,29 @@ class PerformanceStorageSafetyTests(unittest.TestCase):
         )
 
 
+    def test_successful_save_syncs_parent_directory_after_replace(self):
+        self.write_valid_storage()
+        engine = PerformanceEngine(filename=self.filename)
+
+        with patch("performance_engine._fsync_parent_directory") as sync_parent:
+            engine.save()
+
+        sync_parent.assert_called_once_with(self.filename)
+
+    def test_parent_directory_sync_closes_descriptor(self):
+        from performance_engine import _fsync_parent_directory
+
+        with patch("performance_engine.os.name", "posix"):
+            with patch("performance_engine.os.open", return_value=321) as open_directory:
+                with patch("performance_engine.os.fsync") as sync_descriptor:
+                    with patch("performance_engine.os.close") as close_descriptor:
+                        _fsync_parent_directory(self.filename)
+
+        open_directory.assert_called_once()
+        sync_descriptor.assert_called_once_with(321)
+        close_descriptor.assert_called_once_with(321)
+
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
