@@ -132,10 +132,13 @@ def audit_repository(root: str | Path) -> dict:
         strategy_gaps.append("Strategy or regime engine is missing")
     ablation_files = [p for p in relative if "ablation" in p.lower() or "strategy_independence" in p.lower()]
     if ablation_files:
-        strategy_evidence.append("Ablation/independence evaluation assets exist: " + ", ".join(ablation_files[:8]))
+        strategy_evidence.append("Leave-one-strategy-out ablation diagnostics and tests exist: " + ", ".join(ablation_files[:8]))
+        strategy_gaps.append("Signal-level score ablation is not historical performance attribution; out-of-sample replay, feature-family correlation and feature-level ablation remain required")
+        strategy_status = "ABLATION_IMPLEMENTED_HISTORICAL_EVIDENCE_PENDING"
     else:
         strategy_gaps.append("No dedicated ablation/feature-dependence evaluation was found; correlated indicators may be double-counted")
-    pillars["strategy_independence"] = _pillar("REVIEW_REQUIRED" if strategy_evidence else "MISSING", strategy_evidence, strategy_gaps)
+        strategy_status = "REVIEW_REQUIRED" if strategy_evidence else "MISSING"
+    pillars["strategy_independence"] = _pillar(strategy_status, strategy_evidence, strategy_gaps)
 
     # 6. Market isolation: legacy spot files are reported, never deleted by this audit.
     spot_files = [p for p in relative if "spot" in p.lower() and p.lower().endswith((".csv", ".parquet", ".json"))]
