@@ -205,17 +205,29 @@ def transactional_write_files(payloads):
     if not payloads:
         return
 
-    destinations = [Path(path).resolve() for path in payloads]
+    # Resolve the parent directory, but never resolve the destination leaf:
+    # resolving a symlink leaf here could redirect a state write outside the
+    # intended state directory.
+    raw_destinations = [
+        Path(os.path.abspath(os.fspath(path)))
+        for path in payloads
+    ]
+    raw_parents = {path.parent for path in raw_destinations}
+    if len(raw_parents) != 1:
+        raise ValueError("Transactional state files must share one directory")
+
+    directory = raw_parents.pop()
+    directory.mkdir(parents=True, exist_ok=True)
+    directory = directory.resolve()
+    destinations = [directory / path.name for path in raw_destinations]
+
     if len(set(destinations)) != len(destinations):
         raise ValueError("Transactional state destinations must be unique")
     if any(path.name == ".fandogh-state-transaction.json" for path in destinations):
         raise ValueError("Transaction journal cannot be a state destination")
-    parents = {path.parent for path in destinations}
-    if len(parents) != 1:
-        raise ValueError("Transactional state files must share one directory")
+    if any(path.is_symlink() for path in destinations):
+        raise ValueError("Transactional state destinations cannot be symlinks")
 
-    directory = parents.pop()
-    directory.mkdir(parents=True, exist_ok=True)
     recover_interrupted_transaction(directory)
 
     staged = {}
