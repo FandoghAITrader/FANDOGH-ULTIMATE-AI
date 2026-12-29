@@ -622,5 +622,32 @@ class EncryptedStateRegressionTests(unittest.TestCase):
             outside.unlink(missing_ok=True)
 
 
+    def test_transactional_write_rejects_symlink_destination_without_touching_target(self):
+        outside = self.root.parent / (self.root.name + "-external-state.json")
+        outside.write_bytes(b"external-state-must-remain-unchanged")
+        link = self.root / "performance.json"
+        try:
+            link.symlink_to(outside)
+        except (OSError, NotImplementedError):
+            outside.unlink(missing_ok=True)
+            self.skipTest("symlink creation is unavailable on this platform")
+
+        try:
+            with self.assertRaisesRegex(ValueError, "cannot be symlinks"):
+                state_store.transactional_write_files({
+                    link: b"attacker-controlled-replacement",
+                })
+
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(
+                outside.read_bytes(),
+                b"external-state-must-remain-unchanged",
+            )
+            self.assertFalse(Path(".fandogh-state-transaction.json").exists())
+        finally:
+            link.unlink(missing_ok=True)
+            outside.unlink(missing_ok=True)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
