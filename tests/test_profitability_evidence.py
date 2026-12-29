@@ -26,6 +26,14 @@ class ProfitabilityEvidenceTests(unittest.TestCase):
         self.assertEqual(result["status"], "NET_COST_FUNDING_COVERAGE_INCOMPLETE")
         self.assertFalse(result["net_cost_and_funding_complete"])
 
+    def test_nested_position_risk_budget_is_supported_for_legacy_records(self):
+        trade = funded_trade(0, 2.0)
+        trade.pop("risk_budget")
+        trade["position_size"] = {"risk_budget": 100.0}
+        result = evaluate_profitability_evidence([trade])
+        self.assertEqual(result["status"], "INSUFFICIENT_SAMPLE")
+        self.assertTrue(result["net_cost_and_funding_complete"])
+
     def test_small_fully_costed_sample_remains_insufficient(self):
         trades = [funded_trade(i, 2.0 if i % 3 else -1.0) for i in range(29)]
         result = evaluate_profitability_evidence(trades)
