@@ -329,6 +329,42 @@ class PerformanceEngineTests(unittest.TestCase):
             pending[0]["event"], "REVIEW_REQUIRED"
         )
 
+    def test_long_stop_gap_at_open_fills_worse_than_stop_before_later_target(self):
+        signal_id = self.register_long()
+        candles = self.evaluate_future_candle(high=106, low=89)
+        candles[0]["open"] = 90.0
+
+        events = self.engine.evaluate_open_signals("BTC/USD", candles)
+        record = next(item for item in self.engine.records if item["id"] == signal_id)
+
+        self.assertEqual(record["status"], "CLOSED")
+        self.assertEqual(record["result"], "LOSS")
+        self.assertEqual(record["evaluation_status"], "STOP_LOSS_TOUCHED")
+        self.assertEqual(record["exit_price"], 90.0)
+        self.assertTrue(record["stop_gap_filled"])
+        stop_event = next(event for event in events if event["level"] == "STOP_LOSS")
+        self.assertEqual(stop_event["price"], 90.0)
+        self.assertEqual(stop_event["trigger_price"], 95.0)
+        self.assertTrue(stop_event["gap_fill"])
+
+    def test_short_stop_gap_at_open_fills_worse_than_stop_before_later_target(self):
+        signal_id = self.register_short()
+        candles = self.evaluate_future_candle(high=111, low=94)
+        candles[0]["open"] = 110.0
+
+        events = self.engine.evaluate_open_signals("BTC/USD", candles)
+        record = next(item for item in self.engine.records if item["id"] == signal_id)
+
+        self.assertEqual(record["status"], "CLOSED")
+        self.assertEqual(record["result"], "LOSS")
+        self.assertEqual(record["evaluation_status"], "STOP_LOSS_TOUCHED")
+        self.assertEqual(record["exit_price"], 110.0)
+        self.assertTrue(record["stop_gap_filled"])
+        stop_event = next(event for event in events if event["level"] == "STOP_LOSS")
+        self.assertEqual(stop_event["price"], 110.0)
+        self.assertEqual(stop_event["trigger_price"], 105.0)
+        self.assertTrue(stop_event["gap_fill"])
+
     def test_short_same_candle_stop_and_target_requires_review(self):
         signal_id = self.register_short()
 
