@@ -24,6 +24,15 @@ def build_repair_diagnosis(incident, run, jobs=(), log_excerpt=""):
     incident = incident if isinstance(incident, dict) else {}
     run = run if isinstance(run, dict) else {}
     diagnosis = diagnose_failure(run, jobs=jobs, log_excerpt=log_excerpt)
+    # A signature in an arbitrary successful/manual run is not an incident.
+    if run.get("conclusion") not in {"failure", "timed_out", "action_required"}:
+        diagnosis = {
+            "category": "unknown",
+            "confidence": "low",
+            "evidence": [],
+            "recommended_action": "Only failed operational runs may enter repair diagnosis.",
+            "is_heuristic": True,
+        }
 
     workflow = str(run.get("name") or incident.get("component") or "unknown")
     run_id = run.get("id") or incident.get("run_id")
