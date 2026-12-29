@@ -81,7 +81,7 @@ class PerformanceEngineTests(unittest.TestCase):
                 record = next(
                     item for item in self.engine.records if item["id"] == signal_id
                 )
-                candle_time = self.engine.timestamp_ms(self.engine.now()) - 30_000
+                candle_time = self.engine.timestamp_ms(self.engine.now()) - 90_000
                 created_ms = candle_time + 15_000
                 record["created_at"] = datetime.fromtimestamp(
                     created_ms / 1000, tz=timezone.utc
