@@ -454,8 +454,9 @@ def build_repair_evidence_envelope(incident, run, jobs=(), log_excerpt=''):
     run_id = run.get("id")
     if not isinstance(run_id, int) or isinstance(run_id, bool) or run_id <= 0:
         return None
-    if not isinstance(jobs, list):
+    if not isinstance(jobs, (list, tuple)):
         return None
+    jobs = list(jobs)
     incident_run_id = incident.get("run_id")
     if incident_run_id is not None and (
         not isinstance(incident_run_id, int)
