@@ -7,7 +7,7 @@ from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".github", "scripts"))
-from repair_lifecycle import build_repair_lifecycle, build_pull_request_url, load_sentinel_incident
+from repair_lifecycle import build_repair_lifecycle, build_pull_request_url, load_sentinel_incident, _safe_paths
 
 
 class RepairLifecycleTests(unittest.TestCase):
@@ -72,6 +72,8 @@ class RepairLifecycleTests(unittest.TestCase):
     def test_live_order_markers_are_detected_with_whitespace_variants(self):
         for diff in (
             "+ live_" + "trading=True",
+            "+ live_" + "trading = 1",
+            "+ live_" + "mode: " + "'on'",
             '+ "live_' + 'trading": true',
             "+ live_" + "mode: true",
             '+ "live_' + 'mode" : true',
@@ -86,9 +88,16 @@ class RepairLifecycleTests(unittest.TestCase):
                 )
                 self.assertEqual(report["stages"][1]["status"], "blocked")
 
+    def test_safe_paths_preserve_case_but_validate_case_insensitively(self):
+        paths, reasons = _safe_paths(["Src/MyModule.Py"])
+        self.assertEqual(paths, ["Src/MyModule.Py"])
+        self.assertEqual(reasons, [])
+        _, blocked = _safe_paths(["Config/Secrets/API_KEY.txt"])
+        self.assertTrue(any(item.startswith("protected_path:") for item in blocked))
+
     def test_changed_file_paths_reject_traversal_absolute_and_malformed_values(self):
         for paths in ("src/engine.py", None, ["./"], ["../outside.py"], ["/etc/passwd"],
-                      ["C:\\Windows\\system32"], ["src/../secrets/token"],
+                      ["C:\\Windows\\system32"], ["C:relative/secrets.txt"], ["src/../secrets/token"],
                       ["bad" + chr(0) + "path"], [None]):
             with self.subTest(paths=paths):
                 proposal = dict(self.proposal, changed_files=paths)
