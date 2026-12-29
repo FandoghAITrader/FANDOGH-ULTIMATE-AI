@@ -126,8 +126,8 @@ def parse_market_rules(exchange_info, market, config):
     }
 
 
-def calculate_position_size(risk, rules):
-    """Size a PAPER position only from validated Toobit USDT perpetual rules."""
+def calculate_position_size(risk, rules, cost_model=None):
+    """Size a PAPER position from stop loss plus explicit round-trip fee/slippage costs."""
     if not isinstance(risk, dict) or not isinstance(rules, dict):
         raise ValueError("Invalid risk or instrument rules")
     expected_symbols = {"BTC/USD": "BTC-SWAP-USDT", "XAU/USD": "XAU-SWAP-USDT"}
@@ -141,6 +141,17 @@ def calculate_position_size(risk, rules):
     entry = _decimal(risk.get("entry"), "entry")
     stop = _decimal(risk.get("stop_loss"), "stop_loss")
     risk_amount = _decimal(risk.get("risk_amount"), "risk_amount")
+    if not isinstance(cost_model, dict):
+        raise ValueError("Explicit PAPER fee and slippage cost model is required")
+    fee_rate = _decimal(cost_model.get("fee_rate"), "fee_rate")
+    try:
+        slippage_bps = Decimal(str(cost_model.get("slippage_bps")))
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValueError("Invalid slippage_bps")
+    if not slippage_bps.is_finite() or slippage_bps < 0 or slippage_bps > 1000:
+        raise ValueError("Invalid slippage_bps")
+    if fee_rate >= Decimal("0.05"):
+        raise ValueError("Invalid fee_rate")
     distance = abs(entry - stop)
     if distance <= 0:
         raise ValueError("Invalid stop distance")
@@ -150,7 +161,15 @@ def calculate_position_size(risk, rules):
     underlying_step = _decimal(rules.get("underlying_step_size"), "underlying_step_size")
     precision = _decimal(rules.get("min_trade_precision"), "min_trade_precision")
     unit_step = _common_step(precision, underlying_step / multiplier)
-    raw_units = (risk_amount / distance) / multiplier
+    # Charge conservative round-trip fee and slippage at entry and stop exit.
+    # Funding is excluded from sizing because holding duration/rate are unknown.
+    slippage_rate = slippage_bps / Decimal("10000")
+    entry_cost_per_unit = entry * (fee_rate + slippage_rate)
+    stop_cost_per_unit = stop * (fee_rate + slippage_rate)
+    all_in_risk_per_unit = distance + entry_cost_per_unit + stop_cost_per_unit
+    if not all_in_risk_per_unit.is_finite() or all_in_risk_per_unit <= 0:
+        raise ValueError("Invalid all-in stop risk")
+    raw_units = (risk_amount / all_in_risk_per_unit) / multiplier
     quantity = (raw_units / unit_step).to_integral_value(rounding=ROUND_FLOOR) * unit_step
     underlying_quantity = quantity * multiplier
     if quantity <= 0 or underlying_quantity < min_qty:
@@ -162,7 +181,11 @@ def calculate_position_size(risk, rules):
         raise ValueError("No valid quantity within exchange limits")
     if underlying_quantity % underlying_step != 0:
         raise ValueError("Calculated quantity violates LOT_SIZE stepSize")
-    estimated_loss = distance * underlying_quantity
+    estimated_stop_loss = distance * underlying_quantity
+    estimated_entry_cost = entry_cost_per_unit * underlying_quantity
+    estimated_exit_cost = stop_cost_per_unit * underlying_quantity
+    estimated_execution_cost = estimated_entry_cost + estimated_exit_cost
+    estimated_loss = estimated_stop_loss + estimated_execution_cost
     if estimated_loss > risk_amount:
         raise ValueError("Calculated stop loss exceeds risk budget")
     return {
@@ -170,7 +193,12 @@ def calculate_position_size(risk, rules):
         "underlying_quantity": float(underlying_quantity),
         "contract_multiplier": float(multiplier),
         "notional_value": float(entry * underlying_quantity),
-        "estimated_stop_loss": float(estimated_loss),
+        "estimated_stop_loss": float(estimated_stop_loss),
+        "estimated_entry_cost_usdt": float(estimated_entry_cost),
+        "estimated_exit_cost_at_stop_usdt": float(estimated_exit_cost),
+        "estimated_round_trip_cost_usdt": float(estimated_execution_cost),
+        "estimated_total_stop_risk_usdt": float(estimated_loss),
+        "cost_model_source": str(cost_model.get("source", "EXPLICIT_CONFIGURATION")),
         "risk_budget": float(risk_amount),
         "risk_utilization_percent": float(estimated_loss / risk_amount * 100),
         "symbol": expected_symbol, "instrument_type": "USDT_PERPETUAL",
