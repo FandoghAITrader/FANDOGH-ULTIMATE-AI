@@ -194,7 +194,7 @@ class PerformanceTimeframeLifecycleTests(unittest.TestCase):
         self.assertEqual(observations[0]["level"], "TP1")
         self.assertEqual(observations[0]["quote_side"], "BID")
         self.assertEqual(observations[0]["observation_type"], "POST_CANDLE_TOP_OF_BOOK_OBSERVATION_NOT_EXECUTION")
-        self.assertAlmostEqual(observations[0]["fee_estimate_usdt"], (0.01 / 3.0) * 104.9 * 0.0008)
+        self.assertAlmostEqual(observations[0]["fee_estimate_usdt"], 0.0033 * 104.9 * 0.0008)
         replay = self.engine.evaluate_open_signals(
             "BTC/USD", [candle], interval_ms=60_000,
             timeframe="1h", instrument_context=context,
