@@ -449,5 +449,83 @@ class EncryptedStateRegressionTests(unittest.TestCase):
         self.assertEqual(len(list(self.root.glob("*.backup"))), 2)
 
 
+    def test_recovery_rejects_duplicate_targets_without_mutating_state(self):
+        target = Path("performance.json")
+        original = b'[{"id": 81}]'
+        target.write_bytes(original)
+        entries = []
+        for index in (1, 2):
+            stage = f"performance.json.{index}.stage"
+            backup = f"performance.json.{index}.backup"
+            Path(stage).write_bytes(b"staged")
+            Path(backup).write_bytes(original)
+            entries.append({
+                "target": "performance.json",
+                "stage": stage,
+                "backup": backup,
+                "existed": True,
+            })
+        journal = Path(".fandogh-state-transaction.json")
+        journal.write_text(
+            json.dumps({"version": 1, "entries": entries}),
+            encoding="utf-8",
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "could not be safely recovered"):
+            state_store.recover_interrupted_transaction(self.root)
+
+        self.assertEqual(target.read_bytes(), original)
+        self.assertTrue(journal.is_file())
+        self.assertTrue(Path("performance.json.1.backup").is_file())
+        self.assertTrue(Path("performance.json.2.backup").is_file())
+
+    def test_recovery_rejects_backup_symlink_without_following_it(self):
+        target = Path("performance.json")
+        original = b'[{"id": 82}]'
+        target.write_bytes(original)
+        outside = self.root / "outside-state.json"
+        outside.write_bytes(b"must-not-be-read-or-modified")
+        stage = Path("performance.json.pending.stage")
+        stage.write_bytes(b"staged")
+        backup = Path("performance.json.pending.backup")
+        backup.symlink_to(outside)
+        journal = Path(".fandogh-state-transaction.json")
+        journal.write_text(json.dumps({
+            "version": 1,
+            "entries": [{
+                "target": target.name,
+                "stage": stage.name,
+                "backup": backup.name,
+                "existed": True,
+            }],
+        }), encoding="utf-8")
+
+        with self.assertRaisesRegex(RuntimeError, "could not be safely recovered"):
+            state_store.recover_interrupted_transaction(self.root)
+
+        self.assertEqual(outside.read_bytes(), b"must-not-be-read-or-modified")
+        self.assertEqual(target.read_bytes(), original)
+        self.assertTrue(journal.is_file())
+        self.assertTrue(backup.is_symlink())
+
+    def test_transactional_write_rejects_duplicate_resolved_destinations(self):
+        with self.assertRaisesRegex(ValueError, "destinations must be unique"):
+            state_store.transactional_write_files({
+                Path("duplicate.json"): b"first",
+                self.root / "duplicate.json": b"second",
+            })
+
+        self.assertFalse(Path("duplicate.json").exists())
+        self.assertFalse(Path(".fandogh-state-transaction.json").exists())
+
+    def test_transactional_write_rejects_journal_as_destination(self):
+        with self.assertRaisesRegex(ValueError, "journal cannot be a state destination"):
+            state_store.transactional_write_files({
+                self.root / ".fandogh-state-transaction.json": b"not-a-journal",
+            })
+
+        self.assertFalse(Path(".fandogh-state-transaction.json").exists())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
