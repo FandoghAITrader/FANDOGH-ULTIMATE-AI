@@ -136,6 +136,58 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
         self.assertEqual(len(report["supply_chain"]["unpinned_references"]), 1)
         self.assertEqual(report["supply_chain"]["action_reference_count"], 2)
 
+    def test_audit_consumes_current_futures_and_orderbook_archive_reports(self):
+        with tempfile.TemporaryDirectory() as temp:
+            self.make_repo(temp)
+            root = Path(temp)
+            (root / "archive_integrity_report.json").write_text(
+                __import__("json").dumps({
+                    "overall_status": "INTEGRITY_OK",
+                    "ready_targets": ["1h_16d"],
+                    "all_targets_ready": False,
+                    "targets": {
+                        "1h_16d": {"auxiliary_archive_ready": True},
+                        "1h_90d": {"auxiliary_archive_ready": False},
+                    },
+                    "feeds": [{
+                        "market": "BTC_USDT_PERPETUAL",
+                        "interval": "15m",
+                        "coverage_days": 29.5,
+                        "freshness_status": "FRESH",
+                        "gap_count": 0,
+                    }],
+                }),
+                encoding="utf-8",
+            )
+            (root / "orderbook_archive_quality_report.json").write_text(
+                __import__("json").dumps({
+                    "overall_status": "INCOMPLETE_OR_STALE_COVERAGE",
+                    "markets": [{
+                        "market": "BTC/USD",
+                        "status": "SPARSE",
+                    }],
+                }),
+                encoding="utf-8",
+            )
+            report = audit_repository(root)
+
+        self.assertIn(
+            "1h_16d",
+            report["runtime_evidence"]["market_history_archive"]["ready_targets"],
+        )
+        self.assertEqual(
+            report["runtime_evidence"]["orderbook_archive"]["overall_status"],
+            "INCOMPLETE_OR_STALE_COVERAGE",
+        )
+        self.assertTrue(any(
+            "1h_90d" in gap
+            for gap in report["pillars"]["historical_validation"]["gaps"]
+        ))
+        self.assertTrue(any(
+            "BTC/USD is SPARSE" in gap
+            for gap in report["pillars"]["execution_costs"]["gaps"]
+        ))
+
     def test_audit_does_not_claim_statistical_edge_is_proven(self):
         with tempfile.TemporaryDirectory() as temp:
             self.make_repo(temp)
