@@ -16,10 +16,10 @@ from pathlib import Path, PurePosixPath
 BLOCKED_PATH_PARTS = {".env", "secrets", "credentials", "live_trading", "exchange_orders", "spot", "spot_" + "data"}
 BLOCKED_SUFFIXES = {".pem", ".key", ".p12", ".pfx"}
 UNSAFE_DIFF_PATTERNS = (
-    ("order_api_call", re.compile(r"\\b(?:create|place|cancel|modify)_order\\s*\\(")),
-    ("enable_live_trading", re.compile(r"\\benable_live_trading\\b")),
-    ("live_trading_enabled", re.compile(r"\\blive_trading\\s*=\\s*true\\b")),
-    ("live_mode_enabled", re.compile(r"\\blive_mode\\s*=\\s*true\\b")),
+    ("order_api_call", re.compile(r"\b(?:create|place|cancel|modify)_order\s*\(")),
+    ("enable_live_trading", re.compile(r"\benable_live_trading\b")),
+    ("live_trading_enabled", re.compile(r"\blive_trading\s*=\s*true\b")),
+    ("live_mode_enabled", re.compile(r"\blive_mode\s*=\s*true\b")),
     ("order_api_endpoint", re.compile(r"/api/v1/order")),
     ("spot_market", re.compile(r"(?<![a-z0-9_])" + "spot" + "_" + "market" + r"(?![a-z0-9_])")),
     ("spot_data", re.compile(r"(?<![a-z0-9_])" + "spot" + "_" + "data" + r"(?![a-z0-9_])")),
