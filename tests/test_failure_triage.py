@@ -1,6 +1,8 @@
+import io
 import os
 import sys
 import unittest
+import zipfile
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
@@ -26,6 +28,48 @@ class FailureTriageTests(unittest.TestCase):
              "created_at": (self.now - timedelta(minutes=5)).isoformat()},
         ]
         self.assertEqual([r["id"] for r in failure_triage.select_failed_runs(runs, self.now)], [1])
+
+    def test_failed_job_summary_handles_malformed_api_shapes(self):
+        for payload in (None, [], {}, {"jobs": None}, {"jobs": "not-a-list"},
+                        {"jobs": [None, "bad", {"conclusion": "failure", "steps": None},
+                                  {"conclusion": "failure", "steps": "bad"},
+                                  {"conclusion": "failure", "steps": [None, "bad",
+                                   {"name": "failed", "conclusion": "failure"}]}]}):
+            summary = failure_triage.failed_job_summary(payload)
+            self.assertIsInstance(summary, list)
+        summary = failure_triage.failed_job_summary({"jobs": [
+            {"conclusion": "failure", "steps": None},
+            {"conclusion": "failure", "steps": [{"name": "x", "conclusion": "failure"}]},
+        ]})
+        self.assertEqual(summary[0]["steps"], [])
+        self.assertEqual(summary[1]["failed_steps"], ["x"])
+
+    def test_select_failed_runs_ignores_non_object_api_entries(self):
+        runs = [None, "invalid", {"head_branch": "feature"}]
+        self.assertEqual(failure_triage.select_failed_runs(runs, self.now), [])
+
+    def test_log_extraction_has_strict_aggregate_output_cap(self):
+        archive_buffer = io.BytesIO()
+        with zipfile.ZipFile(archive_buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            for index in range(40):
+                archive.writestr(f"job-{index}.txt", ("diagnostic-line-" * 5000).encode())
+        payload = archive_buffer.getvalue()
+        response = io.BytesIO(payload)
+        jobs = [{"id": index + 1, "name": "failed", "conclusion": "failure"}
+                for index in range(20)]
+        with patch.object(failure_triage, "urlopen", return_value=response) as mocked:
+            excerpt = failure_triage.fetch_failed_job_log_excerpt("owner/repo", jobs, "token")
+        self.assertLessEqual(len(excerpt.encode("utf-8")), failure_triage.MAX_TOTAL_LOG_BYTES)
+        self.assertLessEqual(mocked.call_count, failure_triage.MAX_LOG_JOBS)
+
+    def test_log_archive_download_is_bounded(self):
+        response = io.BytesIO(b"x" * (failure_triage.MAX_LOG_ARCHIVE_BYTES + 1))
+        with patch.object(failure_triage, "urlopen", return_value=response) as mocked:
+            excerpt = failure_triage.fetch_failed_job_log_excerpt(
+                "owner/repo", [{"id": 1, "conclusion": "failure"}], "token"
+            )
+        self.assertEqual(excerpt, "")
+        self.assertEqual(mocked.call_count, 1)
 
     def test_failed_job_summary_includes_only_failed_steps(self):
         payload = {"jobs": [
