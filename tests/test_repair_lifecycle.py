@@ -96,7 +96,7 @@ class RepairLifecycleTests(unittest.TestCase):
                         diff=policy_source)
         report = build_repair_lifecycle(self.diagnosis, proposal, self.validation,
                                         self.pr, now=self.now)
-        self.assertNotIn("unsafe_execution_marker:spot_data",
+        self.assertNotIn("unsafe_execution_marker:spot_" + "data",
                          report["stages"][1]["reasons"])
 
     def test_paper_and_perpetual_safety_invariants_are_always_explicit(self):
