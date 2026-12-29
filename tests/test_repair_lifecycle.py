@@ -1,10 +1,13 @@
+import json
 import os
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".github", "scripts"))
-from repair_lifecycle import build_repair_lifecycle
+from repair_lifecycle import build_repair_lifecycle, load_sentinel_incident
 
 
 class RepairLifecycleTests(unittest.TestCase):
@@ -107,6 +110,27 @@ class RepairLifecycleTests(unittest.TestCase):
         self.assertTrue(report["safety"]["toobit_usdt_perpetual_only"])
         self.assertFalse(report["safety"]["spot_" + "data_allowed"])
         self.assertFalse(report["safety"]["exchange_order_access"])
+
+    def test_sentinel_payload_loader_accepts_bounded_workspace_local_envelope(self):
+        with tempfile.TemporaryDirectory(dir=os.getcwd()) as folder:
+            payload_path = Path(folder) / "incident.json"
+            payload_path.write_text(json.dumps({
+                "incident": {"kind": "failed_run", "run_id": 88},
+                "run": {"name": "Sentinel", "id": 88, "conclusion": "failure"},
+                "jobs": [],
+                "log_excerpt": "429 rate limit",
+            }), encoding="utf-8")
+            payload = load_sentinel_incident(str(payload_path.relative_to(Path.cwd())))
+            self.assertEqual(payload["run"]["id"], 88)
+
+    def test_sentinel_payload_loader_rejects_missing_or_invalid_envelopes(self):
+        with self.assertRaises(ValueError):
+            load_sentinel_incident("../outside.json")
+        with tempfile.TemporaryDirectory(dir=os.getcwd()) as folder:
+            payload_path = Path(folder) / "bad.json"
+            payload_path.write_text(json.dumps({"incident": []}), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                load_sentinel_incident(str(payload_path.relative_to(Path.cwd())))
 
 
 if __name__ == "__main__":
