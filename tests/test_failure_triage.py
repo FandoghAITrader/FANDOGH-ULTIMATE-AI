@@ -186,7 +186,7 @@ class FailureTriageTests(unittest.TestCase):
             "steps": [{"name": "Run root test suite", "conclusion": "failure"}],
         }]
         diagnosis = failure_triage.diagnose_failure(run, jobs)
-        self.assertEqual(diagnosis["category"], "test_regression")
+        self.assertEqual(diagnosis["category"], "unknown")
         # A failed step label locates the failure but does not prove its cause.
         self.assertEqual(diagnosis["confidence"], "low")
         self.assertTrue(diagnosis["is_heuristic"])
