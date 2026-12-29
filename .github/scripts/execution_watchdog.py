@@ -197,7 +197,7 @@ def evaluate_orderbook_archive_health(scheduled_runs, now=None):
     if latest.get("status") == "completed" and conclusion != "success":
         kind, detail = "orderbook_failed_run", "آخرین اجرای زمان‌بندی‌شدهٔ آرشیو دفتر سفارش Futures توبیت ناموفق بوده است."
     elif age is None or age > ORDERBOOK_STALE_AFTER:
-        kind, detail = "orderbook_stale_schedule", "از آخرین اجرای زمان‌بندی‌شدهٔ آرشیو دفتر سفارش Futures توبیت بیش از ۲۰ دقیقه گذشته است."
+        kind, detail = "orderbook_stale_schedule", "از آخرین اجرای زمان‌بندی‌شدهٔ آرشیو دفتر سفارش Futures توبیت بیش از ۸ دقیقه گذشته است."
     else:
         return None
     return {
