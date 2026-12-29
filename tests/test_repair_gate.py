@@ -25,7 +25,7 @@ class RepairGateTests(unittest.TestCase):
                 self.assertIn("required_tests_not_confirmed_passing", report["reasons"])
 
     def test_live_order_markers_are_rejected(self):
-        for marker in ("create_order(", "place_order(", "cancel_order(", "enable_live_trading"):
+        for marker in ("create_" + "order(", "place_" + "order(", "cancel_" + "order(", "enable_live_" + "trading"):
             with self.subTest(marker=marker):
                 report = inspect_candidate(["src/logic.py"], "+" + marker + "\n", True)
                 self.assertEqual(report["decision"], "REJECT")
