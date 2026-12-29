@@ -1,6 +1,8 @@
 name: FANDOGH PAPER WALK-FORWARD BACKTEST
 
 on:
+  schedule:
+    - cron: "15 5 * * 0"
   workflow_dispatch:
     inputs:
       market:
@@ -64,9 +66,9 @@ jobs:
           PAPER_XAU_SLIPPAGE_BPS: ${{ vars.PAPER_XAU_SLIPPAGE_BPS }}
         run: |
           python run_paper_backtest.py \
-            --market "${{ inputs.market }}" \
-            --days "${{ inputs.days }}" \
-            --timeframe "${{ inputs.timeframe }}" \
+            --market "${{ github.event_name == 'schedule' && 'ALL' || inputs.market }}" \
+            --days "${{ github.event_name == 'schedule' && '60' || inputs.days }}" \
+            --timeframe "${{ github.event_name == 'schedule' && '4h' || inputs.timeframe }}" \
             --warmup 250 \
             --test-window 250 \
             --step 250 \
