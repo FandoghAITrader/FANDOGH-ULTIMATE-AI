@@ -69,6 +69,16 @@ class RepairLifecycleTests(unittest.TestCase):
                 report = build_repair_lifecycle(self.diagnosis, self.proposal, validation, self.pr, now=self.now)
                 self.assertEqual(report["stages"][2]["status"], "blocked")
 
+    def test_changed_file_paths_reject_traversal_absolute_and_malformed_values(self):
+        for paths in ("src/engine.py", None, ["../outside.py"], ["/etc/passwd"],
+                      ["src/../secrets/token"], [None]):
+            with self.subTest(paths=paths):
+                proposal = dict(self.proposal, changed_files=paths)
+                report = build_repair_lifecycle(
+                    self.diagnosis, proposal, self.validation, self.pr, now=self.now
+                )
+                self.assertEqual(report["stages"][1]["status"], "blocked")
+
     def test_spot_live_order_and_secret_changes_are_rejected(self):
         for path, diff in [
             ("src/spot_" + "data.py", "+ safe"),
@@ -152,6 +162,19 @@ class RepairLifecycleTests(unittest.TestCase):
             base["schema_version"] = True
             base["jobs"] = []
             payload_path.write_text(json.dumps(base), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                load_sentinel_incident(str(payload_path.relative_to(Path.cwd())))
+
+    def test_sentinel_payload_loader_rejects_boolean_run_ids(self):
+        with tempfile.TemporaryDirectory(dir=os.getcwd()) as folder:
+            payload_path = Path(folder) / "boolean-id.json"
+            payload_path.write_text(json.dumps({
+                "schema_version": 1,
+                "incident": {"kind": "failed_run", "run_id": True, "conclusion": "failure"},
+                "run": {"name": "Sentinel", "id": 1, "status": "completed", "conclusion": "failure"},
+                "jobs": [],
+                "log_excerpt": "",
+            }), encoding="utf-8")
             with self.assertRaises(ValueError):
                 load_sentinel_incident(str(payload_path.relative_to(Path.cwd())))
 
