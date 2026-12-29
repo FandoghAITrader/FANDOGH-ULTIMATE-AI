@@ -316,6 +316,9 @@ class ResearchPipelineTests(unittest.TestCase):
             "position_size": {
                 "quantity": 3000.0, "quantity_unit": "CONTRACTS",
                 "underlying_quantity": 3.0, "contract_multiplier": 0.001,
+                "contract_quantity_step": 0.1,
+                "underlying_step_size": 0.0001,
+                "min_underlying_quantity": 0.0001,
                 "symbol": "BTC-SWAP-USDT", "estimated_stop_loss": 15.0,
                 "instrument_type": "USDT_PERPETUAL",
             },
