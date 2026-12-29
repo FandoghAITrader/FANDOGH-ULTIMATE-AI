@@ -11,6 +11,8 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
             "backtest_statistics.py": (
                 "MINIMUM_INTERPRETATION_SAMPLE = 30\n"
                 "MINIMUM_BOOTSTRAP_DAYS = 10\n"
+                "fee_multipliers = (1.0, 1.25, 1.5)\n"
+                "slippage_multipliers = (1.0, 1.5, 2.0)\n"
             ),
             "profitability_evidence.py": "# evidence gate\n",
             "execution_cost_engine.py": (
@@ -77,6 +79,10 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
         )
         self.assertTrue(any(
             "Historical funding is integrated" in evidence
+            for evidence in report["pillars"]["execution_costs"]["evidence"]
+        ))
+        self.assertTrue(any(
+            "Joint fee and slippage stress" in evidence
             for evidence in report["pillars"]["execution_costs"]["evidence"]
         ))
 
