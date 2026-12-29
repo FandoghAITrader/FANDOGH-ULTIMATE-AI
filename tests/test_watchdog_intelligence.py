@@ -4,7 +4,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".github", "scripts"))
-from watchdog_intelligence import diagnose_failure, assess_operational_risk, collect_independent_incidents
+from watchdog_intelligence import diagnose_failure, assess_operational_risk, collect_independent_incidents, is_expected_synthetic_failure
 
 
 class WatchdogIntelligenceTests(unittest.TestCase):
@@ -43,6 +43,30 @@ class WatchdogIntelligenceTests(unittest.TestCase):
         self.assertEqual(result["level"], "high")
         self.assertEqual(result["failed_runs"], 3)
         self.assertFalse(result["is_prediction"])
+
+    def test_expected_sentinel_handoff_failure_is_excluded_from_operational_risk(self):
+        run = {
+            "name": "FANDOGH Sentinel Failure Handoff E2E",
+            "event": "workflow_dispatch", "head_branch": "main",
+            "status": "completed", "conclusion": "failure",
+            "created_at": (self.now - timedelta(minutes=5)).isoformat(),
+        }
+        result = assess_operational_risk([run], self.now)
+        self.assertTrue(is_expected_synthetic_failure(run))
+        self.assertEqual(result["failed_runs"], 0)
+        self.assertEqual(result["recent_3h_failures"], 0)
+        self.assertEqual(result["level"], "normal")
+
+    def test_unrelated_or_scheduled_failures_are_not_suppressed(self):
+        base = {
+            "name": "FANDOGH Sentinel Failure Handoff E2E",
+            "head_branch": "main", "status": "completed",
+            "conclusion": "failure",
+            "created_at": (self.now - timedelta(minutes=5)).isoformat(),
+        }
+        self.assertFalse(is_expected_synthetic_failure(dict(base, event="schedule")))
+        self.assertFalse(is_expected_synthetic_failure(dict(base, name="FANDOGH ULTIMATE AI", event="workflow_dispatch")))
+        self.assertEqual(assess_operational_risk([dict(base, event="schedule")], self.now)["failed_runs"], 1)
 
     def test_rising_failures_in_latest_three_hours_trigger_watch(self):
         runs = [{
