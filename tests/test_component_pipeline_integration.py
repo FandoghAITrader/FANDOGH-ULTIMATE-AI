@@ -1,4 +1,5 @@
 import unittest
+import os
 from unittest.mock import Mock, patch
 
 import pandas as pd
@@ -11,6 +12,14 @@ from telegram_bot import TelegramBot
 class ComponentPipelineIntegrationTests(unittest.TestCase):
 
     def setUp(self):
+        self._cost_env = patch.dict(os.environ, {
+            "PAPER_BTC_FEE_RATE": "0.001",
+            "PAPER_BTC_SLIPPAGE_BPS": "2",
+            "PAPER_XAU_FEE_RATE": "0.001",
+            "PAPER_XAU_SLIPPAGE_BPS": "2",
+        })
+        self._cost_env.start()
+        self.addCleanup(self._cost_env.stop)
         self.bot = UltimateAI.__new__(UltimateAI)
 
         self.bot.strategy_engine = Mock()
