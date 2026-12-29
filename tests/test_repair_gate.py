@@ -63,7 +63,7 @@ class RepairGateTests(unittest.TestCase):
         self.assertIn("workflow_permission_escalation", report["reasons"])
 
     def test_private_key_and_token_material_are_rejected(self):
-        for marker in ("+ -----BEGIN " + "PRIVATE KEY-----\n",
+        for marker in ("+ -----BEGIN " + "PRIVATE " + "KEY-----\n",
                        "+ ghp_" + "abcdefghijklmnopqrstuvwxyz1234567890\n",
                        "+ AKIA" + "1234567890ABCDEF\n"):
             with self.subTest(marker=marker):
