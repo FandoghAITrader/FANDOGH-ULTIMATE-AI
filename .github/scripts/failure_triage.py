@@ -16,6 +16,11 @@ API_ROOT = "https://api.github.com"
 LOOKBACK = timedelta(hours=24)
 FAILED_CONCLUSIONS = {"failure", "timed_out", "action_required"}
 MAX_RUNS = 50
+MAX_LOG_JOBS = 20
+MAX_LOG_ARCHIVE_BYTES = 4_000_000
+MAX_TOTAL_LOG_BYTES = 250_000
+MAX_LOG_FILES = 40
+MAX_LOG_FILE_BYTES = 32_000
 
 
 def api_request(method, path, token, payload=None):
@@ -51,6 +56,8 @@ def select_failed_runs(runs, now=None):
     now = now or datetime.now(timezone.utc)
     selected = []
     for run in runs or []:
+        if not isinstance(run, dict):
+            continue
         if run.get("head_branch") != "main":
             continue
         if run.get("status") != "completed":
@@ -66,30 +73,37 @@ def select_failed_runs(runs, now=None):
 
 
 def failed_job_summary(jobs_payload):
-    """Keep only failed jobs and failed steps; do not infer a root cause."""
+    """Normalize untrusted API data; malformed jobs/steps are ignored safely."""
+    if not isinstance(jobs_payload, dict):
+        return []
+    raw_jobs = jobs_payload.get("jobs")
+    if not isinstance(raw_jobs, list):
+        return []
     summaries = []
-    for job in jobs_payload.get("jobs", []):
-        if job.get("conclusion") not in FAILED_CONCLUSIONS:
+    for job in raw_jobs[:100]:
+        if not isinstance(job, dict) or job.get("conclusion") not in FAILED_CONCLUSIONS:
             continue
+        raw_steps = job.get("steps")
+        steps = raw_steps if isinstance(raw_steps, list) else []
+        safe_steps = [step for step in steps[:200] if isinstance(step, dict)]
         failed_steps = [
-            step.get("name", "Unnamed step")
-            for step in job.get("steps", [])
+            str(step.get("name") or "Unnamed step")
+            for step in safe_steps
             if step.get("conclusion") in FAILED_CONCLUSIONS
         ]
         summaries.append({
-            "id": job.get("id"),
-            "name": job.get("name", "Unnamed job"),
-            "url": job.get("html_url", ""),
+            "id": job.get("id") if isinstance(job.get("id"), int) and not isinstance(job.get("id"), bool) else None,
+            "name": str(job.get("name") or "Unnamed job"),
+            "url": str(job.get("html_url") or ""),
             "conclusion": job.get("conclusion", "unknown"),
             "failed_steps": failed_steps,
             "steps": [
-                {"name": step.get("name", "Unnamed step"),
+                {"name": str(step.get("name") or "Unnamed step"),
                  "conclusion": step.get("conclusion", "unknown")}
-                for step in job.get("steps", [])
+                for step in safe_steps
             ],
         })
     return summaries
-
 
 def redact_log_excerpt(value):
     """Bound diagnostic logs and redact common credential/token shapes."""
@@ -106,13 +120,19 @@ def redact_log_excerpt(value):
 
 
 def fetch_failed_job_log_excerpt(repo, jobs, token):
-    """Fetch bounded logs only for failed jobs; failures yield no diagnostic evidence."""
+    """Fetch only failed-job logs under strict per-response and aggregate byte caps."""
     excerpts = []
-    for job in list(jobs or [])[:100]:
+    total_bytes = 0
+    total_jobs = 0
+    if not isinstance(jobs, list):
+        return ""
+    for job in jobs[:MAX_LOG_JOBS]:
+        if total_jobs >= MAX_LOG_JOBS or total_bytes >= MAX_TOTAL_LOG_BYTES:
+            break
         if not isinstance(job, dict) or job.get("conclusion") not in FAILED_CONCLUSIONS:
             continue
         job_id = job.get("id")
-        if not isinstance(job_id, int) or job_id <= 0:
+        if not isinstance(job_id, int) or isinstance(job_id, bool) or job_id <= 0:
             continue
         request = Request(
             API_ROOT + "/repos/" + repo + "/actions/jobs/" + str(job_id) + "/logs",
@@ -123,21 +143,31 @@ def fetch_failed_job_log_excerpt(repo, jobs, token):
         )
         try:
             with urlopen(request, timeout=15) as response:
-                archive_bytes = response.read(4_000_001)
-            if len(archive_bytes) > 4_000_000:
+                archive_bytes = response.read(MAX_LOG_ARCHIVE_BYTES + 1)
+            if len(archive_bytes) > MAX_LOG_ARCHIVE_BYTES:
                 continue
             with zipfile.ZipFile(BytesIO(archive_bytes)) as archive:
-                for name in archive.namelist()[:100]:
+                for name in archive.namelist()[:MAX_LOG_FILES]:
+                    remaining = MAX_TOTAL_LOG_BYTES - total_bytes
+                    if remaining <= 0:
+                        break
+                    per_file_limit = min(MAX_LOG_FILE_BYTES, remaining)
                     with archive.open(name) as handle:
-                        raw = handle.read(120_000)
-                    excerpts.append("FAILED JOB LOG: " + str(job.get("name") or job_id) + "\n"
-                                    + raw.decode("utf-8", errors="replace"))
-        except (HTTPError, URLError, OSError, ValueError, zipfile.BadZipFile):
+                        raw = handle.read(per_file_limit + 1)
+                    raw = raw[:per_file_limit]
+                    if not raw:
+                        continue
+                    label = ("FAILED JOB LOG: " + str(job.get("name") or job_id) + "\n").encode("utf-8")
+                    chunk = (label + raw)[:remaining]
+                    total_bytes += len(chunk)
+                    excerpts.append(chunk.decode("utf-8", errors="replace"))
+                    if total_bytes >= MAX_TOTAL_LOG_BYTES:
+                        break
+            total_jobs += 1
+        except (HTTPError, URLError, OSError, ValueError, RuntimeError,
+                EOFError, zipfile.BadZipFile):
             continue
-        if sum(len(item) for item in excerpts) >= 50_000:
-            break
-    return redact_log_excerpt("\n".join(excerpts))
-
+    return redact_log_excerpt("\n".join(excerpts))[:MAX_TOTAL_LOG_BYTES]
 
 def issue_title(run):
     name = run.get("name") or run.get("path") or "GitHub Actions workflow"
