@@ -1508,6 +1508,21 @@ def save_performance_state_or_fail(performance, exception_active=False):
             ) from error
 
 
+def finalize_cycle(bot, performance_saved_before_report=False, exception_active=False):
+    """Persist PAPER state when needed and always close the Telegram transport."""
+    try:
+        if not performance_saved_before_report:
+            save_performance_state_or_fail(
+                bot.performance,
+                exception_active=exception_active,
+            )
+    finally:
+        try:
+            bot.telegram.close()
+        except Exception:
+            logger.exception("Telegram close failed")
+
+
 def build_cycle_health_summary(
     market_results, markets, analyzed_timeframes,
     risk_budget_available=None, funding_reconciliation=None,
@@ -1865,16 +1880,11 @@ def run_cycle():
             logger.exception("Two-hour Telegram report failed")
 
     finally:
-        if not performance_saved_before_report:
-            save_performance_state_or_fail(
-                bot.performance,
-                exception_active=sys.exc_info()[0] is not None,
-            )
-
-        try:
-            bot.telegram.close()
-        except Exception:
-            logger.exception("Telegram close failed")
+        finalize_cycle(
+            bot,
+            performance_saved_before_report=performance_saved_before_report,
+            exception_active=sys.exc_info()[0] is not None,
+        )
 
 
 if __name__ == "__main__":
