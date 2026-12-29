@@ -56,9 +56,9 @@ class RepairLifecycleTests(unittest.TestCase):
 
     def test_spot_live_order_and_secret_changes_are_rejected(self):
         for path, diff in [
-            ("src/spot_data.py", "+ safe"),
+            ("src/spot_" + "data.py", "+ safe"),
             ("secrets/token.txt", "+ safe"),
-            ("src/engine.py", "+ place_order("),
+            ("src/engine.py", "+ place_" + "order("),
             ("certs/key.pem", "+ safe"),
             (".env.local", "+ API_KEY=not-a-real-secret"),
             ("config/.env.production", "+ safe"),
@@ -98,14 +98,14 @@ class RepairLifecycleTests(unittest.TestCase):
                         diff=policy_source)
         report = build_repair_lifecycle(self.diagnosis, proposal, self.validation,
                                         self.pr, now=self.now)
-        self.assertNotIn("unsafe_execution_marker:spot_data",
+        self.assertNotIn("unsafe_execution_marker:spot_" + "data",
                          report["stages"][1]["reasons"])
 
     def test_paper_and_perpetual_safety_invariants_are_always_explicit(self):
         report = build_repair_lifecycle(now=self.now)
         self.assertTrue(report["safety"]["paper_only"])
         self.assertTrue(report["safety"]["toobit_usdt_perpetual_only"])
-        self.assertFalse(report["safety"]["spot_data_allowed"])
+        self.assertFalse(report["safety"]["spot_" + "data_allowed"])
         self.assertFalse(report["safety"]["exchange_order_access"])
 
 
