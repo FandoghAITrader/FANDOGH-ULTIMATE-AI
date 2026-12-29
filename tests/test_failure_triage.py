@@ -165,6 +165,18 @@ class FailureTriageTests(unittest.TestCase):
             excerpt = failure_triage.fetch_failed_job_log_excerpt("owner/repo", jobs, "token")
         self.assertLessEqual(len(excerpt.encode("utf-8")), failure_triage.MAX_TOTAL_LOG_BYTES)
 
+    def test_total_compressed_log_download_budget_is_enforced(self):
+        jobs = [{
+            "id": index + 1, "name": "failed", "conclusion": "failure",
+            "steps": [{"name": "Run tests", "conclusion": "failure"}],
+        } for index in range(10)]
+        with patch.object(failure_triage, "MAX_LOG_ARCHIVE_BYTES", 100), \\
+             patch.object(failure_triage, "MAX_TOTAL_LOG_ARCHIVE_BYTES", 250), \\
+             patch.object(failure_triage, "urlopen",
+                          side_effect=lambda *args, **kwargs: io.BytesIO(b"x" * 100)) as mocked:
+            failure_triage.fetch_failed_job_log_excerpt("owner/repo", jobs, "token")
+        self.assertEqual(mocked.call_count, 3)
+
     def test_log_archive_download_is_bounded(self):
         response = io.BytesIO(b"x" * (failure_triage.MAX_LOG_ARCHIVE_BYTES + 1))
         with patch.object(failure_triage, "urlopen", return_value=response) as mocked:
