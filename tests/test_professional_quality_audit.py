@@ -21,7 +21,8 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
                 'status = "FUNDING_NOT_INCLUDED"\n'
                 'state = "UNRESOLVED"\n'
             ),
-            "run_paper_backtest.py": "# runner\n",
+            "run_paper_backtest.py": "apply_historical_funding()\n",
+            "funding_engine.py": "funding_included = False\n",
             "tests/test_walk_forward_backtest.py": "# test\n",
             ".github/scripts/repair_lifecycle.py": (
                 "REQUIRED_TESTS = ()\n"
