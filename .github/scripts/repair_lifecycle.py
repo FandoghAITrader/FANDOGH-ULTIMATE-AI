@@ -247,6 +247,35 @@ def build_pull_request_url(server, repository, number):
     return str(server or "https://github.com").rstrip("/") + "/" + str(repository).strip("/") + "/pull/" + value
 
 
+def build_review_only_report(pull_request=None, candidate_diff_sha256=""):
+    """Report code-review CI separately; a PR is not an operational repair incident."""
+    pull_request = pull_request if isinstance(pull_request, dict) else {}
+    return {
+        "project": "FANDOGH ULTIMATE AI",
+        "mode": "code_review_only",
+        "lifecycle_status": "not_applicable",
+        "stages": [],
+        "review_gate": {
+            "status": "awaiting_independent_human_review",
+            "pull_request_url": str(pull_request.get("url") or ""),
+            "base": str(pull_request.get("base") or ""),
+            "diff_review_attested": False,
+            "automatic_merge": False,
+            "detail": "A code-review PR is not an incident repair. Independent human review remains a separate merge requirement.",
+        },
+        "candidate_diff_sha256": str(candidate_diff_sha256 or ""),
+        "safety": {
+            "paper_only": True,
+            "toobit_usdt_perpetual_only": True,
+            "spot_data_allowed": False,
+            "exchange_order_access": False,
+            "source_patch_auto_applied": False,
+            "automatic_pr_merge": False,
+            "automatic_rollback": False,
+        },
+    }
+
+
 def main():
     changed, diff, digest = collect_candidate_diff()
     tests_ok = os.getenv("FANDOGH_REPAIR_TESTS_PASSED") == "true"
@@ -279,14 +308,20 @@ def main():
         os.getenv("GITHUB_REPOSITORY", ""),
         os.getenv("GITHUB_PR_NUMBER", ""),
     )
-    report = build_repair_lifecycle(
-        diagnosis=diagnosis,
-        proposal={"patch_ref": os.getenv("GITHUB_SHA", ""), "changed_files": changed, "diff": diff},
-        validation={"tests": {name: tests_ok for name in REQUIRED_TESTS},
-                    "diff_reviewed": os.getenv("FANDOGH_DIFF_REVIEWED") == "true"},
-        pull_request={"url": pr_url, "base": "main", "merged": False},
-    )
-    report["candidate_diff_sha256"] = digest
+    if os.getenv("GITHUB_EVENT_NAME") == "pull_request" and not incident_path:
+        report = build_review_only_report(
+            pull_request={"url": pr_url, "base": "main"},
+            candidate_diff_sha256=digest,
+        )
+    else:
+        report = build_repair_lifecycle(
+            diagnosis=diagnosis,
+            proposal={"patch_ref": os.getenv("GITHUB_SHA", ""), "changed_files": changed, "diff": diff},
+            validation={"tests": {name: tests_ok for name in REQUIRED_TESTS},
+                        "diff_reviewed": os.getenv("FANDOGH_DIFF_REVIEWED") == "true"},
+            pull_request={"url": pr_url, "base": "main", "merged": False},
+        )
+        report["candidate_diff_sha256"] = digest
     with open("repair-lifecycle-report.json", "w", encoding="utf-8") as handle:
         json.dump(report, handle, ensure_ascii=False, indent=2, sort_keys=True)
     summary = os.getenv("GITHUB_STEP_SUMMARY")
