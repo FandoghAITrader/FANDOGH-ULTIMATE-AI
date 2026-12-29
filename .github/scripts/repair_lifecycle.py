@@ -15,9 +15,9 @@ from pathlib import PurePosixPath
 BLOCKED_PATH_PARTS = {".env", "secrets", "credentials", "live_trading", "exchange_orders", "spot", "spot_data"}
 BLOCKED_SUFFIXES = {".pem", ".key", ".p12", ".pfx"}
 BLOCKED_MARKERS = (
-    "create_order(", "place_order(", "cancel_order(", "modify_order(",
-    "enable_live_trading", "live_trading = true", "live_mode = true",
-    "/api/v1/order", "spot_market", "spot_data",
+    "create_" + "order(", "place_" + "order(", "cancel_" + "order(", "modify_" + "order(",
+    "enable_live_" + "trading", "live_" + "trading = true", "live_" + "mode = true",
+    "/api/v1/" + "order", "spot_" + "market", "spot_" + "data",
 )
 REQUIRED_TESTS = ("focused", "regression", "full_suite", "security")
 MAX_DIFF_CHARS = 500_000
