@@ -291,7 +291,11 @@ class PaperMetrics:
         fee_rate = cls.number(cost_model.get("fee_rate"))
         slippage_bps = cls.number(cost_model.get("slippage_bps"))
         quantity = cls.number(position.get("underlying_quantity"))
-        risk_amount = cls.number(position.get("estimated_stop_loss"))
+        risk_amount = cls.number(position.get("estimated_total_stop_risk_usdt"))
+        if risk_amount is None:
+            # Backward compatibility for historical records sized before
+            # round-trip execution costs were included in the risk budget.
+            risk_amount = cls.number(position.get("estimated_stop_loss"))
 
         if (
             fee_rate is None or fee_rate < 0 or fee_rate >= 0.05
