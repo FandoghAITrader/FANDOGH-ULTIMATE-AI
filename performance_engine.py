@@ -28,6 +28,20 @@ _PATH_LOCKS_GUARD = threading.Lock()
 _PATH_LOCKS = {}
 
 
+def _fsync_parent_directory(filename):
+    """Persist the directory entry after an atomic replacement on POSIX."""
+    if os.name == "nt":
+        return
+
+    directory = os.path.dirname(os.path.abspath(filename)) or "."
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    descriptor = os.open(directory, flags)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
 def _path_lock(filename):
     normalized = os.path.abspath(filename)
 
@@ -592,6 +606,7 @@ class PerformanceEngine:
 
             os.replace(temporary, self.filename)
             temporary = None
+            _fsync_parent_directory(self.filename)
 
         except Exception:
             logger.exception("Performance data saving failed")
