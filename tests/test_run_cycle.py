@@ -112,14 +112,14 @@ class CycleHealthSummaryTests(unittest.TestCase):
             {
                 "BTC/USD": {
                     "status": "ERROR",
-                    "error": "timeout\\n| INJECTED | [click](https://example.invalid)",
+                    "error": "timeout\n| INJECTED | [click](https://example.invalid)",
                 },
                 "XAU/USD": {"status": "ERROR", "error": "unavailable"},
             },
             ["BTC/USD", "XAU/USD"],
             analyzed_timeframes=0,
         )
-        self.assertNotIn("\\n| INJECTED |", summary)
+        self.assertNotIn("\n| INJECTED |", summary)
         self.assertIn("timeout / INJECTED / [click](https://example.invalid)", summary)
 
     def test_both_markets_with_successful_analysis_are_healthy(self):
