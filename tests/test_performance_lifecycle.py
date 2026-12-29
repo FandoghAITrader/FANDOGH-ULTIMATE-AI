@@ -188,8 +188,9 @@ class PerformanceLifecycleTests(unittest.TestCase):
             "funding_payments": [{"record_id": "9", "funding_pnl": -1.25}],
             "funding_status": "FUNDING_APPLIED",
             "funding_source": "TEST",
-            "funding_base_costs_available": True,
-            "net_pnl_after_funding": 3.75,
+            "funding_base_costs_available": False,
+            "net_pnl_after_funding": None,
+            "costs": None,
         }
         self.assertTrue(
             self.engine.update_funding_reconciliation(self.signal_id, result)
@@ -201,7 +202,8 @@ class PerformanceLifecycleTests(unittest.TestCase):
         saved = restored.records[0]
         self.assertTrue(saved["funding_included"])
         self.assertEqual(saved["funding_pnl"], -1.25)
-        self.assertEqual(saved["net_pnl_after_funding"], 3.75)
+        self.assertIsNone(saved["net_pnl_after_funding"])
+        self.assertIsNone(saved["costs"])
 
     def test_legacy_spot_position_is_quarantined_without_releasing_risk(self):
         self.record["position_size"] = {
