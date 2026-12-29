@@ -291,11 +291,13 @@ class WalkForwardBacktesterTests(unittest.TestCase):
         result = self.engine.run(
             frame, provider, "XAU/USD", "1m",
             warmup=3, test_window=5, trading_rules=rules,
+            cost_model={"fee_rate": 0.001, "slippage_bps": 2.0, "source": "TEST_EXPLICIT"},
         )
         size = result["trades"][0]["position_size"]
         self.assertEqual(size["quantity_unit"], "CONTRACTS")
-        self.assertEqual(size["quantity"], 1000.0)
-        self.assertEqual(size["underlying_quantity"], 10.0)
+        self.assertEqual(size["quantity"], 807.0)
+        self.assertEqual(size["underlying_quantity"], 8.07)
+        self.assertLessEqual(size["estimated_total_stop_risk_usdt"], size["risk_budget"])
         self.assertEqual(size["contract_multiplier"], 0.01)
 
     def test_perpetual_exchange_minimum_rejects_unfillable_paper_position(self):
