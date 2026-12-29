@@ -428,7 +428,7 @@ def issue_body(incident, incidents=None, risk=None, sentinel_report=None):
         ])
     lines.append(
         "Read-only monitor: it does not dispatch the trading workflow, change PAPER records, or place exchange orders. "
-        "Safe recovery dispatch is restricted to the allowlisted read-only Toobit order-book archive workflow. "
+        "Safe recovery dispatch is restricted to allowlisted read-only Toobit candle and perpetual order-book archive workflows. "
         "Source-code repairs remain test-gated and are prepared for review rather than silently merged."
     )
     return "\n".join(lines)
