@@ -155,8 +155,6 @@ def calculate_position_size(risk, rules, cost_model=None):
         raise ValueError("Invalid slippage_bps")
     if not slippage_bps.is_finite() or slippage_bps < 0 or slippage_bps > 1000:
         raise ValueError("Invalid slippage_bps")
-    if fee_rate >= Decimal("0.05"):
-        raise ValueError("Invalid fee_rate")
     distance = abs(entry - stop)
     if distance <= 0:
         raise ValueError("Invalid stop distance")
