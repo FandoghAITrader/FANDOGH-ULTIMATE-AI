@@ -30,7 +30,7 @@ jobs:
     timeout-minutes: 3
     steps:
       - name: Checkout watchdog
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
 
@@ -46,7 +46,7 @@ jobs:
 
       - name: Upload Sentinel incident evidence for guarded repair
         if: always() && hashFiles('sentinel-incident.json') != ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: fandogh-sentinel-repair-evidence
           path: sentinel-incident.json
