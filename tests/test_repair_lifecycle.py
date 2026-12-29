@@ -7,7 +7,7 @@ from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".github", "scripts"))
-from repair_lifecycle import build_repair_lifecycle, build_pull_request_url, load_sentinel_incident
+from repair_lifecycle import build_repair_lifecycle, build_review_only_report, build_pull_request_url, load_sentinel_incident, _safe_paths
 
 
 class RepairLifecycleTests(unittest.TestCase):
@@ -36,6 +36,18 @@ class RepairLifecycleTests(unittest.TestCase):
         self.assertEqual(build_pull_request_url("https://github.com", "owner/repo", "0"), "")
         self.assertEqual(build_pull_request_url("https://github.com", "owner/repo", "296"),
                          "https://github.com/owner/repo/pull/296")
+
+    def test_code_review_pr_is_not_misclassified_as_incident_repair(self):
+        report = build_review_only_report(
+            {"url": "https://github.com/example/repo/pull/348", "base": "main"},
+            "abc123",
+        )
+        self.assertEqual(report["mode"], "code_review_only")
+        self.assertEqual(report["lifecycle_status"], "not_applicable")
+        self.assertEqual(report["stages"], [])
+        self.assertEqual(report["review_gate"]["status"], "awaiting_independent_human_review")
+        self.assertFalse(report["review_gate"]["diff_review_attested"])
+        self.assertFalse(report["safety"]["automatic_pr_merge"])
 
     def test_all_five_stages_are_ordered_and_review_gated(self):
         report = build_repair_lifecycle(self.diagnosis, self.proposal, self.validation,
@@ -68,6 +80,43 @@ class RepairLifecycleTests(unittest.TestCase):
                 validation["tests"] = dict(self.validation["tests"], **{name: False})
                 report = build_repair_lifecycle(self.diagnosis, self.proposal, validation, self.pr, now=self.now)
                 self.assertEqual(report["stages"][2]["status"], "blocked")
+
+    def test_live_order_markers_are_detected_with_whitespace_variants(self):
+        for diff in (
+            "+ live_" + "trading=True",
+            "+ live_" + "trading = 1",
+            "+ live_" + "mode: " + "'on'",
+            '+ "live_' + 'trading": true',
+            "+ live_" + "mode: true",
+            '+ "live_' + 'mode" : true',
+            "+ live_mode =" + "\n" + " True",
+            "+ place_order " + "\n" + "(symbol, quantity)",
+            "+ create_order" + "\t" + "(",
+        ):
+            with self.subTest(diff=diff):
+                proposal = dict(self.proposal, diff=diff)
+                report = build_repair_lifecycle(
+                    self.diagnosis, proposal, self.validation, self.pr, now=self.now
+                )
+                self.assertEqual(report["stages"][1]["status"], "blocked")
+
+    def test_safe_paths_preserve_case_but_validate_case_insensitively(self):
+        paths, reasons = _safe_paths(["Src/MyModule.Py"])
+        self.assertEqual(paths, ["Src/MyModule.Py"])
+        self.assertEqual(reasons, [])
+        _, blocked = _safe_paths(["Config/Secrets/API_KEY.txt"])
+        self.assertTrue(any(item.startswith("protected_path:") for item in blocked))
+
+    def test_changed_file_paths_reject_traversal_absolute_and_malformed_values(self):
+        for paths in ("src/engine.py", None, ["./"], ["../outside.py"], ["/etc/passwd"],
+                      ["C:\\Windows\\system32"], ["C:relative/secrets.txt"], ["src/../secrets/token"],
+                      ["bad" + chr(0) + "path"], [None]):
+            with self.subTest(paths=paths):
+                proposal = dict(self.proposal, changed_files=paths)
+                report = build_repair_lifecycle(
+                    self.diagnosis, proposal, self.validation, self.pr, now=self.now
+                )
+                self.assertEqual(report["stages"][1]["status"], "blocked")
 
     def test_spot_live_order_and_secret_changes_are_rejected(self):
         for path, diff in [
@@ -152,6 +201,19 @@ class RepairLifecycleTests(unittest.TestCase):
             base["schema_version"] = True
             base["jobs"] = []
             payload_path.write_text(json.dumps(base), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                load_sentinel_incident(str(payload_path.relative_to(Path.cwd())))
+
+    def test_sentinel_payload_loader_rejects_boolean_run_ids(self):
+        with tempfile.TemporaryDirectory(dir=os.getcwd()) as folder:
+            payload_path = Path(folder) / "boolean-id.json"
+            payload_path.write_text(json.dumps({
+                "schema_version": 1,
+                "incident": {"kind": "failed_run", "run_id": True, "conclusion": "failure"},
+                "run": {"name": "Sentinel", "id": 1, "status": "completed", "conclusion": "failure"},
+                "jobs": [],
+                "log_excerpt": "",
+            }), encoding="utf-8")
             with self.assertRaises(ValueError):
                 load_sentinel_incident(str(payload_path.relative_to(Path.cwd())))
 

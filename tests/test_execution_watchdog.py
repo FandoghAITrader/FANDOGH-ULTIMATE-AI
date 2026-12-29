@@ -1,19 +1,25 @@
+import io
 import json
 import os
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+import zipfile
+import zlib
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(
     0, os.path.join(os.path.dirname(__file__), "..", ".github", "scripts")
 )
 from execution_watchdog import (
+    _workflow_runs,
     evaluate_event,
     evaluate_archive_health,
     evaluate_orderbook_archive_health,
     is_actionable_workflow_failure,
     issue_body,
+    find_open_alert,
     scheduled_runs_with_event,
     telegram_alert_delivered,
     should_dispatch_orderbook_recovery,
@@ -25,10 +31,135 @@ from execution_watchdog import (
     build_repair_evidence_envelope,
     write_repair_evidence_envelope,
     redact_log_excerpt,
+    fetch_failed_job_log_excerpt,
+    MAX_TOTAL_LOG_BYTES,
+    MAX_LOG_ARCHIVE_BYTES,
 )
 
 
 class ExecutionWatchdogTests(unittest.TestCase):
+    def test_watchdog_redacts_structured_and_multiline_secrets(self):
+        values = [
+            '"password": "two words secret"',
+            "access_token=" + "abc" + ".def" + ".ghi",
+            "AKIA" + "ABCDEFGHIJKLMNOP",
+            "xox" + "b-" + "123456789012" + "-" + "abcdefghijklmnop",
+            "eyJ" + "abcdefghijk" + "." + "abcdefghijk" + "." + "abcdefghijk",
+            "-----BEGIN RSA " + "PRIVATE KEY-----\nprivate-material\n-----END RSA " + "PRIVATE KEY-----",
+        ]
+        excerpt = redact_log_excerpt(" ".join(values))
+        for secret in ("two words secret", "abc.def.ghi", "AKIAABCDEFGHIJKLMNOP",
+                       "eyJabcdefghijk.abcdefghijk.abcdefghijk", "private-material"):
+            self.assertNotIn(secret, excerpt)
+        self.assertNotIn("xox" + "b-" + "123456789012" + "-" + "abcdefghijklmnop", excerpt)
+
+    def test_watchdog_log_extraction_enforces_aggregate_cap(self):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            for index in range(40):
+                archive.writestr(f"{index}_Run_tests.txt", ("evidence-" * 6000).encode())
+        response = io.BytesIO(buffer.getvalue())
+        jobs = [{"id": index + 1, "name": "failed", "conclusion": "failure",
+                 "steps": [{"name": "Run tests", "conclusion": "failure"}]}
+                for index in range(20)]
+        from unittest.mock import patch
+        with patch("execution_watchdog.urlopen", return_value=response) as mocked:
+            excerpt = fetch_failed_job_log_excerpt("owner/repo", jobs, "token")
+        self.assertLessEqual(len(excerpt.encode("utf-8")), MAX_TOTAL_LOG_BYTES)
+        self.assertLessEqual(mocked.call_count, 20)
+
+    def test_watchdog_corrupt_compressed_log_data_fails_closed(self):
+        from unittest.mock import patch
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("0_Run_tests.txt", "test")
+        with patch("execution_watchdog.urlopen", return_value=io.BytesIO(buffer.getvalue())), \
+             patch("execution_watchdog.zipfile.ZipFile", side_effect=zlib.error("bad deflate stream")):
+            excerpt = fetch_failed_job_log_excerpt(
+                "owner/repo", [{"id": 11, "conclusion": "failure",
+                 "steps": [{"name": "Run tests", "conclusion": "failure"}]}], "token"
+            )
+        self.assertEqual(excerpt, "")
+
+    def test_watchdog_timed_out_job_includes_cancelled_step_log(self):
+        archive_buffer = io.BytesIO()
+        with zipfile.ZipFile(archive_buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("0_Run_tests.txt", "Process exceeded time limit")
+        jobs = [{
+            "id": 812, "name": "tests", "conclusion": "timed_out",
+            "steps": [{"name": "Run tests", "conclusion": "cancelled"}],
+        }]
+        with patch("execution_watchdog.urlopen",
+                   return_value=io.BytesIO(archive_buffer.getvalue())):
+            excerpt = fetch_failed_job_log_excerpt("owner/repo", jobs, "token")
+        self.assertIn("Process exceeded time limit", excerpt)
+
+    def test_watchdog_log_extraction_ignores_successful_step_logs(self):
+        archive_buffer = io.BytesIO()
+        with zipfile.ZipFile(archive_buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("0_Set_up_job.txt", "HTTP 429 rate limit")
+            archive.writestr("1_Run_tests.txt", "AssertionError: expected value")
+        jobs = [{
+            "id": 701, "name": "tests", "conclusion": "failure",
+            "steps": [
+                {"name": "Set up job", "conclusion": "success"},
+                {"name": "Run tests", "conclusion": "failure"},
+            ],
+        }]
+        with patch("execution_watchdog.urlopen",
+                   return_value=io.BytesIO(archive_buffer.getvalue())):
+            excerpt = fetch_failed_job_log_excerpt("owner/repo", jobs, "token")
+        self.assertIn("AssertionError", excerpt)
+        self.assertNotIn("HTTP 429", excerpt)
+
+    def test_watchdog_log_request_budget_counts_failed_download_attempts(self):
+        jobs = [{
+            "id": index + 1, "name": "failed", "conclusion": "failure",
+            "steps": [{"name": "Run tests", "conclusion": "failure"}],
+        } for index in range(30)]
+        with patch("execution_watchdog.urlopen",
+                   side_effect=OSError("unavailable")) as mocked:
+            excerpt = fetch_failed_job_log_excerpt("owner/repo", jobs, "token")
+        self.assertEqual(excerpt, "")
+        self.assertEqual(mocked.call_count, 20)
+
+    def test_watchdog_log_output_byte_cap_survives_invalid_utf8_expansion(self):
+        archive_buffer = io.BytesIO()
+        with zipfile.ZipFile(archive_buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            for index in range(10):
+                archive.writestr(f"{index}_Run_tests.txt", bytes([255]) * 32_000)
+        jobs = [{
+            "id": 801, "name": "tests", "conclusion": "failure",
+            "steps": [{"name": "Run tests", "conclusion": "failure"}],
+        }]
+        with patch("execution_watchdog.urlopen",
+                   return_value=io.BytesIO(archive_buffer.getvalue())):
+            excerpt = fetch_failed_job_log_excerpt("owner/repo", jobs, "token")
+        self.assertLessEqual(len(excerpt.encode("utf-8")), MAX_TOTAL_LOG_BYTES)
+
+    def test_watchdog_total_compressed_log_download_budget_is_enforced(self):
+        jobs = [{
+            "id": index + 1, "name": "failed", "conclusion": "failure",
+            "steps": [{"name": "Run tests", "conclusion": "failure"}],
+        } for index in range(10)]
+        with patch("execution_watchdog.MAX_LOG_ARCHIVE_BYTES", 100):
+            with patch("execution_watchdog.MAX_TOTAL_LOG_ARCHIVE_BYTES", 250):
+                with patch("execution_watchdog.urlopen",
+                           side_effect=lambda *args, **kwargs: io.BytesIO(b"x" * 100)) as mocked:
+                    fetch_failed_job_log_excerpt("owner/repo", jobs, "token")
+        self.assertEqual(mocked.call_count, 3)
+
+    def test_watchdog_log_extraction_rejects_oversized_archive(self):
+        from unittest.mock import patch
+        response = io.BytesIO(b"x" * (MAX_LOG_ARCHIVE_BYTES + 1))
+        with patch("execution_watchdog.urlopen", return_value=response) as mocked:
+            excerpt = fetch_failed_job_log_excerpt(
+                "owner/repo", [{"id": 10, "conclusion": "failure",
+                 "steps": [{"name": "Run tests", "conclusion": "failure"}]}], "token"
+            )
+        self.assertEqual(excerpt, "")
+        self.assertEqual(mocked.call_count, 1)
+
     def test_repair_evidence_envelope_requires_a_completed_failed_run(self):
         incident = {"kind": "workflow_failure", "run_id": 41, "conclusion": "failure", "detail": "test failure"}
         run = {"id": 41, "name": "FANDOGH ULTIMATE AI", "status": "completed", "conclusion": "failure"}
@@ -41,6 +172,19 @@ class ExecutionWatchdogTests(unittest.TestCase):
         self.assertEqual(redact_log_excerpt("Authorization: Bearer ghp_123456789012345678901234567890"), "Authorization: Bearer [REDACTED]")
         successful = dict(run, conclusion="success")
         self.assertIsNone(build_repair_evidence_envelope(incident, successful, []))
+
+    def test_repair_evidence_envelope_rejects_malformed_inputs_and_mismatched_ids(self):
+        run = {"id": 45, "status": "completed", "conclusion": "failure"}
+        incident = {"kind": "workflow_failure", "run_id": 45}
+        self.assertIsNone(build_repair_evidence_envelope(incident, dict(run, id=True)))
+        self.assertIsNone(build_repair_evidence_envelope(
+            {"kind": "workflow_failure", "run_id": 46}, run
+        ))
+        self.assertIsNone(build_repair_evidence_envelope(incident, run, jobs=42))
+        envelope = build_repair_evidence_envelope(
+            incident, run, jobs=[{"name": "job", "steps": "malformed"}]
+        )
+        self.assertEqual(envelope["jobs"][0]["steps"], [])
 
     def test_repair_evidence_envelope_stays_within_loader_size_limits(self):
         incident = {"kind": "workflow_failure", "run_id": 43, "conclusion": "failure"}
@@ -70,6 +214,41 @@ class ExecutionWatchdogTests(unittest.TestCase):
 
     def setUp(self):
         self.now = datetime(2026, 12, 28, 16, 0, tzinfo=timezone.utc)
+
+    def test_watchdog_normalizes_malformed_actions_api_payloads(self):
+        self.assertEqual(_workflow_runs(None), [])
+        self.assertEqual(_workflow_runs({"workflow_runs": "bad"}), [])
+        self.assertEqual(
+            _workflow_runs({"workflow_runs": [None, "bad", {"id": 1}]}),
+            [{"id": 1}],
+        )
+        self.assertEqual(scheduled_runs_with_event(None, "schedule", None), [])
+        self.assertIsNone(evaluate_event("workflow_run", None, None, self.now))
+        self.assertEqual(
+            evaluate_archive_health([None], self.now)["kind"],
+            "archive_missing_schedule",
+        )
+        self.assertTrue(should_dispatch_archive_recovery([None], self.now))
+
+    def test_find_open_alert_fails_closed_on_malformed_issue_payload(self):
+        with patch("execution_watchdog.api_request", return_value={"unexpected": "shape"}):
+            self.assertIsNone(find_open_alert("owner/repo", "token"))
+
+    def test_archive_retry_rejects_boolean_attempt_and_invalid_run_ids(self):
+        run = {
+            "name": "Toobit Low-Timeframe Candle Archive",
+            "event": "schedule", "head_branch": "main",
+            "status": "completed", "conclusion": "failure",
+            "run_attempt": True, "id": 123,
+            "created_at": (self.now - timedelta(minutes=1)).isoformat(),
+        }
+        self.assertFalse(eligible_archive_retry(run, self.now))
+        valid_attempt = dict(run, run_attempt=1)
+        self.assertFalse(eligible_archive_retry(dict(valid_attempt, id=True), self.now))
+
+    def test_telegram_delivery_marker_handles_non_string_body(self):
+        self.assertFalse(telegram_alert_delivered(42))
+        self.assertFalse(telegram_alert_delivered({"body": "marker"}))
 
     def test_recent_successful_scheduled_run_is_healthy(self):
         runs = [{

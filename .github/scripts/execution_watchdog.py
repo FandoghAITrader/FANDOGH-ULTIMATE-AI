@@ -4,6 +4,7 @@ import os
 import re
 import sys
 import zipfile
+import zlib
 from io import BytesIO
 from datetime import datetime, timedelta, timezone
 from urllib.error import HTTPError, URLError
@@ -32,6 +33,12 @@ ORDERBOOK_STALE_AFTER = timedelta(minutes=8)
 ORDERBOOK_RECOVERY_COOLDOWN = timedelta(minutes=10)
 ALERT_TITLE = "[WATCHDOG] FANDOGH scheduled scans need attention"
 ACTIONABLE_FAILURE_CONCLUSIONS = {"failure", "timed_out", "action_required"}
+MAX_LOG_JOBS = 20
+MAX_LOG_ARCHIVE_BYTES = 4_000_000
+MAX_TOTAL_LOG_ARCHIVE_BYTES = 12_000_000
+MAX_TOTAL_LOG_BYTES = 250_000
+MAX_LOG_FILES = 40
+MAX_LOG_FILE_BYTES = 32_000
 
 
 def is_actionable_workflow_failure(run):
@@ -57,13 +64,26 @@ def parse_timestamp(value):
         return None
 
 
+def _workflow_runs(payload):
+    """Normalize untrusted Actions API payloads to a list of run objects."""
+    if not isinstance(payload, dict):
+        return []
+    runs = payload.get("workflow_runs")
+    if not isinstance(runs, list):
+        return []
+    return [run for run in runs if isinstance(run, dict)]
+
+
 def scheduled_runs_with_event(scheduled_runs, event_name, event_payload):
     """Include the triggering scheduled run without trusting event delivery order."""
-    runs = list(scheduled_runs or [])
+    runs = [run for run in scheduled_runs if isinstance(run, dict)] if isinstance(scheduled_runs, list) else []
+    event_payload = event_payload if isinstance(event_payload, dict) else {}
     if event_name != "workflow_run":
         return runs
 
     event_run = event_payload.get("workflow_run", {})
+    if not isinstance(event_run, dict):
+        return runs
     if (
         event_run.get("name") != WORKFLOW_NAME
         or event_run.get("event") != "schedule"
@@ -80,8 +100,11 @@ def scheduled_runs_with_event(scheduled_runs, event_name, event_payload):
 def evaluate_event(event_name, event_payload, scheduled_runs, now=None):
     """Return incident details for the newest scheduled run, or None if healthy."""
     now = now or datetime.now(timezone.utc)
+    event_payload = event_payload if isinstance(event_payload, dict) else {}
     if event_name == "workflow_run":
         run = event_payload.get("workflow_run", {})
+        if not isinstance(run, dict):
+            return None
         if (
             run.get("name") not in HEARTBEAT_WORKFLOW_NAMES
             or run.get("event") != "schedule"
@@ -93,8 +116,8 @@ def evaluate_event(event_name, event_payload, scheduled_runs, now=None):
     scheduled_runs = scheduled_runs_with_event(scheduled_runs, event_name, event_payload)
 
     candidates = [
-        item for item in (scheduled_runs or [])
-        if item.get("name") == WORKFLOW_NAME
+        item for item in (scheduled_runs if isinstance(scheduled_runs, list) else [])
+        if isinstance(item, dict) and item.get("name") == WORKFLOW_NAME
         and item.get("event") == "schedule"
         and item.get("head_branch", "main") == "main"
         and item.get("conclusion") != "cancelled"
@@ -141,8 +164,8 @@ def evaluate_archive_health(scheduled_runs, now=None):
     """Detect failed or missing scheduled Toobit archive runs independently."""
     now = now or datetime.now(timezone.utc)
     candidates = [
-        item for item in (scheduled_runs or [])
-        if item.get("name") == ARCHIVE_WORKFLOW_NAME
+        item for item in (scheduled_runs if isinstance(scheduled_runs, list) else [])
+        if isinstance(item, dict) and item.get("name") == ARCHIVE_WORKFLOW_NAME
         and item.get("event") == "schedule"
         and item.get("head_branch", "main") == "main"
         and item.get("conclusion") != "cancelled"
@@ -173,8 +196,8 @@ def should_dispatch_archive_recovery(runs, now=None):
     """Throttle recovery; manual success does not count as a scheduled heartbeat."""
     now = now or datetime.now(timezone.utc)
     candidates = [
-        item for item in (runs or [])
-        if item.get("name") == ARCHIVE_WORKFLOW_NAME
+        item for item in (runs if isinstance(runs, list) else [])
+        if isinstance(item, dict) and item.get("name") == ARCHIVE_WORKFLOW_NAME
         and item.get("event") in {"schedule", "workflow_dispatch", "push"}
         and item.get("head_branch", "main") == "main"
     ]
@@ -201,8 +224,8 @@ def evaluate_orderbook_archive_health(scheduled_runs, now=None):
     """Detect missing, failed, or stale scheduled Toobit perpetual depth collection."""
     now = now or datetime.now(timezone.utc)
     candidates = [
-        item for item in (scheduled_runs or [])
-        if item.get("name") == ORDERBOOK_WORKFLOW_NAME
+        item for item in (scheduled_runs if isinstance(scheduled_runs, list) else [])
+        if isinstance(item, dict) and item.get("name") == ORDERBOOK_WORKFLOW_NAME
         and item.get("event") == "schedule"
         and item.get("head_branch", "main") == "main"
         and item.get("conclusion") != "cancelled"
@@ -242,8 +265,8 @@ def should_dispatch_orderbook_recovery(runs, now=None):
     """Throttle recovery dispatches and never overlap an active collector run."""
     now = now or datetime.now(timezone.utc)
     candidates = [
-        item for item in (runs or [])
-        if item.get("name") == ORDERBOOK_WORKFLOW_NAME
+        item for item in (runs if isinstance(runs, list) else [])
+        if isinstance(item, dict) and item.get("name") == ORDERBOOK_WORKFLOW_NAME
         and item.get("event") in {"schedule", "workflow_dispatch", "push"}
         and item.get("head_branch", "main") == "main"
     ]
@@ -284,13 +307,15 @@ def eligible_archive_retry(run, now=None):
         return False
     if run.get("event") != "schedule" or run.get("head_branch") != "main":
         return False
+    run_id = run.get("id")
+    if not isinstance(run_id, int) or isinstance(run_id, bool) or run_id <= 0:
+        return False
     if run.get("status") != "completed":
         return False
     if run.get("conclusion") not in {"failure", "timed_out"}:
         return False
-    try:
-        attempt = int(run.get("run_attempt", 0))
-    except (TypeError, ValueError):
+    attempt = run.get("run_attempt")
+    if not isinstance(attempt, int) or isinstance(attempt, bool):
         return False
     if attempt != 1 or attempt >= SAFE_RETRY_MAX_ATTEMPTS:
         return False
@@ -306,7 +331,7 @@ def maybe_retry_archive_run(run, token, repo, now=None):
     if not eligible_archive_retry(run, now=now):
         return False
     run_id = run.get("id")
-    if not run_id:
+    if not isinstance(run_id, int) or isinstance(run_id, bool) or run_id <= 0:
         return False
     api_request(
         "POST",
@@ -323,24 +348,65 @@ def redact_log_excerpt(value):
     """Bound diagnostic logs and redact common credential/token shapes."""
     text = str(value or "")[-50_000:]
     patterns = (
-        (r"(?i)(authorization\s*:\s*(?:bearer|token)\s+)[^\s]+", r"\1[REDACTED]"),
-        (r"(?i)((?:token|api[_-]?key|secret|password)\s*[=:]\s*)[^\s,;]+", r"\1[REDACTED]"),
+        # Authorization headers, including quoted values.
+        (r"(?i)(authorization\s*:\s*(?:bearer|token)\s+)[\"']?[^\s\"']+[\"']?", r"\1[REDACTED]"),
+        # Key/value and JSON-style secrets; consume complete quoted values, including spaces.
+        (r'''(?i)((?:token|api[_-]?key|secret|password|client[_-]?secret|access[_-]?token|refresh[_-]?token|bot[_-]?token|private[_-]?key)\s*["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;&]+)''', r"\1[REDACTED]"),
         (r"\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b", "[REDACTED_GITHUB_TOKEN]"),
         (r"\b[0-9]{6,}:[A-Za-z0-9_-]{20,}\b", "[REDACTED_BOT_TOKEN]"),
+        (r"\bAKIA[0-9A-Z]{16}\b", "[REDACTED_AWS_ACCESS_KEY]"),
+        (r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b", "[REDACTED_SLACK_TOKEN]"),
+        (r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b", "[REDACTED_JWT]"),
+        (r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----", "[REDACTED_PRIVATE_KEY]"),
     )
     for pattern, replacement in patterns:
         text = re.sub(pattern, replacement, text)
     return text[-50_000:]
 
+def _normalized_log_name(value):
+    """Normalize archive filenames and step labels for conservative matching."""
+    return re.sub(r"[^a-z0-9]+", "", str(value or "").lower())
+
+
+def _failed_step_labels(job):
+    """Return labels for failed steps only; never infer causes from successful-step logs."""
+    steps = job.get("steps", []) if isinstance(job, dict) else []
+    if not isinstance(steps, list):
+        return []
+    job_conclusion = job.get("conclusion")
+    eligible_step_conclusions = {"failure"}
+    if job_conclusion == "timed_out":
+        eligible_step_conclusions.add("cancelled")
+    elif job_conclusion == "action_required":
+        eligible_step_conclusions.add("action_required")
+    return [
+        _normalized_log_name(step.get("name"))
+        for step in steps
+        if isinstance(step, dict)
+        and step.get("conclusion") in eligible_step_conclusions
+        and _normalized_log_name(step.get("name"))
+    ]
+
 
 def fetch_failed_job_log_excerpt(repo, jobs, token):
-    """Fetch only failed-job logs, with strict download and output bounds."""
+    """Fetch failed-job logs under strict download, file-count and aggregate byte caps."""
     excerpts = []
-    for job in list(jobs or [])[:100]:
+    total_bytes = 0
+    total_archive_bytes = 0
+    attempted_jobs = 0
+    if not isinstance(jobs, list):
+        return ""
+    # GitHub may return many successful jobs before a failed one. Scan a
+    # bounded page, but cap actual log-download attempts independently.
+    for job in jobs[:100]:
+        if (attempted_jobs >= MAX_LOG_JOBS
+                or total_bytes >= MAX_TOTAL_LOG_BYTES
+                or total_archive_bytes >= MAX_TOTAL_LOG_ARCHIVE_BYTES):
+            break
         if not isinstance(job, dict) or job.get("conclusion") not in ACTIONABLE_FAILURE_CONCLUSIONS:
             continue
         job_id = job.get("id")
-        if not isinstance(job_id, int) or job_id <= 0:
+        if not isinstance(job_id, int) or isinstance(job_id, bool) or job_id <= 0:
             continue
         request = Request(
             API_ROOT + "/repos/" + repo + "/actions/jobs/" + str(job_id) + "/logs",
@@ -351,23 +417,47 @@ def fetch_failed_job_log_excerpt(repo, jobs, token):
                 "User-Agent": "FANDOGH-execution-watchdog",
             },
         )
+        failed_step_labels = _failed_step_labels(job)
+        if not failed_step_labels:
+            continue
+        attempted_jobs += 1
         try:
+            remaining_archive_bytes = MAX_TOTAL_LOG_ARCHIVE_BYTES - total_archive_bytes
+            read_limit = min(MAX_LOG_ARCHIVE_BYTES, remaining_archive_bytes)
             with urlopen(request, timeout=20) as response:
-                archive_bytes = response.read(4_000_001)
-            if len(archive_bytes) > 4_000_000:
+                archive_bytes = response.read(read_limit + 1)
+            total_archive_bytes += len(archive_bytes)
+            if len(archive_bytes) > read_limit:
+                break
+            if len(archive_bytes) > MAX_LOG_ARCHIVE_BYTES:
                 continue
             with zipfile.ZipFile(BytesIO(archive_bytes)) as archive:
-                for name in archive.namelist()[:100]:
+                for name in archive.namelist()[:MAX_LOG_FILES]:
+                    normalized_name = _normalized_log_name(name.rsplit("/", 1)[-1])
+                    if not any(label in normalized_name for label in failed_step_labels):
+                        continue
+                    remaining = MAX_TOTAL_LOG_BYTES - total_bytes
+                    if remaining <= 0:
+                        break
+                    per_file_limit = min(MAX_LOG_FILE_BYTES, remaining)
                     with archive.open(name) as handle:
-                        raw = handle.read(120_000)
-                    excerpt = raw.decode("utf-8", errors="replace")
-                    excerpts.append("FAILED JOB LOG: " + str(job.get("name") or job_id) + "\n" + excerpt)
-        except (HTTPError, URLError, OSError, ValueError, zipfile.BadZipFile):
+                        raw = handle.read(per_file_limit + 1)
+                    raw = raw[:per_file_limit]
+                    if not raw:
+                        continue
+                    label = ("FAILED JOB LOG: " + str(job.get("name") or job_id) + "\n").encode("utf-8")
+                    chunk = (label + raw)[:remaining]
+                    total_bytes += len(chunk)
+                    excerpts.append(chunk.decode("utf-8", errors="replace"))
+                    if total_bytes >= MAX_TOTAL_LOG_BYTES:
+                        break
+        except (HTTPError, URLError, OSError, ValueError, RuntimeError,
+                EOFError, zipfile.BadZipFile, zlib.error):
             continue
-        if sum(len(item) for item in excerpts) >= 50_000:
-            break
-    return redact_log_excerpt("\n".join(excerpts))
-
+    redacted = redact_log_excerpt("\n".join(excerpts))
+    # Bound encoded bytes, not Unicode code points: malformed UTF-8 can expand
+    # after replacement decoding and exceed the raw archive byte budget.
+    return redacted.encode("utf-8")[:MAX_TOTAL_LOG_BYTES].decode("utf-8", errors="ignore")
 
 def build_repair_evidence_envelope(incident, run, jobs=(), log_excerpt=''):
     """Build a bounded, machine-readable handoff for the guarded repair workflow."""
@@ -376,14 +466,27 @@ def build_repair_evidence_envelope(incident, run, jobs=(), log_excerpt=''):
     if run.get("status") != "completed" or run.get("conclusion") not in ACTIONABLE_FAILURE_CONCLUSIONS:
         return None
     run_id = run.get("id")
-    if not isinstance(run_id, int) or run_id <= 0:
+    if not isinstance(run_id, int) or isinstance(run_id, bool) or run_id <= 0:
+        return None
+    if not isinstance(jobs, (list, tuple)):
+        return None
+    jobs = list(jobs)
+    incident_run_id = incident.get("run_id")
+    if incident_run_id is not None and (
+        not isinstance(incident_run_id, int)
+        or isinstance(incident_run_id, bool)
+        or incident_run_id != run_id
+    ):
         return None
     safe_jobs = []
-    for job in list(jobs or [])[:20]:
+    jobs = jobs if isinstance(jobs, list) else []
+    for job in jobs[:20]:
         if not isinstance(job, dict):
             continue
         safe_steps = []
-        for step in list(job.get("steps") or [])[:10]:
+        steps = job.get("steps")
+        steps = steps if isinstance(steps, list) else []
+        for step in steps[:10]:
             if isinstance(step, dict):
                 safe_steps.append({
                     "name": str(step.get("name") or "")[:120],
@@ -420,13 +523,21 @@ def build_repair_evidence_envelope(incident, run, jobs=(), log_excerpt=''):
 
 def write_repair_evidence_envelope(incidents, recent_runs, output_path="sentinel-incident.json"):
     """Write only an actionable, run-backed incident; omit the file when healthy."""
+    recent_runs = recent_runs if isinstance(recent_runs, list) else []
+    incidents = incidents if isinstance(incidents, list) else []
     run_by_id = {
-        item.get("id"): item for item in (recent_runs or [])
-        if isinstance(item, dict) and isinstance(item.get("id"), int)
+        item.get("id"): item for item in recent_runs
+        if isinstance(item, dict)
+        and isinstance(item.get("id"), int)
+        and not isinstance(item.get("id"), bool)
+        and item.get("id") > 0
     }
     candidate = next((
-        item for item in (incidents or [])
+        item for item in incidents
         if isinstance(item, dict)
+        and isinstance(item.get("run_id"), int)
+        and not isinstance(item.get("run_id"), bool)
+        and item.get("run_id") > 0
         and item.get("run_id") in run_by_id
         and item.get("conclusion") in ACTIONABLE_FAILURE_CONCLUSIONS
     ), None)
@@ -563,7 +674,7 @@ def issue_body(incident, incidents=None, risk=None, sentinel_report=None):
 
 def telegram_alert_delivered(body, incident_kind=None):
     """Whether this specific incident notification was confirmed by Telegram."""
-    body = body or ""
+    body = body if isinstance(body, str) else ""
     if not incident_kind:
         return TELEGRAM_DELIVERY_MARKER in body
     typed_marker = f"<!-- fandogh-telegram-alert-delivered:{incident_kind} -->"
@@ -575,8 +686,11 @@ def telegram_alert_delivered(body, incident_kind=None):
 
 def find_open_alert(repo, token):
     issues = api_request("GET", f"/repos/{repo}/issues?state=open&per_page=100", token)
+    if not isinstance(issues, list):
+        return None
     return next(
-        (item for item in issues if not item.get("pull_request")
+        (item for item in issues if isinstance(item, dict)
+         and not item.get("pull_request")
          and item.get("title") == ALERT_TITLE),
         None,
     )
@@ -589,8 +703,12 @@ def main():
     with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as handle:
         payload = json.load(handle)
 
+    payload = payload if isinstance(payload, dict) else {}
     if event_name == "workflow_run":
         event_run = payload.get("workflow_run", {})
+        if not isinstance(event_run, dict):
+            print("FANDOGH watchdog: malformed workflow event ignored.")
+            return
         if (
             event_run.get("name") not in HEARTBEAT_WORKFLOW_NAMES
             or event_run.get("event") not in {"schedule", "workflow_dispatch"}
@@ -607,20 +725,20 @@ def main():
         "GET", f"/repos/{repo}/actions/workflows/{WORKFLOW_FILE}/runs?{query}", token
     )
     scheduled_runs = scheduled_runs_with_event(
-        data.get("workflow_runs", []), event_name, payload
+        _workflow_runs(data), event_name, payload
     )
     primary_incident = evaluate_event("schedule", {}, scheduled_runs)
     archive_query = urlencode({"event": "schedule", "branch": "main", "per_page": 20})
     archive_data = api_request(
         "GET", f"/repos/{repo}/actions/workflows/{ARCHIVE_WORKFLOW_FILE}/runs?{archive_query}", token
     )
-    archive_runs = archive_data.get("workflow_runs", [])
+    archive_runs = _workflow_runs(archive_data)
     archive_incident = evaluate_archive_health(archive_runs)
     archive_recovery_query = urlencode({"branch": "main", "per_page": 20})
     archive_recovery_data = api_request(
         "GET", f"/repos/{repo}/actions/workflows/{ARCHIVE_WORKFLOW_FILE}/runs?{archive_recovery_query}", token
     )
-    archive_recovery_runs = archive_recovery_data.get("workflow_runs", [])
+    archive_recovery_runs = _workflow_runs(archive_recovery_data)
     latest_archive_run = max(
         (item for item in archive_runs
          if item.get("name") == ARCHIVE_WORKFLOW_NAME
@@ -648,7 +766,7 @@ def main():
         f"/repos/{repo}/actions/workflows/{ORDERBOOK_WORKFLOW_FILE}/runs?{orderbook_query}",
         token,
     )
-    orderbook_runs = orderbook_data.get("workflow_runs", [])
+    orderbook_runs = _workflow_runs(orderbook_data)
     orderbook_incident = evaluate_orderbook_archive_health(orderbook_runs)
     latest_orderbook_run = max(
         (item for item in orderbook_runs
@@ -661,7 +779,7 @@ def main():
     if latest_orderbook_run and maybe_retry_archive_run(latest_orderbook_run, token, repo):
         print("FANDOGH watchdog: order-book retry requested; awaiting workflow_run confirmation.")
     if orderbook_incident and should_dispatch_orderbook_recovery(
-        orderbook_data.get("workflow_runs", [])
+        orderbook_runs
     ):
         api_request(
             "POST",
@@ -677,7 +795,7 @@ def main():
     recent_data = api_request(
         "GET", f"/repos/{repo}/actions/runs?branch=main&per_page=50", token
     )
-    recent_runs = recent_data.get("workflow_runs", [])
+    recent_runs = _workflow_runs(recent_data)
     risk = assess_operational_risk(recent_runs)
 
     # Include other failed workflows independently, not only the three heartbeat monitors.
@@ -730,7 +848,8 @@ def main():
                 jobs_data = api_request(
                     "GET", f"/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100", token
                 )
-                item["_evidence_jobs"] = jobs_data.get("jobs", [])
+                raw_jobs = jobs_data.get("jobs", []) if isinstance(jobs_data, dict) else []
+                item["_evidence_jobs"] = raw_jobs if isinstance(raw_jobs, list) else []
                 item["_evidence_log_excerpt"] = fetch_failed_job_log_excerpt(
                     repo, item["_evidence_jobs"], token
                 )

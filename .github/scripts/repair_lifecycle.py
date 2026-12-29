@@ -8,16 +8,21 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
 BLOCKED_PATH_PARTS = {".env", "secrets", "credentials", "live_trading", "exchange_orders", "spot", "spot_" + "data"}
 BLOCKED_SUFFIXES = {".pem", ".key", ".p12", ".pfx"}
-BLOCKED_MARKERS = (
-    "create_" + "order(", "place_" + "order(", "cancel_" + "order(", "modify_" + "order(",
-    "enable_live_" + "trading", "live_" + "trading = true", "live_" + "mode = true",
-    "/api/v1/" + "order", "spot_" + "market", "spot_" + "data",
+UNSAFE_DIFF_PATTERNS = (
+    ("order_api_call", re.compile(r"\b(?:create|place|cancel|modify)_order\s*\(")),
+    ("enable_live_" + "trading", re.compile(r"\benable_live_" + "trading" + r"\b")),
+    ("live_trading_enabled", re.compile(r"\blive_trading\b\s*[\"']?\s*[:=]\s*[\"']?(?:true|1|yes|on|enabled)\b")),
+    ("live_mode_enabled", re.compile(r"\blive_mode\b\s*[\"']?\s*[:=]\s*[\"']?(?:true|1|yes|on|enabled)\b")),
+    ("order_api_endpoint", re.compile("/api/v1/" + "order")),
+    ("spot_" + "market", re.compile(r"(?<![a-z0-9_])" + "spot" + "_" + "market" + r"(?![a-z0-9_])")),
+    ("spot_" + "data", re.compile(r"(?<![a-z0-9_])" + "spot" + "_" + "data" + r"(?![a-z0-9_])")),
 )
 REQUIRED_TESTS = ("focused", "regression", "full_suite", "security")
 MAX_DIFF_CHARS = 500_000
@@ -36,24 +41,40 @@ def _utc(value):
 
 
 def _safe_paths(paths):
-    def normalize(path):
-        value = str(path).replace("\\", "/").strip().lower()
+    if not isinstance(paths, (list, tuple, set)):
+        return [], ["invalid_changed_files_collection"]
+
+    normalized = set()
+    reasons = []
+    for raw_path in paths:
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            reasons.append("invalid_changed_file_path")
+            continue
+        value = raw_path.replace("\\", "/").strip()
         while value.startswith("./"):
             value = value[2:]
-        return value
-    normalized = sorted({normalize(p) for p in (paths or []) if p})
-    reasons = []
+        if (not value or value == "."
+                or any(ord(char) < 32 or ord(char) == 127 for char in value)):
+            reasons.append("invalid_changed_file_path")
+            continue
+        candidate = PurePosixPath(value)
+        if (candidate.is_absolute() or ".." in candidate.parts
+                or re.match(r"^[a-z]:", value, re.IGNORECASE)):
+            reasons.append("unsafe_path_traversal:" + value[:200])
+            continue
+        normalized.add(value)
+
+    normalized = sorted(normalized)
     for path in normalized:
-        parts = set(PurePosixPath(path).parts)
-        if parts & BLOCKED_PATH_PARTS or PurePosixPath(path).stem in BLOCKED_PATH_PARTS:
-            reasons.append("protected_path:" + path)
-        if PurePosixPath(path).suffix in BLOCKED_SUFFIXES:
-            reasons.append("credential_file:" + path)
+        lowered = path.lower()
+        parts = {part.lower() for part in PurePosixPath(lowered).parts}
+        if parts & BLOCKED_PATH_PARTS or PurePosixPath(lowered).stem in BLOCKED_PATH_PARTS:
+            reasons.append("protected_path:" + path[:200])
+        if PurePosixPath(lowered).suffix in BLOCKED_SUFFIXES:
+            reasons.append("credential_file:" + path[:200])
         if any(part == ".env" or part.startswith(".env.") for part in parts):
-            reasons.append("environment_file:" + path)
+            reasons.append("environment_file:" + path[:200])
     return normalized, reasons
-
-
 def build_repair_lifecycle(diagnosis=None, proposal=None, validation=None,
                            pull_request=None, post_merge=None, now=None):
     """Return five independently auditable stages; unknown evidence fails closed."""
@@ -86,14 +107,8 @@ def build_repair_lifecycle(diagnosis=None, proposal=None, validation=None,
     if len(diff) > MAX_DIFF_CHARS:
         diff_reasons.append("diff_too_large")
     lower_diff = diff.lower()
-    for marker in BLOCKED_MARKERS:
-        if marker == ("spot_" + "data"):
-            import re
-            token_pattern = r"(?<![a-z0-9_])" + "spot" + "_" + "data" + r"(?![a-z0-9_])"
-            matched = re.search(token_pattern, lower_diff) is not None
-        else:
-            matched = marker in lower_diff
-        if matched:
+    for marker, pattern in UNSAFE_DIFF_PATTERNS:
+        if pattern.search(lower_diff):
             diff_reasons.append("unsafe_execution_marker:" + marker)
     if not paths:
         diff_reasons.append("no_changed_files")
@@ -196,9 +211,12 @@ def load_sentinel_incident(path_value):
         raise ValueError("Sentinel payload requires incident and run objects.")
     incident = payload["incident"]
     run = payload["run"]
-    if not isinstance(run.get("id"), int) or run.get("id") <= 0:
+    run_id = run.get("id")
+    incident_run_id = incident.get("run_id")
+    if not isinstance(run_id, int) or isinstance(run_id, bool) or run_id <= 0:
         raise ValueError("Sentinel run ID must be a positive integer.")
-    if incident.get("run_id") != run.get("id"):
+    if (not isinstance(incident_run_id, int) or isinstance(incident_run_id, bool)
+            or incident_run_id != run_id):
         raise ValueError("Sentinel incident and run IDs do not match.")
     if run.get("status") != "completed" or run.get("conclusion") not in {"failure", "timed_out", "action_required"}:
         raise ValueError("Sentinel payload must reference a completed actionable failure.")
@@ -227,6 +245,35 @@ def build_pull_request_url(server, repository, number):
     if not value.isdigit() or int(value) <= 0 or not repository:
         return ""
     return str(server or "https://github.com").rstrip("/") + "/" + str(repository).strip("/") + "/pull/" + value
+
+
+def build_review_only_report(pull_request=None, candidate_diff_sha256=""):
+    """Report code-review CI separately; a PR is not an operational repair incident."""
+    pull_request = pull_request if isinstance(pull_request, dict) else {}
+    return {
+        "project": "FANDOGH ULTIMATE AI",
+        "mode": "code_review_only",
+        "lifecycle_status": "not_applicable",
+        "stages": [],
+        "review_gate": {
+            "status": "awaiting_independent_human_review",
+            "pull_request_url": str(pull_request.get("url") or ""),
+            "base": str(pull_request.get("base") or ""),
+            "diff_review_attested": False,
+            "automatic_merge": False,
+            "detail": "A code-review PR is not an incident repair. Independent human review remains a separate merge requirement.",
+        },
+        "candidate_diff_sha256": str(candidate_diff_sha256 or ""),
+        "safety": {
+            "paper_only": True,
+            "toobit_usdt_perpetual_only": True,
+            "spot_data_allowed": False,
+            "exchange_order_access": False,
+            "source_patch_auto_applied": False,
+            "automatic_pr_merge": False,
+            "automatic_rollback": False,
+        },
+    }
 
 
 def main():
@@ -261,14 +308,20 @@ def main():
         os.getenv("GITHUB_REPOSITORY", ""),
         os.getenv("GITHUB_PR_NUMBER", ""),
     )
-    report = build_repair_lifecycle(
-        diagnosis=diagnosis,
-        proposal={"patch_ref": os.getenv("GITHUB_SHA", ""), "changed_files": changed, "diff": diff},
-        validation={"tests": {name: tests_ok for name in REQUIRED_TESTS},
-                    "diff_reviewed": os.getenv("FANDOGH_DIFF_REVIEWED") == "true"},
-        pull_request={"url": pr_url, "base": "main", "merged": False},
-    )
-    report["candidate_diff_sha256"] = digest
+    if os.getenv("GITHUB_EVENT_NAME") == "pull_request" and not incident_path:
+        report = build_review_only_report(
+            pull_request={"url": pr_url, "base": "main"},
+            candidate_diff_sha256=digest,
+        )
+    else:
+        report = build_repair_lifecycle(
+            diagnosis=diagnosis,
+            proposal={"patch_ref": os.getenv("GITHUB_SHA", ""), "changed_files": changed, "diff": diff},
+            validation={"tests": {name: tests_ok for name in REQUIRED_TESTS},
+                        "diff_reviewed": os.getenv("FANDOGH_DIFF_REVIEWED") == "true"},
+            pull_request={"url": pr_url, "base": "main", "merged": False},
+        )
+        report["candidate_diff_sha256"] = digest
     with open("repair-lifecycle-report.json", "w", encoding="utf-8") as handle:
         json.dump(report, handle, ensure_ascii=False, indent=2, sort_keys=True)
     summary = os.getenv("GITHUB_STEP_SUMMARY")

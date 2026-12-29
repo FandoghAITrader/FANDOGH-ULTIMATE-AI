@@ -1,18 +1,28 @@
 """Read-only failure triage: turn recent failed main-branch Actions runs into repair-ready issues."""
 import json
 import os
+import re
+import zipfile
+import zlib
+from io import BytesIO
 import sys
 from datetime import datetime, timedelta, timezone
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from watchdog_intelligence import diagnose_failure
+from watchdog_intelligence import diagnose_failure, is_expected_synthetic_failure
 
 API_ROOT = "https://api.github.com"
 LOOKBACK = timedelta(hours=24)
 FAILED_CONCLUSIONS = {"failure", "timed_out", "action_required"}
 MAX_RUNS = 50
+MAX_LOG_JOBS = 20
+MAX_LOG_ARCHIVE_BYTES = 4_000_000
+MAX_TOTAL_LOG_ARCHIVE_BYTES = 12_000_000
+MAX_TOTAL_LOG_BYTES = 250_000
+MAX_LOG_FILES = 40
+MAX_LOG_FILE_BYTES = 32_000
 
 
 def api_request(method, path, token, payload=None):
@@ -38,17 +48,24 @@ def parse_timestamp(value):
     if not value:
         return None
     try:
-        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        stamp = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     except (TypeError, ValueError):
         return None
+    return stamp.replace(tzinfo=timezone.utc) if stamp.tzinfo is None else stamp
 
 
 def select_failed_runs(runs, now=None):
     """Select recent completed failures on main; ignore PR/manual/feature runs."""
     now = now or datetime.now(timezone.utc)
     selected = []
-    for run in runs or []:
-        if run.get("head_branch") != "main":
+    runs = runs if isinstance(runs, list) else []
+    for run in runs:
+        if not isinstance(run, dict):
+            continue
+        run_id = run.get("id")
+        if not isinstance(run_id, int) or isinstance(run_id, bool) or run_id <= 0:
+            continue
+        if run.get("head_branch") != "main" or is_expected_synthetic_failure(run):
             continue
         if run.get("status") != "completed":
             continue
@@ -63,29 +80,150 @@ def select_failed_runs(runs, now=None):
 
 
 def failed_job_summary(jobs_payload):
-    """Keep only failed jobs and failed steps; do not infer a root cause."""
+    """Normalize untrusted API data; malformed jobs/steps are ignored safely."""
+    if not isinstance(jobs_payload, dict):
+        return []
+    raw_jobs = jobs_payload.get("jobs")
+    if not isinstance(raw_jobs, list):
+        return []
     summaries = []
-    for job in jobs_payload.get("jobs", []):
-        if job.get("conclusion") not in FAILED_CONCLUSIONS:
+    for job in raw_jobs[:20]:
+        if not isinstance(job, dict) or job.get("conclusion") not in FAILED_CONCLUSIONS:
             continue
+        raw_steps = job.get("steps")
+        steps = raw_steps if isinstance(raw_steps, list) else []
+        safe_steps = [step for step in steps[:50] if isinstance(step, dict)]
         failed_steps = [
-            step.get("name", "Unnamed step")
-            for step in job.get("steps", [])
+            str(step.get("name") or "Unnamed step")[:200]
+            for step in safe_steps
             if step.get("conclusion") in FAILED_CONCLUSIONS
         ]
         summaries.append({
-            "name": job.get("name", "Unnamed job"),
-            "url": job.get("html_url", ""),
+            "id": job.get("id") if isinstance(job.get("id"), int) and not isinstance(job.get("id"), bool) else None,
+            "name": str(job.get("name") or "Unnamed job")[:200],
+            "url": str(job.get("html_url") or "")[:1000],
             "conclusion": job.get("conclusion", "unknown"),
             "failed_steps": failed_steps,
             "steps": [
-                {"name": step.get("name", "Unnamed step"),
+                {"name": str(step.get("name") or "Unnamed step")[:200],
                  "conclusion": step.get("conclusion", "unknown")}
-                for step in job.get("steps", [])
+                for step in safe_steps
             ],
         })
     return summaries
 
+def redact_log_excerpt(value):
+    """Bound diagnostic logs and redact common credential/token shapes."""
+    text = str(value or "")[-50_000:]
+    patterns = (
+        # Authorization headers, including quoted values.
+        (r"(?i)(authorization\s*:\s*(?:bearer|token)\s+)[\"']?[^\s\"']+[\"']?", r"\1[REDACTED]"),
+        # Key/value and JSON-style secrets; consume complete quoted values, including spaces.
+        (r'''(?i)((?:token|api[_-]?key|secret|password|client[_-]?secret|access[_-]?token|refresh[_-]?token|bot[_-]?token|private[_-]?key)\s*["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;&]+)''', r"\1[REDACTED]"),
+        (r"\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b", "[REDACTED_GITHUB_TOKEN]"),
+        (r"\b[0-9]{6,}:[A-Za-z0-9_-]{20,}\b", "[REDACTED_BOT_TOKEN]"),
+        (r"\bAKIA[0-9A-Z]{16}\b", "[REDACTED_AWS_ACCESS_KEY]"),
+        (r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b", "[REDACTED_SLACK_TOKEN]"),
+        (r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b", "[REDACTED_JWT]"),
+        (r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----", "[REDACTED_PRIVATE_KEY]"),
+    )
+    for pattern, replacement in patterns:
+        text = re.sub(pattern, replacement, text)
+    return text[-50_000:]
+
+def _normalized_log_name(value):
+    """Normalize archive filenames and step labels for conservative matching."""
+    return re.sub(r"[^a-z0-9]+", "", str(value or "").lower())
+
+
+def _failed_step_labels(job):
+    """Return labels for failed steps only; never infer causes from successful-step logs."""
+    steps = job.get("steps", []) if isinstance(job, dict) else []
+    if not isinstance(steps, list):
+        return []
+    job_conclusion = job.get("conclusion")
+    eligible_step_conclusions = {"failure"}
+    if job_conclusion == "timed_out":
+        eligible_step_conclusions.add("cancelled")
+    elif job_conclusion == "action_required":
+        eligible_step_conclusions.add("action_required")
+    return [
+        _normalized_log_name(step.get("name"))
+        for step in steps
+        if isinstance(step, dict)
+        and step.get("conclusion") in eligible_step_conclusions
+        and _normalized_log_name(step.get("name"))
+    ]
+
+
+def fetch_failed_job_log_excerpt(repo, jobs, token):
+    """Fetch only failed-job logs under strict per-response and aggregate byte caps."""
+    excerpts = []
+    total_bytes = 0
+    total_archive_bytes = 0
+    attempted_jobs = 0
+    if not isinstance(jobs, list):
+        return ""
+    # GitHub may return many successful jobs before a failed one. Scan a
+    # bounded page, but cap actual log-download attempts independently.
+    for job in jobs[:100]:
+        if (attempted_jobs >= MAX_LOG_JOBS
+                or total_bytes >= MAX_TOTAL_LOG_BYTES
+                or total_archive_bytes >= MAX_TOTAL_LOG_ARCHIVE_BYTES):
+            break
+        if not isinstance(job, dict) or job.get("conclusion") not in FAILED_CONCLUSIONS:
+            continue
+        job_id = job.get("id")
+        if not isinstance(job_id, int) or isinstance(job_id, bool) or job_id <= 0:
+            continue
+        request = Request(
+            API_ROOT + "/repos/" + repo + "/actions/jobs/" + str(job_id) + "/logs",
+            headers={"Accept": "application/vnd.github+json",
+                     "Authorization": "Bearer " + token,
+                     "X-GitHub-Api-Version": "2022-11-28",
+                     "User-Agent": "FANDOGH-failure-triage"},
+        )
+        failed_step_labels = _failed_step_labels(job)
+        if not failed_step_labels:
+            continue
+        attempted_jobs += 1
+        try:
+            remaining_archive_bytes = MAX_TOTAL_LOG_ARCHIVE_BYTES - total_archive_bytes
+            read_limit = min(MAX_LOG_ARCHIVE_BYTES, remaining_archive_bytes)
+            with urlopen(request, timeout=15) as response:
+                archive_bytes = response.read(read_limit + 1)
+            total_archive_bytes += len(archive_bytes)
+            if len(archive_bytes) > read_limit:
+                break
+            if len(archive_bytes) > MAX_LOG_ARCHIVE_BYTES:
+                continue
+            with zipfile.ZipFile(BytesIO(archive_bytes)) as archive:
+                for name in archive.namelist()[:MAX_LOG_FILES]:
+                    normalized_name = _normalized_log_name(name.rsplit("/", 1)[-1])
+                    if not any(label in normalized_name for label in failed_step_labels):
+                        continue
+                    remaining = MAX_TOTAL_LOG_BYTES - total_bytes
+                    if remaining <= 0:
+                        break
+                    per_file_limit = min(MAX_LOG_FILE_BYTES, remaining)
+                    with archive.open(name) as handle:
+                        raw = handle.read(per_file_limit + 1)
+                    raw = raw[:per_file_limit]
+                    if not raw:
+                        continue
+                    label = ("FAILED JOB LOG: " + str(job.get("name") or job_id) + "\n").encode("utf-8")
+                    chunk = (label + raw)[:remaining]
+                    total_bytes += len(chunk)
+                    excerpts.append(chunk.decode("utf-8", errors="replace"))
+                    if total_bytes >= MAX_TOTAL_LOG_BYTES:
+                        break
+        except (HTTPError, URLError, OSError, ValueError, RuntimeError,
+                EOFError, zipfile.BadZipFile, zlib.error):
+            continue
+    redacted = redact_log_excerpt("\n".join(excerpts))
+    # Bound encoded bytes, not Unicode code points: malformed UTF-8 can expand
+    # after replacement decoding and exceed the raw archive byte budget.
+    return redacted.encode("utf-8")[:MAX_TOTAL_LOG_BYTES].decode("utf-8", errors="ignore")
 
 def issue_title(run):
     name = run.get("name") or run.get("path") or "GitHub Actions workflow"
@@ -153,13 +291,17 @@ def triage_failures(repo, token, now=None):
     payload = api_request(
         "GET", f"/repos/{repo}/actions/runs?{query}", token
     )
-    failed = select_failed_runs(payload.get("workflow_runs", []), now=now)
+    workflow_runs = payload.get("workflow_runs", []) if isinstance(payload, dict) else []
+    failed = select_failed_runs(workflow_runs, now=now)
     existing_payload = api_request(
         "GET", f"/repos/{repo}/issues?state=all&per_page=100", token
     )
+    existing_items = existing_payload if isinstance(existing_payload, list) else []
     existing_titles = {
-        item.get("title") for item in existing_payload
-        if not item.get("pull_request")
+        item.get("title") for item in existing_items
+        if isinstance(item, dict)
+        and isinstance(item.get("title"), str)
+        and not item.get("pull_request")
     }
     created = []
     skipped = []
@@ -172,16 +314,18 @@ def triage_failures(repo, token, now=None):
             "GET", f"/repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100", token
         )
         jobs = failed_job_summary(jobs_payload)
-        diagnosis = diagnose_failure(run, jobs)
+        log_excerpt = fetch_failed_job_log_excerpt(repo, jobs, token)
+        diagnosis = diagnose_failure(run, jobs, log_excerpt)
         issue = api_request(
             "POST", f"/repos/{repo}/issues", token,
             {"title": title, "body": issue_body(run, jobs, diagnosis)},
         )
+        issue_url = issue.get("html_url", "") if isinstance(issue, dict) else ""
         created.append({
             "run_id": run.get("id"),
             "workflow": run.get("name", "unknown"),
             "commit": run.get("head_sha", ""),
-            "issue_url": issue.get("html_url", ""),
+            "issue_url": issue_url,
             "diagnosis": diagnosis,
             "failed_jobs": jobs,
             "repair_status": "PROPOSAL_ONLY",

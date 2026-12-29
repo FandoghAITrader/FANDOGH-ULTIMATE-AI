@@ -74,6 +74,9 @@ class WatchdogIntelligenceTests(unittest.TestCase):
             "created_at": (self.now - timedelta(minutes=5)).isoformat(),
         }
         self.assertFalse(is_expected_synthetic_failure(dict(base, event="schedule")))
+        missing_branch = dict(base, event="workflow_dispatch")
+        missing_branch.pop("head_branch")
+        self.assertFalse(is_expected_synthetic_failure(missing_branch))
         self.assertFalse(is_expected_synthetic_failure(dict(base, name="FANDOGH ULTIMATE AI", event="workflow_dispatch")))
         self.assertEqual(assess_operational_risk([dict(base, event="schedule")], self.now)["failed_runs"], 1)
 
@@ -87,11 +90,101 @@ class WatchdogIntelligenceTests(unittest.TestCase):
         self.assertEqual(result["level"], "watch")
         self.assertEqual(result["recent_3h_failures"], 2)
 
-    def test_failed_test_step_is_classified_as_regression(self):
+    def test_failed_test_step_label_does_not_claim_root_cause(self):
         result = diagnose_failure({"name": "workflow"}, jobs=[{"steps": [
             {"name": "Run root test suite", "conclusion": "failure"}
         ]}])
-        self.assertEqual(result["category"], "test_regression")
+        self.assertEqual(result["category"], "unknown")
+        self.assertEqual(result["confidence"], "low")
+        self.assertFalse(result["repair_allowed"])
+
+    def test_test_step_name_inside_log_is_not_diagnostic_proof(self):
+        result = diagnose_failure(
+            {"name": "workflow"},
+            log_excerpt="##[group]Run root test suite",
+        )
+        self.assertEqual(result["category"], "unknown")
+        self.assertEqual(result["confidence"], "low")
+        self.assertFalse(result["repair_allowed"])
+
+    def test_malformed_top_level_inputs_fail_closed(self):
+        for runs in (None, {}, "not-a-list", [None, "bad"]):
+            result = assess_operational_risk(runs, self.now)
+            self.assertEqual(result["failed_runs"], 0)
+        for incidents in (None, {}, "bad", [None, "bad"]):
+            self.assertEqual(collect_independent_incidents(incidents), [])
+
+    def test_conflicting_signatures_are_ambiguous_and_block_repair(self):
+        result = diagnose_failure(
+            {"name": "archive"},
+            log_excerpt="API rate limit exceeded: HTTP 429; connection reset by peer",
+        )
+        self.assertEqual(result["category"], "unknown")
+        self.assertEqual(result["confidence"], "low")
+        self.assertTrue(result["ambiguous"])
+        self.assertFalse(result["repair_allowed"])
+        self.assertEqual({x["category"] for x in result["candidate_categories"]},
+                         {"rate_limit", "network"})
+
+    def test_candidate_categories_are_ranked_by_unique_evidence(self):
+        result = diagnose_failure(
+            {"name": "archive"},
+            log_excerpt=("secondary rate limit; secondary rate limit; too many requests; "
+                         "connection reset by peer"),
+        )
+        candidates = result["candidate_categories"]
+        self.assertEqual(candidates[0]["category"], "rate_limit")
+        self.assertEqual(candidates[0]["matched_signatures"], 2)
+        self.assertEqual(candidates[1]["category"], "network")
+        self.assertTrue(result["ambiguous"])
+        self.assertFalse(result["repair_allowed"])
+
+    def test_malformed_job_steps_are_ignored_safely(self):
+        result = diagnose_failure({"name": "workflow"}, jobs=[
+            None, {"steps": None}, {"steps": "malformed"},
+            {"steps": [{"name": "opaque", "conclusion": "failure"}]},
+        ])
+        self.assertEqual(result["category"], "unknown")
+        self.assertEqual(result["confidence"], "low")
+        self.assertFalse(result["repair_allowed"])
+
+    def test_generic_status_or_tool_name_is_not_a_root_cause(self):
+        result = diagnose_failure(
+            {"name": "workflow", "display_title": "pytest job returned 403"},
+            log_excerpt="pytest started; request returned 403",
+        )
+        self.assertEqual(result["category"], "unknown")
+        self.assertEqual(result["confidence"], "low")
+        self.assertFalse(result["repair_allowed"])
+
+    def test_metadata_only_signature_has_low_confidence(self):
+        result = diagnose_failure(
+            {"name": "workflow", "display_title": "API rate limit exceeded"},
+            jobs=[{"steps": [{"name": "retry after rate limit", "conclusion": "failure"}]}],
+        )
+        self.assertEqual(result["category"], "rate_limit")
+        self.assertEqual(result["confidence"], "low")
+        self.assertFalse(result["repair_allowed"])
+
+    def test_single_specific_log_signature_has_provenance(self):
+        result = diagnose_failure(
+            {"name": "archive"},
+            log_excerpt="GitHub API rate limit exceeded: HTTP 429",
+        )
+        self.assertEqual(result["confidence"], "medium")
+        self.assertFalse(result["ambiguous"])
+        self.assertTrue(result["repair_allowed"])
+        self.assertTrue(any("log_excerpt" in item for item in result["evidence"]))
+        self.assertEqual(result["diagnosis_version"], 2)
+
+    def test_incident_deduplication_rejects_unhashable_keys(self):
+        incidents = [
+            {"kind": ["bad"], "run_id": 1},
+            {"kind": "failed_run", "run_id": ["bad"]},
+            {"kind": "failed_run", "run_id": 1},
+        ]
+        result = collect_independent_incidents(incidents)
+        self.assertEqual(result, [{"kind": "failed_run", "run_id": 1}])
 
     def test_old_runs_are_excluded_from_risk_window(self):
         runs = [{
@@ -110,6 +203,15 @@ class WatchdogIntelligenceTests(unittest.TestCase):
         self.assertEqual(result["failed_runs"], 0)
         self.assertEqual(result["recent_3h_failures"], 0)
         self.assertEqual(result["level"], "normal")
+
+    def test_prior_cancelled_and_skipped_runs_do_not_count_as_failures(self):
+        runs = [{
+            "name": "Archive", "status": "completed", "conclusion": conclusion,
+            "created_at": (self.now - timedelta(hours=4, minutes=index)).isoformat()
+        } for index, conclusion in enumerate(["cancelled", "skipped"])]
+        result = assess_operational_risk(runs, self.now)
+        self.assertEqual(result["prior_3h_failures"], 0)
+        self.assertEqual(result["failed_runs"], 0)
 
     def test_timed_out_and_action_required_runs_remain_failures(self):
         runs = [{
