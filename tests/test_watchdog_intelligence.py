@@ -108,8 +108,8 @@ class WatchdogIntelligenceTests(unittest.TestCase):
     def test_candidate_categories_are_ranked_by_unique_evidence(self):
         result = diagnose_failure(
             {"name": "archive"},
-            log_excerpt=("API rate limit exceeded; secondary rate limit; "
-                         "API rate limit exceeded; connection reset by peer"),
+            log_excerpt=("secondary rate limit; secondary rate limit; too many requests; "
+                         "connection reset by peer"),
         )
         candidates = result["candidate_categories"]
         self.assertEqual(candidates[0]["category"], "rate_limit")
