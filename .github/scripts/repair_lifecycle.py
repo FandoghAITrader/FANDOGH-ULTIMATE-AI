@@ -189,7 +189,7 @@ def load_sentinel_incident(path_value):
         payload = json.load(handle)
     if not isinstance(payload, dict):
         raise ValueError("Sentinel incident payload must be a JSON object.")
-    if payload.get("schema_version") != 1:
+    if type(payload.get("schema_version")) is not int or payload.get("schema_version") != 1:
         raise ValueError("Unsupported Sentinel incident payload schema.")
     if not isinstance(payload.get("incident"), dict) or not isinstance(payload.get("run"), dict):
         raise ValueError("Sentinel payload requires incident and run objects.")
@@ -204,10 +204,16 @@ def load_sentinel_incident(path_value):
     if incident.get("conclusion") != run.get("conclusion"):
         raise ValueError("Sentinel incident and run conclusions do not match.")
     jobs = payload.get("jobs", [])
-    if len(jobs) > 100:
-        raise ValueError("Sentinel payload contains too many jobs.")
     if not isinstance(jobs, list) or not all(isinstance(item, dict) for item in jobs):
         raise ValueError("Sentinel jobs must be a list of objects.")
+    if len(jobs) > 20:
+        raise ValueError("Sentinel payload contains too many jobs.")
+    for job in jobs:
+        steps = job.get("steps", [])
+        if not isinstance(steps, list) or len(steps) > 10:
+            raise ValueError("Sentinel job steps exceed the bounded envelope limit.")
+        if not all(isinstance(step, dict) for step in steps):
+            raise ValueError("Sentinel job steps must be objects.")
     log_excerpt = payload.get("log_excerpt", "")
     if not isinstance(log_excerpt, str) or len(log_excerpt) > 50_000:
         raise ValueError("Sentinel log excerpt must be text no longer than 50 KB.")
