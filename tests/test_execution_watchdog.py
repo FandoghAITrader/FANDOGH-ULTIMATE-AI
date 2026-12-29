@@ -1,5 +1,7 @@
+import json
 import os
 import sys
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 
@@ -19,10 +21,37 @@ from execution_watchdog import (
     eligible_archive_retry,
     build_sentinel_health_report,
     sentinel_health_markdown,
+    build_repair_evidence_envelope,
+    write_repair_evidence_envelope,
+    redact_log_excerpt,
 )
 
 
 class ExecutionWatchdogTests(unittest.TestCase):
+    def test_repair_evidence_envelope_requires_a_completed_failed_run(self):
+        incident = {"kind": "workflow_failure", "run_id": 41, "conclusion": "failure", "detail": "test failure"}
+        run = {"id": 41, "name": "FANDOGH ULTIMATE AI", "status": "completed", "conclusion": "failure"}
+        envelope = build_repair_evidence_envelope(incident, run, [{"name": "tests", "steps": [{"name": "Run tests", "conclusion": "failure"}]}], "HTTP 429 rate limit")
+        self.assertEqual(envelope["schema_version"], 1)
+        self.assertEqual(envelope["run"]["id"], 41)
+        self.assertEqual(envelope["jobs"][0]["steps"][0]["name"], "Run tests")
+        self.assertEqual(envelope["log_excerpt"], "HTTP 429 rate limit")
+        self.assertEqual(redact_log_excerpt("token=super-secret-value"), "token=[REDACTED]")
+        self.assertEqual(redact_log_excerpt("Authorization: Bearer ghp_123456789012345678901234567890"), "Authorization: Bearer [REDACTED]")
+        successful = dict(run, conclusion="success")
+        self.assertIsNone(build_repair_evidence_envelope(incident, successful, []))
+
+    def test_repair_evidence_writer_only_publishes_run_backed_incidents(self):
+        incident = {"kind": "workflow_failure", "run_id": 42, "conclusion": "failure", "detail": "failed"}
+        run = {"id": 42, "name": "archive", "status": "completed", "conclusion": "failure"}
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "sentinel-incident.json")
+            self.assertTrue(write_repair_evidence_envelope([incident], [run], path))
+            with open(path, encoding="utf-8") as handle:
+                envelope = json.load(handle)
+            self.assertEqual(envelope["run"]["id"], 42)
+            self.assertFalse(write_repair_evidence_envelope([incident], [dict(run, conclusion="success")], path))
+
     def setUp(self):
         self.now = datetime(2026, 12, 28, 16, 0, tzinfo=timezone.utc)
 

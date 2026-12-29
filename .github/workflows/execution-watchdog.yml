@@ -43,3 +43,12 @@ jobs:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           CHAT_ID: ${{ secrets.CHAT_ID }}
         run: python .github/scripts/execution_watchdog.py
+
+      - name: Upload Sentinel incident evidence for guarded repair
+        if: always() && hashFiles('sentinel-incident.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fandogh-sentinel-repair-evidence
+          path: sentinel-incident.json
+          if-no-files-found: ignore
+          retention-days: 7
