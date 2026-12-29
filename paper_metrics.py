@@ -11,16 +11,17 @@ class PaperMetrics:
     """
     PAPER ONLY performance metrics.
 
-    Assumed exit model:
-    - Close one third at TP1.
-    - Close one third at TP2.
-    - Close the final third at TP3.
+    Exit model:
+    - Split current Toobit perpetual positions into three individually
+      lot-valid partial exits, with the final leg absorbing the remainder.
+    - Preserve equal-third estimates only for legacy records without the
+      newer exchange lot metadata.
     - Remaining position is closed at SL or manual exit.
 
     Gross estimates only. Fees and slippage are excluded.
     """
 
-    EXIT_MODEL = "THREE_EQUAL_PARTIALS"
+    EXIT_MODEL = "THREE_LOT_VALID_PARTIALS"
 
     @staticmethod
     def number(value):
@@ -156,6 +157,11 @@ class PaperMetrics:
             return [1.0 / 3.0] * 3
         if record.get("market") not in ("BTC/USD", "XAU/USD"):
             return [1.0 / 3.0] * 3
+        lot_keys = ("contract_quantity_step", "underlying_step_size", "min_underlying_quantity")
+        if not any(key in position for key in lot_keys):
+            return [1.0 / 3.0] * 3
+        if not all(key in position for key in lot_keys):
+            return None
         legs = cls._lot_valid_exit_quantities(position, 3)
         if legs is None:
             return None
@@ -419,11 +425,25 @@ class PaperMetrics:
         pnl_after_slippage = 0.0
         exit_notional = 0.0
         if supported_perpetual_market:
-            exit_quantities = cls._lot_valid_exit_quantities(position, len(exit_prices))
-            if exit_quantities is None or not math.isclose(
-                sum(exit_quantities), quantity, rel_tol=1e-8, abs_tol=1e-10
-            ):
+            lot_keys = ("contract_quantity_step", "underlying_step_size", "min_underlying_quantity")
+            has_lot_metadata = any(key in position for key in lot_keys)
+            if has_lot_metadata and not all(key in position for key in lot_keys):
                 return None
+            if has_lot_metadata:
+                exit_quantities = cls._lot_valid_exit_quantities(position, len(exit_prices))
+                if exit_quantities is None or not math.isclose(
+                    sum(exit_quantities), quantity, rel_tol=1e-8, abs_tol=1e-10
+                ):
+                    return None
+            else:
+                # Legacy PAPER records predate exchange-lot exit metadata and
+                # were evaluated with equal thirds; preserve that historical model.
+                exit_quantity = quantity / 3.0
+                exit_quantities = [
+                    exit_quantity if index < len(exit_prices) - 1
+                    else quantity - exit_quantity * (len(exit_prices) - 1)
+                    for index in range(len(exit_prices))
+                ]
         else:
             exit_quantity = quantity / 3.0
             exit_quantities = [
