@@ -254,6 +254,7 @@ class PerpetualMarketInputGateTests(unittest.TestCase):
             "data_source": source,
             "source_symbol": symbol,
             "trading_rules": {
+                "symbol": symbol,
                 "instrument_type": instrument_type,
                 "contract_multiplier": multiplier,
             },
@@ -281,6 +282,11 @@ class PerpetualMarketInputGateTests(unittest.TestCase):
                 self.assertFalse(has_valid_perpetual_market_data("BTC/USD", item))
         self.assertFalse(has_valid_perpetual_market_data(
             "ETH/USD", self.valid_item()
+        ))
+        mismatched_rules_symbol = self.valid_item()
+        mismatched_rules_symbol["trading_rules"]["symbol"] = "XAU-SWAP-USDT"
+        self.assertFalse(has_valid_perpetual_market_data(
+            "BTC/USD", mismatched_rules_symbol
         ))
 
 
