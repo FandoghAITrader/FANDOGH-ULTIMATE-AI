@@ -7,7 +7,7 @@ from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".github", "scripts"))
-from repair_lifecycle import build_repair_lifecycle, build_pull_request_url, load_sentinel_incident, _safe_paths
+from repair_lifecycle import build_repair_lifecycle, build_review_only_report, build_pull_request_url, load_sentinel_incident, _safe_paths
 
 
 class RepairLifecycleTests(unittest.TestCase):
@@ -36,6 +36,18 @@ class RepairLifecycleTests(unittest.TestCase):
         self.assertEqual(build_pull_request_url("https://github.com", "owner/repo", "0"), "")
         self.assertEqual(build_pull_request_url("https://github.com", "owner/repo", "296"),
                          "https://github.com/owner/repo/pull/296")
+
+    def test_code_review_pr_is_not_misclassified_as_incident_repair(self):
+        report = build_review_only_report(
+            {"url": "https://github.com/example/repo/pull/348", "base": "main"},
+            "abc123",
+        )
+        self.assertEqual(report["mode"], "code_review_only")
+        self.assertEqual(report["lifecycle_status"], "not_applicable")
+        self.assertEqual(report["stages"], [])
+        self.assertEqual(report["review_gate"]["status"], "awaiting_independent_human_review")
+        self.assertFalse(report["review_gate"]["diff_review_attested"])
+        self.assertFalse(report["safety"]["automatic_pr_merge"])
 
     def test_all_five_stages_are_ordered_and_review_gated(self):
         report = build_repair_lifecycle(self.diagnosis, self.proposal, self.validation,
