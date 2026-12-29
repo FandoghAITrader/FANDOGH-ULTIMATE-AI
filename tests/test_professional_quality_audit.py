@@ -63,6 +63,10 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
         self.assertFalse(report["safety"]["live_trading_enabled"])
         self.assertFalse(report["safety"]["exchange_order_submission"])
         self.assertEqual(report["overall_status"], "NOT_PRODUCTION_READY")
+        self.assertTrue(any(
+            "Historical funding is integrated" in evidence
+            for evidence in report["pillars"]["execution_costs"]["evidence"]
+        ))
 
     def test_audit_detects_unpinned_actions_and_legacy_spot_archive(self):
         with tempfile.TemporaryDirectory() as temp:
