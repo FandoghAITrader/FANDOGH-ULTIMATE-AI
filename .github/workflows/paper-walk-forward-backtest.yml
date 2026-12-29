@@ -45,7 +45,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: fandogh-paper-backtest-${{ github.ref }}
+  group: fandogh-paper-research
   cancel-in-progress: false
 
 jobs:
