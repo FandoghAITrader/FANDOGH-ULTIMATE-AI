@@ -5,6 +5,19 @@ All scores are operational heuristics, never trading signals or probabilities.
 from datetime import datetime, timedelta, timezone
 
 FAILED_CONCLUSIONS = {"failure", "timed_out", "action_required"}
+EXPECTED_SYNTHETIC_FAILURE_WORKFLOW = "FANDOGH Sentinel Failure Handoff E2E"
+
+
+def is_expected_synthetic_failure(run):
+    """Identify the deliberately failing, manually dispatched Sentinel handoff test."""
+    return (
+        isinstance(run, dict)
+        and run.get("name") == EXPECTED_SYNTHETIC_FAILURE_WORKFLOW
+        and run.get("event") == "workflow_dispatch"
+        and run.get("head_branch", "main") == "main"
+        and run.get("status") == "completed"
+        and run.get("conclusion") in FAILED_CONCLUSIONS
+    )
 
 FAILURE_RULES = (
     ("rate_limit", ("rate limit", "api rate limit", "secondary rate limit", "429")),
@@ -71,6 +84,8 @@ def assess_operational_risk(runs, now=None):
     now = now or datetime.now(timezone.utc)
     recent = []
     for run in runs or []:
+        if is_expected_synthetic_failure(run):
+            continue
         created = run.get("created_at")
         try:
             stamp = datetime.fromisoformat(str(created).replace("Z", "+00:00"))
