@@ -18,8 +18,8 @@ BLOCKED_SUFFIXES = {".pem", ".key", ".p12", ".pfx"}
 UNSAFE_DIFF_PATTERNS = (
     ("order_api_call", re.compile(r"\b(?:create|place|cancel|modify)_order\s*\(")),
     ("enable_live_" + "trading", re.compile(r"\benable_live_" + "trading" + r"\b")),
-    ("live_trading_enabled", re.compile(r"\blive_trading\b\s*['\"]?\s*[:=]\s*true\b")),
-    ("live_mode_enabled", re.compile(r"\blive_mode\b\s*['\"]?\s*[:=]\s*true\b")),
+    ("live_trading_enabled", re.compile(r"\blive_trading\b\s*['"]?\s*[:=]\s*['"]?(?:true|1|yes|on|enabled)\b")),
+    ("live_mode_enabled", re.compile(r"\blive_mode\b\s*['"]?\s*[:=]\s*['"]?(?:true|1|yes|on|enabled)\b")),
     ("order_api_endpoint", re.compile("/api/v1/" + "order")),
     ("spot_" + "market", re.compile(r"(?<![a-z0-9_])" + "spot" + "_" + "market" + r"(?![a-z0-9_])")),
     ("spot_" + "data", re.compile(r"(?<![a-z0-9_])" + "spot" + "_" + "data" + r"(?![a-z0-9_])")),
@@ -50,30 +50,31 @@ def _safe_paths(paths):
         if not isinstance(raw_path, str) or not raw_path.strip():
             reasons.append("invalid_changed_file_path")
             continue
-        value = raw_path.replace("\\", "/").strip().lower()
+        value = raw_path.replace("\\", "/").strip()
         while value.startswith("./"):
             value = value[2:]
-        if not value or value == ".":
+        if (not value or value == "."
+                or any(ord(char) < 32 or ord(char) == 127 for char in value)):
             reasons.append("invalid_changed_file_path")
             continue
         candidate = PurePosixPath(value)
         if (candidate.is_absolute() or ".." in candidate.parts
-                or re.match(r"^[a-z]:/", value) or "\x00" in value):
+                or re.match(r"^[a-z]:", value, re.IGNORECASE)):
             reasons.append("unsafe_path_traversal:" + value[:200])
             continue
         normalized.add(value)
 
     normalized = sorted(normalized)
     for path in normalized:
-        parts = set(PurePosixPath(path).parts)
-        if parts & BLOCKED_PATH_PARTS or PurePosixPath(path).stem in BLOCKED_PATH_PARTS:
-            reasons.append("protected_path:" + path)
-        if PurePosixPath(path).suffix in BLOCKED_SUFFIXES:
-            reasons.append("credential_file:" + path)
+        lowered = path.lower()
+        parts = {part.lower() for part in PurePosixPath(lowered).parts}
+        if parts & BLOCKED_PATH_PARTS or PurePosixPath(lowered).stem in BLOCKED_PATH_PARTS:
+            reasons.append("protected_path:" + path[:200])
+        if PurePosixPath(lowered).suffix in BLOCKED_SUFFIXES:
+            reasons.append("credential_file:" + path[:200])
         if any(part == ".env" or part.startswith(".env.") for part in parts):
-            reasons.append("environment_file:" + path)
+            reasons.append("environment_file:" + path[:200])
     return normalized, reasons
-
 def build_repair_lifecycle(diagnosis=None, proposal=None, validation=None,
                            pull_request=None, post_merge=None, now=None):
     """Return five independently auditable stages; unknown evidence fails closed."""
