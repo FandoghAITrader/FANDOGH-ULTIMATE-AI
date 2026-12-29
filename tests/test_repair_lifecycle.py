@@ -7,7 +7,7 @@ from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".github", "scripts"))
-from repair_lifecycle import build_repair_lifecycle, load_sentinel_incident
+from repair_lifecycle import build_repair_lifecycle, build_pull_request_url, load_sentinel_incident
 
 
 class RepairLifecycleTests(unittest.TestCase):
@@ -30,6 +30,12 @@ class RepairLifecycleTests(unittest.TestCase):
         }
         self.pr = {"url": "https://github.com/example/repo/pull/1", "base": "main",
                    "merged": False}
+
+    def test_workflow_run_without_pr_number_does_not_emit_fake_pr_url(self):
+        self.assertEqual(build_pull_request_url("https://github.com", "owner/repo", ""), "")
+        self.assertEqual(build_pull_request_url("https://github.com", "owner/repo", "0"), "")
+        self.assertEqual(build_pull_request_url("https://github.com", "owner/repo", "296"),
+                         "https://github.com/owner/repo/pull/296")
 
     def test_all_five_stages_are_ordered_and_review_gated(self):
         report = build_repair_lifecycle(self.diagnosis, self.proposal, self.validation,
