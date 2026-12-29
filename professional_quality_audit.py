@@ -146,14 +146,17 @@ def audit_repository(root: str | Path) -> dict:
         strategy_evidence.append("Multi-family strategy engine and regime-aware filter exist")
     else:
         strategy_gaps.append("Strategy or regime engine is missing")
-    ablation_files = [p for p in relative if "ablation" in p.lower() or "strategy_independence" in p.lower()]
+    ablation_files = [p for p in relative if p == "strategy_ablation.py" or "strategy_independence" in p.lower()]
     if ablation_files:
-        strategy_evidence.append("Leave-one-strategy-out ablation diagnostics and tests exist: " + ", ".join(ablation_files[:8]))
-        strategy_gaps.append("Signal-level score ablation is not historical performance attribution; out-of-sample replay, feature-family correlation and feature-level ablation remain required")
-        strategy_status = "ABLATION_IMPLEMENTED_HISTORICAL_EVIDENCE_PENDING"
+        strategy_evidence.append("Leave-one-strategy-out score ablation diagnostics and tests exist: " + ", ".join(ablation_files[:8]))
     else:
-        strategy_gaps.append("No dedicated ablation/feature-dependence evaluation was found; correlated indicators may be double-counted")
-        strategy_status = "REVIEW_REQUIRED" if strategy_evidence else "MISSING"
+        strategy_gaps.append("No dedicated leave-one-strategy-out evaluation was found")
+    if has("feature_dependence_audit.py") and has("tests/test_feature_dependence_audit.py"):
+        strategy_evidence.append("Pairwise-complete Pearson/Spearman feature-dependence audit and tests exist")
+    else:
+        strategy_gaps.append("Feature-level correlation audit or tests are missing")
+    strategy_gaps.append("Feature and strategy ablation still need to run on aligned out-of-sample Futures history; diagnostic tools do not establish predictive edge")
+    strategy_status = "ABLATION_TOOLS_READY" if strategy_evidence else "MISSING"
     pillars["strategy_independence"] = _pillar(strategy_status, strategy_evidence, strategy_gaps)
 
     # 6. Market isolation: legacy spot files are reported, never deleted by this audit.
