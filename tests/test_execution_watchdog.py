@@ -363,6 +363,23 @@ class ExecutionWatchdogTests(unittest.TestCase):
         }]
         self.assertFalse(should_dispatch_orderbook_recovery(runs, self.now))
 
+    def test_push_triggered_archive_run_also_prevents_recovery_overlap(self):
+        runs = [{
+            "name": "Toobit Perpetual Order Book Archive",
+            "event": "push", "head_branch": "main",
+            "status": "in_progress", "created_at": (self.now - timedelta(minutes=1)).isoformat(),
+        }]
+        self.assertFalse(should_dispatch_orderbook_recovery(runs, self.now))
+
+    def test_recent_successful_push_archive_run_throttles_recovery_dispatch(self):
+        runs = [{
+            "name": "Toobit Perpetual Order Book Archive",
+            "event": "push", "head_branch": "main",
+            "status": "completed", "conclusion": "success",
+            "created_at": (self.now - timedelta(minutes=3)).isoformat(),
+        }]
+        self.assertFalse(should_dispatch_orderbook_recovery(runs, self.now))
+
     def test_orderbook_recovery_respects_failure_cooldown(self):
         runs = [{
             "name": "Toobit Perpetual Order Book Archive",
