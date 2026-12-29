@@ -116,9 +116,29 @@ class PaperMetrics:
         return None
 
     @classmethod
+    def partial_exit_weights(cls, record):
+        position = record.get("position_size")
+        if (
+            record.get("market") in ("BTC/USD", "XAU/USD")
+            and isinstance(position, dict)
+            and position.get("instrument_type") == "USDT_PERPETUAL"
+        ):
+            quantities = split_position_into_thirds(position)
+            if quantities is None:
+                return None
+            total = sum(quantities)
+            if total <= 0:
+                return None
+            return [quantity / total for quantity in quantities]
+        return [1.0 / 3.0] * 3
+
+    @classmethod
     def partial_target_r(
-        cls, direction, entry, targets, risk, highest
+        cls, direction, entry, targets, risk, highest, weights=None
     ):
+        weights = weights or [1.0 / 3.0] * 3
+        if len(weights) != 3:
+            return None
         total = 0.0
 
         for index in range(highest):
@@ -129,7 +149,7 @@ class PaperMetrics:
             if value is None:
                 return None
 
-            total += value / 3.0
+            total += value * weights[index]
 
         return total
 
@@ -183,6 +203,10 @@ class PaperMetrics:
         ):
             return None
 
+        weights = cls.partial_exit_weights(record)
+        if weights is None:
+            return None
+
         # Automatic stop loss.
         if evaluation == "STOP_LOSS_TOUCHED":
             if highest == 0 and result == "LOSS":
@@ -190,13 +214,13 @@ class PaperMetrics:
 
             if 1 <= highest <= 2 and result == "MIXED":
                 realized = cls.partial_target_r(
-                    direction, entry, targets, risk, highest
+                    direction, entry, targets, risk, highest, weights
                 )
 
                 if realized is None:
                     return None
 
-                remaining = (3 - highest) / 3.0
+                remaining = sum(weights[highest:])
                 return realized - remaining
 
             return None
@@ -207,7 +231,7 @@ class PaperMetrics:
                 return None
 
             return cls.partial_target_r(
-                direction, entry, targets, risk, 3
+                direction, entry, targets, risk, 3, weights
             )
 
         # Manual close: include previously realized target portions.
@@ -221,13 +245,13 @@ class PaperMetrics:
                 return None
 
             realized = cls.partial_target_r(
-                direction, entry, targets, risk, highest
+                direction, entry, targets, risk, highest, weights
             )
 
             if realized is None:
                 return None
 
-            remaining = (3 - highest) / 3.0
+            remaining = sum(weights[highest:])
 
             remaining_r = cls.directional_r(
                 direction, entry, exit_price, risk
