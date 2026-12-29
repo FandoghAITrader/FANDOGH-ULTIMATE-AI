@@ -36,6 +36,16 @@ class EdgeQualityEngineTests(unittest.TestCase):
         self.assertEqual(result["eligible_net_trade_count"], 1)
         self.assertEqual(result["overall_net_metrics"]["net_expectancy_r"], 0.2)
 
+    def test_uses_actual_stop_risk_not_pre_rounding_budget(self):
+        row = trade(2, 19000)
+        row["risk_budget"] = 20
+        row["position_size"] = {
+            "risk_budget": 20,
+            "estimated_stop_loss": 10,
+        }
+        result = evaluate_edge_quality([row])
+        self.assertEqual(result["overall_net_metrics"]["net_expectancy_r"], 0.2)
+
     def test_no_closed_trades_is_safe_and_explicit(self):
         result = evaluate_edge_quality([{"status": "OPEN"}])
         self.assertEqual(result["closed_trade_count"], 0)
