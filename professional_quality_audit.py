@@ -68,6 +68,7 @@ def audit_repository(root: str | Path) -> dict:
     walk = content("walk_forward_backtest.py")
     funding = content("funding_engine.py")
     runner = content("run_paper_backtest.py")
+    statistics = content("backtest_statistics.py")
     cost_evidence = []
     cost_gaps = []
     if costs and walk and "_trade_costs" in walk:
@@ -76,6 +77,10 @@ def audit_repository(root: str | Path) -> dict:
             cost_evidence.append("Unverified order-book quantity units are explicitly withheld")
         else:
             cost_gaps.append("No explicit guard for unverified order-book depth units")
+        if "fee_multipliers" in statistics and "slippage_multipliers" in statistics:
+            cost_evidence.append("Joint fee and slippage stress scenarios are evaluated without changing signals or risk")
+        else:
+            cost_gaps.append("Joint fee/slippage sensitivity analysis is missing")
         if funding and runner and "apply_historical_funding" in runner and "funding_included" in funding:
             cost_evidence.append("Historical funding is integrated with fail-closed completeness and settlement checks")
         else:
