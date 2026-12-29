@@ -91,7 +91,7 @@ jobs:
           GITHUB_REF_NAME: ${{ github.ref_name }}
           GITHUB_SHA: ${{ github.sha }}
           GITHUB_PR_NUMBER: ${{ github.event.pull_request.number || '' }}
-          FANDOGH_SENTINEL_INCIDENT_FILE: ${{ (github.event_name == 'workflow_dispatch' && inputs.incident_payload != '') || (hashFiles('sentinel-incident.json') != '') && 'sentinel-incident.json' || '' }}
+          FANDOGH_SENTINEL_INCIDENT_FILE: ${{ (github.event_name == 'workflow_dispatch' && inputs.incident_payload != '' && 'sentinel-incident.json') || (hashFiles('sentinel-incident.json') != '' && 'sentinel-incident.json') || '' }}
         run: python .github/scripts/repair_lifecycle.py
 
       - name: Upload lifecycle evidence
