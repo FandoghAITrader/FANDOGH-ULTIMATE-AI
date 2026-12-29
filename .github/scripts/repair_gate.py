@@ -69,7 +69,9 @@ def inspect_candidate(changed_files, diff_text, tests_passed, base_ref="main"):
             reasons.append("protected_path:" + path)
         if parsed.suffix in BLOCKED_KEY_SUFFIXES:
             reasons.append("credential_or_key_file:" + path)
-        if parsed.suffix in SENSITIVE_CONFIG_SUFFIXES and any(
+        if parsed.name.lower() == ".env" or parsed.name.lower().startswith(".env."):
+            reasons.append("sensitive_config_file:" + path)
+        elif parsed.suffix in SENSITIVE_CONFIG_SUFFIXES and any(
             pattern.fullmatch(parsed.stem.lower()) for pattern in SENSITIVE_STEM_PATTERNS
         ):
             reasons.append("sensitive_config_file:" + path)
