@@ -301,12 +301,19 @@ class ExecutionWatchdogTests(unittest.TestCase):
         runs[0]["created_at"] = (self.now - timedelta(minutes=11)).isoformat()
         self.assertTrue(should_dispatch_archive_recovery(runs, self.now))
 
-    def test_non_main_archive_runs_never_trigger_recovery(self):
-        runs = [{
-            "name": "Toobit Low-Timeframe Candle Archive", "event": "schedule",
-            "head_branch": "feature/test", "status": "completed", "conclusion": "failure",
-            "created_at": (self.now - timedelta(hours=2)).isoformat(), "id": 308,
-        }]
+    def test_non_main_archive_runs_do_not_override_recent_main_success(self):
+        runs = [
+            {
+                "name": "Toobit Low-Timeframe Candle Archive", "event": "schedule",
+                "head_branch": "main", "status": "completed", "conclusion": "success",
+                "created_at": (self.now - timedelta(minutes=2)).isoformat(), "id": 309,
+            },
+            {
+                "name": "Toobit Low-Timeframe Candle Archive", "event": "schedule",
+                "head_branch": "feature/test", "status": "completed", "conclusion": "failure",
+                "created_at": (self.now - timedelta(hours=2)).isoformat(), "id": 308,
+            },
+        ]
         self.assertFalse(should_dispatch_archive_recovery(runs, self.now))
 
     def test_failed_scheduled_archive_run_creates_incident_immediately(self):
