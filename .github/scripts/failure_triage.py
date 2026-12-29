@@ -3,6 +3,7 @@ import json
 import os
 import re
 import zipfile
+import zlib
 from io import BytesIO
 import sys
 from datetime import datetime, timedelta, timezone
@@ -165,7 +166,7 @@ def fetch_failed_job_log_excerpt(repo, jobs, token):
                         break
             total_jobs += 1
         except (HTTPError, URLError, OSError, ValueError, RuntimeError,
-                EOFError, zipfile.BadZipFile):
+                EOFError, zipfile.BadZipFile, zlib.error):
             continue
     return redact_log_excerpt("\n".join(excerpts))[:MAX_TOTAL_LOG_BYTES]
 
