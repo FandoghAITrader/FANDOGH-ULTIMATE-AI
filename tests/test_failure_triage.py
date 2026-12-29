@@ -258,6 +258,19 @@ class FailureTriageTests(unittest.TestCase):
         self.assertNotIn("abcdefghijklmnop", excerpt)
         self.assertNotIn("secret-value", excerpt)
         self.assertNotIn("123456:abcdefghijklmnopqrstuvwxyz", excerpt)
+        complex_values = [
+            '"password": "two words secret"',
+            "access_token=" + "abc" + ".def" + ".ghi",
+            "AKIA" + "ABCDEFGHIJKLMNOP",
+            "xox" + "b-" + "123456789012" + "-" + "abcdefghijklmnop",
+            "eyJ" + "abcdefghijk" + "." + "abcdefghijk" + "." + "abcdefghijk",
+            "-----BEGIN RSA " + "PRIVATE KEY-----\nprivate-material\n-----END RSA " + "PRIVATE KEY-----",
+        ]
+        complex_secrets = failure_triage.redact_log_excerpt(" ".join(complex_values))
+        for secret in ("two words secret", "abc.def.ghi", "AKIAABCDEFGHIJKLMNOP",
+                       "eyJabcdefghijk.abcdefghijk.abcdefghijk", "private-material"):
+            self.assertNotIn(secret, complex_secrets)
+        self.assertNotIn("xox" + "b-" + "123456789012" + "-" + "abcdefghijklmnop", complex_secrets)
 
     def test_issue_title_is_unique_per_workflow_run(self):
         run = {"id": 9001, "name": "Full Project Test Suite"}
