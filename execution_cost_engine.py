@@ -270,9 +270,15 @@ class ExecutionCostEngine:
                 valid_legs = split_position_into_thirds(position_size)
             except Exception:
                 valid_legs = None
+            valid_exit_quantities = (
+                valid_legs
+                + [sum(valid_legs[index:]) for index in range(1, 3)]
+                + [sum(valid_legs)]
+                if valid_legs is not None else []
+            )
             if valid_legs is None or not any(
                 math.isclose(underlying, leg, rel_tol=1e-9, abs_tol=1e-12)
-                for leg in valid_legs
+                for leg in valid_exit_quantities
             ):
                 result["status"] = "INVALID_EXIT_LOT_SIZE"
                 return result
