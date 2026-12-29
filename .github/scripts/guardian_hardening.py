@@ -83,7 +83,7 @@ def annotate_report(report_path: str, event_name: str, upstream_name: str,
         "repair_lifecycle_status describes diagnosis, proposal, validation, human review, "
         "and post-repair monitoring. A passed execution does not mean a repair is complete."
     )
-    path.write_text(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\\n",
+    path.write_text(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
                     encoding="utf-8")
     return report
 
@@ -106,7 +106,6 @@ def main():
         args.evidence_required, args.path if args.evidence_required else "",
     )
     execution = report["execution"]
-    summary = Path("GITHUB_STEP_SUMMARY")
     import os
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary_path:
