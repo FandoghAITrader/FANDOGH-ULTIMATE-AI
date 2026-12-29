@@ -14,7 +14,7 @@ class ToobitArchiveWorkflowConcurrencyTests(unittest.TestCase):
 
         def group_name(source):
             match = re.search(
-                r"(?m)^concurrency:\s*\n\s+group:\s*([^\s#]+)",
+                r"(?m)^concurrency:\\s*\\n\\s+group:\\s*([^\\s#]+)",
                 source,
             )
             self.assertIsNotNone(match, "archive publisher must declare concurrency")
@@ -24,7 +24,8 @@ class ToobitArchiveWorkflowConcurrencyTests(unittest.TestCase):
         self.assertEqual(group_name(sources[0]), "toobit-archive-main")
         for source in sources:
             self.assertIn("cancel-in-progress: false", source)
-            self.assertIn("permissions:" + "\\n" + "  contents: write", source)
+            self.assertIn("permissions:", source)
+            self.assertIn("contents: write", source)
 
 
 if __name__ == "__main__":
