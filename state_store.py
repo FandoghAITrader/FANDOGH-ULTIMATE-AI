@@ -156,7 +156,7 @@ def recover_interrupted_transaction(directory):
     except Exception as exc:
         raise RuntimeError(
             "Interrupted PAPER state transaction could not be safely recovered; "
-            "original files were left protected. Inspect the transaction journal "
+            "recovery backups were preserved. Inspect the transaction journal "
             "and recovery backups."
         ) from exc
 
