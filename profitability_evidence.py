@@ -51,13 +51,15 @@ def evaluate_profitability_evidence(trades):
     timestamps = []
     for trade in closed:
         costs = trade.get("costs")
-        risk_budget = trade.get("risk_budget")
-        if not _finite_positive(risk_budget):
-            position = trade.get("position_size")
-            risk_budget = (
-                position.get("risk_budget")
-                if isinstance(position, dict) else None
-            )
+        position = trade.get("position_size")
+        if isinstance(position, dict) and position.get("estimated_stop_loss") is not None:
+            # Keep profitability R consistent with the modeled realized
+            # stop-risk denominator used by PaperMetrics.
+            risk_budget = position.get("estimated_stop_loss")
+        else:
+            risk_budget = trade.get("risk_budget")
+            if not _finite_positive(risk_budget) and isinstance(position, dict):
+                risk_budget = position.get("risk_budget")
         timestamp = trade.get("entry_candle_time")
         if (
             not isinstance(costs, dict)
