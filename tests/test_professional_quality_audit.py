@@ -47,6 +47,7 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
                 "  - name: Python\n    uses: actions/setup-python@0000000000000000000000000000000000000000\n"
             ),
             "data/market_history/BTC_USDT_SPOT/15m/sample.csv": "legacy\n",
+            "tests/test_legacy_spot_archive_quarantine.py": "load_archived_low_timeframe_candles()\n",
         }
         for name, value in files.items():
             path = Path(root) / name
@@ -80,6 +81,10 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
 
         self.assertEqual(report["market_isolation"]["legacy_spot_archive_file_count"], 1)
         self.assertEqual(report["market_isolation"]["potential_production_spot_references"], [])
+        self.assertTrue(any(
+            "ignores legacy Spot" in evidence
+            for evidence in report["pillars"]["market_data_isolation"]["evidence"]
+        ))
         self.assertEqual(len(report["supply_chain"]["unpinned_references"]), 1)
         self.assertEqual(report["supply_chain"]["action_reference_count"], 2)
 
