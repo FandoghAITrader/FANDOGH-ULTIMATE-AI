@@ -45,9 +45,42 @@ class FailureTriageTests(unittest.TestCase):
         self.assertEqual(summary[0]["steps"], [])
         self.assertEqual(summary[1]["failed_steps"], ["x"])
 
-    def test_select_failed_runs_ignores_non_object_api_entries(self):
-        runs = [None, "invalid", {"head_branch": "feature"}]
-        self.assertEqual(failure_triage.select_failed_runs(runs, self.now), [])
+    def test_select_failed_runs_ignores_non_object_and_invalid_id_entries(self):
+        recent = (self.now - timedelta(minutes=1)).isoformat()
+        runs = [
+            None, "invalid", {"head_branch": "feature"},
+            {"head_branch": "main", "status": "completed", "conclusion": "failure",
+             "created_at": recent},
+            {"id": True, "head_branch": "main", "status": "completed",
+             "conclusion": "failure", "created_at": recent},
+            {"id": 42, "head_branch": "main", "status": "completed",
+             "conclusion": "failure", "created_at": recent},
+        ]
+        self.assertEqual([item["id"] for item in failure_triage.select_failed_runs(runs, self.now)], [42])
+
+    @patch.object(failure_triage, "api_request", side_effect=[None, {}])
+    def test_triage_handles_malformed_top_level_api_payloads(self, api):
+        result = failure_triage.triage_failures("owner/repo", "token", now=self.now)
+        self.assertEqual(result, {"selected": 0, "created": [], "already_reported": []})
+        self.assertEqual(api.call_count, 2)
+
+    @patch.object(failure_triage, "api_request")
+    def test_triage_handles_malformed_issue_and_job_payloads(self, api):
+        run = {"id": 9020, "name": "Malformed API", "head_branch": "main",
+               "status": "completed", "conclusion": "failure",
+               "created_at": (self.now - timedelta(minutes=1)).isoformat()}
+        api.side_effect = [
+            {"workflow_runs": [run]},
+            {"unexpected": "not-a-list"},
+            None,
+            None,
+        ]
+        with patch.object(failure_triage, "fetch_failed_job_log_excerpt", return_value="") as logs:
+            result = failure_triage.triage_failures("owner/repo", "token", now=self.now)
+        self.assertEqual(result["selected"], 1)
+        self.assertEqual(result["created"][0]["issue_url"], "")
+        logs.assert_called_once_with("owner/repo", [], "token")
+        self.assertEqual(api.call_count, 4)
 
     def test_log_extraction_has_strict_aggregate_output_cap(self):
         archive_buffer = io.BytesIO()
