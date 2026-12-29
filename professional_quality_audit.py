@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 
 
-ACTION_REF = re.compile(r"^\s*-\s*uses:\s*([^\s#]+)", re.MULTILINE)
+ACTION_REF = re.compile(r"^\s*(?:-\s*)?uses:\s*([^\s#]+)", re.MULTILINE)
 SHA_REF = re.compile(r"^[^@]+@[0-9a-f]{40}$", re.IGNORECASE)
 
 
@@ -136,7 +136,8 @@ def audit_repository(root: str | Path) -> dict:
     spot_files = [p for p in relative if "spot" in p.lower() and p.lower().endswith((".csv", ".parquet", ".json"))]
     production_refs = []
     for path in relative:
-        if not path.endswith(".py") or path.startswith("tests/"):
+        if (not path.endswith(".py") or path.startswith("tests/")
+                or path == "professional_quality_audit.py"):
             continue
         source = content(path)
         if re.search(r"BTC_USDT_SPOT|market_history/[^\s\"']*SPOT|SPOT_MARKET_HISTORY", source, re.IGNORECASE):
