@@ -183,6 +183,27 @@ def reconcile_closed_futures(performance, now_ms=None):
                 if result.get("funding_included") and base_costs is not None
                 else None
             )
+            # The edge-quality pipeline consumes a single, explicit costs
+            # object. Do not publish a funding-only result as net PnL when
+            # the fee/slippage model or contract metadata is unavailable.
+            result["costs"] = None
+            if (
+                result.get("funding_included") is True
+                and base_costs is not None
+                and result.get("net_pnl_after_funding") is not None
+            ):
+                result["costs"] = {
+                    "gross_pnl": base_costs.get("gross_pnl"),
+                    "fees": base_costs.get("fees"),
+                    "slippage_bps": base_costs.get("slippage_bps"),
+                    "slippage_cost": base_costs.get("slippage_cost"),
+                    "net_pnl_before_funding": base_costs.get("net_pnl_before_funding"),
+                    "funding_pnl": result.get("funding_pnl"),
+                    "funding_included": True,
+                    "net_pnl": result.get("net_pnl_after_funding"),
+                    "cost_model_source": base_costs.get("cost_model_source"),
+                    "funding_source": result.get("funding_source"),
+                }
             if performance.update_funding_reconciliation(trade["id"], result):
                 updated += 1
             else:
