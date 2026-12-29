@@ -426,6 +426,12 @@ class PerformanceLifecycleTests(unittest.TestCase):
                 [item["quote_side"] for item in saved["exit_quote_observations"]],
                 ["BID", "BID", "BID"],
             )
+            observed_quantities = [
+                item["quantity_underlying"]
+                for item in saved["exit_quote_observations"]
+            ]
+            self.assertEqual(observed_quantities, [0.0333, 0.0333, 0.0334])
+            self.assertAlmostEqual(sum(observed_quantities), 0.1)
             self.assertEqual(
                 saved["final_exit_quote_observation"]["level"], "TP3"
             )
