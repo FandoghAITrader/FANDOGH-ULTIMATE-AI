@@ -115,13 +115,27 @@ class RepairLifecycleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=os.getcwd()) as folder:
             payload_path = Path(folder) / "incident.json"
             payload_path.write_text(json.dumps({
-                "incident": {"kind": "failed_run", "run_id": 88},
-                "run": {"name": "Sentinel", "id": 88, "conclusion": "failure"},
+                "schema_version": 1,
+                "incident": {"kind": "failed_run", "run_id": 88, "conclusion": "failure"},
+                "run": {"name": "Sentinel", "id": 88, "status": "completed", "conclusion": "failure"},
                 "jobs": [],
                 "log_excerpt": "429 rate limit",
             }), encoding="utf-8")
             payload = load_sentinel_incident(str(payload_path.relative_to(Path.cwd())))
             self.assertEqual(payload["run"]["id"], 88)
+
+    def test_sentinel_payload_loader_rejects_mismatched_run_identity(self):
+        with tempfile.TemporaryDirectory(dir=os.getcwd()) as folder:
+            payload_path = Path(folder) / "mismatch.json"
+            payload_path.write_text(json.dumps({
+                "schema_version": 1,
+                "incident": {"kind": "failed_run", "run_id": 88, "conclusion": "failure"},
+                "run": {"name": "Sentinel", "id": 89, "status": "completed", "conclusion": "failure"},
+                "jobs": [],
+                "log_excerpt": "",
+            }), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                load_sentinel_incident(str(payload_path.relative_to(Path.cwd())))
 
     def test_sentinel_payload_loader_rejects_missing_or_invalid_envelopes(self):
         with self.assertRaises(ValueError):
