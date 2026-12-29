@@ -145,5 +145,23 @@ class ToobitMarkPriceArchiveTests(unittest.TestCase):
                 self.assertEqual(len(list(csv.DictReader(handle))), 2)
 
 
+    def test_archive_rejects_conflicting_mark_candle_without_overwriting_history(self):
+        original = {
+            "time": self.base, "open": "100", "high": "102",
+            "low": "99", "close": "101",
+        }
+        conflicting = dict(original, close="100.5")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            append_archive(root, "BTC_USDT_PERPETUAL", [original])
+            with self.assertRaisesRegex(ValueError, "Conflicting archived mark candle"):
+                append_archive(root, "BTC_USDT_PERPETUAL", [conflicting])
+            path = next((root / "BTC_USDT_PERPETUAL" / "15m").glob("*.csv"))
+            with path.open(encoding="utf-8", newline="") as handle:
+                rows = list(csv.DictReader(handle))
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["close"], "101")
+
+
 if __name__ == "__main__":
     unittest.main()
