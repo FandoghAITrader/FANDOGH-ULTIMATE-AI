@@ -1,6 +1,8 @@
 import unittest
 
-from position_sizing import calculate_position_size, parse_market_rules
+from position_sizing import (
+    calculate_position_size, parse_market_rules, split_position_into_thirds,
+)
 
 
 class PositionSizingTests(unittest.TestCase):
