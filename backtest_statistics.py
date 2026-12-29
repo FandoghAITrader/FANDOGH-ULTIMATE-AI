@@ -118,37 +118,48 @@ def evaluate_trade_sample(values, timestamps=None):
     return result
 
 
-def evaluate_execution_cost_stress(trades, slippage_multipliers=(1.0, 1.5, 2.0)):
-    """Reprice closed PAPER outcomes under harsher slippage assumptions.
+def evaluate_execution_cost_stress(
+    trades,
+    slippage_multipliers=(1.0, 1.5, 2.0),
+    fee_multipliers=(1.0, 1.25, 1.5),
+):
+    """Stress closed PAPER outcomes under harsher fee and slippage assumptions.
 
-    This is a sensitivity diagnostic, not a fill simulator. It scales only the
-    explicitly modeled slippage component; fees remain fixed and funding is
-    added only when measured for every closed trade.
+    This is a sensitivity diagnostic, not a fill simulator. It scales only
+    explicitly modeled fees and slippage; funding is included only when present
+    and reconciled for every closed trade. Market impact remains unmodelled.
     """
+    def validate_multipliers(values, label):
+        if not isinstance(values, (list, tuple)):
+            raise ValueError(f"{label} multipliers must be a list or tuple")
+        parsed = []
+        for value in values:
+            if isinstance(value, bool):
+                raise ValueError(f"{label} multipliers must be finite numbers >= 1")
+            try:
+                number = float(value)
+            except (TypeError, ValueError, OverflowError) as error:
+                raise ValueError(f"{label} multipliers must be finite numbers >= 1") from error
+            if not math.isfinite(number) or number < 1:
+                raise ValueError(f"{label} multipliers must be finite numbers >= 1")
+            if number in parsed:
+                raise ValueError(f"{label} multipliers must be unique")
+            parsed.append(number)
+        if not parsed:
+            raise ValueError(f"at least one {label} multiplier is required")
+        return parsed
+
     if not isinstance(trades, (list, tuple)):
         raise ValueError("trades must be a list or tuple")
-    multipliers = []
-    for value in slippage_multipliers:
-        if isinstance(value, bool):
-            raise ValueError("slippage multipliers must be finite numbers >= 1")
-        try:
-            number = float(value)
-        except (TypeError, ValueError, OverflowError) as error:
-            raise ValueError("slippage multipliers must be finite numbers >= 1") from error
-        if not math.isfinite(number) or number < 1:
-            raise ValueError("slippage multipliers must be finite numbers >= 1")
-        if number in multipliers:
-            raise ValueError("slippage multipliers must be unique")
-        multipliers.append(number)
-    if not multipliers:
-        raise ValueError("at least one slippage multiplier is required")
+    slippage_values = validate_multipliers(slippage_multipliers, "slippage")
+    fee_values = validate_multipliers(fee_multipliers, "fee")
 
     closed = [
         item for item in trades
         if isinstance(item, dict) and item.get("status") == "CLOSED"
     ]
     base = {
-        "engine": "PAPER_EXECUTION_COST_STRESS_V1",
+        "engine": "PAPER_EXECUTION_COST_STRESS_V2",
         "scope": "CLOSED_OUT_OF_SAMPLE_PAPER_TRADES",
         "diagnostic_only": True,
         "does_not_change_signals_or_risk": True,
@@ -157,8 +168,9 @@ def evaluate_execution_cost_stress(trades, slippage_multipliers=(1.0, 1.5, 2.0))
         "status": "NO_CLOSED_TRADES" if not closed else "INCOMPLETE_COST_COVERAGE",
         "scenarios": [],
         "limitations": (
-            "Sensitivity analysis scales the configured slippage estimate; it is not "
-            "an exchange fill simulation and does not model nonlinear market impact."
+            "Sensitivity analysis scales configured fee and slippage estimates; it is not "
+            "an exchange fill simulation and does not model nonlinear market impact, "
+            "partial fills, queue position or changing fee tiers."
         ),
     }
     if not closed:
@@ -200,9 +212,9 @@ def evaluate_execution_cost_stress(trades, slippage_multipliers=(1.0, 1.5, 2.0))
                 return base
         else:
             funding_pnl = None
-            net_pnl = None
         rows.append({
             "before_funding": before_funding,
+            "fees": fees,
             "slippage": slippage,
             "funding_included": funding_included,
             "funding_pnl": funding_pnl,
@@ -212,22 +224,34 @@ def evaluate_execution_cost_stress(trades, slippage_multipliers=(1.0, 1.5, 2.0))
     base["cost_complete_trades"] = len(rows)
     base["funding_complete_trades"] = sum(row["funding_included"] for row in rows)
     base["status"] = "COMPLETE_WITH_FUNDING" if all_funding else "COMPLETE_BEFORE_FUNDING_ONLY"
-    for multiplier in multipliers:
-        before_funding_total = sum(
-            row["before_funding"] - row["slippage"] * (multiplier - 1.0)
-            for row in rows
-        )
-        scenario = {
-            "slippage_multiplier": multiplier,
-            "net_pnl_before_funding": round(before_funding_total, 8),
-            "net_pnl": (
-                round(before_funding_total + sum(row["funding_pnl"] for row in rows), 8)
-                if all_funding else None
-            ),
-        }
-        base["scenarios"].append(scenario)
+    for slippage_multiplier in slippage_values:
+        for fee_multiplier in fee_values:
+            before_funding_total = sum(
+                row["before_funding"]
+                - row["slippage"] * (slippage_multiplier - 1.0)
+                - row["fees"] * (fee_multiplier - 1.0)
+                for row in rows
+            )
+            scenario = {
+                "slippage_multiplier": slippage_multiplier,
+                "fee_multiplier": fee_multiplier,
+                "incremental_slippage_cost_usdt": round(sum(
+                    row["slippage"] * (slippage_multiplier - 1.0)
+                    for row in rows
+                ), 8),
+                "incremental_fee_cost_usdt": round(sum(
+                    row["fees"] * (fee_multiplier - 1.0)
+                    for row in rows
+                ), 8),
+                "net_pnl_before_funding": round(before_funding_total, 8),
+                "net_pnl": (
+                    round(before_funding_total + sum(row["funding_pnl"] for row in rows), 8)
+                    if all_funding else None
+                ),
+            }
+            base["scenarios"].append(scenario)
     base["interpretation"] = (
-        "Compare scenarios to assess sensitivity to worse slippage. "
+        "Compare the joint fee/slippage scenarios to assess cost sensitivity. "
         "A positive result under these assumptions is not proof of future profitability."
     )
     return base
