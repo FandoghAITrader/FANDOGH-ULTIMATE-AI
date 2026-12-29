@@ -38,6 +38,21 @@ from execution_watchdog import (
 
 
 class ExecutionWatchdogTests(unittest.TestCase):
+    def test_watchdog_redacts_structured_and_multiline_secrets(self):
+        values = [
+            '"password": "two words secret"',
+            "access_token=" + "abc" + ".def" + ".ghi",
+            "AKIA" + "ABCDEFGHIJKLMNOP",
+            "xox" + "b-" + "123456789012" + "-" + "abcdefghijklmnop",
+            "eyJ" + "abcdefghijk" + "." + "abcdefghijk" + "." + "abcdefghijk",
+            "-----BEGIN RSA " + "PRIVATE KEY-----\nprivate-material\n-----END RSA " + "PRIVATE KEY-----",
+        ]
+        excerpt = redact_log_excerpt(" ".join(values))
+        for secret in ("two words secret", "abc.def.ghi", "AKIAABCDEFGHIJKLMNOP",
+                       "eyJabcdefghijk.abcdefghijk.abcdefghijk", "private-material"):
+            self.assertNotIn(secret, excerpt)
+        self.assertNotIn("xox" + "b-" + "123456789012" + "-" + "abcdefghijklmnop", excerpt)
+
     def test_watchdog_log_extraction_enforces_aggregate_cap(self):
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
