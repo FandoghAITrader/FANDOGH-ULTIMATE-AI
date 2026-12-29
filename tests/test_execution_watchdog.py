@@ -81,6 +81,31 @@ class ExecutionWatchdogTests(unittest.TestCase):
         self.assertIn("AssertionError", excerpt)
         self.assertNotIn("HTTP 429", excerpt)
 
+    def test_watchdog_log_request_budget_counts_failed_download_attempts(self):
+        jobs = [{
+            "id": index + 1, "name": "failed", "conclusion": "failure",
+            "steps": [{"name": "Run tests", "conclusion": "failure"}],
+        } for index in range(30)]
+        with patch("execution_watchdog.urlopen",
+                   side_effect=URLError("unavailable")) as mocked:
+            excerpt = fetch_failed_job_log_excerpt("owner/repo", jobs, "token")
+        self.assertEqual(excerpt, "")
+        self.assertEqual(mocked.call_count, 20)
+
+    def test_watchdog_log_output_byte_cap_survives_invalid_utf8_expansion(self):
+        archive_buffer = io.BytesIO()
+        with zipfile.ZipFile(archive_buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            for index in range(10):
+                archive.writestr(f"{index}_Run_tests.txt", b"\\xff" * 32_000)
+        jobs = [{
+            "id": 801, "name": "tests", "conclusion": "failure",
+            "steps": [{"name": "Run tests", "conclusion": "failure"}],
+        }]
+        with patch("execution_watchdog.urlopen",
+                   return_value=io.BytesIO(archive_buffer.getvalue())):
+            excerpt = fetch_failed_job_log_excerpt("owner/repo", jobs, "token")
+        self.assertLessEqual(len(excerpt.encode("utf-8")), MAX_TOTAL_LOG_BYTES)
+
     def test_watchdog_log_extraction_rejects_oversized_archive(self):
         from unittest.mock import patch
         response = io.BytesIO(b"x" * (MAX_LOG_ARCHIVE_BYTES + 1))
