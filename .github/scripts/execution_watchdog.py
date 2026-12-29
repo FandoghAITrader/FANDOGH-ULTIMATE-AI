@@ -494,6 +494,9 @@ def write_repair_evidence_envelope(incidents, recent_runs, output_path="sentinel
     candidate = next((
         item for item in incidents
         if isinstance(item, dict)
+        and isinstance(item.get("run_id"), int)
+        and not isinstance(item.get("run_id"), bool)
+        and item.get("run_id") > 0
         and item.get("run_id") in run_by_id
         and item.get("conclusion") in ACTIONABLE_FAILURE_CONCLUSIONS
     ), None)
