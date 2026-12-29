@@ -21,6 +21,10 @@ WATCHED = {
     "Toobit Archive Integrity Audit": 26 * 60 * 60,
 }
 WORKFLOW_EVENTS = {
+    # Safe archive recovery dispatches are first-class health evidence. The
+    # trading workflow intentionally remains schedule-only in build_checks.
+    "Toobit Perpetual Order Book Archive": {"schedule", "workflow_dispatch"},
+    "Toobit Low-Timeframe Candle Archive": {"schedule", "workflow_dispatch"},
     "Toobit Archive Integrity Audit": {"schedule", "workflow_run"},
 }
 USER_AGENT = "FANDOGH-SENTINEL-X"
@@ -143,7 +147,7 @@ def build_checks(runs, now=None):
         if latest is None:
             checks.append({
                 "name": name, "status": "unknown", "severity": "high",
-                "detail": "No scheduled main-branch run found in the observed Actions window.",
+                "detail": "No qualifying main-branch run found in the observed Actions window.",
                 "max_age_seconds": max_age,
             })
             continue
