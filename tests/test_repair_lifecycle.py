@@ -85,7 +85,8 @@ class RepairLifecycleTests(unittest.TestCase):
 
     def test_changed_file_paths_reject_traversal_absolute_and_malformed_values(self):
         for paths in ("src/engine.py", None, ["../outside.py"], ["/etc/passwd"],
-                      ["src/../secrets/token"], [None]):
+                      ["C:\\Windows\\system32"], ["src/../secrets/token"],
+                      ["bad" + chr(0) + "path"], [None]):
             with self.subTest(paths=paths):
                 proposal = dict(self.proposal, changed_files=paths)
                 report = build_repair_lifecycle(
