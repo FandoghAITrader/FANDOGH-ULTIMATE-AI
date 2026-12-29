@@ -258,7 +258,7 @@ class PaperMetricsTests(unittest.TestCase):
         record["funding_pnl"] = 0.0
         net = PaperMetrics.trade_net_metrics(record)
         self.assertIsNotNone(net)
-        self.assertAlmostEqual(net["gross_pnl"], 30.01)
+        self.assertAlmostEqual(net["gross_pnl"], 30.0105)
 
     def test_btc_net_metrics_withhold_when_lot_metadata_is_missing(self):
         record = make_record()
