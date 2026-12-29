@@ -72,6 +72,9 @@ class RepairLifecycleTests(unittest.TestCase):
     def test_live_order_markers_are_detected_with_whitespace_variants(self):
         for diff in (
             "+ live_trading=True",
+            '+ "live_trading": true',
+            "+ live_mode: true",
+            '+ "live_mode" : true',
             "+ live_mode =" + "\n" + " True",
             "+ place_order " + "\n" + "(symbol, quantity)",
             "+ create_order" + "\t" + "(",
