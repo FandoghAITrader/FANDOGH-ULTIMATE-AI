@@ -180,7 +180,11 @@ class SentinelSupervisorTests(unittest.TestCase):
         ]
         checks = build_checks(runs, self.now)
         paper = next(item for item in checks if item["name"] == "FANDOGH ULTIMATE AI")
-        self.assertEqual(paper["status"], "degraded")
+        # build_checks records the latest qualifying scheduled run; freshness
+        # is evaluated by the supervisor layer, not by the collector itself.
+        evaluated = evaluate_component(paper, self.now)
+        self.assertEqual(evaluated["status"], "degraded")
+        self.assertTrue(evaluated["stale"])
         self.assertIn("run_id=55", paper["detail"])
 
     def test_collector_reports_missing_workflow_as_unknown(self):
