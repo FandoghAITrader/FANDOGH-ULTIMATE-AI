@@ -106,6 +106,18 @@ class ExecutionWatchdogTests(unittest.TestCase):
             excerpt = fetch_failed_job_log_excerpt("owner/repo", jobs, "token")
         self.assertLessEqual(len(excerpt.encode("utf-8")), MAX_TOTAL_LOG_BYTES)
 
+    def test_watchdog_total_compressed_log_download_budget_is_enforced(self):
+        jobs = [{
+            "id": index + 1, "name": "failed", "conclusion": "failure",
+            "steps": [{"name": "Run tests", "conclusion": "failure"}],
+        } for index in range(10)]
+        with patch("execution_watchdog.MAX_LOG_ARCHIVE_BYTES", 100), \\
+             patch("execution_watchdog.MAX_TOTAL_LOG_ARCHIVE_BYTES", 250), \\
+             patch("execution_watchdog.urlopen",
+                   side_effect=lambda *args, **kwargs: io.BytesIO(b"x" * 100)) as mocked:
+            fetch_failed_job_log_excerpt("owner/repo", jobs, "token")
+        self.assertEqual(mocked.call_count, 3)
+
     def test_watchdog_log_extraction_rejects_oversized_archive(self):
         from unittest.mock import patch
         response = io.BytesIO(b"x" * (MAX_LOG_ARCHIVE_BYTES + 1))
