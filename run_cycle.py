@@ -1585,7 +1585,16 @@ def capture_forward_opportunity_audit(
         return
 
     try:
-        candle_records = candles.to_dict("records")
+        to_records = getattr(candles, "to_dict", None)
+        if callable(to_records):
+            candle_records = to_records("records")
+        elif isinstance(candles, (list, tuple)):
+            candle_records = list(candles)
+        else:
+            raise TypeError(
+                "Opportunity audit candles must be a DataFrame or a list/tuple"
+            )
+
         result = capture(
             market=market,
             timeframe=timeframe,
