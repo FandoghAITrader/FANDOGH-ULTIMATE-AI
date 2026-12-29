@@ -10,7 +10,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from watchdog_intelligence import diagnose_failure, assess_operational_risk, collect_independent_incidents
+from watchdog_intelligence import diagnose_failure, assess_operational_risk, collect_independent_incidents, is_expected_synthetic_failure
 from sentinel_report import apply_orderbook_quality, build_checks, fetch_orderbook_quality_report
 from watchdog_supervisor import build_supervisor_report
 
@@ -34,9 +34,10 @@ ACTIONABLE_FAILURE_CONCLUSIONS = {"failure", "timed_out", "action_required"}
 
 
 def is_actionable_workflow_failure(run):
-    """Cancelled/skipped runs are not operational failures."""
+    """Exclude controlled Sentinel E2E failures; retain real actionable failures."""
     return (
         isinstance(run, dict)
+        and not is_expected_synthetic_failure(run)
         and run.get("status") == "completed"
         and run.get("conclusion") in ACTIONABLE_FAILURE_CONCLUSIONS
     )
