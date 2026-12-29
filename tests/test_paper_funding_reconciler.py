@@ -109,6 +109,13 @@ class PaperFundingReconcilerTests(unittest.TestCase):
             saved["net_pnl_after_funding"],
             saved["net_pnl"],
         )
+        self.assertTrue(saved["costs"]["funding_included"])
+        self.assertAlmostEqual(
+            saved["costs"]["net_pnl"],
+            saved["net_pnl_after_funding"],
+        )
+        self.assertIn("fees", saved["costs"])
+        self.assertIn("slippage_cost", saved["costs"])
 
     @patch("paper_funding_reconciler.fetch_historical_mark_prices")
     @patch("paper_funding_reconciler.fetch_historical_funding_rates")
