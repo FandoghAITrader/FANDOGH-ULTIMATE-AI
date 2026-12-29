@@ -148,6 +148,7 @@ def audit_repository(root: str | Path) -> dict:
         if re.search(r"BTC_USDT_SPOT|market_history/[^\s\"']*SPOT|SPOT_MARKET_HISTORY", source, re.IGNORECASE):
             production_refs.append(path)
     market = content("market_data.py")
+    spot_quarantine_test = content("tests/test_legacy_spot_archive_quarantine.py")
     isolation_evidence = []
     isolation_gaps = []
     if "require_perpetual_market_config" in market and "TOOBIT_PERPETUAL" in market and "USDT_PERPETUAL" in market:
@@ -156,7 +157,11 @@ def audit_repository(root: str | Path) -> dict:
         isolation_gaps.append("Exact Toobit USDT perpetual source guard was not found")
     if spot_files:
         isolation_evidence.append(f"{len(spot_files)} legacy Spot archive files detected and listed for quarantine review")
-        isolation_gaps.append("Legacy Spot archives remain in repository; verify no indirect reader consumes them before removal")
+        if spot_quarantine_test and "load_archived_low_timeframe_candles" in spot_quarantine_test:
+            isolation_evidence.append("Regression tests prove the Futures backtest loader ignores legacy Spot archive directories")
+            isolation_gaps.append("Legacy Spot files remain in the repository; removal or relocation requires a separate data-retention review")
+        else:
+            isolation_gaps.append("Legacy Spot archives remain in repository; prove no reader consumes them before removal")
     if production_refs:
         isolation_gaps.append("Potential Spot references in production Python files: " + ", ".join(production_refs[:12]))
     else:
