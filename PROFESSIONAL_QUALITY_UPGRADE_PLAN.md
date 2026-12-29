@@ -31,6 +31,7 @@ The audit is read-only. It reports evidence and unresolved gates; it does not co
    - Use chronological train/validation/test partitions and a final untouched holdout. Prevent look-ahead and parameter leakage.
    - A target-aware preflight now blocks PAPER backtests unless the selected market/timeframe has fresh, contiguous auxiliary history. A weekly 60-day 4h run is scheduled; the existing 16-day 1h evidence run remains scheduled separately.
    - Exit: documented 90-day-or-longer coverage where available, multi-regime evaluation, data-quality report, and reproducible artifacts. Insufficient source history must remain an explicit limitation.
+   - The Full Project Test Suite now generates the Futures candle-integrity and order-book cadence reports before the seven-pillar audit; the combined artifact records actual coverage, freshness, gaps, and readiness rather than relying only on source-code presence.
 
 5. **Strategy independence and signal quality**
    - Emit leave-one-strategy-out score ablation after raw strategy analysis and again after regime weighting; this is diagnostic metadata only and never changes signal approval. Add feature-family correlation, historical replay and performance attribution as the next evidence layer.
