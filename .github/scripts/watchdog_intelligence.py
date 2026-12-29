@@ -12,7 +12,7 @@ EXPECTED_SYNTHETIC_FAILURE_WORKFLOW = "FANDOGH Sentinel Failure Handoff E2E"
 # Deliberately specific signatures. Generic tokens like "403", "pytest", or
 # "timeout" alone must not establish a root cause.
 FAILURE_RULES = (
-    ("rate_limit", ("api rate limit", "rate limit exceeded", "secondary rate limit",
+    ("rate_limit", ("api rate limit", "rate limit exceeded: 429", "secondary rate limit",
                     "too many requests", "http 429", "status code 429")),
     ("permission", ("resource not accessible", "permission denied",
                     "insufficient permissions", "not authorized", "http 403 forbidden")),
