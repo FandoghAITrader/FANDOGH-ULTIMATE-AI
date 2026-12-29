@@ -18,8 +18,8 @@ BLOCKED_SUFFIXES = {".pem", ".key", ".p12", ".pfx"}
 UNSAFE_DIFF_PATTERNS = (
     ("order_api_call", re.compile(r"\b(?:create|place|cancel|modify)_order\s*\(")),
     ("enable_live_" + "trading", re.compile(r"\benable_live_" + "trading" + r"\b")),
-    ("live_trading_enabled", re.compile(r"\blive_trading\s*=\s*true\b")),
-    ("live_mode_enabled", re.compile(r"\blive_mode\s*=\s*true\b")),
+    ("live_trading_enabled", re.compile(r"\blive_trading\b\s*['\"]?\s*[:=]\s*true\b")),
+    ("live_mode_enabled", re.compile(r"\blive_mode\b\s*['\"]?\s*[:=]\s*true\b")),
     ("order_api_endpoint", re.compile("/api/v1/" + "order")),
     ("spot_" + "market", re.compile(r"(?<![a-z0-9_])" + "spot" + "_" + "market" + r"(?![a-z0-9_])")),
     ("spot_" + "data", re.compile(r"(?<![a-z0-9_])" + "spot" + "_" + "data" + r"(?![a-z0-9_])")),
