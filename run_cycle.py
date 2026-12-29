@@ -7,7 +7,7 @@ import tempfile
 from datetime import datetime, timezone
 
 from ultimate_ai import UltimateAI, fetch_market_data
-from market_data import INTERVALS, TIMEFRAME_MAX_AGE_MINUTES
+from market_data import EXPECTED_PERPETUAL_SYMBOLS, INTERVALS, TIMEFRAME_MAX_AGE_MINUTES
 from indicators import TechnicalIndicators
 from opportunity_engine import OpportunityEngine
 from paper_report import PaperPerformanceReporter
@@ -19,12 +19,6 @@ from instrument_review_diagnostics import audit_instrument_consistency
 logger = logging.getLogger("FANDOGH_CYCLE")
 
 STATE_FILE = "report_state.json"
-
-EXPECTED_PERPETUAL_SYMBOLS = {
-    "BTC/USD": "BTC-SWAP-USDT",
-    "XAU/USD": "XAU-SWAP-USDT",
-}
-
 
 def has_valid_perpetual_market_data(market, item):
     """Fail closed unless market data identifies the exact approved Toobit USDT perpetual."""
@@ -190,9 +184,9 @@ def timestamp_sort_key(value):
         return float("-inf")
 
 
-def latest_market_price(market, item, bot, now_ms=None):
-    """Return a price only from the exact approved perpetual contract and a fresh closed candle."""
-    if not has_valid_perpetual_market_data(market, item):
+def latest_market_price(item, bot, now_ms=None, *, market=None):
+    """Return a fresh closed-candle price; enforce contract identity when market is supplied."""
+    if market is not None and not has_valid_perpetual_market_data(market, item):
         return None, None
 
     try:
@@ -535,7 +529,7 @@ def monitoring_report(bot, market_results):
         )
 
         item = market_results.get(market, {})
-        current, current_candle = latest_market_price(market, item, bot)
+        current, current_candle = latest_market_price(item, bot, market=market)
 
         if status == "REVIEW_REQUIRED":
             evaluation_status = str(
