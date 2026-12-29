@@ -87,11 +87,29 @@ class WatchdogIntelligenceTests(unittest.TestCase):
         self.assertEqual(result["level"], "watch")
         self.assertEqual(result["recent_3h_failures"], 2)
 
-    def test_failed_test_step_is_classified_as_regression(self):
+    def test_failed_test_step_label_does_not_claim_root_cause(self):
         result = diagnose_failure({"name": "workflow"}, jobs=[{"steps": [
             {"name": "Run root test suite", "conclusion": "failure"}
         ]}])
-        self.assertEqual(result["category"], "test_regression")
+        self.assertEqual(result["category"], "unknown")
+        self.assertEqual(result["confidence"], "low")
+        self.assertFalse(result["repair_allowed"])
+
+    def test_test_step_name_inside_log_is_not_diagnostic_proof(self):
+        result = diagnose_failure(
+            {"name": "workflow"},
+            log_excerpt="##[group]Run root test suite",
+        )
+        self.assertEqual(result["category"], "unknown")
+        self.assertEqual(result["confidence"], "low")
+        self.assertFalse(result["repair_allowed"])
+
+    def test_malformed_top_level_inputs_fail_closed(self):
+        for runs in (None, {}, "not-a-list", [None, "bad"]):
+            result = assess_operational_risk(runs, self.now)
+            self.assertEqual(result["failed_runs"], 0)
+        for incidents in (None, {}, "bad", [None, "bad"]):
+            self.assertEqual(collect_independent_incidents(incidents), [])
 
     def test_conflicting_signatures_are_ambiguous_and_block_repair(self):
         result = diagnose_failure(
