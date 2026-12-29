@@ -46,7 +46,7 @@ def is_expected_synthetic_failure(run):
         isinstance(run, dict)
         and run.get("name") == EXPECTED_SYNTHETIC_FAILURE_WORKFLOW
         and run.get("event") == "workflow_dispatch"
-        and run.get("head_branch", "main") == "main"
+        and run.get("head_branch") == "main"
         and run.get("status") == "completed"
         and run.get("conclusion") in FAILED_CONCLUSIONS
     )
