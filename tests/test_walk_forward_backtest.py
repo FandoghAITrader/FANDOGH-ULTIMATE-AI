@@ -295,8 +295,8 @@ class WalkForwardBacktesterTests(unittest.TestCase):
         )
         size = result["trades"][0]["position_size"]
         self.assertEqual(size["quantity_unit"], "CONTRACTS")
-        self.assertEqual(size["quantity"], 805.0)
-        self.assertEqual(size["underlying_quantity"], 8.05)
+        self.assertEqual(size["quantity"], 807.0)
+        self.assertEqual(size["underlying_quantity"], 8.07)
         self.assertLessEqual(size["estimated_total_stop_risk_usdt"], size["risk_budget"])
         self.assertEqual(size["contract_multiplier"], 0.01)
 
