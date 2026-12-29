@@ -23,6 +23,7 @@ class PositionSizingTests(unittest.TestCase):
             }],
         }
         self.xau_config = {"symbol": "XAU-SWAP-USDT", "source": "TOOBIT_PERPETUAL"}
+        self.cost_model = {"fee_rate": 0.001, "slippage_bps": 2.0, "source": "TEST_EXPLICIT"}
 
     def test_parse_perpetual_contract_rules(self):
         rules = parse_market_rules(self.info, "XAU/USD", self.xau_config)
@@ -46,11 +47,12 @@ class PositionSizingTests(unittest.TestCase):
     def test_perpetual_size_converts_contract_multiplier(self):
         rules = parse_market_rules(self.info, "XAU/USD", self.xau_config)
         result = calculate_position_size(
-            {"entry": 2000, "stop_loss": 1990, "risk_amount": 10}, rules,
+            {"entry": 2000, "stop_loss": 1990, "risk_amount": 10}, rules, self.cost_model,
         )
-        self.assertEqual(result["quantity"], 100.0)
-        self.assertEqual(result["underlying_quantity"], 1.0)
-        self.assertLessEqual(result["estimated_stop_loss"], 10)
+        self.assertEqual(result["quantity"], 67.0)
+        self.assertEqual(result["underlying_quantity"], 0.67)
+        self.assertLessEqual(result["estimated_total_stop_risk_usdt"], 10)
+        self.assertGreater(result["estimated_round_trip_cost_usdt"], 0)
         self.assertEqual(result["quantity_unit"], "CONTRACTS")
 
     def test_perpetual_minimum_quantity_is_checked_in_underlying_units(self):
@@ -59,20 +61,20 @@ class PositionSizingTests(unittest.TestCase):
         rules["step_size"] = "0.001"
         rules["underlying_step_size"] = "0.001"
         result = calculate_position_size(
-            {"entry": 2000, "stop_loss": 1990, "risk_amount": 0.05}, rules,
+            {"entry": 2000, "stop_loss": 1990, "risk_amount": 0.05}, rules, self.cost_model,
         )
-        self.assertEqual(result["quantity"], 0.5)
-        self.assertEqual(result["underlying_quantity"], 0.005)
+        self.assertEqual(result["quantity"], 0.3)
+        self.assertEqual(result["underlying_quantity"], 0.003)
 
     def test_perpetual_max_quantity_is_capped_in_underlying_units(self):
         rules = parse_market_rules(self.info, "XAU/USD", self.xau_config)
         result = calculate_position_size(
-            {"entry": 2000, "stop_loss": 1990, "risk_amount": 20000}, rules,
+            {"entry": 2000, "stop_loss": 1990, "risk_amount": 20000}, rules, self.cost_model,
         )
         self.assertEqual(result["quantity"], 100000.0)
         self.assertEqual(result["underlying_quantity"], 1000.0)
         self.assertLessEqual(result["underlying_quantity"], float(rules["max_qty"]))
-        self.assertLessEqual(result["estimated_stop_loss"], result["risk_budget"])
+        self.assertLessEqual(result["estimated_total_stop_risk_usdt"], result["risk_budget"])
 
     def test_rejects_spot_rules_even_if_they_look_well_formed(self):
         spot_rules = {
@@ -98,6 +100,14 @@ class PositionSizingTests(unittest.TestCase):
         info["contracts"] = [dict(self.info["contracts"][0], status="OFFLINE")]
         with self.assertRaisesRegex(ValueError, "not trading"):
             parse_market_rules(info, "XAU/USD", self.xau_config)
+
+    def test_cost_model_is_required_and_invalid_costs_are_rejected(self):
+        rules = parse_market_rules(self.info, "XAU/USD", self.xau_config)
+        risk = {"entry": 2000, "stop_loss": 1990, "risk_amount": 10}
+        with self.assertRaisesRegex(ValueError, "cost model is required"):
+            calculate_position_size(risk, rules)
+        with self.assertRaisesRegex(ValueError, "slippage_bps"):
+            calculate_position_size(risk, rules, {"fee_rate": 0.001, "slippage_bps": "bad"})
 
     def test_rejects_invalid_risk_budget(self):
         rules = parse_market_rules(self.info, "XAU/USD", self.xau_config)
