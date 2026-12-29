@@ -173,7 +173,7 @@ def evaluate_orderbook_archive_health(scheduled_runs, now=None):
     candidates = [
         item for item in (scheduled_runs or [])
         if item.get("name") == ORDERBOOK_WORKFLOW_NAME
-        and item.get("event") in {"schedule", "workflow_dispatch"}
+        and item.get("event") == "schedule"
         and item.get("head_branch", "main") == "main"
         and item.get("conclusion") != "cancelled"
     ]
