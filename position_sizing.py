@@ -1,5 +1,6 @@
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR
 from math import gcd
+import math
 
 
 def _decimal(value, name):
