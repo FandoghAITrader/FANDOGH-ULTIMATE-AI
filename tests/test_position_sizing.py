@@ -54,6 +54,20 @@ class PositionSizingTests(unittest.TestCase):
         self.assertEqual(result["underlying_quantity"], 1.0)
         self.assertLessEqual(result["estimated_stop_loss"], 10)
         self.assertEqual(result["quantity_unit"], "CONTRACTS")
+        self.assertEqual(result["contract_quantity_step"], 1.0)
+        self.assertEqual(result["underlying_step_size"], 0.01)
+        self.assertEqual(
+            split_position_into_thirds(result),
+            [0.33, 0.33, 0.34],
+        )
+
+    def test_three_leg_split_withholds_when_each_exit_cannot_meet_minimum(self):
+        rules = parse_market_rules(self.info, "XAU/USD", self.xau_config)
+        result = calculate_position_size(
+            {"entry": 2000, "stop_loss": 1990, "risk_amount": 0.2}, rules,
+        )
+        self.assertEqual(result["quantity"], 2.0)
+        self.assertIsNone(split_position_into_thirds(result))
 
     def test_perpetual_minimum_quantity_is_checked_in_underlying_units(self):
         rules = parse_market_rules(self.info, "XAU/USD", self.xau_config)
