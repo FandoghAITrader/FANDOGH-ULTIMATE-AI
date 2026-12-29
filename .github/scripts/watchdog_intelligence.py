@@ -91,12 +91,33 @@ def diagnose_failure(run, jobs=(), log_excerpt=""):
                         "source_kind": source_kind,
                     })
 
-    categories = sorted(matched)
+    # Deduplicate signatures across sources, retaining the strongest provenance.
+    ranked_evidence = {}
+    for candidate, items in matched.items():
+        unique = {}
+        for item in items:
+            signature = item["signature"]
+            previous = unique.get(signature)
+            priority = {"diagnostic": 3, "context": 1, "location": 0}
+            if previous is None or priority[item["source_kind"]] > priority[previous["source_kind"]]:
+                unique[signature] = item
+        ranked_evidence[candidate] = list(unique.values())
+
+    def evidence_score(items):
+        # A specific captured log signature outranks metadata; each signature counts once.
+        return sum({"diagnostic": 3, "context": 1, "location": 0}[item["source_kind"]]
+                   for item in items)
+
+    categories = sorted(
+        ranked_evidence,
+        key=lambda candidate: (-evidence_score(ranked_evidence[candidate]),
+                               -len(ranked_evidence[candidate]), candidate),
+    )
     ambiguous = len(categories) > 1
     category = categories[0] if len(categories) == 1 else "unknown"
     has_log_evidence = any(
         item["source_kind"] == "diagnostic"
-        for items in matched.values() for item in items
+        for items in ranked_evidence.values() for item in items
     )
     confidence = "medium" if len(categories) == 1 and has_log_evidence else "low"
 
@@ -127,10 +148,11 @@ def diagnose_failure(run, jobs=(), log_excerpt=""):
 
     ranked = [{
         "category": candidate,
-        "matched_signatures": len(matched[candidate]),
+        "matched_signatures": len(ranked_evidence[candidate]),
+        "evidence_score": evidence_score(ranked_evidence[candidate]),
         "evidence": [
             {"signature": item["signature"], "source": item["source"]}
-            for item in matched[candidate][:8]
+            for item in ranked_evidence[candidate][:8]
         ],
     } for candidate in categories]
     return {
