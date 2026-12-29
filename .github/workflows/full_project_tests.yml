@@ -41,6 +41,12 @@ jobs:
       - name: Run root test suite
         run: python -m unittest discover -s tests -v
 
+      - name: Generate current Toobit Futures archive integrity evidence
+        run: python scripts/audit_market_history_archive.py --output archive_integrity_report.json
+
+      - name: Generate current Toobit perpetual order-book cadence evidence
+        run: python scripts/audit_orderbook_archive.py --output orderbook_archive_quality_report.json
+
       - name: Generate seven-pillar professional quality audit
         run: python professional_quality_audit.py --root . --output professional_quality_audit.json
 
@@ -49,7 +55,10 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: fandogh-seven-pillar-quality-audit-${{ github.run_id }}
-          path: professional_quality_audit.json
+          path: |
+            professional_quality_audit.json
+            archive_integrity_report.json
+            orderbook_archive_quality_report.json
           if-no-files-found: warn
           retention-days: 30
 
