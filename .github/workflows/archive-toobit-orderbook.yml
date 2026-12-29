@@ -25,7 +25,7 @@ jobs:
   archive:
     name: Archive BTC and XAU perpetual depth snapshots
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 8
     steps:
       - name: Checkout main
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -57,15 +57,33 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
-      - name: Commit successful snapshots
+      - name: Commit successful snapshots with bounded non-force retry
         if: always()
         run: |
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/order_book_history
           if git diff --cached --quiet; then
             echo "No new validated order-book snapshots to commit."
-          else
-            git commit -m "Archive Toobit perpetual order-book snapshots [skip ci]"
-            git push origin HEAD:main
+            exit 0
           fi
+          git commit -m "Archive Toobit perpetual order-book snapshots [skip ci]"
+
+          for attempt in 1 2 3; do
+            git fetch origin main
+            if ! git rebase origin/main; then
+              git rebase --abort || true
+              echo "Archive commit conflicts with main; refusing unsafe overwrite."
+              exit 1
+            fi
+            if git push origin HEAD:main; then
+              echo "Archive snapshots pushed successfully on attempt ${attempt}."
+              exit 0
+            fi
+            echo "Push rejected on attempt ${attempt}; refreshing main before retry."
+            sleep $((attempt * 2))
+          done
+
+          echo "Unable to publish archive snapshots after three safe attempts."
+          exit 1
