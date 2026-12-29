@@ -39,6 +39,10 @@ class FailureTriageTests(unittest.TestCase):
         }
         self.assertEqual(failure_triage.select_failed_runs([run], self.now), [])
 
+    def test_select_failed_runs_rejects_non_list_payload(self):
+        self.assertEqual(failure_triage.select_failed_runs(42, self.now), [])
+        self.assertEqual(failure_triage.select_failed_runs({"workflow_runs": []}, self.now), [])
+
     def test_failed_job_summary_handles_malformed_api_shapes(self):
         for payload in (None, [], {}, {"jobs": None}, {"jobs": "not-a-list"},
                         {"jobs": [None, "bad", {"conclusion": "failure", "steps": None},
