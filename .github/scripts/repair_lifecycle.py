@@ -36,13 +36,25 @@ def _utc(value):
 
 
 def _safe_paths(paths):
-    def normalize(path):
-        value = str(path).replace("\\", "/").strip().lower()
+    if not isinstance(paths, (list, tuple, set)):
+        return [], ["invalid_changed_files_collection"]
+
+    normalized = set()
+    reasons = []
+    for raw_path in paths:
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            reasons.append("invalid_changed_file_path")
+            continue
+        value = raw_path.replace("\\", "/").strip().lower()
         while value.startswith("./"):
             value = value[2:]
-        return value
-    normalized = sorted({normalize(p) for p in (paths or []) if p})
-    reasons = []
+        candidate = PurePosixPath(value)
+        if candidate.is_absolute() or ".." in candidate.parts:
+            reasons.append("unsafe_path_traversal:" + value[:200])
+            continue
+        normalized.add(value)
+
+    normalized = sorted(normalized)
     for path in normalized:
         parts = set(PurePosixPath(path).parts)
         if parts & BLOCKED_PATH_PARTS or PurePosixPath(path).stem in BLOCKED_PATH_PARTS:
@@ -52,7 +64,6 @@ def _safe_paths(paths):
         if any(part == ".env" or part.startswith(".env.") for part in parts):
             reasons.append("environment_file:" + path)
     return normalized, reasons
-
 
 def build_repair_lifecycle(diagnosis=None, proposal=None, validation=None,
                            pull_request=None, post_merge=None, now=None):
@@ -196,9 +207,12 @@ def load_sentinel_incident(path_value):
         raise ValueError("Sentinel payload requires incident and run objects.")
     incident = payload["incident"]
     run = payload["run"]
-    if not isinstance(run.get("id"), int) or run.get("id") <= 0:
+    run_id = run.get("id")
+    incident_run_id = incident.get("run_id")
+    if not isinstance(run_id, int) or isinstance(run_id, bool) or run_id <= 0:
         raise ValueError("Sentinel run ID must be a positive integer.")
-    if incident.get("run_id") != run.get("id"):
+    if (not isinstance(incident_run_id, int) or isinstance(incident_run_id, bool)
+            or incident_run_id != run_id):
         raise ValueError("Sentinel incident and run IDs do not match.")
     if run.get("status") != "completed" or run.get("conclusion") not in {"failure", "timed_out", "action_required"}:
         raise ValueError("Sentinel payload must reference a completed actionable failure.")
