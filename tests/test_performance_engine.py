@@ -150,6 +150,7 @@ class PerformanceEngineTests(unittest.TestCase):
         reloaded = PerformanceEngine(filename=self.filename)
         record = next(item for item in reloaded.records if item["id"] == signal_id)
         self.assertEqual(record["position_size"]["underlying_quantity"], 0.01)
+        self.assertEqual(record["risk_budget"], 0.05)
         self.assertEqual(record["cost_model"]["fee_rate"], 0.001)
 
     def test_complete_reconciled_costs_are_persisted_for_edge_quality(self):
