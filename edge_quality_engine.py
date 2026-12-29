@@ -41,6 +41,10 @@ def _utc_day(value):
 def _trade_net_r(trade):
     costs = trade.get("costs")
     risk = _finite(trade.get("risk_budget"))
+    if risk is None or risk <= 0:
+        position = trade.get("position_size")
+        if isinstance(position, dict):
+            risk = _finite(position.get("risk_budget"))
     if not isinstance(costs, dict) or risk is None or risk <= 0:
         return None, "COST_OR_RISK_BUDGET_MISSING"
     if costs.get("funding_included") is not True:
