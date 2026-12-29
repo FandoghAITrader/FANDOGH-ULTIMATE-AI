@@ -1078,38 +1078,48 @@ def load_archived_mark_price_history(
     }
 
 
-def fetch_toobit(market, interval=MAIN_INTERVAL, limit=500):
+def fetch_toobit(market, interval=MAIN_INTERVAL, limit=500, now_ms=None):
+    """Fetch a complete, bounded window of recent closed Toobit Futures candles.
+
+    The live endpoint may return fewer rows than requested. Use the same
+    cursor-based pagination and coverage checks as historical research instead
+    of treating one short API page as a complete candle window.
+    """
     if market not in MARKET_SYMBOLS:
         raise ValueError(f"Unsupported market: {market}")
 
     if interval not in INTERVALS:
         raise ValueError(f"Unsupported interval: {interval}")
 
-    config = require_perpetual_market_config(market)
+    require_perpetual_market_config(market)
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise ValueError("limit must be a positive integer")
 
-    # Live scans run frequently; transient network/rate-limit failures must
-    # not discard an otherwise recoverable market cycle. Reuse the bounded
-    # retry policy while preserving strict candle validation after retrieval.
-    response = _get_historical_page({
-        "symbol": config["symbol"],
-        "interval": interval,
-        "limit": limit,
-    })
+    interval_ms = INTERVALS[interval]
+    current_ms = int(time.time() * 1000) if now_ms is None else int(now_ms)
+    if current_ms <= 0:
+        raise ValueError("now_ms must be a positive timestamp")
 
-    rows = _extract_rows(response.json())
+    # Use an interval-aligned close cutoff so the requested window contains
+    # exactly 'limit' completed candles and never includes the forming candle.
+    end_time_ms = (current_ms // interval_ms) * interval_ms
+    start_time_ms = end_time_ms - limit * interval_ms
 
-    result = validate_data(
-        _normalize_candle_rows(rows, market),
+    result = fetch_historical_toobit(
         market,
         interval,
+        start_time_ms,
+        end_time_ms,
+        limit=min(limit, 1000),
     )
+    result = validate_data(result, market, interval, now_ms=current_ms)
 
     logger.info(
-        "%s received %s valid closed %s candles from Toobit (%s)",
+        "%s received %s valid closed %s candles from Toobit (%s) using bounded pagination",
         market,
         len(result),
         interval,
-        config["symbol"],
+        MARKET_SYMBOLS[market]["symbol"],
     )
 
     return result
