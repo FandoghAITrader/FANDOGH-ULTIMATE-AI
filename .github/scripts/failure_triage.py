@@ -11,7 +11,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from watchdog_intelligence import diagnose_failure
+from watchdog_intelligence import diagnose_failure, is_expected_synthetic_failure
 
 API_ROOT = "https://api.github.com"
 LOOKBACK = timedelta(hours=24)
@@ -62,7 +62,7 @@ def select_failed_runs(runs, now=None):
         run_id = run.get("id")
         if not isinstance(run_id, int) or isinstance(run_id, bool) or run_id <= 0:
             continue
-        if run.get("head_branch") != "main":
+        if run.get("head_branch") != "main" or is_expected_synthetic_failure(run):
             continue
         if run.get("status") != "completed":
             continue
@@ -277,7 +277,9 @@ def triage_failures(repo, token, now=None):
     existing_items = existing_payload if isinstance(existing_payload, list) else []
     existing_titles = {
         item.get("title") for item in existing_items
-        if isinstance(item, dict) and not item.get("pull_request")
+        if isinstance(item, dict)
+        and isinstance(item.get("title"), str)
+        and not item.get("pull_request")
     }
     created = []
     skipped = []
