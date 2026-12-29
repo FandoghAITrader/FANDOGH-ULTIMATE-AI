@@ -53,6 +53,9 @@ def _safe_paths(paths):
         value = raw_path.replace("\\", "/").strip().lower()
         while value.startswith("./"):
             value = value[2:]
+        if not value or value == ".":
+            reasons.append("invalid_changed_file_path")
+            continue
         candidate = PurePosixPath(value)
         if (candidate.is_absolute() or ".." in candidate.parts
                 or re.match(r"^[a-z]:/", value) or "\x00" in value):
