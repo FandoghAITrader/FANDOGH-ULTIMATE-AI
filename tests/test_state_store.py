@@ -147,6 +147,63 @@ class EncryptedStateRegressionTests(unittest.TestCase):
 
         self.assertFalse(encrypted_directory.exists())
 
+    def test_interrupted_multi_file_write_is_rolled_back_on_next_recovery(self):
+        original_performance = b'[{"id": 41}]'
+        original_report = b'{"previous": "safe"}'
+        Path("performance.json").write_bytes(original_performance)
+        Path("report_state.json").write_bytes(original_report)
+
+        real_replace = os.replace
+        calls = {"count": 0}
+
+        def interrupt_during_replacement(source, destination):
+            calls["count"] += 1
+            # 1: publish journal; 2: replace first state file.
+            if calls["count"] == 3:
+                raise SystemExit("simulated abrupt process termination")
+            return real_replace(source, destination)
+
+        with patch("state_store.os.replace", side_effect=interrupt_during_replacement):
+            with self.assertRaisesRegex(SystemExit, "simulated abrupt"):
+                state_store.transactional_write_files({
+                    Path("performance.json"): b'[{"id": 99}]',
+                    Path("report_state.json"): b'{"new": "state"}',
+                })
+
+        journal = Path(".fandogh-state-transaction.json")
+        self.assertTrue(journal.is_file())
+        self.assertNotEqual(Path("performance.json").read_bytes(), original_performance)
+
+        self.assertTrue(state_store.recover_interrupted_transaction(self.root))
+        self.assertEqual(Path("performance.json").read_bytes(), original_performance)
+        self.assertEqual(Path("report_state.json").read_bytes(), original_report)
+        self.assertFalse(journal.exists())
+        self.assertEqual(list(self.root.glob("*.backup")), [])
+
+    def test_transaction_recovery_fails_closed_when_required_backup_is_missing(self):
+        Path("performance.json").write_bytes(b"[]")
+        backup = Path("performance.json.test.backup")
+        backup.write_bytes(b"[]")
+        stage = Path("performance.json.test.stage")
+        stage.write_bytes(b'[{"id": 2}]')
+        journal = Path(".fandogh-state-transaction.json")
+        journal.write_text(json.dumps({
+            "version": 1,
+            "entries": [{
+                "target": "performance.json",
+                "stage": stage.name,
+                "backup": backup.name,
+                "existed": True,
+            }],
+        }), encoding="utf-8")
+        backup.unlink()
+
+        with self.assertRaisesRegex(RuntimeError, "could not be safely recovered"):
+            state_store.recover_interrupted_transaction(self.root)
+
+        self.assertTrue(journal.exists())
+        self.assertEqual(Path("performance.json").read_bytes(), b"[]")
+
     def test_restore_rolls_back_first_file_if_second_replace_fails(self):
         encrypted_directory = self.root / "encrypted"
         self.encrypt_valid_state(encrypted_directory)
