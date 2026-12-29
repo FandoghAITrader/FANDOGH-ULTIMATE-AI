@@ -1,6 +1,9 @@
 """Read-only failure triage: turn recent failed main-branch Actions runs into repair-ready issues."""
 import json
 import os
+import re
+import zipfile
+from io import BytesIO
 import sys
 from datetime import datetime, timedelta, timezone
 from urllib.error import HTTPError, URLError
@@ -74,6 +77,7 @@ def failed_job_summary(jobs_payload):
             if step.get("conclusion") in FAILED_CONCLUSIONS
         ]
         summaries.append({
+            "id": job.get("id"),
             "name": job.get("name", "Unnamed job"),
             "url": job.get("html_url", ""),
             "conclusion": job.get("conclusion", "unknown"),
@@ -86,6 +90,53 @@ def failed_job_summary(jobs_payload):
         })
     return summaries
 
+
+def redact_log_excerpt(value):
+    """Bound diagnostic logs and redact common credential/token shapes."""
+    text = str(value or "")[-50_000:]
+    patterns = (
+        (r"(?i)(authorization\\s*:\\s*(?:bearer|token)\\s+)[^\\s]+", r"\\1[REDACTED]"),
+        (r"(?i)((?:token|api[_-]?key|secret|password)\\s*[=:]\\s*)[^\\s,;]+", r"\\1[REDACTED]"),
+        (r"\\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\\b", "[REDACTED_GITHUB_TOKEN]"),
+        (r"\\b[0-9]{6,}:[A-Za-z0-9_-]{20,}\\b", "[REDACTED_BOT_TOKEN]"),
+    )
+    for pattern, replacement in patterns:
+        text = re.sub(pattern, replacement, text)
+    return text[-50_000:]
+
+
+def fetch_failed_job_log_excerpt(repo, jobs, token):
+    """Fetch bounded logs only for failed jobs; failures yield no diagnostic evidence."""
+    excerpts = []
+    for job in list(jobs or [])[:100]:
+        if not isinstance(job, dict) or job.get("conclusion") not in FAILED_CONCLUSIONS:
+            continue
+        job_id = job.get("id")
+        if not isinstance(job_id, int) or job_id <= 0:
+            continue
+        request = Request(
+            API_ROOT + "/repos/" + repo + "/actions/jobs/" + str(job_id) + "/logs",
+            headers={"Accept": "application/vnd.github+json",
+                     "Authorization": "Bearer " + token,
+                     "X-GitHub-Api-Version": "2022-11-28",
+                     "User-Agent": "FANDOGH-failure-triage"},
+        )
+        try:
+            with urlopen(request, timeout=15) as response:
+                archive_bytes = response.read(4_000_001)
+            if len(archive_bytes) > 4_000_000:
+                continue
+            with zipfile.ZipFile(BytesIO(archive_bytes)) as archive:
+                for name in archive.namelist()[:100]:
+                    with archive.open(name) as handle:
+                        raw = handle.read(120_000)
+                    excerpts.append("FAILED JOB LOG: " + str(job.get("name") or job_id) + "\\n"
+                                    + raw.decode("utf-8", errors="replace"))
+        except (HTTPError, URLError, OSError, ValueError, zipfile.BadZipFile):
+            continue
+        if sum(len(item) for item in excerpts) >= 50_000:
+            break
+    return redact_log_excerpt("\\n".join(excerpts))
 
 def issue_title(run):
     name = run.get("name") or run.get("path") or "GitHub Actions workflow"
@@ -172,7 +223,8 @@ def triage_failures(repo, token, now=None):
             "GET", f"/repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100", token
         )
         jobs = failed_job_summary(jobs_payload)
-        diagnosis = diagnose_failure(run, jobs)
+        log_excerpt = fetch_failed_job_log_excerpt(repo, jobs, token)
+        diagnosis = diagnose_failure(run, jobs, log_excerpt)
         issue = api_request(
             "POST", f"/repos/{repo}/issues", token,
             {"title": title, "body": issue_body(run, jobs, diagnosis)},
