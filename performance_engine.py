@@ -1241,6 +1241,17 @@ class PerformanceEngine:
             "position_size": copy.deepcopy(
                 risk.get("position_size")
             ) if isinstance(risk.get("position_size"), dict) else None,
+            "risk_budget": (
+                float(risk["position_size"]["risk_budget"])
+                if (
+                    isinstance(risk.get("position_size"), dict)
+                    and self.valid_number(
+                        risk["position_size"].get("risk_budget")
+                    )
+                    and float(risk["position_size"]["risk_budget"]) > 0
+                )
+                else None
+            ),
             "aggregate_risk_cap": (
                 float(aggregate_risk_cap)
                 if aggregate_risk_cap is not None else None
