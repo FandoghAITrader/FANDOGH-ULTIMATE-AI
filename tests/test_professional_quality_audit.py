@@ -26,6 +26,8 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
             "run_paper_backtest.py": "apply_historical_funding()\n",
             "funding_engine.py": "funding_included = False\n",
             "tests/test_walk_forward_backtest.py": "# test\n",
+            "scripts/audit_market_history_archive.py": "1h_90d 4h_90d\n",
+            ".github/workflows/toobit-archive-integrity-audit.yml": "archive audit workflow\n",
             ".github/scripts/repair_lifecycle.py": (
                 "REQUIRED_TESTS = ()\n"
                 "diff_reviewed = True\n"
@@ -73,6 +75,10 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
         self.assertFalse(report["safety"]["live_trading_enabled"])
         self.assertFalse(report["safety"]["exchange_order_submission"])
         self.assertEqual(report["overall_status"], "NOT_PRODUCTION_READY")
+        self.assertTrue(any(
+            "coverage audit is automated" in evidence
+            for evidence in report["pillars"]["historical_validation"]["evidence"]
+        ))
         self.assertEqual(
             report["pillars"]["strategy_independence"]["status"],
             "ABLATION_IMPLEMENTED_HISTORICAL_EVIDENCE_PENDING",
