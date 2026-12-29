@@ -32,6 +32,11 @@ ORDERBOOK_STALE_AFTER = timedelta(minutes=8)
 ORDERBOOK_RECOVERY_COOLDOWN = timedelta(minutes=10)
 ALERT_TITLE = "[WATCHDOG] FANDOGH scheduled scans need attention"
 ACTIONABLE_FAILURE_CONCLUSIONS = {"failure", "timed_out", "action_required"}
+MAX_LOG_JOBS = 20
+MAX_LOG_ARCHIVE_BYTES = 4_000_000
+MAX_TOTAL_LOG_BYTES = 250_000
+MAX_LOG_FILES = 40
+MAX_LOG_FILE_BYTES = 32_000
 
 
 def is_actionable_workflow_failure(run):
@@ -334,13 +339,19 @@ def redact_log_excerpt(value):
 
 
 def fetch_failed_job_log_excerpt(repo, jobs, token):
-    """Fetch only failed-job logs, with strict download and output bounds."""
+    """Fetch failed-job logs under strict download, file-count and aggregate byte caps."""
     excerpts = []
-    for job in list(jobs or [])[:100]:
+    total_bytes = 0
+    total_jobs = 0
+    if not isinstance(jobs, list):
+        return ""
+    for job in jobs[:MAX_LOG_JOBS]:
+        if total_jobs >= MAX_LOG_JOBS or total_bytes >= MAX_TOTAL_LOG_BYTES:
+            break
         if not isinstance(job, dict) or job.get("conclusion") not in ACTIONABLE_FAILURE_CONCLUSIONS:
             continue
         job_id = job.get("id")
-        if not isinstance(job_id, int) or job_id <= 0:
+        if not isinstance(job_id, int) or isinstance(job_id, bool) or job_id <= 0:
             continue
         request = Request(
             API_ROOT + "/repos/" + repo + "/actions/jobs/" + str(job_id) + "/logs",
@@ -353,21 +364,31 @@ def fetch_failed_job_log_excerpt(repo, jobs, token):
         )
         try:
             with urlopen(request, timeout=20) as response:
-                archive_bytes = response.read(4_000_001)
-            if len(archive_bytes) > 4_000_000:
+                archive_bytes = response.read(MAX_LOG_ARCHIVE_BYTES + 1)
+            if len(archive_bytes) > MAX_LOG_ARCHIVE_BYTES:
                 continue
             with zipfile.ZipFile(BytesIO(archive_bytes)) as archive:
-                for name in archive.namelist()[:100]:
+                for name in archive.namelist()[:MAX_LOG_FILES]:
+                    remaining = MAX_TOTAL_LOG_BYTES - total_bytes
+                    if remaining <= 0:
+                        break
+                    per_file_limit = min(MAX_LOG_FILE_BYTES, remaining)
                     with archive.open(name) as handle:
-                        raw = handle.read(120_000)
-                    excerpt = raw.decode("utf-8", errors="replace")
-                    excerpts.append("FAILED JOB LOG: " + str(job.get("name") or job_id) + "\n" + excerpt)
-        except (HTTPError, URLError, OSError, ValueError, zipfile.BadZipFile):
+                        raw = handle.read(per_file_limit + 1)
+                    raw = raw[:per_file_limit]
+                    if not raw:
+                        continue
+                    label = ("FAILED JOB LOG: " + str(job.get("name") or job_id) + "\n").encode("utf-8")
+                    chunk = (label + raw)[:remaining]
+                    total_bytes += len(chunk)
+                    excerpts.append(chunk.decode("utf-8", errors="replace"))
+                    if total_bytes >= MAX_TOTAL_LOG_BYTES:
+                        break
+            total_jobs += 1
+        except (HTTPError, URLError, OSError, ValueError, RuntimeError,
+                EOFError, zipfile.BadZipFile):
             continue
-        if sum(len(item) for item in excerpts) >= 50_000:
-            break
-    return redact_log_excerpt("\n".join(excerpts))
-
+    return redact_log_excerpt("\n".join(excerpts))[:MAX_TOTAL_LOG_BYTES]
 
 def build_repair_evidence_envelope(incident, run, jobs=(), log_excerpt=''):
     """Build a bounded, machine-readable handoff for the guarded repair workflow."""
