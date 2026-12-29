@@ -307,7 +307,7 @@ def fetch_failed_job_log_excerpt(repo, jobs, token):
     """Fetch only failed-job logs, with strict download and output bounds."""
     excerpts = []
     for job in list(jobs or [])[:100]:
-        if not isinstance(job, dict) or job.get("conclusion") != "failure":
+        if not isinstance(job, dict) or job.get("conclusion") not in ACTIONABLE_FAILURE_CONCLUSIONS:
             continue
         job_id = job.get("id")
         if not isinstance(job_id, int) or job_id <= 0:
@@ -349,19 +349,19 @@ def build_repair_evidence_envelope(incident, run, jobs=(), log_excerpt=''):
     if not isinstance(run_id, int) or run_id <= 0:
         return None
     safe_jobs = []
-    for job in list(jobs or [])[:100]:
+    for job in list(jobs or [])[:20]:
         if not isinstance(job, dict):
             continue
         safe_steps = []
-        for step in list(job.get("steps") or [])[:100]:
+        for step in list(job.get("steps") or [])[:10]:
             if isinstance(step, dict):
                 safe_steps.append({
-                    "name": str(step.get("name") or "")[:200],
+                    "name": str(step.get("name") or "")[:120],
                     "status": str(step.get("status") or "")[:40],
                     "conclusion": str(step.get("conclusion") or "")[:40],
                 })
         safe_jobs.append({
-            "name": str(job.get("name") or "")[:200],
+            "name": str(job.get("name") or "")[:120],
             "status": str(job.get("status") or "")[:40],
             "conclusion": str(job.get("conclusion") or "")[:40],
             "steps": safe_steps,
