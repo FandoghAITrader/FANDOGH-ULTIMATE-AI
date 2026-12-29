@@ -36,7 +36,9 @@ jobs:
           python - <<'PY'
           import os
           from pathlib import Path
-          from .github.scripts.synthetic_incident_producer import write_synthetic_incident_envelope
+          import sys
+          sys.path.insert(0, str(Path(".github/scripts").resolve()))
+          from synthetic_incident_producer import write_synthetic_incident_envelope
           write_synthetic_incident_envelope(
               Path("sentinel-incident.json"),
               int(os.environ["GITHUB_RUN_ID"]),
