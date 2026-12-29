@@ -82,14 +82,26 @@ class BacktestStatisticsTests(unittest.TestCase):
         result = evaluate_execution_cost_stress(trades)
         self.assertEqual(result["status"], "COMPLETE_WITH_FUNDING")
         self.assertTrue(result["diagnostic_only"])
+        self.assertEqual(len(result["scenarios"]), 9)
+        base_fee_scenarios = [
+            item for item in result["scenarios"]
+            if item["fee_multiplier"] == 1.0
+        ]
         self.assertEqual(
-            [item["net_pnl_before_funding"] for item in result["scenarios"]],
+            [item["net_pnl_before_funding"] for item in base_fee_scenarios],
             [100.0, 90.0, 80.0],
         )
         self.assertEqual(
-            [item["net_pnl"] for item in result["scenarios"]],
+            [item["net_pnl"] for item in base_fee_scenarios],
             [95.0, 85.0, 75.0],
         )
+        higher_fee = next(
+            item for item in result["scenarios"]
+            if item["slippage_multiplier"] == 1.0
+            and item["fee_multiplier"] == 1.5
+        )
+        self.assertEqual(higher_fee["net_pnl_before_funding"], 95.0)
+        self.assertEqual(higher_fee["net_pnl"], 90.0)
 
     def test_execution_cost_stress_withholds_net_pnl_when_funding_is_missing(self):
         trades = [{
@@ -120,6 +132,10 @@ class BacktestStatisticsTests(unittest.TestCase):
             with self.subTest(multipliers=multipliers):
                 with self.assertRaises(ValueError):
                     evaluate_execution_cost_stress([], multipliers)
+        for multipliers in ((0.5,), (float("inf"),), (True,), (1.0, 1.0)):
+            with self.subTest(fee_multipliers=multipliers):
+                with self.assertRaises(ValueError):
+                    evaluate_execution_cost_stress([], (1.0,), multipliers)
 
 if __name__ == "__main__":
     unittest.main()

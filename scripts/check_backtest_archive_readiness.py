@@ -1,0 +1,127 @@
+"""Gate a PAPER walk-forward run on fresh, contiguous Toobit Futures auxiliary history."""
+import argparse
+import json
+from pathlib import Path
+
+try:
+    from audit_market_history_archive import (
+        audit_archive,
+        required_auxiliary_coverage_days,
+    )
+except ImportError:
+    from scripts.audit_market_history_archive import (
+        audit_archive,
+        required_auxiliary_coverage_days,
+    )
+
+
+MARKET_KEYS = {
+    "BTC/USD": "BTC_USDT_PERPETUAL",
+    "XAU/USD": "XAU_USDT_PERPETUAL",
+}
+AUXILIARY_TIMEFRAMES = {
+    "1h": ("5m", "15m"),
+    "4h": ("15m",),
+}
+
+
+def evaluate_archive_readiness(report, market, timeframe, days):
+    if not isinstance(report, dict) or not isinstance(report.get("feeds"), list):
+        raise ValueError("archive report must contain a feed list")
+    if market not in ("ALL", *MARKET_KEYS):
+        raise ValueError("unsupported market")
+    if timeframe not in ("1h", "4h", "ALL"):
+        raise ValueError("unsupported timeframe")
+    if isinstance(days, bool) or not isinstance(days, int) or days <= 0:
+        raise ValueError("days must be a positive integer")
+
+    evaluations = (
+        (("1h", days, AUXILIARY_TIMEFRAMES["1h"]),
+         ("4h", days, AUXILIARY_TIMEFRAMES["4h"]))
+        if timeframe == "ALL"
+        else ((timeframe, days, AUXILIARY_TIMEFRAMES[timeframe]),)
+    )
+    selected_markets = (
+        tuple(MARKET_KEYS.values()) if market == "ALL"
+        else (MARKET_KEYS[market],)
+    )
+    feed_lookup = {
+        (item.get("market"), item.get("interval")): item
+        for item in report["feeds"] if isinstance(item, dict)
+    }
+
+    checks = []
+    failures = []
+    for selected_timeframe, target_days, intervals in evaluations:
+        for market_key in selected_markets:
+            for interval in intervals:
+                required_days = required_auxiliary_coverage_days(
+                    target_days, selected_timeframe, interval
+                )
+                feed = feed_lookup.get((market_key, interval))
+                status = feed.get("status") if feed else "MISSING"
+                freshness = feed.get("freshness_status") if feed else "MISSING"
+                coverage = float(feed.get("coverage_days", 0) or 0) if feed else 0.0
+                ready = (
+                    feed is not None
+                    and status == "INTEGRITY_OK"
+                    and freshness == "FRESH"
+                    and coverage >= required_days
+                )
+                check = {
+                    "market": market_key,
+                    "timeframe": selected_timeframe,
+                    "interval": interval,
+                    "required_coverage_days": round(required_days, 6),
+                    "available_coverage_days": round(coverage, 6),
+                    "feed_status": status,
+                    "freshness_status": freshness,
+                    "ready": ready,
+                }
+                checks.append(check)
+                if not ready:
+                    failures.append(
+                        f"{market_key}/{interval} for {selected_timeframe}/{target_days}d "
+                        f"is not ready (status={status}, freshness={freshness}, "
+                        f"coverage={coverage:.3f}/{required_days:.3f}d)"
+                    )
+
+    return {
+        "status": "READY" if not failures else "BLOCKED",
+        "ready": not failures,
+        "market": market,
+        "timeframe": timeframe,
+        "days": days,
+        "checks": checks,
+        "failures": failures,
+        "safety": {
+            "read_only": True,
+            "paper_only": True,
+            "exchange_order_submission": False,
+        },
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--market", choices=("ALL", *MARKET_KEYS), required=True)
+    parser.add_argument("--timeframe", choices=("1h", "4h", "ALL"), required=True)
+    parser.add_argument("--days", type=int, required=True)
+    parser.add_argument("--root", default="data/market_history")
+    parser.add_argument("--output", default="archive_integrity_report.json")
+    args = parser.parse_args()
+
+    report = audit_archive(args.root)
+    Path(args.output).write_text(
+        json.dumps(report, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    readiness = evaluate_archive_readiness(
+        report, args.market, args.timeframe, args.days
+    )
+    print(json.dumps(readiness, ensure_ascii=False, indent=2))
+    return 0 if readiness["ready"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

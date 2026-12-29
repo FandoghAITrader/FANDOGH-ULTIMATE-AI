@@ -24,10 +24,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: "3.11"
 
@@ -40,6 +40,27 @@ jobs:
 
       - name: Run root test suite
         run: python -m unittest discover -s tests -v
+
+      - name: Generate current Toobit Futures archive integrity evidence
+        run: python scripts/audit_market_history_archive.py --output archive_integrity_report.json
+
+      - name: Generate current Toobit perpetual order-book cadence evidence
+        run: python scripts/audit_orderbook_archive.py --output orderbook_archive_quality_report.json
+
+      - name: Generate seven-pillar professional quality audit
+        run: python professional_quality_audit.py --root . --output professional_quality_audit.json
+
+      - name: Upload professional quality audit report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: fandogh-seven-pillar-quality-audit-${{ github.run_id }}
+          path: |
+            professional_quality_audit.json
+            archive_integrity_report.json
+            orderbook_archive_quality_report.json
+          if-no-files-found: warn
+          retention-days: 30
 
       - name: Run PAPER funding and strategy integration tests explicitly
         run: python -m unittest discover -s tests -p "test_paper_funding_integration.py" -v

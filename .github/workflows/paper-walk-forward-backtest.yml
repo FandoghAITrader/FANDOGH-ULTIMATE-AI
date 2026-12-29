@@ -1,6 +1,20 @@
 name: FANDOGH PAPER WALK-FORWARD BACKTEST
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/paper-walk-forward-backtest.yml"
+      - "run_paper_backtest.py"
+      - "walk_forward_backtest.py"
+      - "strategy_engine.py"
+      - "strategy_regime_engine.py"
+      - "strategy_ablation.py"
+      - "backtest_statistics.py"
+      - "scripts/check_backtest_archive_readiness.py"
+  schedule:
+    - cron: "15 5 * * 0"
   workflow_dispatch:
     inputs:
       market:
@@ -31,7 +45,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: fandogh-paper-backtest-${{ github.ref }}
+  group: fandogh-paper-research
   cancel-in-progress: false
 
 jobs:
@@ -42,10 +56,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: "3.11"
           cache: "pip"
@@ -56,6 +70,17 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Verify Futures archive readiness for selected backtest
+        env:
+          BACKTEST_MARKET: ${{ github.event_name != 'workflow_dispatch' && 'ALL' || inputs.market }}
+          BACKTEST_TIMEFRAME: ${{ github.event_name != 'workflow_dispatch' && '4h' || inputs.timeframe }}
+          BACKTEST_DAYS: ${{ github.event_name != 'workflow_dispatch' && '60' || inputs.days }}
+        run: >-
+          python scripts/check_backtest_archive_readiness.py
+          --market "$BACKTEST_MARKET"
+          --timeframe "$BACKTEST_TIMEFRAME"
+          --days "$BACKTEST_DAYS"
+          --output archive_integrity_report.json
       - name: Run production-pipeline walk-forward backtest
         env:
           PAPER_BTC_FEE_RATE: ${{ vars.PAPER_BTC_FEE_RATE }}
@@ -64,9 +89,9 @@ jobs:
           PAPER_XAU_SLIPPAGE_BPS: ${{ vars.PAPER_XAU_SLIPPAGE_BPS }}
         run: |
           python run_paper_backtest.py \
-            --market "${{ inputs.market }}" \
-            --days "${{ inputs.days }}" \
-            --timeframe "${{ inputs.timeframe }}" \
+            --market "${{ github.event_name != 'workflow_dispatch' && 'ALL' || inputs.market }}" \
+            --days "${{ github.event_name != 'workflow_dispatch' && '60' || inputs.days }}" \
+            --timeframe "${{ github.event_name != 'workflow_dispatch' && '4h' || inputs.timeframe }}" \
             --warmup 250 \
             --test-window 250 \
             --step 250 \
@@ -75,9 +100,11 @@ jobs:
 
       - name: Upload PAPER backtest report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: fandogh-paper-backtest-${{ github.run_id }}
-          path: backtest_results/*.json
+          path: |
+            archive_integrity_report.json
+            backtest_results/*.json
           if-no-files-found: ignore
           retention-days: 30

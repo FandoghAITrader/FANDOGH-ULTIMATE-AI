@@ -6,6 +6,8 @@ import math
 
 import pandas as pd
 
+from strategy_ablation import evaluate_strategy_ablation
+
 
 class FakeBreakoutFilter:
     """Require a completed-candle close beyond a range plus ATR and volume confirmation."""
@@ -135,6 +137,7 @@ class FakeBreakoutFilter:
         self._reaggregate(updated, rows)
         updated["strategies"] = rows
         updated["breakout_validation"] = result
+        updated["strategy_ablation"] = evaluate_strategy_ablation(rows)
         return updated, result
 
     @staticmethod
@@ -234,4 +237,6 @@ class StrategyRegimeAdapter:
             "status": "APPLIED",
             "weights": dict(weights),
         }
+        # Recompute after regime weighting; diagnostics remain non-decision metadata.
+        updated["strategy_ablation"] = evaluate_strategy_ablation(rows)
         return updated

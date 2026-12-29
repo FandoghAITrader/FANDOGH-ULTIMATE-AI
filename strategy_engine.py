@@ -4,6 +4,8 @@ import math
 import logging
 import pandas as pd
 
+from strategy_ablation import evaluate_strategy_ablation
+
 logger = logging.getLogger("FANDOGH_STRATEGY")
 
 
@@ -349,6 +351,18 @@ class StrategyEngine:
         else:
             final_signal = "WAIT"
 
+        strategy_rows = [
+            {
+                "name": r.name,
+                "direction": r.direction,
+                "score": r.score,
+                "long_score": r.long_score,
+                "short_score": r.short_score,
+                "reasons": list(r.reasons),
+            }
+            for r in results
+        ]
+
         return {
             "signal": final_signal,
             "long_score": int(long_score),
@@ -356,15 +370,7 @@ class StrategyEngine:
             "score_difference": int(long_score - short_score),
             "long_votes": int(long_votes),
             "short_votes": int(short_votes),
-            "strategies": [
-                {
-                    "name": r.name,
-                    "direction": r.direction,
-                    "score": r.score,
-                    "long_score": r.long_score,
-                    "short_score": r.short_score,
-                    "reasons": r.reasons
-                }
-                for r in results
-            ]
+            "strategies": strategy_rows,
+            # Diagnostic only: this never changes the live/PAPER signal.
+            "strategy_ablation": evaluate_strategy_ablation(strategy_rows),
         }

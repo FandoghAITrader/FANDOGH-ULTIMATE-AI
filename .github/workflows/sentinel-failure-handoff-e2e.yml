@@ -1,0 +1,61 @@
+name: FANDOGH Sentinel Failure Handoff E2E
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fandogh-sentinel-failure-handoff-e2e
+  cancel-in-progress: false
+
+jobs:
+  synthetic-failure:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Checkout main without write credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.11"
+
+      - name: Build bounded synthetic incident envelope
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SERVER_URL: ${{ github.server_url }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import sys
+          sys.path.insert(0, str(Path(".github/scripts").resolve()))
+          from synthetic_incident_producer import write_synthetic_incident_envelope
+          write_synthetic_incident_envelope(
+              Path("sentinel-incident.json"),
+              int(os.environ["GITHUB_RUN_ID"]),
+              os.environ["GITHUB_REPOSITORY"],
+              os.environ["GITHUB_SERVER_URL"],
+          )
+          PY
+
+      - name: Upload Sentinel evidence for workflow_run consumer
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: fandogh-sentinel-repair-evidence
+          path: sentinel-incident.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Emit controlled synthetic failure event
+        run: |
+          echo "Intentional failure: this run exists only to verify Sentinel artifact handoff."
+          exit 1
