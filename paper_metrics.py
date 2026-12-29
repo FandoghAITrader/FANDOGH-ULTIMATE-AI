@@ -210,7 +210,12 @@ class PaperMetrics:
         # Automatic stop loss.
         if evaluation == "STOP_LOSS_TOUCHED":
             if highest == 0 and result == "LOSS":
-                return -1.0
+                stop_fill = cls.number(record.get("exit_price"))
+                if stop_fill is None or stop_fill <= 0:
+                    stop_fill = stop
+                return cls.directional_r(
+                    direction, entry, stop_fill, risk
+                )
 
             if 1 <= highest <= 2 and result == "MIXED":
                 realized = cls.partial_target_r(
