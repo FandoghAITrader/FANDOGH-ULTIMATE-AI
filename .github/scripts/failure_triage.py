@@ -56,7 +56,8 @@ def select_failed_runs(runs, now=None):
     """Select recent completed failures on main; ignore PR/manual/feature runs."""
     now = now or datetime.now(timezone.utc)
     selected = []
-    for run in runs or []:
+    runs = runs if isinstance(runs, list) else []
+    for run in runs:
         if not isinstance(run, dict):
             continue
         run_id = run.get("id")
