@@ -143,7 +143,12 @@ def calculate_position_size(risk, rules, cost_model=None):
     risk_amount = _decimal(risk.get("risk_amount"), "risk_amount")
     if not isinstance(cost_model, dict):
         raise ValueError("Explicit PAPER fee and slippage cost model is required")
-    fee_rate = _decimal(cost_model.get("fee_rate"), "fee_rate")
+    try:
+        fee_rate = Decimal(str(cost_model.get("fee_rate")))
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValueError("Invalid fee_rate")
+    if not fee_rate.is_finite() or fee_rate < 0 or fee_rate >= Decimal("0.05"):
+        raise ValueError("Invalid fee_rate")
     try:
         slippage_bps = Decimal(str(cost_model.get("slippage_bps")))
     except (InvalidOperation, TypeError, ValueError):
