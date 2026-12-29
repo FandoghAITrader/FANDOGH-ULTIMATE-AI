@@ -1,6 +1,18 @@
 name: FANDOGH PAPER WALK-FORWARD BACKTEST
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/paper-walk-forward-backtest.yml"
+      - "run_paper_backtest.py"
+      - "walk_forward_backtest.py"
+      - "strategy_engine.py"
+      - "strategy_regime_engine.py"
+      - "strategy_ablation.py"
+      - "backtest_statistics.py"
+      - "scripts/check_backtest_archive_readiness.py"
   schedule:
     - cron: "15 5 * * 0"
   workflow_dispatch:
@@ -60,9 +72,9 @@ jobs:
 
       - name: Verify Futures archive readiness for selected backtest
         env:
-          BACKTEST_MARKET: ${{ github.event_name == 'schedule' && 'ALL' || inputs.market }}
-          BACKTEST_TIMEFRAME: ${{ github.event_name == 'schedule' && '4h' || inputs.timeframe }}
-          BACKTEST_DAYS: ${{ github.event_name == 'schedule' && '60' || inputs.days }}
+          BACKTEST_MARKET: ${{ github.event_name != 'workflow_dispatch' && 'ALL' || inputs.market }}
+          BACKTEST_TIMEFRAME: ${{ github.event_name != 'workflow_dispatch' && '4h' || inputs.timeframe }}
+          BACKTEST_DAYS: ${{ github.event_name != 'workflow_dispatch' && '60' || inputs.days }}
         run: >-
           python scripts/check_backtest_archive_readiness.py
           --market "$BACKTEST_MARKET"
@@ -77,9 +89,9 @@ jobs:
           PAPER_XAU_SLIPPAGE_BPS: ${{ vars.PAPER_XAU_SLIPPAGE_BPS }}
         run: |
           python run_paper_backtest.py \
-            --market "${{ github.event_name == 'schedule' && 'ALL' || inputs.market }}" \
-            --days "${{ github.event_name == 'schedule' && '60' || inputs.days }}" \
-            --timeframe "${{ github.event_name == 'schedule' && '4h' || inputs.timeframe }}" \
+            --market "${{ github.event_name != 'workflow_dispatch' && 'ALL' || inputs.market }}" \
+            --days "${{ github.event_name != 'workflow_dispatch' && '60' || inputs.days }}" \
+            --timeframe "${{ github.event_name != 'workflow_dispatch' && '4h' || inputs.timeframe }}" \
             --warmup 250 \
             --test-window 250 \
             --step 250 \
