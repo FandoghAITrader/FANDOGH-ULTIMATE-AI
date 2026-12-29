@@ -60,7 +60,11 @@ class WatchdogIntelligenceTests(unittest.TestCase):
         self.assertTrue(is_expected_synthetic_failure(run))
         self.assertEqual(result["failed_runs"], 0)
         self.assertEqual(result["recent_3h_failures"], 0)
-        self.assertEqual(result["level"], "normal")
+        # One healthy sample is insufficient for a NORMAL risk classification.
+        # The synthetic failure is excluded; WATCH is retained due to limited sample size.
+        self.assertEqual(result["level"], "watch")
+        self.assertEqual(result["score"], 0)
+        self.assertEqual(result["completed_runs"], 1)
 
     def test_unrelated_or_scheduled_failures_are_not_suppressed(self):
         base = {
