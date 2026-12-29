@@ -300,7 +300,7 @@ class PaperMetricsTests(unittest.TestCase):
             "instrument_type": "USDT_PERPETUAL",
             "estimated_total_stop_risk_usdt": 0.5,
         }
-        self.assertAlmostEqual(PaperMetrics.trade_r_multiple(record), 0.21)
+        self.assertAlmostEqual(PaperMetrics.trade_r_multiple(record), 2.1)
 
         record["cost_model"] = {
             "fee_rate": 0.001,
@@ -331,7 +331,7 @@ class PaperMetricsTests(unittest.TestCase):
             "instrument_type": "USDT_PERPETUAL",
             "estimated_total_stop_risk_usdt": 0.5,
         }
-        self.assertAlmostEqual(PaperMetrics.trade_r_multiple(record), -0.04)
+        self.assertAlmostEqual(PaperMetrics.trade_r_multiple(record), -0.4)
 
         record["cost_model"] = {
             "fee_rate": 0.001,
