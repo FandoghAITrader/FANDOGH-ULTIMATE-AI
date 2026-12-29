@@ -21,7 +21,7 @@ The audit is read-only. It reports evidence and unresolved gates; it does not co
    - Exit: reconciled fee tier, funding history, quantity unit/contract multiplier, conservative fill model, and tests for partial exits, gaps, stale books, and adverse fills.
 
 3. **Sentinel diagnosis and guarded repair**
-   - Prove the complete synthetic failure path: controlled incident -> bounded/redacted artifact -> evidence validation -> root-cause diagnosis -> candidate proposal -> tests -> independent human diff review -> post-merge monitoring.
+   - Prove the synthetic failure path from bounded/redacted evidence through diagnosis, candidate proposal and the independent human-review gate. A synthetic E2E test now covers the evidence-to-gate path; live workflow_run artifact upload/download and post-merge telemetry remain separate integration gates.
    - Missing, malformed, oversized, stale, or untrusted evidence must block the repair path.
    - Exit: repeatable failure-path E2E evidence. No automatic patch application, merge, or rollback.
 
