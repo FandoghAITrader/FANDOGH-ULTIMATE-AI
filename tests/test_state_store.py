@@ -261,5 +261,26 @@ class EncryptedStateRegressionTests(unittest.TestCase):
         self.assertEqual(list(self.root.iterdir()), [destination])
 
 
+    def test_atomic_write_syncs_parent_directory_after_replace(self):
+        destination = self.root / "durable-state.json"
+
+        with patch("state_store.fsync_directory") as sync_directory:
+            state_store.atomic_write(destination, b'{"durable": true}')
+
+        self.assertEqual(destination.read_bytes(), b'{"durable": true}')
+        sync_directory.assert_called_once_with(self.root)
+
+    def test_directory_sync_opens_and_closes_directory_descriptor(self):
+        with patch("state_store.os.open", return_value=123) as open_directory:
+            with patch("state_store.os.fsync") as sync_descriptor:
+                with patch("state_store.os.close") as close_descriptor:
+                    state_store.fsync_directory(self.root)
+
+        open_directory.assert_called_once()
+        sync_descriptor.assert_called_once_with(123)
+        close_descriptor.assert_called_once_with(123)
+
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
