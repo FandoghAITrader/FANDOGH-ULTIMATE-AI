@@ -221,6 +221,14 @@ def load_sentinel_incident(path_value):
     return payload
 
 
+def build_pull_request_url(server, repository, number):
+    """Return a PR URL only when a real positive PR number is available."""
+    value = str(number or "").strip()
+    if not value.isdigit() or int(value) <= 0 or not repository:
+        return ""
+    return str(server or "https://github.com").rstrip("/") + "/" + str(repository).strip("/") + "/pull/" + value
+
+
 def main():
     changed, diff, digest = collect_candidate_diff()
     tests_ok = os.getenv("FANDOGH_REPAIR_TESTS_PASSED") == "true"
@@ -248,11 +256,10 @@ def main():
                 "evidence": [type(exc).__name__],
                 "confidence": "low",
             }
-    pr_number = os.getenv("GITHUB_PR_NUMBER", "").strip()
-    pr_url = (
-        os.getenv("GITHUB_SERVER_URL", "https://github.com") + "/" +
-        os.getenv("GITHUB_REPOSITORY", "") + "/pull/" + pr_number
-        if pr_number.isdigit() else ""
+    pr_url = build_pull_request_url(
+        os.getenv("GITHUB_SERVER_URL", "https://github.com"),
+        os.getenv("GITHUB_REPOSITORY", ""),
+        os.getenv("GITHUB_PR_NUMBER", ""),
     )
     report = build_repair_lifecycle(
         diagnosis=diagnosis,
