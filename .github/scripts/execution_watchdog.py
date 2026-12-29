@@ -170,7 +170,7 @@ def evaluate_archive_health(scheduled_runs, now=None):
             "detail": detail}
 
 def should_dispatch_archive_recovery(runs, now=None):
-    """Throttle recovery of the read-only low-timeframe candle archive."""
+    """Throttle recovery; manual success does not count as a scheduled heartbeat."""
     now = now or datetime.now(timezone.utc)
     candidates = [
         item for item in (runs or [])
