@@ -51,6 +51,8 @@ The audit is read-only. It reports evidence and unresolved gates; it does not co
 
 The read-only audit currently records the existence of several mature building blocks: dependence-aware statistics, a PAPER walk-forward evaluator, explicit fee/slippage modelling, exact Toobit perpetual configuration guards, and a fail-closed Sentinel lifecycle.
 
+Latest main-branch Toobit archive audit (2026-12-29): all four BTC/XAU 5m/15m feeds were fresh and integrity-clean, with zero gaps or duplicate candles. Auxiliary coverage is ready for the 1h/16d and 4h/60d research targets. The 1h/90d and 4h/90d targets remain unready; their projected dates assume uninterrupted collection and are not guarantees.
+
 It also deliberately keeps the following open:
 - Code and test coverage do not prove a profitable statistical edge.
 - Historical funding is integrated through exact settlement-time mark-price checks and fail-closed ambiguity handling. Net PnL is reported only when the funding history and every required settlement mark are complete; the remaining execution-cost gap is depth impact and validation of fee/slippage assumptions against real fills.
