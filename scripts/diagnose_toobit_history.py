@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 import requests
 
 URL = "https://api.toobit.com/quote/v1/klines"
-SYMBOLS = {"BTC/USD": "BTCUSDT", "XAU/USD": "XAU-SWAP-USDT"}
+SYMBOLS = {"BTC/USD": "BTC-SWAP-USDT", "XAU/USD": "XAU-SWAP-USDT"}
 INTERVALS = {"5m": 300_000, "15m": 900_000}
 DAYS = (90, 30, 7)
 session = requests.Session()
