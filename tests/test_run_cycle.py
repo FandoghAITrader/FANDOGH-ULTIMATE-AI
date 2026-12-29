@@ -120,7 +120,7 @@ class CycleHealthSummaryTests(unittest.TestCase):
             analyzed_timeframes=0,
         )
         self.assertNotIn("\\n| INJECTED |", summary)
-        self.assertIn("timeout/ / INJECTED / [click](https://example.invalid)", summary)
+        self.assertIn("timeout / INJECTED / [click](https://example.invalid)", summary)
 
     def test_both_markets_with_successful_analysis_are_healthy(self):
         summary = build_cycle_health_summary(
