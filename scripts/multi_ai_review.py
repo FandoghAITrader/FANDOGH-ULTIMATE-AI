@@ -64,6 +64,7 @@ def call_gemini(api_key: str, model: str, prompt: str) -> str:
             "model": model,
             "system_instruction": SYSTEM_PROMPT,
             "input": prompt,
+            "store": False,
         },
         timeout=TIMEOUT_SECONDS,
     )
