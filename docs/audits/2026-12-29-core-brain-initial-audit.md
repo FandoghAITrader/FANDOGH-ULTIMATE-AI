@@ -1,7 +1,7 @@
 # FANDOGH Core Brain Audit — Initial Findings
 
 Date: 2026-12-29
-Scope: read-only inspection of `strategy_engine.py`, `signal_engine.py`, `decision_engine.py`, `risk_engine.py`, `signal_validator.py`, `indicators.py`, and the Toobit market-data path on `main`.
+Scope: read-only inspection of `strategy_engine.py`, `signal_engine.py`, `decision_engine.py`, `risk_engine.py`, `position_sizing.py`, `signal_validator.py`, `indicators.py`, and the Toobit market-data path on `main`.
 
 ## Safety invariants
 - PAPER only; no real orders or exchange execution.
@@ -14,17 +14,19 @@ Scope: read-only inspection of `strategy_engine.py`, `signal_engine.py`, `decisi
 2. The signal-integrity layer checks the exact strategy set, duplicate names, per-strategy directions, score totals, and vote totals.
 3. The decision layer independently gates strategy direction, opposing votes, market regime, ADX, EMA distance, overextension, and multi-timeframe evidence.
 4. The risk layer validates inputs, requires three ascending reward/risk targets, rounds levels to exchange tick size, and caps per-trade risk configuration at 1%.
-5. The market-data fetch path explicitly labels Toobit perpetual source and validates contract rules; historical candle retrieval is designed to return completed candles.
+5. Position sizing is implemented separately: it validates the exact Toobit USDT perpetual contract, contract multiplier, quantity unit and lot step; floors size to permitted increments; and rejects estimated stop loss above the risk budget.
+6. Active PAPER portfolio records are checked for position sizing metadata and reserved risk before portfolio budget is calculated.
+7. Historical candle retrieval is designed to return completed candles; market records retain Toobit perpetual source and exact contract symbol.
 
-## Findings requiring remediation or call-site tracing
+## Findings requiring deeper validation
 
-### F-01 — Risk budget is not position sizing (high priority; integration trace required)
-`RiskEngine.calculate()` reports `risk_amount` and `risk_percent`, and calculates entry/stop/targets, but this class does not calculate quantity/contracts from stop distance and contract multiplier. The 1% cap therefore proves only the configured risk budget, not that a proposed PAPER position's modeled loss is capped at that amount. Trace every caller and the PAPER ledger's quantity/contract-multiplier calculation before claiming end-to-end risk enforcement.
+### F-01 — Position sizing needs end-to-end property tests (high priority; not a confirmed defect)
+The separation between `RiskEngine.calculate()` and `position_sizing.calculate_position_size()` is intentional in the current architecture. The sizing function computes contracts from stop distance and contract multiplier, rounds down to the common permitted step, and checks `estimated_loss <= risk_amount`. The remaining task is to verify this invariant across edge cases, both supported contracts, tick rounding, min/max quantity boundaries, and all PAPER lifecycle paths.
 
 Acceptance tests:
-- For LONG and SHORT, modeled stop-loss loss including contract multiplier must be <= risk_amount (within explicit rounding tolerance).
-- Invalid/missing multiplier or quantity must fail closed.
-- Tick rounding must not silently increase modeled risk beyond the cap.
+- For LONG and SHORT, modeled stop-loss loss including contract multiplier must be <= risk_amount.
+- Invalid/missing multiplier, wrong contract, or invalid quantity increments must fail closed.
+- Minimum/maximum quantity boundaries must never force sizing above the risk budget.
 
 ### F-02 — Strategy evidence can be correlated (quality concern)
 Trend, momentum, VWAP/EMA and oscillator signals share price-derived inputs. Counting several aligned indicators as separate votes can overstate independent confirmation. Keep the existing score explicitly labelled as a quality score; evaluate incremental value through out-of-sample ablation by market regime and timeframe before changing weights.
@@ -51,10 +53,10 @@ Acceptance tests:
 - Add explicit source/symbol/timeframe provenance to every decision record.
 
 ## Remediation order
-1. Trace position sizing and prove the 1% stop-loss budget end-to-end (F-01).
+1. Add property-style sizing tests and verify all PAPER lifecycle paths (F-01).
 2. Audit multi-timeframe source/freshness enforcement (F-04).
 3. Add regime-aware breakout/volume evaluation (F-03).
 4. Continue strategy ablation and confidence calibration research (F-02).
 
 ## Status
-This is an initial source-level audit, not a profitability claim and not a complete sign-off. No production code was changed in this audit artifact. Remediation remains pending focused tests and review.
+This is an initial source-level audit, not a profitability claim and not a complete sign-off. The review found robust existing controls; the remaining items are validation and research tasks, not proven production defects. No production code was changed in this audit artifact.
