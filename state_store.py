@@ -104,6 +104,8 @@ def recover_interrupted_transaction(directory):
             raise ValueError("invalid transaction journal")
 
         normalized = []
+        target_names = set()
+        artifact_names = set()
         for entry in entries:
             if not isinstance(entry, dict):
                 raise ValueError("invalid transaction entry")
@@ -111,33 +113,61 @@ def recover_interrupted_transaction(directory):
             stage_name = entry.get("stage")
             backup_name = entry.get("backup")
             existed = entry.get("existed")
-            names = (target_name, stage_name, backup_name)
             if (
                 not isinstance(target_name, str)
+                or not target_name
                 or Path(target_name).name != target_name
+                or target_name == journal.name
                 or not isinstance(stage_name, str)
+                or not stage_name
                 or Path(stage_name).name != stage_name
+                or target_name == stage_name
+                or not stage_name.startswith(target_name + ".")
+                or not stage_name.endswith(".stage")
                 or (backup_name is not None and (
                     not isinstance(backup_name, str)
+                    or not backup_name
                     or Path(backup_name).name != backup_name
+                    or backup_name == target_name
+                    or not backup_name.startswith(target_name + ".")
+                    or not backup_name.endswith(".backup")
                 ))
                 or not isinstance(existed, bool)
             ):
                 raise ValueError("unsafe transaction journal entry")
+            if target_name in target_names:
+                raise ValueError("duplicate transaction target")
             if existed and backup_name is None:
                 raise ValueError("missing required recovery backup")
+            if not existed and backup_name is not None:
+                raise ValueError("unexpected backup for originally absent target")
+            if stage_name in artifact_names or (
+                backup_name is not None and backup_name in artifact_names
+            ):
+                raise ValueError("duplicate transaction artifact")
+            target_names.add(target_name)
+            artifact_names.add(stage_name)
+            if backup_name is not None:
+                artifact_names.add(backup_name)
             normalized.append((target_name, stage_name, backup_name, existed))
 
-        # Roll back in reverse replacement order. Missing backups for files
-        # that existed before the transaction are treated as corruption.
+        if target_names.intersection(artifact_names):
+            raise ValueError("transaction targets collide with recovery artifacts")
+
+        # Roll back in reverse replacement order. Missing or non-regular
+        # backups are treated as corruption; never follow a backup symlink.
         for target_name, stage_name, backup_name, existed in reversed(normalized):
             target = directory / target_name
             stage = directory / stage_name
             backup = directory / backup_name if backup_name else None
             if existed:
-                if backup is None or not backup.is_file():
+                if (
+                    backup is None
+                    or backup.is_symlink()
+                    or not backup.is_file()
+                ):
                     raise RuntimeError(
-                        f"Required recovery backup is missing: {target_name}"
+                        f"Required recovery backup is missing or unsafe: {target_name}"
                     )
                 # Copy atomically rather than consuming the backup. If recovery
                 # itself is interrupted, the same backup remains available.
@@ -176,6 +206,10 @@ def transactional_write_files(payloads):
         return
 
     destinations = [Path(path).resolve() for path in payloads]
+    if len(set(destinations)) != len(destinations):
+        raise ValueError("Transactional state destinations must be unique")
+    if any(path.name == ".fandogh-state-transaction.json" for path in destinations):
+        raise ValueError("Transaction journal cannot be a state destination")
     parents = {path.parent for path in destinations}
     if len(parents) != 1:
         raise ValueError("Transactional state files must share one directory")
