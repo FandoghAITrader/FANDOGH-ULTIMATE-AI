@@ -55,7 +55,7 @@ def _safe_paths(paths):
             value = value[2:]
         candidate = PurePosixPath(value)
         if (candidate.is_absolute() or ".." in candidate.parts
-                or re.match(r"^[a-z]:/", value) or "\\x00" in value):
+                or re.match(r"^[a-z]:/", value) or "\x00" in value):
             reasons.append("unsafe_path_traversal:" + value[:200])
             continue
         normalized.add(value)
