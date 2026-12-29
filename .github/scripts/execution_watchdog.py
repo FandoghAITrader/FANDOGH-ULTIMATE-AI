@@ -311,9 +311,8 @@ def eligible_archive_retry(run, now=None):
         return False
     if run.get("conclusion") not in {"failure", "timed_out"}:
         return False
-    try:
-        attempt = int(run.get("run_attempt", 0))
-    except (TypeError, ValueError):
+    attempt = run.get("run_attempt")
+    if not isinstance(attempt, int) or isinstance(attempt, bool):
         return False
     if attempt != 1 or attempt >= SAFE_RETRY_MAX_ATTEMPTS:
         return False
@@ -329,7 +328,7 @@ def maybe_retry_archive_run(run, token, repo, now=None):
     if not eligible_archive_retry(run, now=now):
         return False
     run_id = run.get("id")
-    if not run_id:
+    if not isinstance(run_id, int) or isinstance(run_id, bool) or run_id <= 0:
         return False
     api_request(
         "POST",
@@ -660,7 +659,7 @@ def issue_body(incident, incidents=None, risk=None, sentinel_report=None):
 
 def telegram_alert_delivered(body, incident_kind=None):
     """Whether this specific incident notification was confirmed by Telegram."""
-    body = body or ""
+    body = body if isinstance(body, str) else ""
     if not incident_kind:
         return TELEGRAM_DELIVERY_MARKER in body
     typed_marker = f"<!-- fandogh-telegram-alert-delivered:{incident_kind} -->"
