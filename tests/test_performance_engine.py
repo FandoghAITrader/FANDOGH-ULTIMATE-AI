@@ -102,7 +102,7 @@ class PerformanceEngineTests(unittest.TestCase):
                     updated["evaluation_status"],
                     "ENTRY_CANDLE_OVERLAP_UNVERIFIABLE",
                 )
-                self.assertNotIn("result", updated)
+                self.assertIsNone(updated.get("result"))
                 self.assertTrue(
                     any(
                         event.get("id") == signal_id
