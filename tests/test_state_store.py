@@ -596,7 +596,7 @@ class EncryptedStateRegressionTests(unittest.TestCase):
         self.assertFalse(Path(".fandogh-state-transaction.json").exists())
 
     def test_recovery_rejects_path_traversal_in_journal_artifact(self):
-        outside = self.root.parent / (self.root.name + "-outside.backup")
+        outside = self.root.parent / (self.root.name + "-outside.stage")
         outside.write_bytes(b"outside-must-remain-untouched")
         target = Path("performance.json")
         target.write_bytes(b"original")
@@ -605,7 +605,7 @@ class EncryptedStateRegressionTests(unittest.TestCase):
             "version": 1,
             "entries": [{
                 "target": target.name,
-                "stage": "../outside.stage",
+                "stage": "../" + outside.name,
                 "backup": "performance.json.valid.backup",
                 "existed": True,
             }],
