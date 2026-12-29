@@ -88,6 +88,17 @@ class RepairLifecycleTests(unittest.TestCase):
         self.assertEqual(report["stages"][4]["status"], "passed")
         self.assertEqual(report["lifecycle_status"], "complete")
 
+    def test_policy_source_does_not_trigger_its_own_spot_data_marker(self):
+        from pathlib import Path
+        policy_source = (Path(__file__).parent.parent / ".github" / "scripts" /
+                         "repair_lifecycle.py").read_text(encoding="utf-8")
+        proposal = dict(self.proposal, changed_files=[".github/scripts/repair_lifecycle.py"],
+                        diff=policy_source)
+        report = build_repair_lifecycle(self.diagnosis, proposal, self.validation,
+                                        self.pr, now=self.now)
+        self.assertNotIn("unsafe_execution_marker:spot_data",
+                         report["stages"][1]["reasons"])
+
     def test_paper_and_perpetual_safety_invariants_are_always_explicit(self):
         report = build_repair_lifecycle(now=self.now)
         self.assertTrue(report["safety"]["paper_only"])
