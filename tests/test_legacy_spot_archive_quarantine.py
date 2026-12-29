@@ -20,7 +20,7 @@ class LegacySpotArchiveQuarantineTests(unittest.TestCase):
             spot.mkdir(parents=True)
             (spot / "2026-12-29.csv").write_text(
                 "time,open,high,low,close,volume\n"
-                "1798500000000,100,101,99,100,10\n",
+                "1798502400000,100,101,99,100,10\n",
                 encoding="utf-8",
             )
 
