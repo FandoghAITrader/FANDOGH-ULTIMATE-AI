@@ -37,7 +37,7 @@ The audit is read-only. It reports evidence and unresolved gates; it does not co
    - Exit: documented ablation results and stable out-of-sample performance after removing redundant inputs.
 
 6. **Futures-only market-data isolation**
-   - Trace every historical-data reader and producer. Legacy Spot archives are quarantined evidence until all consumers are traced.
+   - Trace every historical-data reader and producer. The low-timeframe backtest loader now has regression tests proving it ignores Spot directories and reads only the explicit Futures allowlist. Legacy Spot files remain unused inventory pending a separate retention decision.
    - Enforce exact Toobit USDT perpetual symbol/source metadata at ingestion, storage, replay, and reporting boundaries.
    - Do not delete historical files until their usage is proven absent and retention is approved.
    - Exit: automated negative tests proving Spot fixtures cannot enter production signal, sizing, performance, or backtest paths.
