@@ -1,0 +1,92 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from professional_quality_audit import audit_repository
+
+
+class ProfessionalQualityAuditTests(unittest.TestCase):
+    def make_repo(self, root):
+        files = {
+            "backtest_statistics.py": (
+                "MINIMUM_INTERPRETATION_SAMPLE = 30\n"
+                "MINIMUM_BOOTSTRAP_DAYS = 10\n"
+            ),
+            "profitability_evidence.py": "# evidence gate\n",
+            "execution_cost_engine.py": (
+                'depth_impact_status = "WITHHELD_UNVERIFIED_DEPTH_QUANTITY_UNIT"\n'
+            ),
+            "walk_forward_backtest.py": (
+                "def _trade_costs(): pass\n"
+                'status = "FUNDING_NOT_INCLUDED"\n'
+                'state = "UNRESOLVED"\n'
+            ),
+            "run_paper_backtest.py": "# runner\n",
+            "tests/test_walk_forward_backtest.py": "# test\n",
+            ".github/scripts/repair_lifecycle.py": (
+                "REQUIRED_TESTS = ()\n"
+                "diff_reviewed = True\n"
+                '"""never writes source patches"""\n'
+            ),
+            ".github/workflows/repair-lifecycle.yml": "on:\n  workflow_run:\n",
+            "strategy_engine.py": "# strategies\n",
+            "strategy_regime_engine.py": "# regimes\n",
+            "market_data.py": (
+                "def require_perpetual_market_config(): pass\n"
+                'source = "TOOBIT_PERPETUAL"\n'
+                'kind = "USDT_PERPETUAL"\n'
+            ),
+            ".github/workflows/ci.yml": (
+                "permissions:\n  contents: read\n"
+                "steps:\n  - uses: actions/checkout@v4\n"
+                "  - uses: actions/setup-python@0000000000000000000000000000000000000000\n"
+            ),
+            "data/market_history/BTC_USDT_SPOT/15m/sample.csv": "legacy\n",
+        }
+        for name, value in files.items():
+            path = Path(root) / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(value, encoding="utf-8")
+
+    def test_audit_reports_all_seven_pillars_and_preserves_safety(self):
+        with tempfile.TemporaryDirectory() as temp:
+            self.make_repo(temp)
+            report = audit_repository(temp)
+
+        self.assertEqual(report["pillar_count"], 7)
+        self.assertEqual(set(report["pillars"]), {
+            "statistical_edge", "execution_costs", "sentinel_repair",
+            "historical_validation", "strategy_independence",
+            "market_data_isolation", "actions_supply_chain",
+        })
+        self.assertEqual(report["mode"], "READ_ONLY_PAPER_ONLY")
+        self.assertFalse(report["safety"]["live_trading_enabled"])
+        self.assertFalse(report["safety"]["exchange_order_submission"])
+        self.assertEqual(report["overall_status"], "NOT_PRODUCTION_READY")
+
+    def test_audit_detects_unpinned_actions_and_legacy_spot_archive(self):
+        with tempfile.TemporaryDirectory() as temp:
+            self.make_repo(temp)
+            report = audit_repository(temp)
+
+        self.assertEqual(report["market_isolation"]["legacy_spot_archive_file_count"], 1)
+        self.assertEqual(len(report["supply_chain"]["unpinned_references"]), 1)
+        self.assertEqual(report["supply_chain"]["action_reference_count"], 2)
+
+    def test_audit_does_not_claim_statistical_edge_is_proven(self):
+        with tempfile.TemporaryDirectory() as temp:
+            self.make_repo(temp)
+            report = audit_repository(temp)
+
+        self.assertEqual(
+            report["pillars"]["statistical_edge"]["status"],
+            "IMPLEMENTED_NOT_PROVEN",
+        )
+        self.assertTrue(any(
+            "cannot establish" in gap
+            for gap in report["pillars"]["statistical_edge"]["gaps"]
+        ))
+
+
+if __name__ == "__main__":
+    unittest.main()
