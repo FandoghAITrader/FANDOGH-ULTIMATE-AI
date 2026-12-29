@@ -362,11 +362,13 @@ def fetch_failed_job_log_excerpt(repo, jobs, token):
     """Fetch failed-job logs under strict download, file-count and aggregate byte caps."""
     excerpts = []
     total_bytes = 0
-    total_jobs = 0
+    attempted_jobs = 0
     if not isinstance(jobs, list):
         return ""
-    for job in jobs[:MAX_LOG_JOBS]:
-        if total_jobs >= MAX_LOG_JOBS or total_bytes >= MAX_TOTAL_LOG_BYTES:
+    # GitHub may return many successful jobs before a failed one. Scan a
+    # bounded page, but cap actual log-download attempts independently.
+    for job in jobs[:100]:
+        if attempted_jobs >= MAX_LOG_JOBS or total_bytes >= MAX_TOTAL_LOG_BYTES:
             break
         if not isinstance(job, dict) or job.get("conclusion") not in ACTIONABLE_FAILURE_CONCLUSIONS:
             continue
@@ -385,6 +387,7 @@ def fetch_failed_job_log_excerpt(repo, jobs, token):
         failed_step_labels = _failed_step_labels(job)
         if not failed_step_labels:
             continue
+        attempted_jobs += 1
         try:
             with urlopen(request, timeout=20) as response:
                 archive_bytes = response.read(MAX_LOG_ARCHIVE_BYTES + 1)
@@ -410,7 +413,6 @@ def fetch_failed_job_log_excerpt(repo, jobs, token):
                     excerpts.append(chunk.decode("utf-8", errors="replace"))
                     if total_bytes >= MAX_TOTAL_LOG_BYTES:
                         break
-            total_jobs += 1
         except (HTTPError, URLError, OSError, ValueError, RuntimeError,
                 EOFError, zipfile.BadZipFile, zlib.error):
             continue
