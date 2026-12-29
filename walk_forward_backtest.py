@@ -10,7 +10,7 @@ from statistics import median
 import pandas as pd
 
 from risk_engine import RiskEngine
-from position_sizing import calculate_position_size
+from position_sizing import calculate_position_size, split_position_into_thirds
 from backtest_statistics import evaluate_trade_sample, evaluate_execution_cost_stress
 from profitability_evidence import evaluate_profitability_evidence
 from signal_context_diagnostics import summarize_signal_context
@@ -67,22 +67,27 @@ class WalkForwardBacktester:
         return frame
 
     @staticmethod
-    def _trade_result(direction, entry, stop, targets, highest, exit_price=None):
+    def _trade_result(direction, entry, stop, targets, highest, exit_price=None, weights=None):
         risk = abs(entry - stop)
         if risk <= 0:
             return None
+        weights = weights or [1.0 / 3.0] * 3
+        if len(weights) != 3 or any(not math.isfinite(float(x)) or float(x) < 0 for x in weights):
+            return None
+        if not math.isclose(sum(weights), 1.0, rel_tol=1e-9, abs_tol=1e-9):
+            return None
         realized = sum(
-            ((targets[i] - entry) if direction == "LONG" else (entry - targets[i])) / risk / 3.0
+            (((targets[i] - entry) if direction == "LONG" else (entry - targets[i])) / risk) * weights[i]
             for i in range(highest)
         )
         if exit_price is None:
-            return realized - (3 - highest) / 3.0
+            return realized - sum(weights[highest:])
         remaining_r = (
             (exit_price - entry) / risk
             if direction == "LONG"
             else (entry - exit_price) / risk
         )
-        return realized + remaining_r * (3 - highest) / 3.0
+        return realized + remaining_r * sum(weights[highest:])
 
 
     @staticmethod
@@ -111,11 +116,21 @@ class WalkForwardBacktester:
             or not math.isfinite(entry) or entry <= 0
         ):
             return None
+        legs = split_position_into_thirds(position_size)
+        if legs is None:
+            return None
+        if len(exits) == 3:
+            exit_quantities = legs
+        elif len(exits) >= 1:
+            exit_quantities = legs[:len(exits) - 1] + [sum(legs[len(exits) - 1:])]
+        else:
+            return None
+        if len(exit_quantities) != len(exits):
+            return None
         slip = slippage_bps / 10000.0
         entry_fill = entry * (1 + slip if direction == "LONG" else 1 - slip)
         gross_pnl = pnl_after_slippage = exit_notional = 0.0
-        for index, raw_exit in enumerate(exits):
-            units = quantity / 3.0 if index < len(exits) - 1 else quantity - quantity / 3.0 * (len(exits) - 1)
+        for raw_exit, units in zip(exits, exit_quantities):
             exit_fill = raw_exit * (1 - slip if direction == "LONG" else 1 + slip)
             if direction == "LONG":
                 gross_pnl += units * (raw_exit - entry)
@@ -210,7 +225,11 @@ class WalkForwardBacktester:
                     "costs":self._trade_costs(direction,entry,targets,position_size,cost_model,
                         (trading_rules or {}).get("instrument_type")),
                     "highest_target_hit":highest,
-                    "gross_r":self._trade_result(direction,entry,stop,targets,highest),
+                    "gross_r":self._trade_result(
+                        direction,entry,stop,targets,highest,
+                        weights=([value / sum(split_position_into_thirds(position_size))
+                                  for value in split_position_into_thirds(position_size)]
+                                 if position_size is not None and split_position_into_thirds(position_size) else None)),
                     "reason":"TP3"}
         return {"status":"UNRESOLVED","entry_index":entry_index,"exit_index":None,
             "direction":direction,"entry":entry,"stop_loss":stop,"take_profits":targets,
