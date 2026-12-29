@@ -15,6 +15,7 @@ from execution_watchdog import (
     scheduled_runs_with_event,
     telegram_alert_delivered,
     should_dispatch_orderbook_recovery,
+    should_dispatch_archive_recovery,
     TELEGRAM_DELIVERY_MARKER,
     eligible_archive_retry,
     build_sentinel_health_report,
@@ -237,6 +238,58 @@ class ExecutionWatchdogTests(unittest.TestCase):
     def test_archive_run_on_non_main_branch_is_ignored(self):
         runs = [{"name": "Toobit Low-Timeframe Candle Archive", "event": "schedule", "head_branch": "feature/test", "status": "completed", "conclusion": "success", "created_at": self.now.isoformat()}]
         self.assertEqual(evaluate_archive_health(runs, self.now)["kind"], "archive_missing_schedule")
+
+    def test_candle_archive_recovery_dispatches_when_schedule_is_stale(self):
+        runs = [{
+            "name": "Toobit Low-Timeframe Candle Archive",
+            "event": "schedule", "head_branch": "main",
+            "status": "completed", "conclusion": "success",
+            "created_at": (self.now - timedelta(minutes=80)).isoformat(),
+        }]
+        self.assertTrue(should_dispatch_archive_recovery(runs, self.now))
+
+    def test_candle_archive_recovery_does_not_overlap_active_run(self):
+        runs = [{
+            "name": "Toobit Low-Timeframe Candle Archive",
+            "event": "workflow_dispatch", "head_branch": "main",
+            "status": "in_progress",
+            "created_at": (self.now - timedelta(minutes=1)).isoformat(),
+        }]
+        self.assertFalse(should_dispatch_archive_recovery(runs, self.now))
+
+    def test_recent_manual_candle_archive_recovery_suppresses_duplicate_dispatch(self):
+        runs = [{
+            "name": "Toobit Low-Timeframe Candle Archive",
+            "event": "workflow_dispatch", "head_branch": "main",
+            "status": "completed", "conclusion": "success",
+            "created_at": (self.now - timedelta(minutes=3)).isoformat(),
+        }]
+        self.assertFalse(should_dispatch_archive_recovery(runs, self.now))
+
+    def test_candle_archive_recovery_respects_cooldown_after_failure(self):
+        runs = [{
+            "name": "Toobit Low-Timeframe Candle Archive",
+            "event": "workflow_dispatch", "head_branch": "main",
+            "status": "completed", "conclusion": "failure",
+            "created_at": (self.now - timedelta(minutes=2)).isoformat(),
+        }]
+        self.assertFalse(should_dispatch_archive_recovery(runs, self.now))
+
+    def test_candle_archive_recovery_ignores_non_main_and_other_workflows(self):
+        runs = [
+            {"name": "Toobit Low-Timeframe Candle Archive",
+             "event": "schedule", "head_branch": "feature/test",
+             "status": "completed", "conclusion": "success",
+             "created_at": (self.now - timedelta(hours=2)).isoformat()},
+            {"name": "FANDOGH ULTIMATE AI",
+             "event": "schedule", "head_branch": "main",
+             "status": "completed", "conclusion": "success",
+             "created_at": (self.now - timedelta(hours=2)).isoformat()},
+        ]
+        self.assertTrue(should_dispatch_archive_recovery(runs, self.now))
+
+    def test_missing_candle_archive_schedule_allows_first_recovery(self):
+        self.assertTrue(should_dispatch_archive_recovery([], self.now))
 
     def test_recent_orderbook_archive_run_is_healthy(self):
         runs = [{
