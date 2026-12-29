@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from unittest.mock import Mock
 
 from run_cycle import (
+    has_valid_perpetual_market_data,
     build_cycle_health_summary,
     log_portfolio_risk_snapshot,
     register_approved_candidates,
@@ -242,6 +243,45 @@ class PortfolioRiskTelemetryTests(unittest.TestCase):
         bot = object()
 
         self.assertIsNone(log_portfolio_risk_snapshot(bot))
+
+
+class PerpetualMarketInputGateTests(unittest.TestCase):
+    @staticmethod
+    def valid_item(symbol="BTC-SWAP-USDT", source="TOOBIT_PERPETUAL",
+                   instrument_type="USDT_PERPETUAL", multiplier=1):
+        return {
+            "status": "OK",
+            "data_source": source,
+            "source_symbol": symbol,
+            "trading_rules": {
+                "instrument_type": instrument_type,
+                "contract_multiplier": multiplier,
+            },
+        }
+
+    def test_accepts_exact_btc_and_xau_contracts(self):
+        self.assertTrue(has_valid_perpetual_market_data(
+            "BTC/USD", self.valid_item()
+        ))
+        self.assertTrue(has_valid_perpetual_market_data(
+            "XAU/USD", self.valid_item(symbol="XAU-SWAP-USDT")
+        ))
+
+    def test_rejects_spot_mismatched_unknown_and_invalid_rules(self):
+        invalid_items = [
+            self.valid_item(source="TOOBIT_SPOT"),
+            self.valid_item(symbol="XAU-SWAP-USDT"),
+            self.valid_item(instrument_type="SPOT"),
+            self.valid_item(multiplier=float("nan")),
+            self.valid_item(multiplier=0),
+            self.valid_item(multiplier=True),
+        ]
+        for item in invalid_items:
+            with self.subTest(item=item):
+                self.assertFalse(has_valid_perpetual_market_data("BTC/USD", item))
+        self.assertFalse(has_valid_perpetual_market_data(
+            "ETH/USD", self.valid_item()
+        ))
 
 
 if __name__ == "__main__":
