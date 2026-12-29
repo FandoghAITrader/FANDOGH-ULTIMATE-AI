@@ -1,6 +1,7 @@
 import unittest
 
 from strategy_ablation import evaluate_strategy_ablation
+from strategy_regime_engine import StrategyRegimeAdapter
 
 
 class StrategyAblationTests(unittest.TestCase):
@@ -51,6 +52,30 @@ class StrategyAblationTests(unittest.TestCase):
                 result = evaluate_strategy_ablation(rows)
                 self.assertEqual(result["status"], "INVALID_STRATEGY_EVIDENCE")
                 self.assertEqual(result["effects"], [])
+
+    def test_regime_reweighting_recomputes_ablation_on_weighted_scores(self):
+        strategy = {
+            "signal": "LONG",
+            "long_score": 4,
+            "short_score": 3,
+            "strategies": [
+                {"name": "TREND_FOLLOWING", "long_score": 4, "short_score": 0},
+                {"name": "MEAN_REVERSION", "long_score": 0, "short_score": 3},
+            ],
+        }
+        updated = StrategyRegimeAdapter().apply(
+            strategy, {"status": "OK", "regime": "RANGING"}
+        )
+        self.assertEqual(updated["strategy_ablation"]["status"], "OK")
+        self.assertEqual(
+            updated["strategy_ablation"]["baseline"]["long_score"],
+            sum(row["long_score"] for row in updated["strategies"]),
+        )
+        self.assertEqual(
+            updated["strategy_ablation"]["baseline"]["short_score"],
+            sum(row["short_score"] for row in updated["strategies"]),
+        )
+        self.assertEqual(strategy["strategies"][0]["long_score"], 4)
 
     def test_missing_strategies_are_not_interpreted_as_zero_edge(self):
         result = evaluate_strategy_ablation([])
