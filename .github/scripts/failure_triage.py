@@ -123,6 +123,25 @@ def redact_log_excerpt(value):
     return text[-50_000:]
 
 
+def _normalized_log_name(value):
+    """Normalize archive filenames and step labels for conservative matching."""
+    return re.sub(r"[^a-z0-9]+", "", str(value or "").lower())
+
+
+def _failed_step_labels(job):
+    """Return labels for failed steps only; never infer causes from successful-step logs."""
+    steps = job.get("steps", []) if isinstance(job, dict) else []
+    if not isinstance(steps, list):
+        return []
+    return [
+        _normalized_log_name(step.get("name"))
+        for step in steps
+        if isinstance(step, dict)
+        and step.get("conclusion") == "failure"
+        and _normalized_log_name(step.get("name"))
+    ]
+
+
 def fetch_failed_job_log_excerpt(repo, jobs, token):
     """Fetch only failed-job logs under strict per-response and aggregate byte caps."""
     excerpts = []
@@ -145,6 +164,9 @@ def fetch_failed_job_log_excerpt(repo, jobs, token):
                      "X-GitHub-Api-Version": "2022-11-28",
                      "User-Agent": "FANDOGH-failure-triage"},
         )
+        failed_step_labels = _failed_step_labels(job)
+        if not failed_step_labels:
+            continue
         try:
             with urlopen(request, timeout=15) as response:
                 archive_bytes = response.read(MAX_LOG_ARCHIVE_BYTES + 1)
@@ -152,6 +174,9 @@ def fetch_failed_job_log_excerpt(repo, jobs, token):
                 continue
             with zipfile.ZipFile(BytesIO(archive_bytes)) as archive:
                 for name in archive.namelist()[:MAX_LOG_FILES]:
+                    normalized_name = _normalized_log_name(name.rsplit("/", 1)[-1])
+                    if not any(label in normalized_name for label in failed_step_labels):
+                        continue
                     remaining = MAX_TOTAL_LOG_BYTES - total_bytes
                     if remaining <= 0:
                         break
