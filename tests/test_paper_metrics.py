@@ -51,6 +51,46 @@ class PaperMetricsTests(unittest.TestCase):
             2.0,
         )
 
+    def test_gross_r_uses_lot_weighted_partial_exit_allocation(self):
+        record = make_record()
+        record["position_size"] = {
+            "quantity": 3001.0,
+            "quantity_unit": "CONTRACTS",
+            "underlying_quantity": 3.001,
+            "contract_multiplier": 0.001,
+            "contract_quantity_step": 0.1,
+            "underlying_step_size": 0.0001,
+            "min_underlying_quantity": 0.0001,
+            "symbol": "BTC-SWAP-USDT",
+            "instrument_type": "USDT_PERPETUAL",
+        }
+        self.assertAlmostEqual(
+            PaperMetrics.trade_r_multiple(record),
+            2.0001 / 3.001,
+        )
+
+    def test_mixed_r_uses_lot_weighted_remaining_stop_quantity(self):
+        record = make_record(
+            result="MIXED",
+            evaluation="STOP_LOSS_TOUCHED",
+            highest=1,
+        )
+        record["position_size"] = {
+            "quantity": 3001.0,
+            "quantity_unit": "CONTRACTS",
+            "underlying_quantity": 3.001,
+            "contract_multiplier": 0.001,
+            "contract_quantity_step": 0.1,
+            "underlying_step_size": 0.0001,
+            "min_underlying_quantity": 0.0001,
+            "symbol": "BTC-SWAP-USDT",
+            "instrument_type": "USDT_PERPETUAL",
+        }
+        self.assertAlmostEqual(
+            PaperMetrics.trade_r_multiple(record),
+            2 * (1.0003 / 3.001) - 1,
+        )
+
     def test_stop_before_any_target_returns_minus_one_r(self):
         record = make_record(
             result="LOSS",
