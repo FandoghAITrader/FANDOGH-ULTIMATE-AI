@@ -115,6 +115,8 @@ def audit_repository(root: str | Path) -> dict:
     pillars["sentinel_repair"] = _pillar("SYNTHETIC_E2E_COVERED_HANDOFF_PENDING" if sentinel_evidence else "MISSING", sentinel_evidence, sentinel_gaps)
 
     # 4. Historical validity: no-lookahead tests do not guarantee sufficient history.
+    history_audit = content("scripts/audit_market_history_archive.py")
+    history_workflow = content(".github/workflows/toobit-archive-integrity-audit.yml")
     history_evidence = []
     history_gaps = []
     if has("walk_forward_backtest.py") and has("run_paper_backtest.py") and has("tests/test_walk_forward_backtest.py"):
@@ -123,7 +125,9 @@ def audit_repository(root: str | Path) -> dict:
             history_evidence.append("Walk-forward implementation includes next-candle execution and unresolved-trade handling")
     else:
         history_gaps.append("Walk-forward evaluator, runner or tests are missing")
-    history_gaps.append("Historical completeness, gaps, funding coverage and a 90-day multi-regime holdout require data-level verification")
+    if history_audit and history_workflow and "1h_90d" in history_audit and "4h_90d" in history_audit:
+        history_evidence.append("Target-specific Toobit Futures archive integrity and 16d/60d/90d coverage audit is automated")
+    history_gaps.append("Latest archive artifact must confirm fresh contiguous coverage; a code audit cannot certify current data availability or the 90-day multi-regime holdout")
     pillars["historical_validation"] = _pillar("IMPLEMENTED_COVERAGE_PENDING" if history_evidence else "MISSING", history_evidence, history_gaps)
 
     # 5. Strategy independence: count strategy families, but do not assume independence.
