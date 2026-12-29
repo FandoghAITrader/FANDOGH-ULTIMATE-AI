@@ -114,8 +114,17 @@ def audit_repository(root: str | Path) -> dict:
         sentinel_evidence.append("Synthetic failure evidence-to-diagnosis-to-human-gate E2E test is wired into the lifecycle workflow")
     else:
         sentinel_gaps.append("Synthetic failure handoff E2E test is missing from the lifecycle workflow")
-    sentinel_gaps.append("A controlled GitHub workflow_run failure with artifact upload/download remains unverified; the synthetic test does not prove live event handoff")
-    pillars["sentinel_repair"] = _pillar("SYNTHETIC_E2E_COVERED_HANDOFF_PENDING" if sentinel_evidence else "MISSING", sentinel_evidence, sentinel_gaps)
+    if (has(".github/scripts/synthetic_incident_producer.py")
+            and has("tests/test_synthetic_incident_producer.py")
+            and has(".github/workflows/sentinel-failure-handoff-e2e.yml")
+            and "FANDOGH Sentinel Failure Handoff E2E" in repair_workflow):
+        sentinel_evidence.append("Manual-only synthetic failure producer, bounded evidence builder, consumer allowlist and unit tests are configured")
+        sentinel_gaps.append("Dispatch the controlled failure workflow on main and verify that workflow_run consumes the uploaded artifact")
+        sentinel_status = "LIVE_HANDOFF_DISPATCH_PENDING"
+    else:
+        sentinel_gaps.append("Controlled synthetic producer workflow and bounded evidence tests are missing")
+        sentinel_status = "SYNTHETIC_E2E_COVERED_HANDOFF_PENDING" if sentinel_evidence else "MISSING"
+    pillars["sentinel_repair"] = _pillar(sentinel_status, sentinel_evidence, sentinel_gaps)
 
     # 4. Historical validity: no-lookahead tests do not guarantee sufficient history.
     history_audit = content("scripts/audit_market_history_archive.py")
