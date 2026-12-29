@@ -1509,6 +1509,7 @@ class PerformanceEngine:
             stamp = self.timestamp_ms(
                 candle.get("time", candle.get("timestamp"))
             )
+            open_raw = candle.get("open")
             high = candle.get("high")
             low = candle.get("low")
 
@@ -1516,16 +1517,33 @@ class PerformanceEngine:
                 stamp is None
                 or not self.valid_number(high)
                 or not self.valid_number(low)
+                or (
+                    open_raw is not None
+                    and not self.valid_number(open_raw)
+                )
             ):
                 continue
 
+            open_price = (
+                float(open_raw) if open_raw is not None else None
+            )
             high = float(high)
             low = float(low)
 
-            if low <= 0 or high < low:
+            if (
+                low <= 0 or high < low
+                or (
+                    open_price is not None
+                    and (
+                        open_price <= 0
+                        or open_price < low
+                        or open_price > high
+                    )
+                )
+            ):
                 continue
 
-            parsed.append((stamp, high, low))
+            parsed.append((stamp, open_price, high, low))
 
         parsed.sort(key=lambda item: item[0])
         unique = {candle[0]: candle for candle in parsed}
@@ -1703,7 +1721,7 @@ class PerformanceEngine:
                     changed = True
                     continue
 
-                for candle_time, high, low in parsed:
+                for candle_time, open_price, high, low in parsed:
                     if candle_time < created_ms or candle_time <= last_seen:
                         continue
 
@@ -1725,6 +1743,58 @@ class PerformanceEngine:
                             else low <= target
                         )
                     ]
+
+                    stop_gap_at_open = (
+                        open_price is not None
+                        and (
+                            open_price <= stop if direction == "LONG"
+                            else open_price >= stop
+                        )
+                    )
+                    if stop_gap_at_open:
+                        stop_fill_price = open_price
+                        result = "MIXED" if highest > 0 else "LOSS"
+                        record.update({
+                            "status": "CLOSED",
+                            "result": result,
+                            "exit_price": stop_fill_price,
+                            "closed_at": self.now(),
+                            "evaluation_status": "STOP_LOSS_TOUCHED",
+                            "stop_gap_filled": not math.isclose(
+                                stop_fill_price, stop, rel_tol=1e-12, abs_tol=1e-12
+                            ),
+                            "trigger_stop_price": stop,
+                            "last_evaluated_candle_time": candle_time,
+                            "exit_candle_time": candle_time,
+                            "candle_interval_ms": int(interval_ms),
+                        })
+                        events.append({
+                            "id": record["id"],
+                            "market": market,
+                            "event": result,
+                            "level": "STOP_LOSS",
+                            "highest_target_hit": highest,
+                            "price": stop_fill_price,
+                            "trigger_price": stop,
+                            "gap_fill": not math.isclose(
+                                stop_fill_price, stop, rel_tol=1e-12, abs_tol=1e-12
+                            ),
+                            "candle_time": candle_time,
+                        })
+                        position = record.get("position_size")
+                        from position_sizing import split_position_into_thirds
+                        exit_thirds = split_position_into_thirds(position)
+                        remaining_quantity = (
+                            sum(exit_thirds[highest:])
+                            if exit_thirds is not None else None
+                        )
+                        if remaining_quantity is not None and remaining_quantity > 0:
+                            capture_exit_quote(
+                                record, "STOP_LOSS", candle_time,
+                                stop_fill_price, remaining_quantity, final=True,
+                            )
+                        changed = True
+                        break
 
                     if stop_hit and hit_targets:
                         record.update({
