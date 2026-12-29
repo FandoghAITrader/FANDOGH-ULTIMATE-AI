@@ -13,7 +13,7 @@ EXPECTED_SYNTHETIC_FAILURE_WORKFLOW = "FANDOGH Sentinel Failure Handoff E2E"
 # "timeout" alone must not establish a root cause.
 FAILURE_RULES = (
     ("rate_limit", ("api rate limit", "rate limit exceeded", "secondary rate limit",
-                    "too many requests", "http 429", "status code 429", "rate limit exceeded: 429")),
+                    "too many requests", "http 429", "status code 429")),
     ("permission", ("resource not accessible", "permission denied",
                     "insufficient permissions", "not authorized", "http 403 forbidden")),
     ("network", ("connection reset", "temporary failure in name resolution",
@@ -26,7 +26,7 @@ FAILURE_RULES = (
     ("data_quality", ("stale data", "insufficient candles", "invalid ohlcv",
                       "coverage gap", "sparse coverage", "data freshness validation failed")),
     ("test_regression", ("assertionerror", "failed test", "tests failed",
-                         "test suite failed", "run root test suite")),
+                         "test suite failed")),
 )
 
 REMEDIATION = {
@@ -54,6 +54,8 @@ def is_expected_synthetic_failure(run):
 
 def _diagnostic_sources(run, jobs, log_excerpt):
     """Return bounded text sources with provenance; step labels are weak evidence."""
+    run = run if isinstance(run, dict) else {}
+    jobs = jobs if isinstance(jobs, (list, tuple)) else []
     sources = []
     for field in ("name", "display_title"):
         value = run.get(field)
@@ -61,10 +63,13 @@ def _diagnostic_sources(run, jobs, log_excerpt):
             sources.append((f"run.{field}", value[:500], "context"))
     if isinstance(log_excerpt, str) and log_excerpt.strip():
         sources.append(("log_excerpt", log_excerpt[:50_000], "diagnostic"))
-    for job_index, job in enumerate(jobs or []):
+    for job_index, job in enumerate(jobs):
         if not isinstance(job, dict):
             continue
-        for step_index, step in enumerate(job.get("steps", []) or []):
+        steps = job.get("steps", [])
+        if not isinstance(steps, (list, tuple)):
+            continue
+        for step_index, step in enumerate(steps):
             if isinstance(step, dict) and step.get("conclusion") == "failure":
                 label = str(step.get("name") or "unnamed step")[:200]
                 sources.append((f"job[{job_index}].step[{step_index}]", label, "location"))
@@ -79,6 +84,8 @@ def diagnose_failure(run, jobs=(), log_excerpt=""):
     a failure; they do not establish its root cause.
     """
     run = run if isinstance(run, dict) else {}
+    jobs = jobs if isinstance(jobs, (list, tuple)) else []
+    log_excerpt = log_excerpt if isinstance(log_excerpt, str) else ""
     sources = _diagnostic_sources(run, jobs, log_excerpt)
     matched = {}
     for category, signatures in FAILURE_RULES:
@@ -122,11 +129,14 @@ def diagnose_failure(run, jobs=(), log_excerpt=""):
     confidence = "medium" if len(categories) == 1 and has_log_evidence else "low"
 
     failed_steps = []
-    for job in jobs or []:
+    for job in jobs:
         if isinstance(job, dict):
+            steps = job.get("steps", [])
+            if not isinstance(steps, (list, tuple)):
+                continue
             failed_steps.extend(
                 str(step.get("name") or "unnamed step")[:200]
-                for step in (job.get("steps", []) or [])
+                for step in steps
                 if isinstance(step, dict) and step.get("conclusion") == "failure"
             )
     evidence = [
@@ -168,8 +178,9 @@ def assess_operational_risk(runs, now=None):
     """Estimate recent operational risk; this is not a forecast or probability."""
     now = now or datetime.now(timezone.utc)
     recent = []
-    for run in runs or []:
-        if is_expected_synthetic_failure(run):
+    runs = runs if isinstance(runs, (list, tuple)) else []
+    for run in runs:
+        if not isinstance(run, dict) or is_expected_synthetic_failure(run):
             continue
         try:
             stamp = datetime.fromisoformat(str(run.get("created_at")).replace("Z", "+00:00"))
@@ -222,8 +233,9 @@ def assess_operational_risk(runs, now=None):
 def collect_independent_incidents(incidents):
     """Keep every active subsystem incident; deduplicate by kind and run ID."""
     unique = {}
-    for incident in incidents or []:
-        if not incident:
+    incidents = incidents if isinstance(incidents, (list, tuple)) else []
+    for incident in incidents:
+        if not isinstance(incident, dict):
             continue
         key = (incident.get("kind"), incident.get("run_id"))
         unique[key] = incident
