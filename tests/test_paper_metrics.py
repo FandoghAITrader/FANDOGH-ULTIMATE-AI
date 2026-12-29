@@ -276,6 +276,37 @@ class PaperMetricsTests(unittest.TestCase):
                 "PAPER_BTC_SLIPPAGE_BPS": "1001",
             })
 
+    def test_net_pnl_uses_adverse_stop_gap_fill(self):
+        record = make_record(
+            result="LOSS",
+            evaluation="STOP_LOSS_TOUCHED",
+            highest=0,
+        )
+        record["exit_price"] = 90.0
+        record["stop_gap_filled"] = True
+        record["position_size"] = {
+            "quantity": 3000.0,
+            "quantity_unit": "CONTRACTS",
+            "underlying_quantity": 3.0,
+            "contract_multiplier": 0.001,
+            "contract_quantity_step": 0.1,
+            "underlying_step_size": 0.0001,
+            "min_underlying_quantity": 0.0001,
+            "symbol": "BTC-SWAP-USDT",
+            "estimated_stop_loss": 15.0,
+            "instrument_type": "USDT_PERPETUAL",
+        }
+        record["cost_model"] = {
+            "fee_rate": 0.001,
+            "slippage_bps": 0,
+            "source": "TEST_EXPLICIT_CONFIG",
+        }
+        record["funding_included"] = True
+        record["funding_pnl"] = 0.0
+        net = PaperMetrics.trade_net_metrics(record)
+        self.assertIsNotNone(net)
+        self.assertEqual(net["gross_pnl"], -30.0)
+
     def test_net_metrics_include_explicit_fees_and_slippage(self):
         record = make_record()
         record["market"] = "ETH/USD"
