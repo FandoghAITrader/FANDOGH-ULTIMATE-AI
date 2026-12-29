@@ -75,7 +75,7 @@ jobs:
           )["audit_archive"]
           report = audit_archive()
           Path("archive_integrity_report.json").write_text(
-              json.dumps(report, indent=2) + "\\n", encoding="utf-8"
+              json.dumps(report, indent=2) + "\n", encoding="utf-8"
           )
 
           market = os.environ["BACKTEST_MARKET"]
