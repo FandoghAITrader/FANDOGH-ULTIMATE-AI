@@ -4,21 +4,24 @@ import os
 from collections import defaultdict
 from datetime import datetime, timezone
 
+from position_sizing import split_position_into_thirds
+
 
 class PaperMetrics:
     """
     PAPER ONLY performance metrics.
 
-    Assumed exit model:
-    - Close one third at TP1.
-    - Close one third at TP2.
-    - Close the final third at TP3.
+    Exit model:
+    - Split current Toobit perpetual positions into three individually
+      lot-valid partial exits, with the final leg absorbing the remainder.
+    - Preserve equal-third estimates only for legacy records without the
+      newer exchange lot metadata.
     - Remaining position is closed at SL or manual exit.
 
     Gross estimates only. Fees and slippage are excluded.
     """
 
-    EXIT_MODEL = "THREE_EQUAL_PARTIALS"
+    EXIT_MODEL = "THREE_LOT_VALID_PARTIALS"
 
     @staticmethod
     def number(value):
@@ -116,8 +119,11 @@ class PaperMetrics:
 
     @classmethod
     def partial_target_r(
-        cls, direction, entry, targets, risk, highest
+        cls, direction, entry, targets, risk, highest, weights=None
     ):
+        weights = weights or [1.0 / 3.0] * 3
+        if len(weights) != 3 or not math.isclose(sum(weights), 1.0, rel_tol=1e-9, abs_tol=1e-9):
+            return None
         total = 0.0
 
         for index in range(highest):
@@ -128,9 +134,46 @@ class PaperMetrics:
             if value is None:
                 return None
 
-            total += value / 3.0
+            total += value * weights[index]
 
         return total
+
+    @classmethod
+    def _lot_valid_exit_quantities(cls, position, exit_count=3):
+        legs = split_position_into_thirds(position)
+        if legs is None or not 1 <= exit_count <= 3:
+            return None
+        if exit_count == 3:
+            return legs
+        return legs[:exit_count - 1] + [sum(legs[exit_count - 1:])]
+
+    @classmethod
+    def _exit_weights(cls, record):
+        # Older archived records may not contain exchange sizing metadata.
+        # Preserve their historical equal-third estimate, but use exact
+        # Toobit lot-valid quantities whenever current position metadata exists.
+        position = record.get("position_size")
+        if not isinstance(position, dict):
+            return [1.0 / 3.0] * 3
+        if record.get("market") not in ("BTC/USD", "XAU/USD"):
+            return [1.0 / 3.0] * 3
+        lot_keys = ("contract_quantity_step", "underlying_step_size", "min_underlying_quantity")
+        if not any(key in position for key in lot_keys):
+            # Current all-in-risk sizing always writes this marker together
+            # with exchange lot metadata. If it is present but the lot fields
+            # are absent, this is malformed current data, not a legacy record.
+            if "estimated_total_stop_risk_usdt" in position:
+                return None
+            return [1.0 / 3.0] * 3
+        if not all(key in position for key in lot_keys):
+            return None
+        legs = cls._lot_valid_exit_quantities(position, 3)
+        if legs is None:
+            return None
+        total = sum(legs)
+        if not math.isfinite(total) or total <= 0:
+            return None
+        return [value / total for value in legs]
 
     @classmethod
     def trade_r_multiple(cls, record):
@@ -163,8 +206,9 @@ class PaperMetrics:
 
         entry, stop, targets = levels
         risk = abs(entry - stop)
+        weights = cls._exit_weights(record)
 
-        if risk <= 0:
+        if risk <= 0 or weights is None:
             return None
 
         result = str(record.get("result", "")).upper()
@@ -189,13 +233,13 @@ class PaperMetrics:
 
             if 1 <= highest <= 2 and result == "MIXED":
                 realized = cls.partial_target_r(
-                    direction, entry, targets, risk, highest
+                    direction, entry, targets, risk, highest, weights
                 )
 
                 if realized is None:
                     return None
 
-                remaining = (3 - highest) / 3.0
+                remaining = sum(weights[highest:])
                 return realized - remaining
 
             return None
@@ -206,7 +250,7 @@ class PaperMetrics:
                 return None
 
             return cls.partial_target_r(
-                direction, entry, targets, risk, 3
+                direction, entry, targets, risk, 3, weights
             )
 
         # Manual close: include previously realized target portions.
@@ -220,13 +264,13 @@ class PaperMetrics:
                 return None
 
             realized = cls.partial_target_r(
-                direction, entry, targets, risk, highest
+                direction, entry, targets, risk, highest, weights
             )
 
             if realized is None:
                 return None
 
-            remaining = (3 - highest) / 3.0
+            remaining = sum(weights[highest:])
 
             remaining_r = cls.directional_r(
                 direction, entry, exit_price, risk
@@ -385,14 +429,38 @@ class PaperMetrics:
         gross_pnl = 0.0
         pnl_after_slippage = 0.0
         exit_notional = 0.0
-        exit_quantity = quantity / 3.0
-
-        for index, raw_exit in enumerate(exit_prices):
-            units = (
-                exit_quantity
-                if index < len(exit_prices) - 1
+        if supported_perpetual_market:
+            lot_keys = ("contract_quantity_step", "underlying_step_size", "min_underlying_quantity")
+            has_lot_metadata = any(key in position for key in lot_keys)
+            if has_lot_metadata and not all(key in position for key in lot_keys):
+                return None
+            if has_lot_metadata:
+                exit_quantities = cls._lot_valid_exit_quantities(position, len(exit_prices))
+                if exit_quantities is None or not math.isclose(
+                    sum(exit_quantities), quantity, rel_tol=1e-8, abs_tol=1e-10
+                ):
+                    return None
+            else:
+                # Only pre-all-in-sizing legacy records may use equal thirds.
+                # Current sizing writes estimated_total_stop_risk_usdt and all
+                # exchange lot fields; missing lot fields must fail closed.
+                if "estimated_total_stop_risk_usdt" in position:
+                    return None
+                exit_quantity = quantity / 3.0
+                exit_quantities = [
+                    exit_quantity if index < len(exit_prices) - 1
+                    else quantity - exit_quantity * (len(exit_prices) - 1)
+                    for index in range(len(exit_prices))
+                ]
+        else:
+            exit_quantity = quantity / 3.0
+            exit_quantities = [
+                exit_quantity if index < len(exit_prices) - 1
                 else quantity - exit_quantity * (len(exit_prices) - 1)
-            )
+                for index in range(len(exit_prices))
+            ]
+
+        for raw_exit, units in zip(exit_prices, exit_quantities):
             exit_fill = raw_exit * (
                 1.0 - slip if direction == "LONG" else 1.0 + slip
             )

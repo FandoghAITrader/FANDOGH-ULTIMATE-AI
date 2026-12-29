@@ -83,7 +83,7 @@ class PaperPerformanceReporterTests(unittest.TestCase):
     def test_report_discloses_exit_model_and_estimate_limits(self):
         report = PaperPerformanceReporter.build_report([])
 
-        self.assertIn("سه بخش مساوی", report)
+        self.assertIn("سوابق قدیمی فاقد این مشخصات", report)
         self.assertIn("مدل صریح کارمزد", report)
         self.assertIn("تضمین عملکرد آینده نیست", report)
 

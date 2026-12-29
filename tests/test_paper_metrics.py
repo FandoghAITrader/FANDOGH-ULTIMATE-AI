@@ -263,6 +263,9 @@ class PaperMetricsTests(unittest.TestCase):
             "symbol": "BTC-SWAP-USDT",
             "estimated_stop_loss": 15.0,
             "instrument_type": "USDT_PERPETUAL",
+            "contract_quantity_step": 1.0,
+            "underlying_step_size": 0.01,
+            "min_underlying_quantity": 0.01,
         }
         record["cost_model"] = {
             "fee_rate": 0.001,
@@ -283,6 +286,64 @@ class PaperMetricsTests(unittest.TestCase):
             invalid["position_size"] = dict(record["position_size"], **changes)
             self.assertIsNone(PaperMetrics.trade_net_metrics(invalid))
 
+    def test_toobit_paper_metrics_use_lot_valid_exit_weights(self):
+        record = make_record()
+        record["position_size"] = {
+            "quantity": 10.0,
+            "quantity_unit": "CONTRACTS",
+            "underlying_quantity": 0.1,
+            "contract_multiplier": 0.01,
+            "contract_quantity_step": 1.0,
+            "underlying_step_size": 0.01,
+            "min_underlying_quantity": 0.01,
+            "symbol": "BTC-SWAP-USDT",
+            "instrument_type": "USDT_PERPETUAL",
+            "estimated_total_stop_risk_usdt": 0.5,
+        }
+        self.assertAlmostEqual(PaperMetrics.trade_r_multiple(record), 2.1)
+
+        record["cost_model"] = {
+            "fee_rate": 0.001,
+            "slippage_bps": 0,
+            "source": "TEST_EXPLICIT_CONFIG",
+        }
+        record["funding_included"] = True
+        record["funding_pnl"] = 0.0
+        net = PaperMetrics.trade_net_metrics(record)
+        self.assertIsNotNone(net)
+        self.assertAlmostEqual(net["gross_pnl"], 1.05)
+
+    def test_toobit_paper_stop_after_tp1_aggregates_remaining_valid_lots(self):
+        record = make_record(
+            result="MIXED",
+            evaluation="STOP_LOSS_TOUCHED",
+            highest=1,
+        )
+        record["position_size"] = {
+            "quantity": 10.0,
+            "quantity_unit": "CONTRACTS",
+            "underlying_quantity": 0.1,
+            "contract_multiplier": 0.01,
+            "contract_quantity_step": 1.0,
+            "underlying_step_size": 0.01,
+            "min_underlying_quantity": 0.01,
+            "symbol": "BTC-SWAP-USDT",
+            "instrument_type": "USDT_PERPETUAL",
+            "estimated_total_stop_risk_usdt": 0.5,
+        }
+        self.assertAlmostEqual(PaperMetrics.trade_r_multiple(record), -0.4)
+
+        record["cost_model"] = {
+            "fee_rate": 0.001,
+            "slippage_bps": 0,
+            "source": "TEST_EXPLICIT_CONFIG",
+        }
+        record["funding_included"] = True
+        record["funding_pnl"] = 0.0
+        net = PaperMetrics.trade_net_metrics(record)
+        self.assertIsNotNone(net)
+        self.assertAlmostEqual(net["gross_pnl"], -0.2)
+
     def test_perpetual_net_metrics_are_withheld_until_funding_is_measured(self):
         record = make_record()
         record["position_size"] = {
@@ -293,6 +354,9 @@ class PaperMetricsTests(unittest.TestCase):
             "symbol": "BTC-SWAP-USDT",
             "estimated_stop_loss": 15.0,
             "instrument_type": "USDT_PERPETUAL",
+            "contract_quantity_step": 1.0,
+            "underlying_step_size": 0.01,
+            "min_underlying_quantity": 0.01,
         }
         record["cost_model"] = {
             "fee_rate": 0.001,
@@ -325,6 +389,9 @@ class PaperMetricsTests(unittest.TestCase):
             "symbol": "BTC-SWAP-USDT",
             "estimated_stop_loss": 15.0,
             "instrument_type": "USDT_PERPETUAL",
+            "contract_quantity_step": 1.0,
+            "underlying_step_size": 0.01,
+            "min_underlying_quantity": 0.01,
         }
         record["cost_model"] = {
             "fee_rate": 0.001,
