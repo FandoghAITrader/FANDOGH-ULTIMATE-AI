@@ -38,6 +38,7 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
             ),
             ".github/workflows/repair-lifecycle.yml": (
                 "on:\n  workflow_run:\n"
+                "workflows: [FANDOGH Sentinel Failure Handoff E2E]\n"
                 "run: test_sentinel_failure_handoff_e2e.py\n"
             ),
             "tests/test_sentinel_failure_handoff_e2e.py": "# synthetic e2e test\n",
