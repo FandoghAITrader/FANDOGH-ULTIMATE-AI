@@ -174,6 +174,15 @@ class WatchdogIntelligenceTests(unittest.TestCase):
         self.assertTrue(any("log_excerpt" in item for item in result["evidence"]))
         self.assertEqual(result["diagnosis_version"], 2)
 
+    def test_incident_deduplication_rejects_unhashable_keys(self):
+        incidents = [
+            {"kind": ["bad"], "run_id": 1},
+            {"kind": "failed_run", "run_id": ["bad"]},
+            {"kind": "failed_run", "run_id": 1},
+        ]
+        result = collect_independent_incidents(incidents)
+        self.assertEqual(result, [{"kind": "failed_run", "run_id": 1}])
+
     def test_old_runs_are_excluded_from_risk_window(self):
         runs = [{
             "name": "old", "status": "completed", "conclusion": "failure",
