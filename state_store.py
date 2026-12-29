@@ -94,6 +94,12 @@ def recover_interrupted_transaction(directory):
     """Roll back an interrupted multi-file state transaction before reuse."""
     directory = Path(directory).resolve()
     journal = _transaction_journal_path(directory)
+    # Never read a journal through a symlink: it may point outside the state
+    # directory and make recovery trust attacker-controlled metadata.
+    if journal.is_symlink():
+        raise RuntimeError(
+            "Interrupted PAPER state transaction journal cannot be a symlink."
+        )
     if not journal.is_file():
         return False
 
