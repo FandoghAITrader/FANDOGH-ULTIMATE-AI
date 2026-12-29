@@ -27,8 +27,8 @@ ARCHIVE_WORKFLOW_FILE = "archive-toobit-history.yml"
 ARCHIVE_STALE_AFTER = timedelta(minutes=35)
 ORDERBOOK_WORKFLOW_NAME = "Toobit Perpetual Order Book Archive"
 ORDERBOOK_WORKFLOW_FILE = "archive-toobit-orderbook.yml"
-ORDERBOOK_STALE_AFTER = timedelta(minutes=20)
-ORDERBOOK_RECOVERY_COOLDOWN = timedelta(minutes=15)
+ORDERBOOK_STALE_AFTER = timedelta(minutes=8)
+ORDERBOOK_RECOVERY_COOLDOWN = timedelta(minutes=10)
 ALERT_TITLE = "[WATCHDOG] FANDOGH scheduled scans need attention"
 ACTIONABLE_FAILURE_CONCLUSIONS = {"failure", "timed_out", "action_required"}
 
