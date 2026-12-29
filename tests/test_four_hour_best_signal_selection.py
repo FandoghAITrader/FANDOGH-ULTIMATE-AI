@@ -1,59 +1,50 @@
 import unittest
 
-from run_cycle import select_best_four_hour_candidate
-from signal_policy import DAILY_TIMEFRAME_MINIMUM_SCORES
+from run_cycle import filter_four_hour_candidates
 
 
-class FourHourBestSignalSelectionTests(unittest.TestCase):
-    def candidate(self, market, score, direction="LONG", timeframe="4h", **extra):
+class FourHourCandidatePoolTests(unittest.TestCase):
+    def candidate(self, market, score, timeframe="4h", **extra):
         return {
             "market": market,
-            "signal": direction,
+            "signal": "LONG",
             "quality_score": score,
             "timeframe": timeframe,
             **extra,
         }
 
-    def test_selects_single_highest_quality_candidate_across_btc_and_gold(self):
-        btc = self.candidate("BTC/USD", 82.0)
-        gold = self.candidate("XAU/USD", 91.0, "SHORT")
-        selected = select_best_four_hour_candidate([btc, gold])
-        self.assertEqual(selected, gold)
+    def test_keeps_all_four_hour_candidates_for_shared_ranker(self):
+        btc = self.candidate("BTC/USD", 91.0)
+        gold = self.candidate("XAU/USD", 84.0)
+        result = filter_four_hour_candidates([btc, gold])
+        self.assertEqual(result, [btc, gold])
 
-    def test_ignores_one_hour_candidates_for_four_hour_dispatch(self):
+    def test_excludes_one_hour_candidates(self):
+        four_hour = self.candidate("BTC/USD", 88.0)
         one_hour = self.candidate("XAU/USD", 99.0, timeframe="1h")
-        four_hour = self.candidate("BTC/USD", 84.0)
+        self.assertEqual(filter_four_hour_candidates([four_hour, one_hour]), [four_hour])
+
+    def test_preserves_watch_only_top_candidate_and_lower_ranked_fallback(self):
+        watch_only = self.candidate("BTC/USD", 95.0, watch_only=True)
+        fallback = self.candidate("XAU/USD", 89.0)
         self.assertEqual(
-            select_best_four_hour_candidate([one_hour, four_hour]),
-            four_hour,
+            filter_four_hour_candidates([watch_only, fallback]),
+            [watch_only, fallback],
         )
 
-    def test_does_not_lower_four_hour_quality_threshold(self):
-        threshold = DAILY_TIMEFRAME_MINIMUM_SCORES["4h"]
-        below = self.candidate("BTC/USD", threshold - 0.01)
-        self.assertIsNone(select_best_four_hour_candidate([below]))
-
-    def test_rejects_invalid_scores_and_unsupported_markets(self):
-        candidates = [
-            self.candidate("BTC/USD", True),
-            self.candidate("XAU/USD", float("nan")),
-            self.candidate("BTC/USD", 101.0),
-            self.candidate("ETH/USD", 99.0),
-        ]
-        self.assertIsNone(select_best_four_hour_candidate(candidates))
-
-    def test_ties_are_resolved_deterministically(self):
-        gold = self.candidate("XAU/USD", 90.0, "SHORT")
-        btc = self.candidate("BTC/USD", 90.0, "LONG")
+    def test_does_not_prejudge_quality_or_market_validation(self):
+        # The downstream shared dispatcher owns score and market validation.
+        low_score = self.candidate("BTC/USD", 20.0)
+        unsupported = self.candidate("ETH/USD", 99.0)
         self.assertEqual(
-            select_best_four_hour_candidate([gold, btc]),
-            btc,
+            filter_four_hour_candidates([low_score, unsupported]),
+            [low_score, unsupported],
         )
 
-    def test_empty_or_malformed_candidate_collections_fail_closed(self):
-        self.assertIsNone(select_best_four_hour_candidate([]))
-        self.assertIsNone(select_best_four_hour_candidate(None))
-        self.assertIsNone(select_best_four_hour_candidate([None, "bad"]))
+    def test_empty_and_malformed_inputs_fail_closed(self):
+        self.assertEqual(filter_four_hour_candidates([]), [])
+        self.assertEqual(filter_four_hour_candidates(None), [])
+        self.assertEqual(filter_four_hour_candidates([None, "bad"]), [])
 
 
 if __name__ == "__main__":
