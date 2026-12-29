@@ -15,6 +15,7 @@ from execution_watchdog import (
     scheduled_runs_with_event,
     telegram_alert_delivered,
     should_dispatch_orderbook_recovery,
+    should_dispatch_archive_recovery,
     TELEGRAM_DELIVERY_MARKER,
     eligible_archive_retry,
     build_sentinel_health_report,
@@ -230,9 +231,63 @@ class ExecutionWatchdogTests(unittest.TestCase):
     def test_missing_scheduled_archive_run_creates_incident(self):
         self.assertEqual(evaluate_archive_health([], self.now)["kind"], "archive_missing_schedule")
 
-    def test_manual_and_push_archive_runs_do_not_count_as_schedule(self):
-        runs = [{"name": "Toobit Low-Timeframe Candle Archive", "event": "workflow_dispatch", "head_branch": "main", "created_at": self.now.isoformat()}, {"name": "Toobit Low-Timeframe Candle Archive", "event": "push", "head_branch": "main", "created_at": self.now.isoformat()}]
-        self.assertEqual(evaluate_archive_health(runs, self.now)["kind"], "archive_missing_schedule")
+    def test_recent_successful_manual_candle_recovery_clears_stale_schedule(self):
+        runs = [
+            {"name": "Toobit Low-Timeframe Candle Archive", "event": "schedule",
+             "head_branch": "main", "status": "completed", "conclusion": "success",
+             "created_at": (self.now - timedelta(minutes=80)).isoformat(), "id": 701},
+            {"name": "Toobit Low-Timeframe Candle Archive", "event": "workflow_dispatch",
+             "head_branch": "main", "status": "completed", "conclusion": "success",
+             "created_at": (self.now - timedelta(minutes=2)).isoformat(), "id": 702},
+            {"name": "Toobit Low-Timeframe Candle Archive", "event": "push",
+             "head_branch": "main", "status": "completed", "conclusion": "success",
+             "created_at": self.now.isoformat(), "id": 703},
+        ]
+        self.assertIsNone(evaluate_archive_health(runs, self.now))
+
+    def test_failed_manual_candle_recovery_remains_actionable(self):
+        runs = [{
+            "name": "Toobit Low-Timeframe Candle Archive", "event": "workflow_dispatch",
+            "head_branch": "main", "status": "completed", "conclusion": "failure",
+            "created_at": (self.now - timedelta(minutes=2)).isoformat(), "id": 704,
+        }]
+        incident = evaluate_archive_health(runs, self.now)
+        self.assertEqual(incident["kind"], "archive_failed_run")
+        self.assertEqual(incident["run_id"], 704)
+        self.assertFalse(should_dispatch_archive_recovery(runs, self.now))
+
+    def test_non_main_manual_candle_recovery_is_ignored(self):
+        runs = [{
+            "name": "Toobit Low-Timeframe Candle Archive", "event": "workflow_dispatch",
+            "head_branch": "feature/test", "status": "completed", "conclusion": "success",
+            "created_at": self.now.isoformat(), "id": 705,
+        }]
+        incident = evaluate_archive_health(runs, self.now)
+        self.assertEqual(incident["kind"], "archive_missing_schedule")
+
+    def test_candle_archive_recovery_dispatches_when_archive_is_stale(self):
+        runs = [{
+            "name": "Toobit Low-Timeframe Candle Archive", "event": "schedule",
+            "head_branch": "main", "status": "completed", "conclusion": "success",
+            "created_at": (self.now - timedelta(minutes=80)).isoformat(), "id": 706,
+        }]
+        self.assertTrue(should_dispatch_archive_recovery(runs, self.now))
+
+    def test_candle_archive_recovery_does_not_overlap_active_run(self):
+        runs = [{
+            "name": "Toobit Low-Timeframe Candle Archive", "event": "workflow_dispatch",
+            "head_branch": "main", "status": "in_progress",
+            "created_at": (self.now - timedelta(minutes=1)).isoformat(), "id": 707,
+        }]
+        self.assertFalse(should_dispatch_archive_recovery(runs, self.now))
+
+    def test_candle_archive_recovery_respects_failure_cooldown(self):
+        runs = [{
+            "name": "Toobit Low-Timeframe Candle Archive", "event": "workflow_dispatch",
+            "head_branch": "main", "status": "completed", "conclusion": "failure",
+            "created_at": (self.now - timedelta(minutes=2)).isoformat(), "id": 708,
+        }]
+        self.assertFalse(should_dispatch_archive_recovery(runs, self.now))
 
     def test_archive_run_on_non_main_branch_is_ignored(self):
         runs = [{"name": "Toobit Low-Timeframe Candle Archive", "event": "schedule", "head_branch": "feature/test", "status": "completed", "conclusion": "success", "created_at": self.now.isoformat()}]
