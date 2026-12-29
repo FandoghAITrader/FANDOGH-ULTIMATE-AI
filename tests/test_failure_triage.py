@@ -3,6 +3,7 @@ import os
 import sys
 import unittest
 import zipfile
+import zlib
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
@@ -61,6 +62,17 @@ class FailureTriageTests(unittest.TestCase):
             excerpt = failure_triage.fetch_failed_job_log_excerpt("owner/repo", jobs, "token")
         self.assertLessEqual(len(excerpt.encode("utf-8")), failure_triage.MAX_TOTAL_LOG_BYTES)
         self.assertLessEqual(mocked.call_count, failure_triage.MAX_LOG_JOBS)
+
+    def test_corrupt_compressed_log_data_fails_closed(self):
+        valid_zip = io.BytesIO()
+        with zipfile.ZipFile(valid_zip, "w") as archive:
+            archive.writestr("log.txt", "test")
+        with patch.object(failure_triage, "urlopen", return_value=io.BytesIO(valid_zip.getvalue())), \
+             patch.object(failure_triage.zipfile, "ZipFile", side_effect=zlib.error("bad deflate stream")):
+            excerpt = failure_triage.fetch_failed_job_log_excerpt(
+                "owner/repo", [{"id": 9, "conclusion": "failure"}], "token"
+            )
+        self.assertEqual(excerpt, "")
 
     def test_log_archive_download_is_bounded(self):
         response = io.BytesIO(b"x" * (failure_triage.MAX_LOG_ARCHIVE_BYTES + 1))
