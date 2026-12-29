@@ -1023,6 +1023,48 @@ def _same_candle_time(left, right):
     )
 
 
+def select_best_four_hour_candidate(candidates):
+    """
+    Select one globally best 4h candidate across BTC and XAU.
+
+    The scheduled four-hour dispatcher intentionally considers only the
+    already-approved 4h analysis stream. Existing analysis/instrument/risk
+    validators remain authoritative; this selector never lowers their gates.
+    """
+    eligible = []
+    minimum_score = DAILY_TIMEFRAME_MINIMUM_SCORES["4h"]
+
+    for candidate in candidates or []:
+        if not isinstance(candidate, dict):
+            continue
+        if candidate.get("market") not in ("BTC/USD", "XAU/USD"):
+            continue
+        if str(candidate.get("timeframe") or "").strip().lower() != "4h":
+            continue
+        if candidate.get("signal") not in ("LONG", "SHORT"):
+            continue
+
+        raw_score = candidate.get("quality_score")
+        if isinstance(raw_score, bool):
+            continue
+        try:
+            score = float(raw_score)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not math.isfinite(score) or not minimum_score <= score <= 100.0:
+            continue
+
+        eligible.append((score, candidate))
+
+    eligible.sort(key=lambda item: (
+        -item[0],
+        str(item[1].get("market", "")),
+        str(item[1].get("signal", "")),
+        str(item[1].get("signal_candle_time", "")),
+    ))
+    return dict(eligible[0][1]) if eligible else None
+
+
 def register_approved_candidates(bot, candidates, now=None):
     """Register at most the highest-quality candidate per global UTC timeframe slot."""
     registered = []
@@ -1721,6 +1763,26 @@ def run_cycle():
                 "PAPER cycle produced no successful market/timeframe analysis; "
                 "marking the workflow failed instead of reporting a false green run."
             )
+
+        # The four-hour scheduled workflow asks for exactly one global winner.
+        # Only the already-approved 4h stream competes; the normal cycle remains
+        # unchanged when this explicit environment flag is absent.
+        if os.getenv("FANDOGH_BEST_SIGNAL_ONLY", "").strip() == "1":
+            best_candidate = select_best_four_hour_candidate(candidates)
+            if best_candidate is None:
+                candidates = []
+                logger.info(
+                    "FOUR_HOUR_BEST_SIGNAL | no eligible 4h candidate; "
+                    "no Telegram signal will be fabricated."
+                )
+            else:
+                candidates = [best_candidate]
+                logger.info(
+                    "FOUR_HOUR_BEST_SIGNAL | selected market=%s direction=%s score=%s",
+                    best_candidate.get("market"),
+                    best_candidate.get("signal"),
+                    best_candidate.get("quality_score"),
+                )
 
         # Each market is independent: deliver every approved candidate.
         if candidates:

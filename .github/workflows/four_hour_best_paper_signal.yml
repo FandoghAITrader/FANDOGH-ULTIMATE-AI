@@ -1,0 +1,80 @@
+name: FANDOGH Four-Hour Best PAPER Signal
+
+on:
+  schedule:
+    - cron: "17 */4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fandogh-four-hour-best-paper-signal
+  cancel-in-progress: false
+
+jobs:
+  best-paper-signal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Fetch encrypted active PAPER state
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch origin paper-state
+          mkdir -p .paper-state
+          git show origin/paper-state:performance.json.enc > .paper-state/performance.json.enc
+          git show origin/paper-state:report_state.json.enc > .paper-state/report_state.json.enc
+          if git cat-file -e origin/paper-state:opportunities.json.enc 2>/dev/null; then
+            git show origin/paper-state:opportunities.json.enc > .paper-state/opportunities.json.enc
+          fi
+
+      - name: Restore encrypted PAPER state
+        env:
+          PAPER_STATE_ENCRYPTION_KEY: ${{ secrets.PAPER_STATE_ENCRYPTION_KEY }}
+        run: python state_store.py restore --encrypted-dir .paper-state
+
+      - name: Run one-winner four-hour PAPER analysis
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.CHAT_ID }}
+          FANDOGH_BEST_SIGNAL_ONLY: "1"
+        run: python run_cycle.py
+
+      - name: Encrypt updated PAPER state
+        env:
+          PAPER_STATE_ENCRYPTION_KEY: ${{ secrets.PAPER_STATE_ENCRYPTION_KEY }}
+        run: python state_store.py encrypt --output-dir .paper-state
+
+      - name: Persist encrypted PAPER state
+        shell: bash
+        run: |
+          set -euo pipefail
+          git worktree add /tmp/fandogh-paper-state origin/paper-state
+          cp .paper-state/performance.json.enc /tmp/fandogh-paper-state/performance.json.enc
+          cp .paper-state/report_state.json.enc /tmp/fandogh-paper-state/report_state.json.enc
+          cp .paper-state/opportunities.json.enc /tmp/fandogh-paper-state/opportunities.json.enc
+          git -C /tmp/fandogh-paper-state config user.name "github-actions[bot]"
+          git -C /tmp/fandogh-paper-state config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C /tmp/fandogh-paper-state add performance.json.enc report_state.json.enc opportunities.json.enc
+          if ! git -C /tmp/fandogh-paper-state diff --cached --quiet; then
+            git -C /tmp/fandogh-paper-state commit -m "Persist four-hour PAPER cycle state"
+            git -C /tmp/fandogh-paper-state push origin HEAD:paper-state
+          else
+            echo "Encrypted PAPER state is unchanged."
+          fi
