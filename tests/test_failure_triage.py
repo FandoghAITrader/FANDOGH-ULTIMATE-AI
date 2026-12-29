@@ -30,6 +30,15 @@ class FailureTriageTests(unittest.TestCase):
         ]
         self.assertEqual([r["id"] for r in failure_triage.select_failed_runs(runs, self.now)], [1])
 
+    def test_expected_sentinel_failure_is_excluded_from_triage(self):
+        run = {
+            "id": 777, "name": "FANDOGH Sentinel Failure Handoff E2E",
+            "event": "workflow_dispatch", "head_branch": "main",
+            "status": "completed", "conclusion": "failure",
+            "created_at": (self.now - timedelta(minutes=1)).isoformat(),
+        }
+        self.assertEqual(failure_triage.select_failed_runs([run], self.now), [])
+
     def test_failed_job_summary_handles_malformed_api_shapes(self):
         for payload in (None, [], {}, {"jobs": None}, {"jobs": "not-a-list"},
                         {"jobs": [None, "bad", {"conclusion": "failure", "steps": None},
