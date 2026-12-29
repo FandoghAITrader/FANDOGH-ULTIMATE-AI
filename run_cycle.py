@@ -7,7 +7,7 @@ import tempfile
 from datetime import datetime, timezone
 
 from ultimate_ai import UltimateAI, fetch_market_data
-from market_data import INTERVALS, TIMEFRAME_MAX_AGE_MINUTES
+from market_data import EXPECTED_PERPETUAL_SYMBOLS, INTERVALS, TIMEFRAME_MAX_AGE_MINUTES
 from indicators import TechnicalIndicators
 from opportunity_engine import OpportunityEngine
 from paper_report import PaperPerformanceReporter
@@ -19,6 +19,36 @@ from instrument_review_diagnostics import audit_instrument_consistency
 logger = logging.getLogger("FANDOGH_CYCLE")
 
 STATE_FILE = "report_state.json"
+
+
+def has_valid_perpetual_market_data(market, item):
+    """Fail closed unless the payload identifies the exact approved Toobit USDT perpetual."""
+    if not isinstance(item, dict) or item.get("status") != "OK":
+        return False
+
+    expected_symbol = EXPECTED_PERPETUAL_SYMBOLS.get(market)
+    if expected_symbol is None:
+        return False
+
+    if (
+        item.get("data_source") != "TOOBIT_PERPETUAL"
+        or item.get("source_symbol") != expected_symbol
+    ):
+        return False
+
+    rules = item.get("trading_rules")
+    if not isinstance(rules, dict) or rules.get("instrument_type") != "USDT_PERPETUAL":
+        return False
+
+    multiplier = rules.get("contract_multiplier")
+    if isinstance(multiplier, bool) or multiplier is None:
+        return False
+    try:
+        multiplier = float(multiplier)
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+    return math.isfinite(multiplier) and multiplier > 0
 
 
 def load_report_state():
@@ -153,8 +183,10 @@ def timestamp_sort_key(value):
         return float("-inf")
 
 
-def latest_market_price(item, bot, now_ms=None):
-    """Return a price only when its source candle is demonstrably fresh and closed."""
+def latest_market_price(item, bot, now_ms=None, *, market=None):
+    """Return a fresh closed-candle price; validate contract identity when market is supplied."""
+    if market is not None and not has_valid_perpetual_market_data(market, item):
+        return None, None
     if not isinstance(item, dict) or item.get("status") != "OK":
         return None, None
 
@@ -280,6 +312,12 @@ def market_summary(market, item, bot):
             else "داده معتبر دریافت نشد"
         )
         return f"📊 {market}\nوضعیت: {error}"
+
+    if not has_valid_perpetual_market_data(market, item):
+        return (
+            f"📊 {market}\n"
+            "وضعیت: منبع یا مشخصات قرارداد دائمی مجاز Toobit تأیید نشد."
+        )
 
     try:
         candles = bot.normalize_candles(item.get("candles"))
@@ -492,7 +530,7 @@ def monitoring_report(bot, market_results):
         )
 
         item = market_results.get(market, {})
-        current, current_candle = latest_market_price(item, bot)
+        current, current_candle = latest_market_price(item, bot, market=market)
 
         if status == "REVIEW_REQUIRED":
             evaluation_status = str(
@@ -1583,6 +1621,19 @@ def run_cycle():
             if not isinstance(item, dict) or item.get("status") != "OK":
                 market_status.append(
                     f"❌ {market}: داده معتبر در دسترس نیست."
+                )
+                continue
+
+            if not has_valid_perpetual_market_data(market, item):
+                market_status.append(
+                    f"⛔ {market}: منبع یا مشخصات قرارداد دائمی مجاز Toobit تأیید نشد؛ "
+                    "تحلیل و ارزیابی PAPER برای این بازار متوقف شد."
+                )
+                logger.error(
+                    "Rejected market input: market=%s source=%s symbol=%s",
+                    market,
+                    item.get("data_source"),
+                    item.get("source_symbol"),
                 )
                 continue
 
