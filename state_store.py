@@ -189,6 +189,8 @@ def transactional_write_files(payloads):
     entries = []
     journal = _transaction_journal_path(directory)
     journal_published = False
+    journal_removal_started = False
+    preserve_backups = False
     committed = False
 
     try:
@@ -245,25 +247,38 @@ def transactional_write_files(payloads):
 
         # The durable journal is the commit boundary. Remove it and sync the
         # directory before deleting backups, so a crash cannot lose recovery.
+        journal_removal_started = True
         journal.unlink()
         fsync_directory(directory)
         journal_published = False
         committed = True
 
     except Exception as exc:
+        # atomic_write may replace the journal and then fail while syncing the
+        # directory. Detect the published journal even if the call never returned.
+        journal_published = journal_published or journal.is_file()
+        if journal_removal_started and not journal.exists():
+            # The journal unlink may not be durable. Keep backups so a journal
+            # that reappears after a power loss can still be replayed safely.
+            preserve_backups = True
+            raise RuntimeError(
+                "State transaction commit status is uncertain; recovery backups "
+                "were preserved because journal removal could not be confirmed durable."
+            ) from exc
         if journal_published:
             try:
                 recover_interrupted_transaction(directory)
                 journal_published = False
             except Exception as recovery_exc:
+                preserve_backups = True
                 raise RuntimeError(
                     "State transaction failed; recovery backups were preserved and "
                     "the journal remains available for safe recovery."
                 ) from recovery_exc
-        raise exc
+        raise
 
     finally:
-        if committed or not journal_published:
+        if committed or (not journal_published and not preserve_backups):
             for path in list(staged.values()) + [
                 item for item in backups.values() if item is not None
             ]:
@@ -275,6 +290,11 @@ def transactional_write_files(payloads):
 
 def restore_state(encrypted_dir):
     encrypted_dir = Path(encrypted_dir)
+
+    # Recover interrupted writes before either source or destination state is read.
+    recover_interrupted_transaction(Path.cwd())
+    if encrypted_dir.is_dir():
+        recover_interrupted_transaction(encrypted_dir)
 
     if not encrypted_dir.is_dir():
         print("No encrypted state branch found; migration mode.")
@@ -342,6 +362,9 @@ def restore_state(encrypted_dir):
 
 def encrypt_state(output_dir):
     output_dir = Path(output_dir)
+
+    # A previous interrupted restore may have left plaintext state partially replaced.
+    recover_interrupted_transaction(Path.cwd())
     cipher = get_cipher()
 
     expected_types = {
