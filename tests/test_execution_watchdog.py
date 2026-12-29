@@ -286,7 +286,7 @@ class ExecutionWatchdogTests(unittest.TestCase):
         runs = [{
             "name": "Toobit Perpetual Order Book Archive", "event": "schedule",
             "head_branch": "main", "status": "completed", "conclusion": "success",
-            "created_at": (self.now - timedelta(minutes=10)).isoformat(), "id": 401,
+            "created_at": (self.now - timedelta(minutes=5)).isoformat(), "id": 401,
         }]
         self.assertIsNone(evaluate_orderbook_archive_health(runs, self.now))
 
