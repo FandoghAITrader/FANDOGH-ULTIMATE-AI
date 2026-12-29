@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
+import zlib
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(
@@ -47,6 +48,18 @@ class ExecutionWatchdogTests(unittest.TestCase):
             excerpt = fetch_failed_job_log_excerpt("owner/repo", jobs, "token")
         self.assertLessEqual(len(excerpt.encode("utf-8")), MAX_TOTAL_LOG_BYTES)
         self.assertLessEqual(mocked.call_count, 20)
+
+    def test_watchdog_corrupt_compressed_log_data_fails_closed(self):
+        from unittest.mock import patch
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("log.txt", "test")
+        with patch("execution_watchdog.urlopen", return_value=io.BytesIO(buffer.getvalue())), \
+             patch("execution_watchdog.zipfile.ZipFile", side_effect=zlib.error("bad deflate stream")):
+            excerpt = fetch_failed_job_log_excerpt(
+                "owner/repo", [{"id": 11, "conclusion": "failure"}], "token"
+            )
+        self.assertEqual(excerpt, "")
 
     def test_watchdog_log_extraction_rejects_oversized_archive(self):
         from unittest.mock import patch
