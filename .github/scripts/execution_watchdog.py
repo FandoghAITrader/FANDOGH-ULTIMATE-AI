@@ -307,6 +307,9 @@ def eligible_archive_retry(run, now=None):
         return False
     if run.get("event") != "schedule" or run.get("head_branch") != "main":
         return False
+    run_id = run.get("id")
+    if not isinstance(run_id, int) or isinstance(run_id, bool) or run_id <= 0:
+        return False
     if run.get("status") != "completed":
         return False
     if run.get("conclusion") not in {"failure", "timed_out"}:
