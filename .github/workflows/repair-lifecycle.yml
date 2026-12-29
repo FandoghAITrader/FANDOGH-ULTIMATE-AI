@@ -4,7 +4,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_run:
-    workflows: ["FANDOGH Execution Watchdog"]
+    workflows: ["FANDOGH Execution Watchdog", "FANDOGH Sentinel Failure Handoff E2E"]
     types: [completed]
   workflow_dispatch:
     inputs:
