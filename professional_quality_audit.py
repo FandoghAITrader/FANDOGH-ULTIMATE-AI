@@ -89,6 +89,7 @@ def audit_repository(root: str | Path) -> dict:
     # 3. Sentinel: orchestration is deliberately gated; synthetic failure E2E still matters.
     repair = content(".github/scripts/repair_lifecycle.py")
     repair_workflow = content(".github/workflows/repair-lifecycle.yml")
+    sentinel_e2e_test = content("tests/test_sentinel_failure_handoff_e2e.py")
     sentinel_evidence = []
     sentinel_gaps = []
     if repair and repair_workflow:
@@ -101,8 +102,12 @@ def audit_repository(root: str | Path) -> dict:
             sentinel_evidence.append("Coordinator documents that it does not apply source patches")
     else:
         sentinel_gaps.append("Guarded repair coordinator or workflow is missing")
-    sentinel_gaps.append("Run a controlled synthetic failure with a bounded artifact to prove producer-to-consumer failure-path E2E")
-    pillars["sentinel_repair"] = _pillar("GUARDED_E2E_PENDING" if sentinel_evidence else "MISSING", sentinel_evidence, sentinel_gaps)
+    if sentinel_e2e_test and "test_sentinel_failure_handoff_e2e.py" in repair_workflow:
+        sentinel_evidence.append("Synthetic failure evidence-to-diagnosis-to-human-gate E2E test is wired into the lifecycle workflow")
+    else:
+        sentinel_gaps.append("Synthetic failure handoff E2E test is missing from the lifecycle workflow")
+    sentinel_gaps.append("A controlled GitHub workflow_run failure with artifact upload/download remains unverified; the synthetic test does not prove live event handoff")
+    pillars["sentinel_repair"] = _pillar("SYNTHETIC_E2E_COVERED_HANDOFF_PENDING" if sentinel_evidence else "MISSING", sentinel_evidence, sentinel_gaps)
 
     # 4. Historical validity: no-lookahead tests do not guarantee sufficient history.
     history_evidence = []
