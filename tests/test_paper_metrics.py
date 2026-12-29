@@ -235,6 +235,51 @@ class PaperMetricsTests(unittest.TestCase):
         self.assertGreater(net["slippage_cost"], 0)
         self.assertLess(net["net_r"], 2.0)
 
+    def test_btc_net_metrics_use_lot_valid_partial_quantities(self):
+        record = make_record()
+        record["position_size"] = {
+            "quantity": 3001.0,
+            "quantity_unit": "CONTRACTS",
+            "underlying_quantity": 3.001,
+            "contract_multiplier": 0.001,
+            "contract_quantity_step": 0.1,
+            "underlying_step_size": 0.0001,
+            "min_underlying_quantity": 0.0001,
+            "symbol": "BTC-SWAP-USDT",
+            "estimated_stop_loss": 15.005,
+            "instrument_type": "USDT_PERPETUAL",
+        }
+        record["cost_model"] = {
+            "fee_rate": 0.001,
+            "slippage_bps": 0,
+            "source": "TEST_EXPLICIT_CONFIG",
+        }
+        record["funding_included"] = True
+        record["funding_pnl"] = 0.0
+        net = PaperMetrics.trade_net_metrics(record)
+        self.assertIsNotNone(net)
+        self.assertAlmostEqual(net["gross_pnl"], 30.01)
+
+    def test_btc_net_metrics_withhold_when_lot_metadata_is_missing(self):
+        record = make_record()
+        record["position_size"] = {
+            "quantity": 3000.0,
+            "quantity_unit": "CONTRACTS",
+            "underlying_quantity": 3.0,
+            "contract_multiplier": 0.001,
+            "symbol": "BTC-SWAP-USDT",
+            "estimated_stop_loss": 15.0,
+            "instrument_type": "USDT_PERPETUAL",
+        }
+        record["cost_model"] = {
+            "fee_rate": 0.001,
+            "slippage_bps": 10,
+            "source": "TEST_EXPLICIT_CONFIG",
+        }
+        record["funding_included"] = True
+        record["funding_pnl"] = 0.0
+        self.assertIsNone(PaperMetrics.trade_net_metrics(record))
+
     def test_btc_and_xau_legacy_records_without_instrument_type_are_not_reported_as_net(self):
         for market in ("BTC/USD", "XAU/USD"):
             record = make_record()
