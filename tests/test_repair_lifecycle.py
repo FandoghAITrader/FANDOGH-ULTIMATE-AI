@@ -87,7 +87,7 @@ class RepairLifecycleTests(unittest.TestCase):
                 self.assertEqual(report["stages"][1]["status"], "blocked")
 
     def test_changed_file_paths_reject_traversal_absolute_and_malformed_values(self):
-        for paths in ("src/engine.py", None, ["../outside.py"], ["/etc/passwd"],
+        for paths in ("src/engine.py", None, ["./"], ["../outside.py"], ["/etc/passwd"],
                       ["C:\\Windows\\system32"], ["src/../secrets/token"],
                       ["bad" + chr(0) + "path"], [None]):
             with self.subTest(paths=paths):
