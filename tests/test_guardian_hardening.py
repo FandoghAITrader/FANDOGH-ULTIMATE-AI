@@ -116,7 +116,7 @@ class GuardianHardeningTests(unittest.TestCase):
             {"name": "Toobit Perpetual Order Book Archive", "status": "completed",
              "conclusion": "failure", "created_at": (now - timedelta(minutes=90)).isoformat()},
             {"name": "FANDOGH Sentinel Failure Handoff E2E", "event": "workflow_dispatch",
-             "status": "completed", "conclusion": "failure",
+             "head_branch": "main", "status": "completed", "conclusion": "failure",
              "created_at": (now - timedelta(minutes=10)).isoformat()},
         ]
         risk = assess_operational_risk(runs, now=now)
