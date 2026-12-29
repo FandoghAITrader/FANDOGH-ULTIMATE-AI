@@ -37,7 +37,11 @@ def has_valid_perpetual_market_data(market, item):
         return False
 
     rules = item.get("trading_rules")
-    if not isinstance(rules, dict) or rules.get("instrument_type") != "USDT_PERPETUAL":
+    if (
+        not isinstance(rules, dict)
+        or rules.get("symbol") != expected_symbol
+        or rules.get("instrument_type") != "USDT_PERPETUAL"
+    ):
         return False
 
     multiplier = rules.get("contract_multiplier")
