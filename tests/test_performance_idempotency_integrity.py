@@ -218,5 +218,66 @@ class PerformanceIdempotencyIntegrityTests(unittest.TestCase):
         )
 
 
+    def production_report(self):
+        return {
+            "market": "BTC/USD",
+            "signal": "LONG",
+            "strategy": "CONCURRENCY_TEST",
+            "risk": {
+                "entry": 100.0,
+                "stop_loss": 95.0,
+                "take_profits": [105.0, 110.0, 115.0],
+                "position_size": {
+                    "quantity": 10.0,
+                    "quantity_unit": "CONTRACTS",
+                    "underlying_quantity": 0.01,
+                    "contract_multiplier": 0.001,
+                    "symbol": "BTC-SWAP-USDT",
+                    "instrument_type": "USDT_PERPETUAL",
+                    "sizing_mode": "PAPER_ONLY_EXCHANGE_RULES",
+                    "estimated_stop_loss": 5.0,
+                    "risk_budget": 5.0,
+                },
+            },
+            "aggregate_risk_cap": 100.0,
+            "quality_score": 90.0,
+            "timeframe": "15m",
+            "signal_candle_time": "2026-12-29T12:00:00+00:00",
+            "market_context": {
+                "data_source": "TOOBIT_PERPETUAL",
+                "contract_symbol": "BTC-SWAP-USDT",
+                "instrument_type": "USDT_PERPETUAL",
+                "contract_multiplier": 0.001,
+            },
+            "enforce_market_uniqueness": True,
+        }
+
+    def test_concurrent_engine_instances_register_only_one_active_market_signal(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        first = PerformanceEngine(self.filename)
+        second = PerformanceEngine(self.filename)
+        report = self.production_report()
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [
+                executor.submit(first.register_signal, report),
+                executor.submit(second.register_signal, report),
+            ]
+            results = [future.result(timeout=10) for future in futures]
+
+        registered = [value for value in results if value is not None]
+        rejected = [value for value in results if value is None]
+        self.assertEqual(len(registered), 1)
+        self.assertEqual(len(rejected), 1)
+
+        restored = PerformanceEngine(self.filename)
+        self.assertIsNone(restored.load_error)
+        self.assertEqual(len(restored.records), 1)
+        self.assertEqual(restored.records[0]["market"], "BTC/USD")
+        self.assertEqual(restored.records[0]["status"], "OPEN")
+
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
