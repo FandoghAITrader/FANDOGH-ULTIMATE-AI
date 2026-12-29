@@ -53,7 +53,7 @@ The read-only audit currently records the existence of several mature building b
 
 It also deliberately keeps the following open:
 - Code and test coverage do not prove a profitable statistical edge.
-- The current walk-forward cost outputs disclose that funding is not included; complete net PnL must remain withheld until funding is incorporated.
+- Historical funding is integrated through exact settlement-time mark-price checks and fail-closed ambiguity handling. Net PnL is reported only when the funding history and every required settlement mark are complete; the remaining execution-cost gap is depth impact and validation of fee/slippage assumptions against real fills.
 - The public order-book depth quantity unit is not verified, so depth-impact estimates must remain withheld.
 - A controlled Sentinel failure-path E2E run remains required.
 - Legacy Spot history files exist in the repository and must be traced before deletion.
