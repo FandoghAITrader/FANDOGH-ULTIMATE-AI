@@ -319,6 +319,7 @@ def build_repair_evidence_envelope(incident, run, jobs=()):
         "incident": {
             "kind": str(incident.get("kind") or "workflow_failure")[:100],
             "run_id": run_id,
+            "conclusion": run.get("conclusion"),
             "detail": str(incident.get("detail") or "")[:2000],
             "diagnosis": incident.get("diagnosis") if isinstance(incident.get("diagnosis"), dict) else {},
         },
