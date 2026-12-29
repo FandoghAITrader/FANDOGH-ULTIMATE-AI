@@ -39,9 +39,10 @@ class ExecutionWatchdogTests(unittest.TestCase):
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
             for index in range(40):
-                archive.writestr(f"log-{index}.txt", ("evidence-" * 6000).encode())
+                archive.writestr(f"{index}_Run_tests.txt", ("evidence-" * 6000).encode())
         response = io.BytesIO(buffer.getvalue())
-        jobs = [{"id": index + 1, "name": "failed", "conclusion": "failure"}
+        jobs = [{"id": index + 1, "name": "failed", "conclusion": "failure",
+                 "steps": [{"name": "Run tests", "conclusion": "failure"}]}
                 for index in range(20)]
         from unittest.mock import patch
         with patch("execution_watchdog.urlopen", return_value=response) as mocked:
@@ -53,11 +54,12 @@ class ExecutionWatchdogTests(unittest.TestCase):
         from unittest.mock import patch
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w") as archive:
-            archive.writestr("log.txt", "test")
+            archive.writestr("0_Run_tests.txt", "test")
         with patch("execution_watchdog.urlopen", return_value=io.BytesIO(buffer.getvalue())), \
              patch("execution_watchdog.zipfile.ZipFile", side_effect=zlib.error("bad deflate stream")):
             excerpt = fetch_failed_job_log_excerpt(
-                "owner/repo", [{"id": 11, "conclusion": "failure"}], "token"
+                "owner/repo", [{"id": 11, "conclusion": "failure",
+                 "steps": [{"name": "Run tests", "conclusion": "failure"}]}], "token"
             )
         self.assertEqual(excerpt, "")
 
@@ -66,7 +68,8 @@ class ExecutionWatchdogTests(unittest.TestCase):
         response = io.BytesIO(b"x" * (MAX_LOG_ARCHIVE_BYTES + 1))
         with patch("execution_watchdog.urlopen", return_value=response) as mocked:
             excerpt = fetch_failed_job_log_excerpt(
-                "owner/repo", [{"id": 10, "conclusion": "failure"}], "token"
+                "owner/repo", [{"id": 10, "conclusion": "failure",
+                 "steps": [{"name": "Run tests", "conclusion": "failure"}]}], "token"
             )
         self.assertEqual(excerpt, "")
         self.assertEqual(mocked.call_count, 1)
