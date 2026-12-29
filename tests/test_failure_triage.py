@@ -127,6 +127,31 @@ class FailureTriageTests(unittest.TestCase):
         self.assertIn("AssertionError", excerpt)
         self.assertNotIn("HTTP 429", excerpt)
 
+    def test_log_request_budget_counts_failed_download_attempts(self):
+        jobs = [{
+            "id": index + 1, "name": "failed", "conclusion": "failure",
+            "steps": [{"name": "Run tests", "conclusion": "failure"}],
+        } for index in range(30)]
+        with patch.object(failure_triage, "urlopen",
+                          side_effect=failure_triage.URLError("unavailable")) as mocked:
+            excerpt = failure_triage.fetch_failed_job_log_excerpt("owner/repo", jobs, "token")
+        self.assertEqual(excerpt, "")
+        self.assertEqual(mocked.call_count, failure_triage.MAX_LOG_JOBS)
+
+    def test_log_output_byte_cap_survives_invalid_utf8_expansion(self):
+        archive_buffer = io.BytesIO()
+        with zipfile.ZipFile(archive_buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            for index in range(10):
+                archive.writestr(f"{index}_Run_tests.txt", b"\\xff" * 32_000)
+        jobs = [{
+            "id": 800, "name": "tests", "conclusion": "failure",
+            "steps": [{"name": "Run tests", "conclusion": "failure"}],
+        }]
+        with patch.object(failure_triage, "urlopen",
+                          return_value=io.BytesIO(archive_buffer.getvalue())):
+            excerpt = failure_triage.fetch_failed_job_log_excerpt("owner/repo", jobs, "token")
+        self.assertLessEqual(len(excerpt.encode("utf-8")), failure_triage.MAX_TOTAL_LOG_BYTES)
+
     def test_log_archive_download_is_bounded(self):
         response = io.BytesIO(b"x" * (failure_triage.MAX_LOG_ARCHIVE_BYTES + 1))
         with patch.object(failure_triage, "urlopen", return_value=response) as mocked:
