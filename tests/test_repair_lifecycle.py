@@ -130,6 +130,25 @@ class RepairLifecycleTests(unittest.TestCase):
             payload = load_sentinel_incident(str(payload_path.relative_to(Path.cwd())))
             self.assertEqual(payload["run"]["id"], 88)
 
+    def test_sentinel_payload_loader_rejects_malformed_jobs_and_boolean_schema(self):
+        base = {
+            "schema_version": 1,
+            "incident": {"kind": "failed_run", "run_id": 90, "conclusion": "failure"},
+            "run": {"id": 90, "status": "completed", "conclusion": "failure"},
+            "jobs": None,
+            "log_excerpt": "",
+        }
+        with tempfile.TemporaryDirectory(dir=os.getcwd()) as folder:
+            payload_path = Path(folder) / "malformed.json"
+            payload_path.write_text(json.dumps(base), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                load_sentinel_incident(str(payload_path.relative_to(Path.cwd())))
+            base["schema_version"] = True
+            base["jobs"] = []
+            payload_path.write_text(json.dumps(base), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                load_sentinel_incident(str(payload_path.relative_to(Path.cwd())))
+
     def test_sentinel_payload_loader_rejects_mismatched_run_identity(self):
         with tempfile.TemporaryDirectory(dir=os.getcwd()) as folder:
             payload_path = Path(folder) / "mismatch.json"
