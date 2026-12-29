@@ -104,7 +104,8 @@ def build_repair_lifecycle(diagnosis=None, proposal=None, validation=None,
         "status": "passed" if proposal_ok else "blocked",
         "changed_files": paths,
         "reasons": proposal_reasons + ([] if proposal.get("patch_ref") else ["patch_reference_missing"]),
-        "detail": "A bounded candidate patch is identified; no patch is generated or applied by this coordinator.",
+        "detail": ("A bounded candidate patch is identified; no patch is generated or applied by this coordinator."
+                   if proposal_ok else "Proposal is blocked until evidence-backed diagnosis, a safe candidate diff, and a patch reference are available."),
     })
 
     test_results = validation.get("tests") if isinstance(validation.get("tests"), dict) else {}
@@ -247,14 +248,18 @@ def main():
                 "evidence": [type(exc).__name__],
                 "confidence": "low",
             }
+    pr_number = os.getenv("GITHUB_PR_NUMBER", "").strip()
+    pr_url = (
+        os.getenv("GITHUB_SERVER_URL", "https://github.com") + "/" +
+        os.getenv("GITHUB_REPOSITORY", "") + "/pull/" + pr_number
+        if pr_number.isdigit() else ""
+    )
     report = build_repair_lifecycle(
         diagnosis=diagnosis,
         proposal={"patch_ref": os.getenv("GITHUB_SHA", ""), "changed_files": changed, "diff": diff},
         validation={"tests": {name: tests_ok for name in REQUIRED_TESTS},
                     "diff_reviewed": os.getenv("FANDOGH_DIFF_REVIEWED") == "true"},
-        pull_request={"url": os.getenv("GITHUB_SERVER_URL", "https://github.com") + "/" +
-                      os.getenv("GITHUB_REPOSITORY", "") + "/pull/" +
-                      os.getenv("GITHUB_PR_NUMBER", ""), "base": "main", "merged": False},
+        pull_request={"url": pr_url, "base": "main", "merged": False},
     )
     report["candidate_diff_sha256"] = digest
     with open("repair-lifecycle-report.json", "w", encoding="utf-8") as handle:
