@@ -1,0 +1,54 @@
+name: FANDOGH Multi-AI Read-only Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: fandogh-multi-ai-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  independent-review:
+    # The workflow and script are checked out from the trusted base branch.
+    # PR contents are fetched only as a text diff and are never executed.
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout trusted base revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install review dependency
+        run: python -m pip install --disable-pip-version-check "requests>=2.33.0,<3.0.0"
+
+      - name: Run independent read-only reviews
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_EVENT_PATH: ${{ github.event_path }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ANTHROPIC_MODEL: ${{ vars.ANTHROPIC_MODEL }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+        run: python scripts/multi_ai_review.py
+
+      - name: Publish review report
+        uses: actions/upload-artifact@v4
+        with:
+          name: fandogh-multi-ai-review
+          path: multi_ai_review.md
+          if-no-files-found: error
+          retention-days: 14
