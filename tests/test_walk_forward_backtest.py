@@ -262,7 +262,9 @@ class WalkForwardBacktesterTests(unittest.TestCase):
     def test_perpetual_net_pnl_is_withheld_without_funding_data(self):
         costs = self.engine._trade_costs(
             "LONG", 100.0, [105.0, 110.0, 115.0],
-            {"underlying_quantity": 3.0},
+            {"quantity": 3.0, "contract_multiplier": 1.0,
+             "contract_quantity_step": 1.0, "underlying_step_size": 1.0,
+             "min_underlying_quantity": 1.0, "underlying_quantity": 3.0},
             {"fee_rate": 0.001, "slippage_bps": 10, "source": "TEST"},
             "USDT_PERPETUAL",
         )
