@@ -136,11 +136,17 @@ def _failed_step_labels(job):
     steps = job.get("steps", []) if isinstance(job, dict) else []
     if not isinstance(steps, list):
         return []
+    job_conclusion = job.get("conclusion")
+    eligible_step_conclusions = {"failure"}
+    if job_conclusion == "timed_out":
+        eligible_step_conclusions.add("cancelled")
+    elif job_conclusion == "action_required":
+        eligible_step_conclusions.add("action_required")
     return [
         _normalized_log_name(step.get("name"))
         for step in steps
         if isinstance(step, dict)
-        and step.get("conclusion") == "failure"
+        and step.get("conclusion") in eligible_step_conclusions
         and _normalized_log_name(step.get("name"))
     ]
 
