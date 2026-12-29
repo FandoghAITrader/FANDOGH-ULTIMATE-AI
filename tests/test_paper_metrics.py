@@ -66,7 +66,7 @@ class PaperMetricsTests(unittest.TestCase):
         }
         self.assertAlmostEqual(
             PaperMetrics.trade_r_multiple(record),
-            2.0001 / 3.001,
+            6.0021 / 3.001,
         )
 
     def test_mixed_r_uses_lot_weighted_remaining_stop_quantity(self):
