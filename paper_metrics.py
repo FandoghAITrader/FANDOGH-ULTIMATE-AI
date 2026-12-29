@@ -221,7 +221,15 @@ class PaperMetrics:
                     return None
 
                 remaining = sum(weights[highest:])
-                return realized - remaining
+                stop_fill = cls.number(record.get("exit_price"))
+                if stop_fill is None or stop_fill <= 0:
+                    stop_fill = stop
+                remaining_r = cls.directional_r(
+                    direction, entry, stop_fill, risk
+                )
+                if remaining_r is None:
+                    return None
+                return realized + remaining * remaining_r
 
             return None
 
@@ -389,7 +397,10 @@ class PaperMetrics:
 
         evaluation = str(record.get("evaluation_status", "")).upper()
         if evaluation == "STOP_LOSS_TOUCHED":
-            exit_prices = targets[:highest] + [stop]
+            stop_fill = cls.number(record.get("exit_price"))
+            if stop_fill is None or stop_fill <= 0:
+                stop_fill = stop
+            exit_prices = targets[:highest] + [stop_fill]
         elif evaluation == "TP3_TOUCHED" and highest == 3:
             exit_prices = targets
         elif evaluation == "MANUALLY_CLOSED" and highest < 3:
