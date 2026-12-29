@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: fandogh-four-hour-best-paper-signal
+  group: fandogh-paper-state
   cancel-in-progress: false
 
 jobs:
@@ -54,6 +54,7 @@ jobs:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           CHAT_ID: ${{ secrets.CHAT_ID }}
           FANDOGH_BEST_SIGNAL_ONLY: "1"
+          PAPER_DEFER_TELEGRAM_DELIVERY: "1"
         run: python run_cycle.py
 
       - name: Encrypt updated PAPER state
@@ -78,3 +79,11 @@ jobs:
           else
             echo "Encrypted PAPER state is unchanged."
           fi
+          git worktree remove --force /tmp/fandogh-paper-state
+
+      - name: Claim, publish, deliver, and publish notification outcomes
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.CHAT_ID }}
+          PAPER_STATE_ENCRYPTION_KEY: ${{ secrets.PAPER_STATE_ENCRYPTION_KEY }}
+        run: python durable_notification_dispatch.py

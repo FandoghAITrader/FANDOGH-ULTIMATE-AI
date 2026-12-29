@@ -38,7 +38,128 @@ def load_report_state():
             "Report state has an invalid structure; refusing to reset it."
         )
 
+    pending = data.get("pending_telegram_status", [])
+    if not isinstance(pending, list):
+        raise RuntimeError(
+            "Telegram status outbox has an invalid structure; refusing to reset it."
+        )
+    recovered = False
+    for item in pending:
+        if not isinstance(item, dict):
+            raise RuntimeError("Telegram status outbox contains an invalid item.")
+        if item.get("status") == "IN_FLIGHT":
+            item["status"] = "DELIVERY_UNKNOWN"
+            item["unknown_at"] = datetime.now(timezone.utc).isoformat()
+            recovered = True
+        elif item.get("status") not in ("PENDING", "DELIVERY_UNKNOWN", "SENT"):
+            raise RuntimeError("Telegram status outbox contains an unsupported status.")
+    if recovered:
+        save_report_state(data)
+
     return data
+
+
+def queue_deferred_status_notification(message, notification_id, kind, bucket=None):
+    """Persist a non-signal Telegram status message for post-checkpoint delivery."""
+    if not isinstance(message, str) or not message.strip():
+        raise ValueError("Deferred Telegram message must be non-empty")
+    if not isinstance(notification_id, str) or not notification_id.strip():
+        raise ValueError("Deferred Telegram notification ID is required")
+    if kind not in ("PERIODIC_REPORT", "WATCH_ONLY"):
+        raise ValueError("Unsupported deferred Telegram notification kind")
+
+    state = load_report_state()
+    pending = state.setdefault("pending_telegram_status", [])
+    if not isinstance(pending, list):
+        raise RuntimeError("Telegram status outbox has an invalid structure")
+    for item in pending:
+        if isinstance(item, dict) and item.get("notification_id") == notification_id:
+            return False
+
+    pending.append({
+        "notification_id": notification_id,
+        "kind": kind,
+        "bucket": bucket,
+        "message": message,
+        "status": "PENDING",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    })
+    # Keep a bounded audit trail without deleting unresolved deliveries.
+    if len(pending) > 1000:
+        terminal = [
+            item for item in pending
+            if isinstance(item, dict)
+            and item.get("status") in ("SENT", "DELIVERY_UNKNOWN")
+        ]
+        remove_count = min(len(pending) - 1000, len(terminal))
+        remove_ids = {
+            item.get("notification_id")
+            for item in terminal[:remove_count]
+        }
+        pending[:] = [
+            item for item in pending
+            if item.get("notification_id") not in remove_ids
+        ]
+    save_report_state(state)
+    return True
+
+
+def claim_deferred_status_notifications(state):
+    """Persist IN_FLIGHT before the durable state checkpoint and Telegram I/O."""
+    if not isinstance(state, dict):
+        raise ValueError("Report state must be a dictionary")
+    pending = state.setdefault("pending_telegram_status", [])
+    if not isinstance(pending, list):
+        raise RuntimeError("Telegram status outbox has an invalid structure")
+    claimed = 0
+    now = datetime.now(timezone.utc).isoformat()
+    for item in pending:
+        if isinstance(item, dict) and item.get("status") == "PENDING":
+            item["status"] = "IN_FLIGHT"
+            item["attempted_at"] = now
+            claimed += 1
+    if claimed:
+        save_report_state(state)
+    return claimed
+
+
+def deliver_claimed_status_notifications(telegram, state):
+    """Deliver only status messages whose IN_FLIGHT claim was already published."""
+    if not isinstance(state, dict):
+        raise ValueError("Report state must be a dictionary")
+    pending = state.get("pending_telegram_status", [])
+    if not isinstance(pending, list):
+        raise RuntimeError("Telegram status outbox has an invalid structure")
+    result = {"sent": 0, "unknown": 0}
+    now = datetime.now(timezone.utc).isoformat()
+    for item in pending:
+        if not isinstance(item, dict) or item.get("status") != "IN_FLIGHT":
+            continue
+        notification_id = item.get("notification_id")
+        message = item.get("message")
+        if not isinstance(notification_id, str) or not notification_id or not isinstance(message, str) or not message:
+            item["status"] = "DELIVERY_UNKNOWN"
+            item["unknown_at"] = now
+            result["unknown"] += 1
+            continue
+        try:
+            sent = bool(telegram.send_status(message))
+        except Exception:
+            logger.exception("Deferred Telegram status delivery outcome is ambiguous: %s", notification_id)
+            sent = False
+        if sent:
+            item["status"] = "SENT"
+            item["sent_at"] = now
+            result["sent"] += 1
+            if item.get("kind") == "PERIODIC_REPORT" and isinstance(item.get("bucket"), str):
+                state["last_report_bucket"] = item["bucket"]
+                state["last_report_sent_at"] = now
+        else:
+            item["status"] = "DELIVERY_UNKNOWN"
+            item["unknown_at"] = now
+            result["unknown"] += 1
+    save_report_state(state)
+    return result
 
 
 def save_report_state(state):
@@ -870,6 +991,16 @@ def send_periodic_report(bot, market_results, now=None, state=None):
         return False
 
     message = build_live_monitor_report(bot, market_results)
+    if os.getenv("PAPER_DEFER_TELEGRAM_DELIVERY", "").strip() == "1":
+        queue_deferred_status_notification(
+            message,
+            f"PERIODIC_REPORT:{bucket}",
+            "PERIODIC_REPORT",
+            bucket=bucket,
+        )
+        logger.info("Two-hour Telegram report queued for durable post-checkpoint delivery: %s", bucket)
+        return True
+
     delivered = bot.telegram.send_status(message)
 
     if not delivered:
@@ -995,6 +1126,18 @@ def _send_watch_only_candidate(bot, candidate, reason):
         f"علت: {reason}\n"
         "این سطوح صرفاً برای پایش‌اند؛ ورود خودکار یا رزرو بودجه انجام نشده است."
     )
+    if os.getenv("PAPER_DEFER_TELEGRAM_DELIVERY", "").strip() == "1":
+        import hashlib
+        notification_id = "WATCH_ONLY:" + hashlib.sha256(message.encode("utf-8")).hexdigest()
+        try:
+            queue_deferred_status_notification(
+                message, notification_id, "WATCH_ONLY"
+            )
+            return True
+        except Exception:
+            logger.exception("Could not queue WATCH ONLY Telegram notification")
+            return False
+
     try:
         return bool(sender(message))
     except Exception:
@@ -1191,7 +1334,8 @@ def register_approved_candidates(bot, candidates, now=None):
                         "این فرصت فقط برای پایش گزارش می‌شود و معامله جدیدی ثبت نمی‌شود.",
                     ):
                         _audit_candidate_selection(
-                            bot, watch_candidate, "WATCH_ONLY_SENT",
+                            bot, watch_candidate,
+                            "WATCH_ONLY_QUEUED" if os.getenv("PAPER_DEFER_TELEGRAM_DELIVERY", "").strip() == "1" else "WATCH_ONLY_SENT",
                             "Best validated candidate surfaced while the global PAPER timeframe slot was occupied",
                             rank,
                         )
@@ -1374,12 +1518,14 @@ def register_approved_candidates(bot, candidates, now=None):
             if not already_sent:
                 if _send_watch_only_candidate(bot, watch_candidate, watch_reason):
                     _audit_candidate_selection(
-                        bot, watch_candidate, "WATCH_ONLY_SENT",
-                        "Best validated candidate sent as non-trading WATCH ONLY alert",
+                        bot, watch_candidate,
+                        "WATCH_ONLY_QUEUED" if os.getenv("PAPER_DEFER_TELEGRAM_DELIVERY", "").strip() == "1" else "WATCH_ONLY_SENT",
+                        "Best validated candidate queued or sent as non-trading WATCH ONLY alert",
                         watch_rank,
                     )
                     logger.info(
-                        "WATCH ONLY opportunity delivered: timeframe=%s market=%s score=%.1f slot=%s",
+                        "WATCH ONLY opportunity %s: timeframe=%s market=%s score=%.1f slot=%s",
+                        "queued for durable delivery" if os.getenv("PAPER_DEFER_TELEGRAM_DELIVERY", "").strip() == "1" else "delivered",
                         timeframe, watch_candidate["market"],
                         float(watch_candidate["quality_score"]), current_slot,
                     )

@@ -1,5 +1,6 @@
 
 import logging
+import os
 import math
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
@@ -2350,41 +2351,79 @@ class UltimateAI:
 
         return message
 
-    def deliver_pending_notifications(self):
-
-        # Persist an IN_FLIGHT claim before Telegram I/O. On process restart,
-        # unresolved claims become DELIVERY_UNKNOWN and are never auto-retried.
+    def claim_pending_notifications(self, strict=False):
+        """Persist every eligible signal/event claim before any network I/O."""
+        claimed_signals = 0
+        claimed_events = 0
         try:
             signal_records = self.performance.records_snapshot()
-            if not isinstance(signal_records, (list, tuple)):
-                signal_records = list(getattr(self.performance, "records", []))
         except Exception:
             logger.exception("Could not read pending PAPER signal notifications")
+            if strict:
+                raise
             signal_records = []
 
         for snapshot in signal_records:
             if not isinstance(snapshot, dict) or snapshot.get("notification_status") != "PENDING":
                 continue
             if snapshot.get("mode") != "PAPER_ONLY":
-                logger.warning(
-                    "Skipping non-PAPER or unlabelled signal notification #%s",
-                    snapshot.get("id"),
-                )
                 continue
             signal_id = snapshot.get("id")
             try:
-                claimed = self.performance.claim_signal_notification(signal_id)
+                if self.performance.claim_signal_notification(signal_id):
+                    claimed_signals += 1
             except Exception:
-                logger.exception("Could not persist delivery claim for signal #%s; not sending", signal_id)
+                logger.exception("Could not persist delivery claim for signal #%s", signal_id)
+                if strict:
+                    raise
+
+        try:
+            pending_events = self.performance.pending_event_notifications()
+            modes = {
+                item.get("id"): item.get("mode")
+                for item in self.performance.records_snapshot()
+                if isinstance(item, dict)
+            }
+        except Exception:
+            logger.exception("Could not read pending performance notifications")
+            if strict:
+                raise
+            pending_events = []
+            modes = {}
+
+        for event in pending_events:
+            notification_id = event.get("notification_id")
+            if modes.get(event.get("signal_id")) != "PAPER_ONLY":
                 continue
-            if not claimed:
+            if not isinstance(notification_id, str) or not notification_id:
+                continue
+            try:
+                if self.performance.claim_event_notification(notification_id):
+                    claimed_events += 1
+            except Exception:
+                logger.exception("Could not persist delivery claim for event %s", notification_id)
+                if strict:
+                    raise
+
+        return {"signals": claimed_signals, "events": claimed_events}
+
+    def deliver_claimed_notifications(self):
+        """Send only claims already persisted as IN_FLIGHT by the caller."""
+        delivered_signals = 0
+        delivered_events = 0
+        try:
+            signal_records = self.performance.records_snapshot()
+        except Exception:
+            logger.exception("Could not read claimed PAPER signal notifications")
+            signal_records = []
+
+        for record in signal_records:
+            if not isinstance(record, dict) or record.get("notification_status") != "IN_FLIGHT":
+                continue
+            if record.get("mode") != "PAPER_ONLY":
                 continue
 
-            record = next((item for item in self.performance.records if item.get("id") == signal_id), None)
-            if not isinstance(record, dict):
-                logger.error("Claimed signal #%s is missing from memory", signal_id)
-                continue
-
+            signal_id = record.get("id")
             direction = record.get("direction")
             message = {
                 "market": record.get("market"),
@@ -2419,54 +2458,62 @@ class UltimateAI:
                     logger.exception("Could not persist DELIVERY_UNKNOWN for signal #%s", signal_id)
                 continue
             try:
-                if not self.performance.mark_signal_notification_sent(signal_id):
+                if self.performance.mark_signal_notification_sent(signal_id):
+                    delivered_signals += 1
+                else:
                     logger.error("Signal #%s was sent but SENT state could not be confirmed", signal_id)
             except Exception:
                 logger.exception("Signal #%s may have been delivered but SENT persistence failed; automatic retry disabled", signal_id)
 
         try:
-            pending_events = self.performance.pending_event_notifications()
+            records = self.performance.records_snapshot()
         except Exception:
-            logger.exception("Could not read pending performance notifications")
-            return
+            logger.exception("Could not read claimed performance event notifications")
+            records = []
 
-        for event in pending_events:
-            notification_id = event.get("notification_id")
-            message = self.format_performance_event(event)
-            if not isinstance(notification_id, str) or not notification_id:
-                logger.warning("Skipping performance event without notification ID")
+        for record in records:
+            if not isinstance(record, dict) or record.get("mode") != "PAPER_ONLY":
                 continue
-            if not message:
-                logger.warning("Unknown performance event type for notification %s: %s", notification_id, event.get("event"))
-                continue
-            try:
-                claimed = self.performance.claim_event_notification(notification_id)
-            except Exception:
-                logger.exception("Could not persist delivery claim for event %s; not sending", notification_id)
-                continue
-            if not claimed:
-                continue
-            try:
-                sent = bool(self.telegram.send_status(message))
-            except Exception:
-                logger.exception("Telegram outcome is ambiguous for event %s; automatic retry disabled", notification_id)
+            for event in record.get("pending_events", []):
+                if not isinstance(event, dict) or event.get("notification_status") != "IN_FLIGHT":
+                    continue
+                notification_id = event.get("notification_id")
+                message = self.format_performance_event(event)
+                if not isinstance(notification_id, str) or not notification_id or not message:
+                    continue
                 try:
-                    self.performance.mark_event_notification_unknown(notification_id)
+                    sent = bool(self.telegram.send_status(message))
                 except Exception:
-                    logger.exception("Could not persist DELIVERY_UNKNOWN for event %s", notification_id)
-                continue
-            if not sent:
-                logger.warning("Telegram did not confirm event %s; automatic retry disabled", notification_id)
+                    logger.exception("Telegram outcome is ambiguous for event %s; automatic retry disabled", notification_id)
+                    try:
+                        self.performance.mark_event_notification_unknown(notification_id)
+                    except Exception:
+                        logger.exception("Could not persist DELIVERY_UNKNOWN for event %s", notification_id)
+                    continue
+                if not sent:
+                    logger.warning("Telegram did not confirm event %s; automatic retry disabled", notification_id)
+                    try:
+                        self.performance.mark_event_notification_unknown(notification_id)
+                    except Exception:
+                        logger.exception("Could not persist DELIVERY_UNKNOWN for event %s", notification_id)
+                    continue
                 try:
-                    self.performance.mark_event_notification_unknown(notification_id)
+                    if self.performance.mark_event_notification_sent(notification_id):
+                        delivered_events += 1
+                    else:
+                        logger.error("Event %s was sent but SENT state could not be confirmed", notification_id)
                 except Exception:
-                    logger.exception("Could not persist DELIVERY_UNKNOWN for event %s", notification_id)
-                continue
-            try:
-                if not self.performance.mark_event_notification_sent(notification_id):
-                    logger.error("Event %s was sent but SENT state could not be confirmed", notification_id)
-            except Exception:
-                logger.exception("Event %s may have been delivered but SENT persistence failed; automatic retry disabled", notification_id)
+                    logger.exception("Event %s may have been delivered but SENT persistence failed; automatic retry disabled", notification_id)
+
+        return {"signals": delivered_signals, "events": delivered_events}
+
+    def deliver_pending_notifications(self):
+        """Convenience path for local runs; GitHub workflow defers delivery until claims are published."""
+        if os.getenv("PAPER_DEFER_TELEGRAM_DELIVERY", "").strip() == "1":
+            logger.info("Telegram delivery deferred until the durable state checkpoint is published")
+            return
+        self.claim_pending_notifications()
+        self.deliver_claimed_notifications()
 
     def capture_rejected_opportunity_forward_data(self, market_results, completed_before_ms):
         """Feed only completed Toobit perpetual 1h/4h candles into rejected-setup replay."""
