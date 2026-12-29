@@ -34,6 +34,7 @@ The audit is read-only. It reports evidence and unresolved gates; it does not co
 5. **Strategy independence and signal quality**
    - Emit leave-one-strategy-out score ablation after raw strategy analysis and again after regime weighting; this is diagnostic metadata only and never changes signal approval. Add feature-family correlation, historical replay and performance attribution as the next evidence layer.
    - Avoid counting correlated EMA, RSI, MACD, stochastic, and trend features as independent confirmations.
+- Run pairwise-complete Pearson and Spearman diagnostics on aligned feature series (minimum sample gate, missing-value handling, constant-feature withholding, and a high-correlation review threshold); never auto-adjust signal weights from correlation alone.
    - Report results by market regime and strategy, including rejected/WAIT signals.
    - Exit: documented ablation results and stable out-of-sample performance after removing redundant inputs.
 
