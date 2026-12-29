@@ -41,6 +41,9 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
                 "run: test_sentinel_failure_handoff_e2e.py\n"
             ),
             "tests/test_sentinel_failure_handoff_e2e.py": "# synthetic e2e test\n",
+            ".github/scripts/synthetic_incident_producer.py": "# bounded fixture\n",
+            "tests/test_synthetic_incident_producer.py": "# producer tests\n",
+            ".github/workflows/sentinel-failure-handoff-e2e.yml": "name: FANDOGH Sentinel Failure Handoff E2E\n",
             "strategy_engine.py": "# strategies\n",
             "strategy_regime_engine.py": "# regimes\n",
             "strategy_ablation.py": "def evaluate_strategy_ablation(): pass\n",
@@ -100,6 +103,14 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
         self.assertTrue(any(
             "Pearson/Spearman" in evidence
             for evidence in report["pillars"]["strategy_independence"]["evidence"]
+        ))
+        self.assertEqual(
+            report["pillars"]["sentinel_repair"]["status"],
+            "LIVE_HANDOFF_DISPATCH_PENDING",
+        )
+        self.assertTrue(any(
+            "Manual-only synthetic failure producer" in evidence
+            for evidence in report["pillars"]["sentinel_repair"]["evidence"]
         ))
         self.assertTrue(any(
             "Historical funding is integrated" in evidence
