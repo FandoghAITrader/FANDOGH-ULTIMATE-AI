@@ -8,16 +8,21 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
 BLOCKED_PATH_PARTS = {".env", "secrets", "credentials", "live_trading", "exchange_orders", "spot", "spot_" + "data"}
 BLOCKED_SUFFIXES = {".pem", ".key", ".p12", ".pfx"}
-BLOCKED_MARKERS = (
-    "create_" + "order(", "place_" + "order(", "cancel_" + "order(", "modify_" + "order(",
-    "enable_live_" + "trading", "live_" + "trading = true", "live_" + "mode = true",
-    "/api/v1/" + "order", "spot_" + "market", "spot_" + "data",
+UNSAFE_DIFF_PATTERNS = (
+    ("order_api_call", re.compile(r"\\b(?:create|place|cancel|modify)_order\\s*\\(")),
+    ("enable_live_trading", re.compile(r"\\benable_live_trading\\b")),
+    ("live_trading_enabled", re.compile(r"\\blive_trading\\s*=\\s*true\\b")),
+    ("live_mode_enabled", re.compile(r"\\blive_mode\\s*=\\s*true\\b")),
+    ("order_api_endpoint", re.compile(r"/api/v1/order")),
+    ("spot_market", re.compile(r"(?<![a-z0-9_])" + "spot" + "_" + "market" + r"(?![a-z0-9_])")),
+    ("spot_data", re.compile(r"(?<![a-z0-9_])" + "spot" + "_" + "data" + r"(?![a-z0-9_])")),
 )
 REQUIRED_TESTS = ("focused", "regression", "full_suite", "security")
 MAX_DIFF_CHARS = 500_000
@@ -97,14 +102,8 @@ def build_repair_lifecycle(diagnosis=None, proposal=None, validation=None,
     if len(diff) > MAX_DIFF_CHARS:
         diff_reasons.append("diff_too_large")
     lower_diff = diff.lower()
-    for marker in BLOCKED_MARKERS:
-        if marker == ("spot_" + "data"):
-            import re
-            token_pattern = r"(?<![a-z0-9_])" + "spot" + "_" + "data" + r"(?![a-z0-9_])"
-            matched = re.search(token_pattern, lower_diff) is not None
-        else:
-            matched = marker in lower_diff
-        if matched:
+    for marker, pattern in UNSAFE_DIFF_PATTERNS:
+        if pattern.search(lower_diff):
             diff_reasons.append("unsafe_execution_marker:" + marker)
     if not paths:
         diff_reasons.append("no_changed_files")
