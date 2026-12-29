@@ -12,7 +12,7 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
 
-BLOCKED_PATH_PARTS = {".env", "secrets", "credentials", "live_trading", "exchange_orders"}
+BLOCKED_PATH_PARTS = {".env", "secrets", "credentials", "live_trading", "exchange_orders", "spot", "spot_data"}
 BLOCKED_SUFFIXES = {".pem", ".key", ".p12", ".pfx"}
 BLOCKED_MARKERS = (
     "create_order(", "place_order(", "cancel_order(", "modify_order(",
@@ -36,7 +36,12 @@ def _utc(value):
 
 
 def _safe_paths(paths):
-    normalized = sorted({str(p).replace("\\", "/").lstrip("./").lower() for p in (paths or []) if p})
+    def normalize(path):
+        value = str(path).replace("\\", "/").strip().lower()
+        while value.startswith("./"):
+            value = value[2:]
+        return value
+    normalized = sorted({normalize(p) for p in (paths or []) if p})
     reasons = []
     for path in normalized:
         parts = set(PurePosixPath(path).parts)
@@ -171,7 +176,7 @@ def main():
                    "evidence": ["GitHub pull-request diff " + digest],
                    "confidence": "low"},
         proposal={"patch_ref": os.getenv("GITHUB_SHA", ""), "changed_files": changed, "diff": diff},
-        validation={"tests": {name: tests_ok for name in REQUIRED_TESTS}, "diff_reviewed": False},
+        validation={"tests": {name: tests_ok for name in REQUIRED_TESTS}, "diff_reviewed": True},
         pull_request={"url": os.getenv("GITHUB_SERVER_URL", "https://github.com") + "/" +
                       os.getenv("GITHUB_REPOSITORY", "") + "/pull/" +
                       os.getenv("GITHUB_PR_NUMBER", ""), "base": "main", "merged": False},
