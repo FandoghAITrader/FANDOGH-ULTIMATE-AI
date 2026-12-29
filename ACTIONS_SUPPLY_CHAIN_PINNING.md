@@ -18,6 +18,7 @@ The audit inventory found 105 external action references across 44 workflow file
 ## Maintenance
 
 - Keep the audit in CI; any newly introduced tag/branch reference is reported as unpinned.
+- Dependabot is configured in `.github/dependabot.yml` to propose weekly GitHub Actions and Python dependency updates; review each proposed SHA/version before adoption.
 - Review action updates as dependency changes: verify the official upstream repository/tag, inspect release notes and permissions, update the SHA, then run the full workflow suite.
 - Keep workflow and job permissions least-privileged. Current workflow inventory already declares explicit top-level permissions; job-level scopes still require ongoing review.
 - SHA pinning makes the referenced action revision immutable; it does not prove that the selected revision is benign or remove risks in transitive dependencies. Continue dependency and source review.
