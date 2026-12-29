@@ -1484,6 +1484,7 @@ class PerformanceEngine:
                         if self.valid_number(result.get("net_pnl_after_funding"))
                         else None
                     ),
+                    "costs": copy.deepcopy(costs) if base_costs_available else None,
                     "funding_error": (
                         str(result.get("funding_error"))
                         if result.get("funding_error") is not None else None
