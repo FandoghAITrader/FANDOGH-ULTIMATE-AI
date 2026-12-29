@@ -26,6 +26,12 @@ class LatestMarketPriceFreshnessTests(unittest.TestCase):
         return {
             "status": "OK",
             "main_interval": interval,
+            "data_source": "TOOBIT_PERPETUAL",
+            "source_symbol": "BTC-SWAP-USDT",
+            "trading_rules": {
+                "instrument_type": "USDT_PERPETUAL",
+                "contract_multiplier": 1,
+            },
             "candles": candles,
         }
 
@@ -65,6 +71,16 @@ class LatestMarketPriceFreshnessTests(unittest.TestCase):
         item["candles"][-1]["close"] = float("nan")
         self.assertEqual(
             latest_market_price(item, self.Bot(), now_ms=self.NOW_MS),
+            (None, None),
+        )
+
+    def test_wrong_contract_is_rejected_when_market_is_supplied(self):
+        item = self.item()
+        item["data_source"] = "TOOBIT_SPOT"
+        self.assertEqual(
+            latest_market_price(
+                item, self.Bot(), now_ms=self.NOW_MS, market="BTC/USD"
+            ),
             (None, None),
         )
 
