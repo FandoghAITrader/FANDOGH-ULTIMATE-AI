@@ -48,6 +48,17 @@ def validate_state_file(path, expected_type):
         )
 
 
+def fsync_directory(directory):
+    """Persist directory-entry changes after atomic replacements on POSIX."""
+    directory = Path(directory)
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    descriptor = os.open(str(directory), flags)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
 def atomic_write(path, content):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -68,6 +79,7 @@ def atomic_write(path, content):
             os.fsync(file.fileno())
 
         os.replace(temporary_path, path)
+        fsync_directory(path.parent)
 
     finally:
         if temporary_path and temporary_path.exists():
@@ -122,6 +134,7 @@ def transactional_write_files(payloads):
         for destination, staged_path in staged.items():
             os.replace(staged_path, destination)
             replaced.append(destination)
+            fsync_directory(destination.parent)
 
     except Exception as exc:
         rollback_errors = []
@@ -133,6 +146,7 @@ def transactional_write_files(payloads):
                 else:
                     os.replace(backup, destination)
                     backups[destination] = None
+                fsync_directory(destination.parent)
             except OSError as rollback_exc:
                 rollback_errors.append(
                     f"{destination}: {rollback_exc.__class__.__name__}"
