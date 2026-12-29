@@ -21,6 +21,10 @@ WATCHED = {
     "Toobit Archive Integrity Audit": 26 * 60 * 60,
 }
 WORKFLOW_EVENTS = {
+    # The watchdog separately monitors scheduled cadence. Sentinel must inspect
+    # the latest actual collection, including a safe manual recovery dispatch,
+    # so it can validate that run's quality artifact instead of stale evidence.
+    "Toobit Perpetual Order Book Archive": {"schedule", "workflow_dispatch"},
     "Toobit Archive Integrity Audit": {"schedule", "workflow_run"},
 }
 USER_AGENT = "FANDOGH-SENTINEL-X"
