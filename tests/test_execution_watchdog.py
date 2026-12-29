@@ -63,6 +63,24 @@ class ExecutionWatchdogTests(unittest.TestCase):
             )
         self.assertEqual(excerpt, "")
 
+    def test_watchdog_log_extraction_ignores_successful_step_logs(self):
+        archive_buffer = io.BytesIO()
+        with zipfile.ZipFile(archive_buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("0_Set_up_job.txt", "HTTP 429 rate limit")
+            archive.writestr("1_Run_tests.txt", "AssertionError: expected value")
+        jobs = [{
+            "id": 701, "name": "tests", "conclusion": "failure",
+            "steps": [
+                {"name": "Set up job", "conclusion": "success"},
+                {"name": "Run tests", "conclusion": "failure"},
+            ],
+        }]
+        with patch("execution_watchdog.urlopen",
+                   return_value=io.BytesIO(archive_buffer.getvalue())):
+            excerpt = fetch_failed_job_log_excerpt("owner/repo", jobs, "token")
+        self.assertIn("AssertionError", excerpt)
+        self.assertNotIn("HTTP 429", excerpt)
+
     def test_watchdog_log_extraction_rejects_oversized_archive(self):
         from unittest.mock import patch
         response = io.BytesIO(b"x" * (MAX_LOG_ARCHIVE_BYTES + 1))
