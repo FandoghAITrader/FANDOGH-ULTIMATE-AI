@@ -29,7 +29,11 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
                 "diff_reviewed = True\n"
                 '"""never writes source patches"""\n'
             ),
-            ".github/workflows/repair-lifecycle.yml": "on:\n  workflow_run:\n",
+            ".github/workflows/repair-lifecycle.yml": (
+                "on:\n  workflow_run:\n"
+                "run: test_sentinel_failure_handoff_e2e.py\n"
+            ),
+            "tests/test_sentinel_failure_handoff_e2e.py": "# synthetic e2e test\n",
             "strategy_engine.py": "# strategies\n",
             "strategy_regime_engine.py": "# regimes\n",
             "market_data.py": (
