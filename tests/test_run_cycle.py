@@ -244,5 +244,61 @@ class PortfolioRiskTelemetryTests(unittest.TestCase):
         self.assertIsNone(log_portfolio_risk_snapshot(bot))
 
 
+
+class PerpetualMarketInputGateTests(unittest.TestCase):
+    def setUp(self):
+        from run_cycle import has_valid_perpetual_market_data
+        self.validate = has_valid_perpetual_market_data
+
+    @staticmethod
+    def valid_item(symbol="BTC-SWAP-USDT", source="TOOBIT_PERPETUAL",
+                   instrument_type="USDT_PERPETUAL", multiplier=1):
+        return {
+            "status": "OK",
+            "data_source": source,
+            "source_symbol": symbol,
+            "trading_rules": {
+                "instrument_type": instrument_type,
+                "contract_multiplier": multiplier,
+            },
+        }
+
+    def test_accepts_exact_btc_perpetual_contract(self):
+        self.assertTrue(self.validate("BTC/USD", self.valid_item()))
+
+    def test_accepts_exact_xau_perpetual_contract(self):
+        self.assertTrue(self.validate(
+            "XAU/USD", self.valid_item(symbol="XAU-SWAP-USDT", multiplier="1")
+        ))
+
+    def test_rejects_spot_source(self):
+        self.assertFalse(self.validate(
+            "BTC/USD", self.valid_item(source="TOOBIT_SPOT")
+        ))
+
+    def test_rejects_cross_market_contract_symbol(self):
+        self.assertFalse(self.validate(
+            "BTC/USD", self.valid_item(symbol="XAU-SWAP-USDT")
+        ))
+
+    def test_rejects_wrong_instrument_type(self):
+        self.assertFalse(self.validate(
+            "BTC/USD", self.valid_item(instrument_type="SPOT")
+        ))
+
+    def test_rejects_missing_or_invalid_contract_multiplier(self):
+        for multiplier in (None, 0, -1, float("nan"), True, "invalid"):
+            with self.subTest(multiplier=multiplier):
+                self.assertFalse(self.validate(
+                    "BTC/USD", self.valid_item(multiplier=multiplier)
+                ))
+
+    def test_rejects_unknown_market_and_non_ok_payload(self):
+        self.assertFalse(self.validate("ETH/USD", self.valid_item()))
+        invalid = self.valid_item()
+        invalid["status"] = "ERROR"
+        self.assertFalse(self.validate("BTC/USD", invalid))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
