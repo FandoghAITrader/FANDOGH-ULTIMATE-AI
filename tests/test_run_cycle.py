@@ -6,6 +6,7 @@ from run_cycle import (
     build_cycle_health_summary,
     log_portfolio_risk_snapshot,
     register_approved_candidates,
+    finalize_cycle,
     save_performance_state_or_fail,
 )
 
@@ -23,6 +24,34 @@ class PerformancePersistenceSafetyTests(unittest.TestCase):
         performance.save.side_effect = OSError("disk unavailable")
         save_performance_state_or_fail(performance, exception_active=True)
         performance.save.assert_called_once_with()
+
+
+class CycleFinalizationTests(unittest.TestCase):
+    def test_telegram_is_closed_even_when_performance_save_fails(self):
+        bot = Mock()
+        bot.performance.save.side_effect = OSError("disk unavailable")
+
+        with self.assertRaisesRegex(RuntimeError, "refusing a successful cycle"):
+            finalize_cycle(bot)
+
+        bot.telegram.close.assert_called_once_with()
+
+    def test_telegram_is_closed_when_an_existing_error_is_active(self):
+        bot = Mock()
+        bot.performance.save.side_effect = OSError("disk unavailable")
+
+        finalize_cycle(bot, exception_active=True)
+
+        bot.performance.save.assert_called_once_with()
+        bot.telegram.close.assert_called_once_with()
+
+    def test_saved_performance_is_not_saved_twice_but_transport_is_closed(self):
+        bot = Mock()
+
+        finalize_cycle(bot, performance_saved_before_report=True)
+
+        bot.performance.save.assert_not_called()
+        bot.telegram.close.assert_called_once_with()
 
 
 class CycleHealthSummaryTests(unittest.TestCase):
