@@ -44,6 +44,18 @@ def audit_repository(root: str | Path) -> dict:
     def content(path: str) -> str:
         return _read(root / path)
 
+    def json_content(path: str):
+        raw = content(path)
+        if not raw:
+            return None
+        try:
+            value = json.loads(raw)
+        except (TypeError, ValueError):
+            return None
+        return value if isinstance(value, dict) else None
+
+    market_history_report = json_content("archive_integrity_report.json")
+    orderbook_report = json_content("orderbook_archive_quality_report.json")
     pillars = {}
 
     # 1. Statistical evidence: implementation is not the same as a validated edge.
@@ -90,6 +102,22 @@ def audit_repository(root: str | Path) -> dict:
             cost_gaps.append("Historical funding settlement integration was not found in the PAPER runner")
     else:
         cost_gaps.append("Execution cost model is missing or not connected to walk-forward")
+    if isinstance(orderbook_report, dict):
+        orderbook_status = str(orderbook_report.get("overall_status") or "UNKNOWN")
+        orderbook_markets = orderbook_report.get("markets", [])
+        cost_evidence.append("Latest archived order-book audit status: " + orderbook_status)
+        for item in orderbook_markets if isinstance(orderbook_markets, list) else []:
+            if not isinstance(item, dict):
+                continue
+            market_name = str(item.get("market") or "unknown")
+            market_status = str(item.get("status") or "UNKNOWN")
+            if market_status != "FRESH_AND_REGULAR":
+                cost_gaps.append(
+                    f"Archived order-book sampling for {market_name} is {market_status}; "
+                    "do not use it for depth-impact or fill claims"
+                )
+    else:
+        cost_gaps.append("Current order-book archive quality report was not supplied to this audit")
     cost_gaps.append("Depth impact remains withheld until Toobit depth quantity units are authoritatively verified")
     cost_gaps.append("Top-of-book observations are not fills; validate conservative slippage assumptions and fee-tier provenance against independent evidence")
     pillars["execution_costs"] = _pillar("PARTIAL" if cost_evidence else "MISSING", cost_evidence, cost_gaps)
@@ -143,7 +171,35 @@ def audit_repository(root: str | Path) -> dict:
         history_evidence.append("Target-specific Toobit Futures archive integrity and 16d/60d/90d coverage audit is automated")
     if history_gate and history_gate_test and "check_backtest_archive_readiness.py" in content(".github/workflows/paper-walk-forward-backtest.yml"):
         history_evidence.append("PAPER backtests are gated by tested, target-specific freshness and contiguous-coverage checks")
-    history_gaps.append("Latest archive artifact must confirm fresh contiguous coverage; a code audit cannot certify current data availability or the 90-day multi-regime holdout")
+    if isinstance(market_history_report, dict):
+        ready_targets = market_history_report.get("ready_targets", [])
+        history_evidence.append(
+            "Latest local Futures archive audit: "
+            + str(market_history_report.get("overall_status") or "UNKNOWN")
+            + "; auxiliary targets ready: "
+            + ", ".join(str(item) for item in ready_targets)
+        )
+        for feed in market_history_report.get("feeds", []):
+            if not isinstance(feed, dict):
+                continue
+            history_evidence.append(
+                f'{feed.get("market", "unknown")} {feed.get("interval", "unknown")}: '
+                f'{feed.get("coverage_days", 0)} days, '
+                f'{feed.get("freshness_status", "UNKNOWN")} freshness, '
+                f'{feed.get("gap_count", 0)} gaps'
+            )
+        if not market_history_report.get("all_targets_ready", False):
+            pending = [
+                str(name) for name, result in (market_history_report.get("targets") or {}).items()
+                if isinstance(result, dict) and not result.get("auxiliary_archive_ready", False)
+            ]
+            history_gaps.append(
+                "Auxiliary history targets remain incomplete: "
+                + ", ".join(pending or ["90-day multi-regime holdout"])
+            )
+    else:
+        history_gaps.append("Latest Futures archive integrity report was not supplied; current contiguous coverage cannot be certified")
+    history_gaps.append("Auxiliary archive readiness is not a full historical backtest; main-timeframe history, funding completeness and out-of-sample results still require separate validation")
     pillars["historical_validation"] = _pillar("IMPLEMENTED_COVERAGE_PENDING" if history_evidence else "MISSING", history_evidence, history_gaps)
 
     # 5. Strategy independence: count strategy families, but do not assume independence.
@@ -243,6 +299,10 @@ def audit_repository(root: str | Path) -> dict:
             "legacy_spot_archive_file_count": len(spot_files),
             "legacy_spot_archive_sample": spot_files[:20],
             "potential_production_spot_references": production_refs,
+        },
+        "runtime_evidence": {
+            "market_history_archive": market_history_report,
+            "orderbook_archive": orderbook_report,
         },
         "safety": {
             "live_trading_enabled": False,
