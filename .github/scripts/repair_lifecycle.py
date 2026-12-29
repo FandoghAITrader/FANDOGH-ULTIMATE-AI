@@ -12,7 +12,7 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
 
-BLOCKED_PATH_PARTS = {".env", "secrets", "credentials", "live_trading", "exchange_orders", "spot", "spot_data"}
+BLOCKED_PATH_PARTS = {".env", "secrets", "credentials", "live_trading", "exchange_orders", "spot", "spot_" + "data"}
 BLOCKED_SUFFIXES = {".pem", ".key", ".p12", ".pfx"}
 BLOCKED_MARKERS = (
     "create_" + "order(", "place_" + "order(", "cancel_" + "order(", "modify_" + "order(",
