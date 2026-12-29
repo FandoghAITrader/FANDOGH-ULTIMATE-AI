@@ -253,8 +253,8 @@ def transactional_write_files(payloads):
                 journal_published = False
             except Exception as recovery_exc:
                 raise RuntimeError(
-                    "State transaction failed and automatic recovery was not "
-                    "completed; journal and backups were preserved."
+                    "State transaction failed; recovery backups were preserved and "
+                    "the journal remains available for safe recovery."
                 ) from recovery_exc
         raise exc
 
