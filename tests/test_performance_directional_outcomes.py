@@ -59,6 +59,7 @@ class PerformanceDirectionalOutcomesTests(unittest.TestCase):
             market=market,
             candles=[{
                 "time": created_ms + offset * 300000,
+                "open": 100,
                 "high": high,
                 "low": low,
             }],
