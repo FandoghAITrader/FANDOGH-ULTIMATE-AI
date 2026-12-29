@@ -86,27 +86,112 @@ def atomic_write(path, content):
             temporary_path.unlink()
 
 
-def transactional_write_files(payloads):
-    """
-    Replace a related set of files with rollback on ordinary write errors.
+def _transaction_journal_path(directory):
+    return Path(directory) / ".fandogh-state-transaction.json"
 
-    This protects against partial updates when an operation raises an
-    exception. It is not a crash-atomic multi-file transaction: an abrupt
-    process or machine failure between replacements can still interrupt it.
-    """
-    staged = {}
-    backups = {}
-    replaced = []
-    preserved_backups = set()
+
+def recover_interrupted_transaction(directory):
+    """Roll back an interrupted multi-file state transaction before reuse."""
+    directory = Path(directory).resolve()
+    journal = _transaction_journal_path(directory)
+    if not journal.is_file():
+        return False
 
     try:
-        for destination, content in payloads.items():
-            destination = Path(destination)
-            destination.parent.mkdir(parents=True, exist_ok=True)
+        manifest = json.loads(journal.read_text(encoding="utf-8"))
+        entries = manifest["entries"]
+        if manifest.get("version") != 1 or not isinstance(entries, list) or not entries:
+            raise ValueError("invalid transaction journal")
 
+        normalized = []
+        for entry in entries:
+            if not isinstance(entry, dict):
+                raise ValueError("invalid transaction entry")
+            target_name = entry.get("target")
+            stage_name = entry.get("stage")
+            backup_name = entry.get("backup")
+            existed = entry.get("existed")
+            names = (target_name, stage_name, backup_name)
+            if (
+                not isinstance(target_name, str)
+                or Path(target_name).name != target_name
+                or not isinstance(stage_name, str)
+                or Path(stage_name).name != stage_name
+                or (backup_name is not None and (
+                    not isinstance(backup_name, str)
+                    or Path(backup_name).name != backup_name
+                ))
+                or not isinstance(existed, bool)
+            ):
+                raise ValueError("unsafe transaction journal entry")
+            if existed and backup_name is None:
+                raise ValueError("missing required recovery backup")
+            normalized.append((target_name, stage_name, backup_name, existed))
+
+        # Roll back in reverse replacement order. Missing backups for files
+        # that existed before the transaction are treated as corruption.
+        for target_name, stage_name, backup_name, existed in reversed(normalized):
+            target = directory / target_name
+            stage = directory / stage_name
+            backup = directory / backup_name if backup_name else None
+            if existed:
+                if backup is not None and backup.is_file():
+                    os.replace(backup, target)
+                    fsync_directory(directory)
+                elif not target.is_file():
+                    raise RuntimeError(
+                        f"Cannot recover interrupted state transaction: {target_name}"
+                    )
+            else:
+                target.unlink(missing_ok=True)
+                fsync_directory(directory)
+
+            stage.unlink(missing_ok=True)
+            if backup is not None:
+                backup.unlink(missing_ok=True)
+
+        journal.unlink()
+        fsync_directory(directory)
+        return True
+    except Exception as exc:
+        raise RuntimeError(
+            "Interrupted PAPER state transaction could not be safely recovered; "
+            "original files were left protected. Inspect the transaction journal "
+            "and recovery backups."
+        ) from exc
+
+
+def transactional_write_files(payloads):
+    """
+    Replace a related set of files with a durable recovery journal.
+
+    All targets must share one directory. A journal is fsynced before the
+    first replacement; the next invocation rolls back an interrupted commit.
+    """
+    if not payloads:
+        return
+
+    destinations = [Path(path).resolve() for path in payloads]
+    parents = {path.parent for path in destinations}
+    if len(parents) != 1:
+        raise ValueError("Transactional state files must share one directory")
+
+    directory = parents.pop()
+    directory.mkdir(parents=True, exist_ok=True)
+    recover_interrupted_transaction(directory)
+
+    staged = {}
+    backups = {}
+    entries = []
+    journal = _transaction_journal_path(directory)
+    journal_published = False
+    committed = False
+
+    try:
+        for destination, content in zip(destinations, payloads.values()):
             with tempfile.NamedTemporaryFile(
                 mode="wb",
-                dir=destination.parent,
+                dir=directory,
                 prefix=destination.name + ".",
                 suffix=".stage",
                 delete=False,
@@ -114,12 +199,15 @@ def transactional_write_files(payloads):
                 file.write(content)
                 file.flush()
                 os.fsync(file.fileno())
-                staged[destination] = Path(file.name)
+                staged_path = Path(file.name)
+            staged[destination] = staged_path
 
-            if destination.exists():
+            backup_path = None
+            existed = destination.exists()
+            if existed:
                 with tempfile.NamedTemporaryFile(
                     mode="wb",
-                    dir=destination.parent,
+                    dir=directory,
                     prefix=destination.name + ".",
                     suffix=".backup",
                     delete=False,
@@ -127,58 +215,58 @@ def transactional_write_files(payloads):
                     file.write(destination.read_bytes())
                     file.flush()
                     os.fsync(file.fileno())
-                    backups[destination] = Path(file.name)
-            else:
-                backups[destination] = None
+                    backup_path = Path(file.name)
+            backups[destination] = backup_path
+            entries.append({
+                "target": destination.name,
+                "stage": staged_path.name,
+                "backup": backup_path.name if backup_path else None,
+                "existed": existed,
+            })
+
+        fsync_directory(directory)
+        atomic_write(
+            journal,
+            json.dumps(
+                {"version": 1, "entries": entries},
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8"),
+        )
+        journal_published = True
 
         for destination, staged_path in staged.items():
             os.replace(staged_path, destination)
-            replaced.append(destination)
-            fsync_directory(destination.parent)
+            fsync_directory(directory)
+
+        # The durable journal is the commit boundary. Remove it and sync the
+        # directory before deleting backups, so a crash cannot lose recovery.
+        journal.unlink()
+        fsync_directory(directory)
+        journal_published = False
+        committed = True
 
     except Exception as exc:
-        rollback_errors = []
-        for destination in reversed(replaced):
-            backup = backups[destination]
+        if journal_published:
             try:
-                if backup is None:
-                    destination.unlink(missing_ok=True)
-                else:
-                    os.replace(backup, destination)
-                    backups[destination] = None
-                fsync_directory(destination.parent)
-            except OSError as rollback_exc:
-                rollback_errors.append(
-                    f"{destination}: {rollback_exc.__class__.__name__}"
-                )
-
-        if rollback_errors:
-            preserved_backups = {
-                backups[destination]
-                for destination in replaced
-                if backups[destination] is not None
-                and any(
-                    item.startswith(f"{destination}:")
-                    for item in rollback_errors
-                )
-            }
-            raise RuntimeError(
-                "State restore failed and rollback was incomplete; "
-                "recovery backups were preserved: "
-                + ", ".join(rollback_errors)
-            ) from exc
-        raise
+                recover_interrupted_transaction(directory)
+                journal_published = False
+            except Exception as recovery_exc:
+                raise RuntimeError(
+                    "State transaction failed and automatic recovery was not "
+                    "completed; journal and backups were preserved."
+                ) from recovery_exc
+        raise exc
 
     finally:
-        temporary_paths = list(staged.values()) + [
-            path for path in backups.values()
-            if path is not None and path not in preserved_backups
-        ]
-        for temporary_path in temporary_paths:
-            try:
-                temporary_path.unlink(missing_ok=True)
-            except OSError:
-                pass
+        if committed or not journal_published:
+            for path in list(staged.values()) + [
+                item for item in backups.values() if item is not None
+            ]:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
 
 def restore_state(encrypted_dir):
