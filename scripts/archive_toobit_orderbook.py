@@ -121,12 +121,29 @@ def append_snapshot(root, snapshot):
     existing = {}
     if path.exists():
         with path.open("r", newline="", encoding="utf-8") as handle:
-            for row in csv.DictReader(handle):
-                existing[int(row["timestamp_ms"])] = row
+            reader = csv.DictReader(handle)
+            if tuple(reader.fieldnames or ()) != tuple(FIELDS):
+                raise ValueError(f"Invalid order-book archive header: {path}")
+            for row in reader:
+                row_timestamp = int(row["timestamp_ms"])
+                previous_row = existing.get(row_timestamp)
+                if previous_row is not None and any(
+                    str(previous_row[field]) != str(row[field]) for field in FIELDS
+                ):
+                    raise ValueError(
+                        "Conflicting duplicate order-book rows at identical exchange timestamp"
+                    )
+                existing[row_timestamp] = row
     previous = existing.get(timestamp)
     if previous is not None:
-        for field in ("best_bid", "best_ask", "mid_price", "spread_bps"):
-            if not math.isclose(float(previous[field]), float(snapshot[field]), rel_tol=1e-10, abs_tol=1e-10):
+        for field in FIELDS:
+            if field in ("timestamp_ms", "timestamp_utc", "market", "symbol"):
+                if str(previous[field]) != str(snapshot[field]):
+                    raise ValueError("Conflicting order-book snapshot at identical exchange timestamp")
+            elif field in ("best_bid", "best_ask", "mid_price", "spread_bps"):
+                if not math.isclose(float(previous[field]), float(snapshot[field]), rel_tol=1e-10, abs_tol=1e-10):
+                    raise ValueError("Conflicting order-book snapshot at identical exchange timestamp")
+            elif str(previous[field]) != str(snapshot[field]):
                 raise ValueError("Conflicting order-book snapshot at identical exchange timestamp")
         return {"status": "ALREADY_ARCHIVED", "path": str(path), "added": 0}
     existing[timestamp] = snapshot
