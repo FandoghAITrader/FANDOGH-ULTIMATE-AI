@@ -166,7 +166,7 @@ def audit_repository(root: str | Path) -> dict:
             action_refs.append(item)
             if not SHA_REF.match(ref):
                 unpinned.append(item)
-        if not re.search(r"^permissions:\s*(?:\n|$)", source, re.MULTILINE):
+        if not re.search(r"^permissions:[ \t]*(?:\r?\n|$)", source, re.MULTILINE):
             workflows_without_permissions.append(path)
     security_evidence = [
         f"Scanned {len(workflow_paths)} workflow files and {len(action_refs)} action references",
