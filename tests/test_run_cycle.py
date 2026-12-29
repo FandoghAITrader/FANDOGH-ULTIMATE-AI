@@ -5,6 +5,7 @@ from unittest.mock import Mock
 from run_cycle import (
     build_cycle_health_summary,
     log_portfolio_risk_snapshot,
+    monitoring_report,
     register_approved_candidates,
     finalize_cycle,
     save_performance_state_or_fail,
@@ -106,6 +107,21 @@ class CycleHealthSummaryTests(unittest.TestCase):
         self.assertIn("Overall status: **DEGRADED**", summary)
         self.assertIn("Funding reconciliation failures: **1**", summary)
 
+    def test_untrusted_market_error_cannot_inject_markdown_table_rows(self):
+        summary = build_cycle_health_summary(
+            {
+                "BTC/USD": {
+                    "status": "ERROR",
+                    "error": "timeout\\n| INJECTED | [click](https://example.invalid)",
+                },
+                "XAU/USD": {"status": "ERROR", "error": "unavailable"},
+            },
+            ["BTC/USD", "XAU/USD"],
+            analyzed_timeframes=0,
+        )
+        self.assertNotIn("\\n| INJECTED |", summary)
+        self.assertIn("timeout/ / INJECTED / [click](https://example.invalid)", summary)
+
     def test_both_markets_with_successful_analysis_are_healthy(self):
         summary = build_cycle_health_summary(
             {"BTC/USD": {"status": "OK"}, "XAU/USD": {"status": "OK"}},
@@ -161,6 +177,12 @@ class RegisterApprovedCandidatesTests(unittest.TestCase):
 
         self.assertEqual(result, [11])
         self.bot.register_and_send.assert_called_once_with(candidates[2])
+
+    def test_non_sequence_candidates_fail_closed(self):
+        for candidates in (None, {}, "not-a-candidate-list"):
+            with self.subTest(candidates=candidates):
+                self.assertEqual(register_approved_candidates(self.bot, candidates), [])
+        self.bot.register_and_send.assert_not_called()
 
     def test_empty_candidates_register_nothing(self):
         self.assertEqual(register_approved_candidates(self.bot, []), [])
@@ -239,6 +261,29 @@ class RegisterApprovedCandidatesTests(unittest.TestCase):
 
         self.assertEqual(result, [])
         bot.register_and_send.assert_not_called()
+
+
+class MonitoringReportCorruptRecordTests(unittest.TestCase):
+    def test_invalid_target_counter_does_not_abort_open_position_report(self):
+        bot = Mock()
+        bot.performance.records = [{
+            "id": "bad-counter",
+            "market": "BTC/USD",
+            "direction": "LONG",
+            "status": "OPEN",
+            "timeframe": "1h",
+            "entry": 100.0,
+            "stop_loss": 95.0,
+            "take_profits": [105.0, 110.0, 115.0],
+            "highest_target_hit": "not-an-integer",
+            "confidence": 80.0,
+            "position_size": {"risk_budget": 10.0},
+        }]
+        with patch("run_cycle.audit_instrument_consistency", return_value={"findings": []}):
+            report = monitoring_report(bot, {})
+
+        self.assertIn("سیگنال شماره #bad-counter", report)
+        self.assertIn("هنوز هدفی ثبت نشده", report)
 
 
 class PortfolioRiskTelemetryTests(unittest.TestCase):
