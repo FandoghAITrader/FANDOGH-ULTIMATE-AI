@@ -49,6 +49,12 @@ class RepairLifecycleTests(unittest.TestCase):
         self.assertEqual(report["stages"][1]["status"], "blocked")
         self.assertEqual(report["stages"][2]["status"], "blocked")
 
+    def test_validation_requires_explicit_diff_review_attestation(self):
+        validation = dict(self.validation, diff_reviewed=False)
+        report = build_repair_lifecycle(self.diagnosis, self.proposal, validation, self.pr, now=self.now)
+        self.assertEqual(report["stages"][2]["status"], "blocked")
+        self.assertIn("diff_review", report["stages"][2]["missing_or_failed_gates"])
+
     def test_missing_any_required_test_blocks_validation(self):
         for name in ("focused", "regression", "full_suite", "security"):
             with self.subTest(name=name):
