@@ -31,7 +31,7 @@ The audit is read-only. It reports evidence and unresolved gates; it does not co
    - Exit: documented 90-day-or-longer coverage where available, multi-regime evaluation, data-quality report, and reproducible artifacts. Insufficient source history must remain an explicit limitation.
 
 5. **Strategy independence and signal quality**
-   - Measure feature/strategy correlation and perform ablation tests, removing one feature family at a time.
+   - Emit leave-one-strategy-out score ablation after raw strategy analysis and again after regime weighting; this is diagnostic metadata only and never changes signal approval. Add feature-family correlation, historical replay and performance attribution as the next evidence layer.
    - Avoid counting correlated EMA, RSI, MACD, stochastic, and trend features as independent confirmations.
    - Report results by market regime and strategy, including rejected/WAIT signals.
    - Exit: documented ablation results and stable out-of-sample performance after removing redundant inputs.
