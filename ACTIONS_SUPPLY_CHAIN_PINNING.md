@@ -13,7 +13,7 @@ All external GitHub Actions in the current workflow inventory are pinned to immu
 | `actions/download-artifact` | `v4` | `d3f86a106a0bac45b974a628896c90dbdf5c8093` |
 | `actions/download-artifact` | `v8` | `9000827ccba6bdab643e8b6fd33ac0654aef8333` |
 
-The audit inventory found 105 external action references across 44 workflow files. The upgrade pins each reference while preserving its existing major release to avoid silently combining a supply-chain hardening change with an action-version migration.
+The latest seven-pillar audit found 113 external action references across 47 workflow files: 110 were already pinned to full 40-character commit SHAs and three mutable references remained in `.github/workflows/multi_ai_review.yml`. PR #344 replaces those final three references with the verified SHAs above. After that PR is merged and the audit is rerun, the expected inventory is 113 immutable references across 47 workflow files. Preserve each action's existing major release to avoid silently combining supply-chain hardening with an action-version migration.
 
 ## Maintenance
 
