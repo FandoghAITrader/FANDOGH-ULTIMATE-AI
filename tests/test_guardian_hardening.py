@@ -127,6 +127,7 @@ class GuardianHardeningTests(unittest.TestCase):
     def test_watchdog_retry_is_single_bounded_and_archive_only(self):
         now = datetime(2026, 12, 30, 12, 0, tzinfo=timezone.utc)
         allowed = {
+            "id": 123456,
             "name": "Toobit Perpetual Order Book Archive",
             "event": "schedule", "head_branch": "main",
             "status": "completed", "conclusion": "failure", "run_attempt": 1,
