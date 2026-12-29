@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: fandogh-four-hour-best-paper-signal
+  group: fandogh-paper-state
   cancel-in-progress: false
 
 jobs:
