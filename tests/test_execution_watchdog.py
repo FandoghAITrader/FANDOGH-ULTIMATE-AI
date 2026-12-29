@@ -1,8 +1,10 @@
+import io
 import json
 import os
 import sys
 import tempfile
 import unittest
+import zipfile
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(
@@ -25,10 +27,37 @@ from execution_watchdog import (
     build_repair_evidence_envelope,
     write_repair_evidence_envelope,
     redact_log_excerpt,
+    fetch_failed_job_log_excerpt,
+    MAX_TOTAL_LOG_BYTES,
+    MAX_LOG_ARCHIVE_BYTES,
 )
 
 
 class ExecutionWatchdogTests(unittest.TestCase):
+    def test_watchdog_log_extraction_enforces_aggregate_cap(self):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            for index in range(40):
+                archive.writestr(f"log-{index}.txt", ("evidence-" * 6000).encode())
+        response = io.BytesIO(buffer.getvalue())
+        jobs = [{"id": index + 1, "name": "failed", "conclusion": "failure"}
+                for index in range(20)]
+        from unittest.mock import patch
+        with patch("execution_watchdog.urlopen", return_value=response) as mocked:
+            excerpt = fetch_failed_job_log_excerpt("owner/repo", jobs, "token")
+        self.assertLessEqual(len(excerpt.encode("utf-8")), MAX_TOTAL_LOG_BYTES)
+        self.assertLessEqual(mocked.call_count, 20)
+
+    def test_watchdog_log_extraction_rejects_oversized_archive(self):
+        from unittest.mock import patch
+        response = io.BytesIO(b"x" * (MAX_LOG_ARCHIVE_BYTES + 1))
+        with patch("execution_watchdog.urlopen", return_value=response) as mocked:
+            excerpt = fetch_failed_job_log_excerpt(
+                "owner/repo", [{"id": 10, "conclusion": "failure"}], "token"
+            )
+        self.assertEqual(excerpt, "")
+        self.assertEqual(mocked.call_count, 1)
+
     def test_repair_evidence_envelope_requires_a_completed_failed_run(self):
         incident = {"kind": "workflow_failure", "run_id": 41, "conclusion": "failure", "detail": "test failure"}
         run = {"id": 41, "name": "FANDOGH ULTIMATE AI", "status": "completed", "conclusion": "failure"}
