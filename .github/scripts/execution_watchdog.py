@@ -23,6 +23,7 @@ WORKFLOW_FILE = "run.yml"
 ARCHIVE_WORKFLOW_NAME = "Toobit Low-Timeframe Candle Archive"
 ARCHIVE_WORKFLOW_FILE = "archive-toobit-history.yml"
 ARCHIVE_STALE_AFTER = timedelta(minutes=35)
+ARCHIVE_RECOVERY_COOLDOWN = timedelta(minutes=15)
 ORDERBOOK_WORKFLOW_NAME = "Toobit Perpetual Order Book Archive"
 ORDERBOOK_WORKFLOW_FILE = "archive-toobit-orderbook.yml"
 ORDERBOOK_STALE_AFTER = timedelta(minutes=20)
@@ -204,6 +205,34 @@ def evaluate_orderbook_archive_health(scheduled_runs, now=None):
         "url": latest.get("html_url") or f"https://github.com/{repo}/actions/workflows/{ORDERBOOK_WORKFLOW_FILE}",
         "detail": detail,
     }
+
+
+def should_dispatch_archive_recovery(runs, now=None):
+    """Throttle recovery dispatches and never overlap the read-only candle collector."""
+    now = now or datetime.now(timezone.utc)
+    candidates = [
+        item for item in (runs or [])
+        if item.get("name") == ARCHIVE_WORKFLOW_NAME
+        and item.get("event") in {"schedule", "workflow_dispatch"}
+        and item.get("head_branch", "main") == "main"
+    ]
+    candidates.sort(
+        key=lambda item: parse_timestamp(item.get("created_at"))
+        or datetime.min.replace(tzinfo=timezone.utc),
+        reverse=True,
+    )
+    latest = candidates[0] if candidates else None
+    if latest is None:
+        return True
+    if latest.get("status") in {"queued", "in_progress"}:
+        return False
+    created = parse_timestamp(latest.get("created_at"))
+    if created is None:
+        return True
+    age = now - created
+    if latest.get("conclusion") == "success" and age <= ARCHIVE_STALE_AFTER:
+        return False
+    return age >= ARCHIVE_RECOVERY_COOLDOWN
 
 
 def should_dispatch_orderbook_recovery(runs, now=None):
@@ -399,7 +428,7 @@ def issue_body(incident, incidents=None, risk=None, sentinel_report=None):
         ])
     lines.append(
         "Read-only monitor: it does not dispatch the trading workflow, change PAPER records, or place exchange orders. "
-        "Safe recovery dispatch is restricted to the allowlisted read-only Toobit order-book archive workflow. "
+        "Safe recovery dispatch is restricted to allowlisted read-only Toobit candle and perpetual order-book archive workflows. "
         "Source-code repairs remain test-gated and are prepared for review rather than silently merged."
     )
     return "\n".join(lines)
@@ -470,6 +499,23 @@ def main():
     )
     if latest_archive_run and maybe_retry_archive_run(latest_archive_run, token, repo):
         print("FANDOGH watchdog: archive retry requested; awaiting workflow_run confirmation.")
+    archive_recovery_query = urlencode({"branch": "main", "per_page": 20})
+    archive_recovery_data = api_request(
+        "GET",
+        f"/repos/{repo}/actions/workflows/{ARCHIVE_WORKFLOW_FILE}/runs?{archive_recovery_query}",
+        token,
+    )
+    if archive_incident and should_dispatch_archive_recovery(
+        archive_recovery_data.get("workflow_runs", [])
+    ):
+        api_request(
+            "POST",
+            f"/repos/{repo}/actions/workflows/{ARCHIVE_WORKFLOW_FILE}/dispatches",
+            token,
+            {"ref": "main"},
+        )
+        print("FANDOGH watchdog: dispatched read-only Toobit Futures candle archive recovery.")
+
     orderbook_query = urlencode({"branch": "main", "per_page": 20})
     orderbook_data = api_request(
         "GET",
