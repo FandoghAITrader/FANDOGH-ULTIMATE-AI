@@ -27,6 +27,9 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
             "funding_engine.py": "funding_included = False\n",
             "tests/test_walk_forward_backtest.py": "# test\n",
             "scripts/audit_market_history_archive.py": "1h_90d 4h_90d\n",
+            "scripts/check_backtest_archive_readiness.py": "def evaluate_archive_readiness(): pass\n",
+            "tests/test_backtest_archive_readiness.py": "# test\n",
+            ".github/workflows/paper-walk-forward-backtest.yml": "check_backtest_archive_readiness.py\n",
             ".github/workflows/toobit-archive-integrity-audit.yml": "archive audit workflow\n",
             ".github/scripts/repair_lifecycle.py": (
                 "REQUIRED_TESTS = ()\n"
@@ -78,6 +81,10 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
         self.assertEqual(report["overall_status"], "NOT_PRODUCTION_READY")
         self.assertTrue(any(
             "coverage audit is automated" in evidence
+            for evidence in report["pillars"]["historical_validation"]["evidence"]
+        ))
+        self.assertTrue(any(
+            "tested, target-specific freshness" in evidence
             for evidence in report["pillars"]["historical_validation"]["evidence"]
         ))
         self.assertEqual(
