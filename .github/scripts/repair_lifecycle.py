@@ -45,7 +45,7 @@ def _safe_paths(paths):
     reasons = []
     for path in normalized:
         parts = set(PurePosixPath(path).parts)
-        if parts & BLOCKED_PATH_PARTS:
+        if parts & BLOCKED_PATH_PARTS or PurePosixPath(path).stem in BLOCKED_PATH_PARTS:
             reasons.append("protected_path:" + path)
         if PurePosixPath(path).suffix in BLOCKED_SUFFIXES:
             reasons.append("credential_file:" + path)
