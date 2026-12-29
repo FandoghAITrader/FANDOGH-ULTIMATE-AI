@@ -219,7 +219,7 @@ def split_position_into_thirds(position):
     leg_steps = (base_steps, base_steps, base_steps + remainder)
     min_steps = int(
         (min_underlying / (contract_step * multiplier)).to_integral_value(
-            rounding="ROUND_CEILING"
+            rounding=ROUND_CEILING
         )
     )
     if min_steps < 1 or any(value < min_steps for value in leg_steps):
