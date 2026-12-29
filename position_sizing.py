@@ -1,4 +1,4 @@
-from decimal import Decimal, InvalidOperation, ROUND_FLOOR
+from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_FLOOR
 from math import gcd
 import math
 
@@ -240,7 +240,7 @@ def split_position_into_thirds(position):
     total_steps = int(whole_steps)
     base_steps, remainder = divmod(total_steps, 3)
     leg_steps = (base_steps, base_steps, base_steps + remainder)
-    min_steps = int((min_underlying / (contract_step * multiplier)).to_integral_value(rounding="ROUND_CEILING"))
+    min_steps = int((min_underlying / (contract_step * multiplier)).to_integral_value(rounding=ROUND_CEILING))
     if min_steps < 1 or any(value < min_steps for value in leg_steps):
         return None
 
