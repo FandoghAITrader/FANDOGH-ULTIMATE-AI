@@ -287,6 +287,79 @@ def maybe_retry_archive_run(run, token, repo, now=None):
     )
     return True
 
+def build_repair_evidence_envelope(incident, run, jobs=()):
+    """Build a bounded, machine-readable handoff for the guarded repair workflow."""
+    if not isinstance(incident, dict) or not isinstance(run, dict):
+        return None
+    if run.get("status") != "completed" or run.get("conclusion") not in ACTIONABLE_FAILURE_CONCLUSIONS:
+        return None
+    run_id = run.get("id")
+    if not isinstance(run_id, int) or run_id <= 0:
+        return None
+    safe_jobs = []
+    for job in list(jobs or [])[:100]:
+        if not isinstance(job, dict):
+            continue
+        safe_steps = []
+        for step in list(job.get("steps") or [])[:100]:
+            if isinstance(step, dict):
+                safe_steps.append({
+                    "name": str(step.get("name") or "")[:200],
+                    "status": str(step.get("status") or "")[:40],
+                    "conclusion": str(step.get("conclusion") or "")[:40],
+                })
+        safe_jobs.append({
+            "name": str(job.get("name") or "")[:200],
+            "status": str(job.get("status") or "")[:40],
+            "conclusion": str(job.get("conclusion") or "")[:40],
+            "steps": safe_steps,
+        })
+    return {
+        "schema_version": 1,
+        "incident": {
+            "kind": str(incident.get("kind") or "workflow_failure")[:100],
+            "run_id": run_id,
+            "detail": str(incident.get("detail") or "")[:2000],
+            "diagnosis": incident.get("diagnosis") if isinstance(incident.get("diagnosis"), dict) else {},
+        },
+        "run": {
+            "id": run_id,
+            "name": str(run.get("name") or incident.get("workflow_name") or "")[:200],
+            "status": run.get("status"),
+            "conclusion": run.get("conclusion"),
+            "created_at": run.get("created_at"),
+            "html_url": run.get("html_url") or incident.get("url") or "",
+        },
+        "jobs": safe_jobs,
+        # No synthetic log text: the repair gate must not mistake metadata for raw logs.
+        "log_excerpt": "",
+    }
+
+
+def write_repair_evidence_envelope(incidents, recent_runs, output_path="sentinel-incident.json"):
+    """Write only an actionable, run-backed incident; omit the file when healthy."""
+    run_by_id = {
+        item.get("id"): item for item in (recent_runs or [])
+        if isinstance(item, dict) and isinstance(item.get("id"), int)
+    }
+    candidate = next((
+        item for item in (incidents or [])
+        if isinstance(item, dict)
+        and item.get("run_id") in run_by_id
+        and item.get("conclusion") in ACTIONABLE_FAILURE_CONCLUSIONS
+    ), None)
+    if candidate is None:
+        return False
+    run = run_by_id[candidate["run_id"]]
+    jobs = candidate.get("_evidence_jobs") or []
+    envelope = build_repair_evidence_envelope(candidate, run, jobs)
+    if envelope is None:
+        return False
+    with open(output_path, "w", encoding="utf-8") as handle:
+        json.dump(envelope, handle, ensure_ascii=False, indent=2)
+    return True
+
+
 def api_request(method, path, token, payload=None):
     body = json.dumps(payload).encode("utf-8") if payload is not None else None
     request = Request(
@@ -558,14 +631,21 @@ def main():
                 jobs_data = api_request(
                     "GET", f"/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100", token
                 )
+                item["_evidence_jobs"] = jobs_data.get("jobs", [])
                 item["diagnosis"] = diagnose_failure(
                     {"name": item.get("workflow_name") or item.get("kind", ""), "conclusion": item.get("conclusion", "")},
-                    jobs_data.get("jobs", []),
+                    item["_evidence_jobs"],
                 )
             except (HTTPError, URLError, OSError, ValueError):
+                item["_evidence_jobs"] = []
                 item["diagnosis"] = diagnose_failure(
                     {"name": item.get("kind", ""), "conclusion": item.get("conclusion", "")}
                 )
+
+    # Publish a bounded artifact only for a real failed run; the downstream
+    # repair workflow revalidates the run and never treats metadata as raw logs.
+    evidence_written = write_repair_evidence_envelope(incidents, recent_runs)
+    print("FANDOGH watchdog: repair evidence artifact " + ("prepared." if evidence_written else "not applicable."))
     incident = next((item for item in incidents if "failed_run" in item["kind"]),
                     incidents[0] if incidents else None)
     alert_key = "+".join(sorted(f"{item['kind']}:{item.get('run_id') or 'none'}" for item in incidents)) or "recovered"
