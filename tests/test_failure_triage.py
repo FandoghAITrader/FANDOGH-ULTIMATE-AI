@@ -261,7 +261,7 @@ class FailureTriageTests(unittest.TestCase):
         # A failed step label locates the failure but does not prove its cause.
         self.assertEqual(diagnosis["confidence"], "low")
         self.assertTrue(diagnosis["is_heuristic"])
-        self.assertIn("run root test suite", " ".join(diagnosis["evidence"]))
+        self.assertIn("run root test suite", " ".join(diagnosis["evidence"]).lower())
         self.assertFalse(diagnosis["repair_allowed"])
 
     def test_unclassified_failed_step_does_not_inflate_diagnostic_confidence(self):
