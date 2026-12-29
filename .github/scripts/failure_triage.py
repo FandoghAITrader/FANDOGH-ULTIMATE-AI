@@ -48,9 +48,10 @@ def parse_timestamp(value):
     if not value:
         return None
     try:
-        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        stamp = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     except (TypeError, ValueError):
         return None
+    return stamp.replace(tzinfo=timezone.utc) if stamp.tzinfo is None else stamp
 
 
 def select_failed_runs(runs, now=None):
@@ -86,25 +87,25 @@ def failed_job_summary(jobs_payload):
     if not isinstance(raw_jobs, list):
         return []
     summaries = []
-    for job in raw_jobs[:100]:
+    for job in raw_jobs[:20]:
         if not isinstance(job, dict) or job.get("conclusion") not in FAILED_CONCLUSIONS:
             continue
         raw_steps = job.get("steps")
         steps = raw_steps if isinstance(raw_steps, list) else []
-        safe_steps = [step for step in steps[:200] if isinstance(step, dict)]
+        safe_steps = [step for step in steps[:50] if isinstance(step, dict)]
         failed_steps = [
-            str(step.get("name") or "Unnamed step")
+            str(step.get("name") or "Unnamed step")[:200]
             for step in safe_steps
             if step.get("conclusion") in FAILED_CONCLUSIONS
         ]
         summaries.append({
             "id": job.get("id") if isinstance(job.get("id"), int) and not isinstance(job.get("id"), bool) else None,
-            "name": str(job.get("name") or "Unnamed job"),
-            "url": str(job.get("html_url") or ""),
+            "name": str(job.get("name") or "Unnamed job")[:200],
+            "url": str(job.get("html_url") or "")[:1000],
             "conclusion": job.get("conclusion", "unknown"),
             "failed_steps": failed_steps,
             "steps": [
-                {"name": str(step.get("name") or "Unnamed step"),
+                {"name": str(step.get("name") or "Unnamed step")[:200],
                  "conclusion": step.get("conclusion", "unknown")}
                 for step in safe_steps
             ],
