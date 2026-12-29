@@ -135,22 +135,26 @@ def recover_interrupted_transaction(directory):
             stage = directory / stage_name
             backup = directory / backup_name if backup_name else None
             if existed:
-                if backup is not None and backup.is_file():
-                    os.replace(backup, target)
-                    fsync_directory(directory)
-                elif not target.is_file():
+                if backup is None or not backup.is_file():
                     raise RuntimeError(
-                        f"Cannot recover interrupted state transaction: {target_name}"
+                        f"Required recovery backup is missing: {target_name}"
                     )
+                # Copy atomically rather than consuming the backup. If recovery
+                # itself is interrupted, the same backup remains available.
+                atomic_write(target, backup.read_bytes())
             else:
                 target.unlink(missing_ok=True)
                 fsync_directory(directory)
 
-            stage.unlink(missing_ok=True)
-            if backup is not None:
-                backup.unlink(missing_ok=True)
-
+        # Keep every backup until the journal removal is durable. A crash
+        # during recovery can then safely replay the same rollback.
         journal.unlink()
+        fsync_directory(directory)
+
+        for target_name, stage_name, backup_name, existed in normalized:
+            (directory / stage_name).unlink(missing_ok=True)
+            if backup_name is not None:
+                (directory / backup_name).unlink(missing_ok=True)
         fsync_directory(directory)
         return True
     except Exception as exc:
