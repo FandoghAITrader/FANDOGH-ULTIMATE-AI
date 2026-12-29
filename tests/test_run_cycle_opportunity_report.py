@@ -101,8 +101,12 @@ class RunCycleOpportunityReportTests(unittest.TestCase):
             "status": "OK",
             "candles": candles,
             "age_minutes": 1.0,
-            "data_source": "TEST",
-            "source_symbol": "BTC/USD",
+            "data_source": "TOOBIT_PERPETUAL",
+            "source_symbol": "BTC-SWAP-USDT",
+            "trading_rules": {
+                "instrument_type": "USDT_PERPETUAL",
+                "contract_multiplier": 1,
+            },
         }
 
         with patch.object(
