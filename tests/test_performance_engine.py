@@ -57,6 +57,85 @@ class PerformanceEngineTests(unittest.TestCase):
             "low": low,
         }]
 
+    def test_signal_created_inside_candle_requires_lower_timeframe_review(self):
+        cases = (
+            ("LONG", 94.0, 106.0),
+            ("SHORT", 94.0, 106.0),
+        )
+        for direction, low, high in cases:
+            with self.subTest(direction=direction):
+                signal_id = self.engine.register_signal({
+                    "market": "BTC/USD" if direction == "LONG" else "XAU/USD",
+                    "signal": direction,
+                    "strategy": "ENTRY_CANDLE_OVERLAP_TEST",
+                    "risk": {
+                        "entry": 100.0,
+                        "stop_loss": 95.0 if direction == "LONG" else 105.0,
+                        "take_profits": (
+                            [105.0, 110.0, 115.0]
+                            if direction == "LONG"
+                            else [95.0, 90.0, 85.0]
+                        ),
+                    },
+                })
+                record = next(
+                    item for item in self.engine.records if item["id"] == signal_id
+                )
+                candle_time = self.engine.timestamp_ms(self.engine.now()) - 30_000
+                created_ms = candle_time + 15_000
+                record["created_at"] = datetime.fromtimestamp(
+                    created_ms / 1000, tz=timezone.utc
+                ).isoformat()
+                self.engine.save()
+
+                events = self.engine.evaluate_open_signals(
+                    record["market"],
+                    [{"time": candle_time, "high": high, "low": low}],
+                    interval_ms=60_000,
+                )
+
+                updated = next(
+                    item for item in self.engine.records if item["id"] == signal_id
+                )
+                self.assertEqual(updated["status"], "REVIEW_REQUIRED")
+                self.assertEqual(
+                    updated["evaluation_status"],
+                    "ENTRY_CANDLE_OVERLAP_UNVERIFIABLE",
+                )
+                self.assertNotIn("result", updated)
+                self.assertTrue(
+                    any(
+                        event.get("id") == signal_id
+                        and event.get("event") == "REVIEW_REQUIRED"
+                        for event in events
+                    )
+                )
+
+    def test_candle_fully_before_signal_is_ignored(self):
+        signal_id = self.register_long()
+        record = next(
+            item for item in self.engine.records if item["id"] == signal_id
+        )
+        created_ms = self.engine.timestamp_ms(self.engine.now())
+        candle_time = created_ms - 120_000
+        record["created_at"] = datetime.fromtimestamp(
+            created_ms / 1000, tz=timezone.utc
+        ).isoformat()
+        self.engine.save()
+
+        events = self.engine.evaluate_open_signals(
+            "BTC/USD",
+            [{"time": candle_time, "high": 106.0, "low": 94.0}],
+            interval_ms=60_000,
+        )
+
+        updated = next(
+            item for item in self.engine.records if item["id"] == signal_id
+        )
+        self.assertEqual(updated["status"], "OPEN")
+        self.assertEqual(updated["highest_target_hit"], 0)
+        self.assertFalse(any(event.get("id") == signal_id for event in events))
+
     def test_nested_strategy_votes_are_persisted_and_reloaded(self):
         strategy_votes = [
             {
