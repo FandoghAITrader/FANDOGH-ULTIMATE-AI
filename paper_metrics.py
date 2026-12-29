@@ -1,5 +1,6 @@
 
 import math
+from position_sizing import split_position_into_thirds
 import os
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -381,14 +382,25 @@ class PaperMetrics:
         gross_pnl = 0.0
         pnl_after_slippage = 0.0
         exit_notional = 0.0
-        exit_quantity = quantity / 3.0
+        if is_perpetual:
+            exit_thirds = split_position_into_thirds(position)
+            if exit_thirds is None:
+                return None
+        else:
+            exit_thirds = [quantity / 3.0] * 2
+            exit_thirds.append(quantity - sum(exit_thirds))
 
-        for index, raw_exit in enumerate(exit_prices):
-            units = (
-                exit_quantity
-                if index < len(exit_prices) - 1
-                else quantity - exit_quantity * (len(exit_prices) - 1)
-            )
+        if evaluation == "TP3_TOUCHED" and highest == 3:
+            exit_quantities = exit_thirds
+        else:
+            exit_quantities = exit_thirds[:highest] + [
+                sum(exit_thirds[highest:])
+            ]
+
+        if len(exit_quantities) != len(exit_prices):
+            return None
+
+        for index, (raw_exit, units) in enumerate(zip(exit_prices, exit_quantities)):
             exit_fill = raw_exit * (
                 1.0 - slip if direction == "LONG" else 1.0 + slip
             )
