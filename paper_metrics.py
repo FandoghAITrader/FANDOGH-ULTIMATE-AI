@@ -159,6 +159,11 @@ class PaperMetrics:
             return [1.0 / 3.0] * 3
         lot_keys = ("contract_quantity_step", "underlying_step_size", "min_underlying_quantity")
         if not any(key in position for key in lot_keys):
+            # Current all-in-risk sizing always writes this marker together
+            # with exchange lot metadata. If it is present but the lot fields
+            # are absent, this is malformed current data, not a legacy record.
+            if "estimated_total_stop_risk_usdt" in position:
+                return None
             return [1.0 / 3.0] * 3
         if not all(key in position for key in lot_keys):
             return None
@@ -436,8 +441,11 @@ class PaperMetrics:
                 ):
                     return None
             else:
-                # Legacy PAPER records predate exchange-lot exit metadata and
-                # were evaluated with equal thirds; preserve that historical model.
+                # Only pre-all-in-sizing legacy records may use equal thirds.
+                # Current sizing writes estimated_total_stop_risk_usdt and all
+                # exchange lot fields; missing lot fields must fail closed.
+                if "estimated_total_stop_risk_usdt" in position:
+                    return None
                 exit_quantity = quantity / 3.0
                 exit_quantities = [
                     exit_quantity if index < len(exit_prices) - 1
