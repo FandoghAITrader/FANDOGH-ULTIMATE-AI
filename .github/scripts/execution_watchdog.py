@@ -35,6 +35,7 @@ ALERT_TITLE = "[WATCHDOG] FANDOGH scheduled scans need attention"
 ACTIONABLE_FAILURE_CONCLUSIONS = {"failure", "timed_out", "action_required"}
 MAX_LOG_JOBS = 20
 MAX_LOG_ARCHIVE_BYTES = 4_000_000
+MAX_TOTAL_LOG_ARCHIVE_BYTES = 12_000_000
 MAX_TOTAL_LOG_BYTES = 250_000
 MAX_LOG_FILES = 40
 MAX_LOG_FILE_BYTES = 32_000
@@ -362,13 +363,16 @@ def fetch_failed_job_log_excerpt(repo, jobs, token):
     """Fetch failed-job logs under strict download, file-count and aggregate byte caps."""
     excerpts = []
     total_bytes = 0
+    total_archive_bytes = 0
     attempted_jobs = 0
     if not isinstance(jobs, list):
         return ""
     # GitHub may return many successful jobs before a failed one. Scan a
     # bounded page, but cap actual log-download attempts independently.
     for job in jobs[:100]:
-        if attempted_jobs >= MAX_LOG_JOBS or total_bytes >= MAX_TOTAL_LOG_BYTES:
+        if (attempted_jobs >= MAX_LOG_JOBS
+                or total_bytes >= MAX_TOTAL_LOG_BYTES
+                or total_archive_bytes >= MAX_TOTAL_LOG_ARCHIVE_BYTES):
             break
         if not isinstance(job, dict) or job.get("conclusion") not in ACTIONABLE_FAILURE_CONCLUSIONS:
             continue
@@ -389,8 +393,13 @@ def fetch_failed_job_log_excerpt(repo, jobs, token):
             continue
         attempted_jobs += 1
         try:
+            remaining_archive_bytes = MAX_TOTAL_LOG_ARCHIVE_BYTES - total_archive_bytes
+            read_limit = min(MAX_LOG_ARCHIVE_BYTES, remaining_archive_bytes)
             with urlopen(request, timeout=20) as response:
-                archive_bytes = response.read(MAX_LOG_ARCHIVE_BYTES + 1)
+                archive_bytes = response.read(read_limit + 1)
+            total_archive_bytes += len(archive_bytes)
+            if len(archive_bytes) > read_limit:
+                break
             if len(archive_bytes) > MAX_LOG_ARCHIVE_BYTES:
                 continue
             with zipfile.ZipFile(BytesIO(archive_bytes)) as archive:
