@@ -258,6 +258,25 @@ class ExecutionCostEngine:
         ):
             result["status"] = "INVALID_CONTRACT_SIZING"
             return result
+        if any(
+            key in position_size
+            for key in (
+                "contract_quantity_step", "underlying_step_size",
+                "min_underlying_quantity",
+            )
+        ):
+            try:
+                from position_sizing import split_position_into_thirds
+                valid_legs = split_position_into_thirds(position_size)
+            except Exception:
+                valid_legs = None
+            if valid_legs is None or not any(
+                math.isclose(underlying, leg, rel_tol=1e-9, abs_tol=1e-12)
+                for leg in valid_legs
+            ):
+                result["status"] = "INVALID_EXIT_LOT_SIZE"
+                return result
+
         bid = cls._number(market_context.get("best_bid"))
         ask = cls._number(market_context.get("best_ask"))
         mid = cls._number(market_context.get("book_mid_price"))
