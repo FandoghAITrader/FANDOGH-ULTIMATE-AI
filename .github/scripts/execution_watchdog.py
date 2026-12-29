@@ -214,7 +214,7 @@ def should_dispatch_orderbook_recovery(runs, now=None):
     candidates = [
         item for item in (runs or [])
         if item.get("name") == ORDERBOOK_WORKFLOW_NAME
-        and item.get("event") in {"schedule", "workflow_dispatch"}
+        and item.get("event") in {"schedule", "workflow_dispatch", "push"}
         and item.get("head_branch", "main") == "main"
     ]
     candidates.sort(
