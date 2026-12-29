@@ -1801,6 +1801,17 @@ class UltimateAI:
             return None
 
         trading_rules = item.get("trading_rules")
+        configured_cost_model = None
+        if not watch_only_budget_blocked:
+            try:
+                configured_cost_model = PaperMetrics.configured_cost_model(market)
+            except (TypeError, ValueError) as cost_error:
+                logger.warning("%s: invalid PAPER fee/slippage configuration; sizing rejected: %s", market, cost_error)
+                return None
+            if not isinstance(configured_cost_model, dict):
+                logger.warning("%s: explicit PAPER fee and slippage configuration is required; sizing rejected", market)
+                return None
+
         if not self.exchange_rules_available_for_candidate(
             trading_rules, watch_only=watch_only_budget_blocked
         ):
@@ -1817,7 +1828,7 @@ class UltimateAI:
             risk["position_size"] = None
         else:
             try:
-                position_size = calculate_position_size(risk, trading_rules)
+                position_size = calculate_position_size(risk, trading_rules, configured_cost_model)
             except ValueError as error:
                 logger.info(
                     "%s: paper position sizing rejected: %s",
@@ -2082,13 +2093,7 @@ class UltimateAI:
             "funding_source": item.get("funding_source"),
         }
 
-        # Entry execution telemetry is descriptive only. It never gates or
-        # changes the PAPER signal, risk budget, or trade lifecycle.
-        configured_cost_model = None
-        try:
-            configured_cost_model = PaperMetrics.configured_cost_model(market)
-        except (TypeError, ValueError) as cost_error:
-            logger.warning("%s: invalid PAPER fee configuration for entry telemetry: %s", market, cost_error)
+        # Reuse the explicit fee/slippage assumptions already applied to sizing.
         if watch_only_budget_blocked:
             entry_cost = {
                 "execution_cost_status": "NOT_ESTIMATED_WATCH_ONLY",
