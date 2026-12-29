@@ -22,9 +22,11 @@ permissions:
   actions: read
   contents: read
 
+# Keep independent upstream incidents isolated. A watchdog run and a synthetic
+# Sentinel failure handoff must never cancel one another on the shared main ref.
 concurrency:
-  group: fandogh-repair-lifecycle-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: fandogh-repair-lifecycle-${{ github.event.pull_request.number || (github.event_name == 'workflow_run' && github.event.workflow_run.id) || github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   lifecycle:
@@ -51,7 +53,7 @@ jobs:
           fi
 
       - name: Download Sentinel incident evidence
-        if: ${{ github.event_name == 'workflow_run' }}
+        if: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.name == 'FANDOGH Sentinel Failure Handoff E2E' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         continue-on-error: true
         with:
