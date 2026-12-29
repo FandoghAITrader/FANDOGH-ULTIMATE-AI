@@ -222,6 +222,7 @@ class PaperMetricsTests(unittest.TestCase):
         record["position_size"] = {
             "underlying_quantity": 3.0,
             "estimated_stop_loss": 15.0,
+            "estimated_total_stop_risk_usdt": 18.0,
         }
         record["cost_model"] = {
             "fee_rate": 0.001,
@@ -234,6 +235,7 @@ class PaperMetricsTests(unittest.TestCase):
         self.assertGreater(net["fees"], 0)
         self.assertGreater(net["slippage_cost"], 0)
         self.assertLess(net["net_r"], 2.0)
+        self.assertAlmostEqual(net["net_r"], net["net_pnl"] / 18.0)
 
     def test_btc_and_xau_legacy_records_without_instrument_type_are_not_reported_as_net(self):
         for market in ("BTC/USD", "XAU/USD"):
