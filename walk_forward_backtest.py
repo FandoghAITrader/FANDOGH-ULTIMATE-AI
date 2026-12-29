@@ -177,6 +177,12 @@ class WalkForwardBacktester:
             try:
                 position_size = calculate_position_size({"entry":entry,"stop_loss":stop,
                     "risk_amount":risk["risk_amount"]}, trading_rules, cost_model)
+                if split_position_into_thirds(position_size) is None:
+                    return {"status":"REJECTED","entry_index":entry_index,"exit_index":None,
+                        "direction":direction,"entry":entry,"stop_loss":stop,
+                        "take_profits":targets,"risk_budget":risk.get("risk_amount"),
+                        "highest_target_hit":0,"gross_r":None,"position_size":None,
+                        "reason":"UNREPRESENTABLE_PARTIAL_EXIT_LOT_SIZE"}
             except (KeyError, TypeError, ValueError) as error:
                 return {"status":"REJECTED","entry_index":entry_index,"exit_index":None,
                     "direction":direction,"entry":entry,"stop_loss":stop,
