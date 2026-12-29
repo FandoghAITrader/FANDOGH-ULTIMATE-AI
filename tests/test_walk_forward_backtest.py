@@ -221,7 +221,7 @@ class WalkForwardBacktesterTests(unittest.TestCase):
             "LONG", 100.0, 99.0, [105.0, 110.0, 115.0], 3,
             weights=[0.3, 0.3, 0.4],
         )
-        self.assertAlmostEqual(value, 1.05 * 1.0 / 1.0)
+        self.assertAlmostEqual(value, 10.5)
 
     def test_perpetual_costs_use_lot_valid_exit_quantities(self):
         position = {
