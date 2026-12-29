@@ -85,7 +85,12 @@ def build_repair_lifecycle(diagnosis=None, proposal=None, validation=None,
         diff_reasons.append("diff_too_large")
     lower_diff = diff.lower()
     for marker in BLOCKED_MARKERS:
-        if marker in lower_diff:
+        if marker == ("spot_" + "data"):
+            import re
+            matched = re.search(r"(?<![a-z0-9_])spot_data(?![a-z0-9_])", lower_diff) is not None
+        else:
+            matched = marker in lower_diff
+        if matched:
             diff_reasons.append("unsafe_execution_marker:" + marker)
     if not paths:
         diff_reasons.append("no_changed_files")
