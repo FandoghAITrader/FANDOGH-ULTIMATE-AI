@@ -1,4 +1,3 @@
-import re
 import unittest
 from pathlib import Path
 
@@ -13,12 +12,9 @@ class ToobitArchiveWorkflowConcurrencyTests(unittest.TestCase):
         sources = [(root / name).read_text(encoding="utf-8") for name in names]
 
         def group_name(source):
-            match = re.search(
-                r"(?m)^concurrency:\\s*\\n\\s+group:\\s*([^\\s#]+)",
-                source,
-            )
-            self.assertIsNotNone(match, "archive publisher must declare concurrency")
-            return match.group(1)
+            lines = source.splitlines()
+            index = lines.index("concurrency:")
+            return lines[index + 1].strip().split(":", 1)[1].strip()
 
         self.assertEqual(group_name(sources[0]), group_name(sources[1]))
         self.assertEqual(group_name(sources[0]), "toobit-archive-main")
