@@ -13,11 +13,13 @@ sys.path.insert(
     0, os.path.join(os.path.dirname(__file__), "..", ".github", "scripts")
 )
 from execution_watchdog import (
+    _workflow_runs,
     evaluate_event,
     evaluate_archive_health,
     evaluate_orderbook_archive_health,
     is_actionable_workflow_failure,
     issue_body,
+    find_open_alert,
     scheduled_runs_with_event,
     telegram_alert_delivered,
     should_dispatch_orderbook_recovery,
@@ -184,6 +186,25 @@ class ExecutionWatchdogTests(unittest.TestCase):
 
     def setUp(self):
         self.now = datetime(2026, 12, 28, 16, 0, tzinfo=timezone.utc)
+
+    def test_watchdog_normalizes_malformed_actions_api_payloads(self):
+        self.assertEqual(_workflow_runs(None), [])
+        self.assertEqual(_workflow_runs({"workflow_runs": "bad"}), [])
+        self.assertEqual(
+            _workflow_runs({"workflow_runs": [None, "bad", {"id": 1}]}),
+            [{"id": 1}],
+        )
+        self.assertEqual(scheduled_runs_with_event(None, "schedule", None), [])
+        self.assertIsNone(evaluate_event("workflow_run", None, None, self.now))
+        self.assertEqual(
+            evaluate_archive_health([None], self.now)["kind"],
+            "archive_missing_schedule",
+        )
+        self.assertTrue(should_dispatch_archive_recovery([None], self.now))
+
+    def test_find_open_alert_fails_closed_on_malformed_issue_payload(self):
+        with patch("execution_watchdog.api_request", return_value={"unexpected": "shape"}):
+            self.assertIsNone(find_open_alert("owner/repo", "token"))
 
     def test_recent_successful_scheduled_run_is_healthy(self):
         runs = [{
