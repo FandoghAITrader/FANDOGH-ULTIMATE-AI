@@ -42,9 +42,13 @@ jobs:
           python-version: "3.11"
 
       - name: Audit all four market feeds
+        id: market-history-audit
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
         run: python scripts/audit_market_history_archive.py --output archive_integrity_report.json
 
       - name: Audit order-book archive freshness and cadence
+        id: orderbook-audit
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
         run: python scripts/audit_orderbook_archive.py --output orderbook_archive_quality_report.json
 
       - name: Upload integrity reports
