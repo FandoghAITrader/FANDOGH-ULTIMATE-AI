@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 
 
-ACTION_REF = re.compile(r"^\s*uses:\s*([^\s#]+)", re.MULTILINE)
+ACTION_REF = re.compile(r"^\s*-\s*uses:\s*([^\s#]+)", re.MULTILINE)
 SHA_REF = re.compile(r"^[^@]+@[0-9a-f]{40}$", re.IGNORECASE)
 
 
