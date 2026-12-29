@@ -1,0 +1,60 @@
+name: FANDOGH Guarded Repair Validation
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fandogh-repair-validation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate-repair:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout candidate
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Install project dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then
+            python -m pip install -r requirements.txt
+          fi
+
+      - name: Run repair-gate regression tests
+        run: python -m unittest discover -s tests -p "test_repair_gate.py" -v
+
+      - name: Run complete project test suite
+        run: python -m unittest discover -s tests -v
+
+      - name: Mark required tests as passed
+        run: echo "FANDOGH_TESTS_PASSED=true" >> "$GITHUB_ENV"
+
+      - name: Inspect candidate diff and enforce safety policy
+        if: always()
+        env:
+          FANDOGH_REPAIR_BASE: main
+        run: python .github/scripts/repair_gate.py
+
+      - name: Upload validation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fandogh-repair-validation-report
+          path: repair-validation-report.json
+          if-no-files-found: ignore
+          retention-days: 30
