@@ -35,7 +35,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: fandogh-paper-edge-evidence
+  group: fandogh-paper-research
   cancel-in-progress: false
 
 jobs:
