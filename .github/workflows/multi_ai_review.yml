@@ -1,26 +1,31 @@
 name: FANDOGH Multi-AI Read-only Review
 
 on:
-  pull_request:
+  # pull_request_target runs the trusted workflow from the base branch.
+  # Never check out or execute PR-head code in this workflow.
+  pull_request_target:
     types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Pull request number to review (draft PRs are allowed)"
+        required: true
+        type: number
 
 permissions:
   contents: read
   pull-requests: read
 
 concurrency:
-  group: fandogh-multi-ai-review-${{ github.event.pull_request.number }}
+  group: fandogh-multi-ai-review-${{ github.event.pull_request.number || inputs.pr_number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
   independent-review:
-    # The workflow and script are checked out from the trusted base branch.
-    # PR contents are fetched only as a text diff and are never executed.
-    if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - name: Checkout trusted base revision
+      - name: Checkout trusted base revision only
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
@@ -39,6 +44,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_EVENT_PATH: ${{ github.event_path }}
+          PR_NUMBER: ${{ inputs.pr_number }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           ANTHROPIC_MODEL: ${{ vars.ANTHROPIC_MODEL }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
