@@ -111,5 +111,22 @@ class ToobitOrderBookArchiveTests(unittest.TestCase):
                 append_snapshot(Path(directory), conflicting)
 
 
+    def test_duplicate_timestamp_quantity_conflict_is_rejected(self):
+        row = normalize_snapshot(self.payload, self.market, self.symbol, self.now)
+        with tempfile.TemporaryDirectory() as directory:
+            append_snapshot(Path(directory), row)
+            conflicting = dict(
+                row,
+                bid_levels_json='[[100.0,999.0],[99.0,10.0],[98.0,10.0],[97.0,10.0],[96.0,10.0]]',
+            )
+            with self.assertRaisesRegex(ValueError, "Conflicting order-book snapshot"):
+                append_snapshot(Path(directory), conflicting)
+            path = next(Path(directory).rglob("*.csv"))
+            with path.open(encoding="utf-8", newline="") as handle:
+                rows = list(csv.DictReader(handle))
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["bid_levels_json"], row["bid_levels_json"])
+
+
 if __name__ == "__main__":
     unittest.main()
