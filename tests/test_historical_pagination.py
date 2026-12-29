@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from market_data import INTERVALS, fetch_historical_toobit
+from market_data import INTERVALS, fetch_historical_toobit, fetch_toobit
 
 
 class FakeResponse:
@@ -82,6 +82,40 @@ class HistoricalPaginationTests(unittest.TestCase):
         with patch("market_data._get_historical_page", side_effect=pages):
             with self.assertRaisesRegex(ValueError, "missing candles"):
                 fetch_historical_toobit("BTC/USD", "1h", start, end, limit=3)
+
+    def test_live_fetch_paginates_short_pages_until_all_250_closed_candles_are_collected(self):
+        interval = INTERVALS["15m"]
+        now = 2_000_000_000_000
+        cutoff = (now // interval) * interval
+        start = cutoff - 250 * interval
+
+        def row(timestamp):
+            return [timestamp, "100", "102", "99", "101", "10"]
+
+        def page(params, **kwargs):
+            cursor = params["startTime"]
+            end = params["endTime"]
+            timestamps = list(range(cursor, min(end, cursor + 99 * interval) + 1, interval))
+            return FakeResponse([row(timestamp) for timestamp in timestamps])
+
+        with patch("market_data._get_historical_page", side_effect=page) as get:
+            result = fetch_toobit("BTC/USD", interval="15m", limit=250, now_ms=now)
+
+        self.assertEqual(len(result), 250)
+        self.assertEqual(int(result["time"].iloc[0]), start)
+        self.assertEqual(int(result["time"].iloc[-1]), cutoff - interval)
+        self.assertEqual(get.call_count, 3)
+        self.assertTrue(all(call.args[0]["symbol"] == "BTC-SWAP-USDT"
+                            for call in get.call_args_list))
+        self.assertEqual([call.args[0]["startTime"] for call in get.call_args_list],
+                         [start, start + 100 * interval, start + 200 * interval])
+
+    def test_history_diagnostic_uses_only_approved_perpetual_symbols(self):
+        from scripts.diagnose_toobit_history import SYMBOLS
+        self.assertEqual(SYMBOLS, {
+            "BTC/USD": "BTC-SWAP-USDT",
+            "XAU/USD": "XAU-SWAP-USDT",
+        })
 
 
 if __name__ == "__main__":
