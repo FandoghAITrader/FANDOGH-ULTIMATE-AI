@@ -59,6 +59,9 @@ def select_failed_runs(runs, now=None):
     for run in runs or []:
         if not isinstance(run, dict):
             continue
+        run_id = run.get("id")
+        if not isinstance(run_id, int) or isinstance(run_id, bool) or run_id <= 0:
+            continue
         if run.get("head_branch") != "main":
             continue
         if run.get("status") != "completed":
@@ -236,13 +239,15 @@ def triage_failures(repo, token, now=None):
     payload = api_request(
         "GET", f"/repos/{repo}/actions/runs?{query}", token
     )
-    failed = select_failed_runs(payload.get("workflow_runs", []), now=now)
+    workflow_runs = payload.get("workflow_runs", []) if isinstance(payload, dict) else []
+    failed = select_failed_runs(workflow_runs, now=now)
     existing_payload = api_request(
         "GET", f"/repos/{repo}/issues?state=all&per_page=100", token
     )
+    existing_items = existing_payload if isinstance(existing_payload, list) else []
     existing_titles = {
-        item.get("title") for item in existing_payload
-        if not item.get("pull_request")
+        item.get("title") for item in existing_items
+        if isinstance(item, dict) and not item.get("pull_request")
     }
     created = []
     skipped = []
@@ -261,11 +266,12 @@ def triage_failures(repo, token, now=None):
             "POST", f"/repos/{repo}/issues", token,
             {"title": title, "body": issue_body(run, jobs, diagnosis)},
         )
+        issue_url = issue.get("html_url", "") if isinstance(issue, dict) else ""
         created.append({
             "run_id": run.get("id"),
             "workflow": run.get("name", "unknown"),
             "commit": run.get("head_sha", ""),
-            "issue_url": issue.get("html_url", ""),
+            "issue_url": issue_url,
             "diagnosis": diagnosis,
             "failed_jobs": jobs,
             "repair_status": "PROPOSAL_ONLY",
