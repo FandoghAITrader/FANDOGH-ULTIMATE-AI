@@ -105,6 +105,28 @@ class WatchdogIntelligenceTests(unittest.TestCase):
         self.assertEqual({x["category"] for x in result["candidate_categories"]},
                          {"rate_limit", "network"})
 
+    def test_candidate_categories_are_ranked_by_unique_evidence(self):
+        result = diagnose_failure(
+            {"name": "archive"},
+            log_excerpt=("API rate limit exceeded; secondary rate limit; "
+                         "API rate limit exceeded; connection reset by peer"),
+        )
+        candidates = result["candidate_categories"]
+        self.assertEqual(candidates[0]["category"], "rate_limit")
+        self.assertEqual(candidates[0]["matched_signatures"], 2)
+        self.assertEqual(candidates[1]["category"], "network")
+        self.assertTrue(result["ambiguous"])
+        self.assertFalse(result["repair_allowed"])
+
+    def test_malformed_job_steps_are_ignored_safely(self):
+        result = diagnose_failure({"name": "workflow"}, jobs=[
+            None, {"steps": None}, {"steps": "malformed"},
+            {"steps": [{"name": "opaque", "conclusion": "failure"}]},
+        ])
+        self.assertEqual(result["category"], "unknown")
+        self.assertEqual(result["confidence"], "low")
+        self.assertFalse(result["repair_allowed"])
+
     def test_generic_status_or_tool_name_is_not_a_root_cause(self):
         result = diagnose_failure(
             {"name": "workflow", "display_title": "pytest job returned 403"},
