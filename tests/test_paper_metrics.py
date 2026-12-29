@@ -102,6 +102,24 @@ class PaperMetricsTests(unittest.TestCase):
             -1.0,
         )
 
+    def test_stop_gap_uses_actual_adverse_fill_for_gross_r(self):
+        record = make_record(
+            result="LOSS",
+            evaluation="STOP_LOSS_TOUCHED",
+            highest=0,
+        )
+        record["exit_price"] = 90.0
+        self.assertEqual(PaperMetrics.trade_r_multiple(record), -2.0)
+
+    def test_mixed_stop_gap_uses_actual_fill_for_remaining_quantity(self):
+        record = make_record(
+            result="MIXED",
+            evaluation="STOP_LOSS_TOUCHED",
+            highest=1,
+        )
+        record["exit_price"] = 90.0
+        self.assertAlmostEqual(PaperMetrics.trade_r_multiple(record), -1.0)
+
     def test_tp1_then_stop_returns_negative_one_third_r(self):
         record = make_record(
             result="MIXED",
