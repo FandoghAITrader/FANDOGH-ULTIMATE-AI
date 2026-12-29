@@ -210,7 +210,10 @@ class PaperMetrics:
         # Automatic stop loss.
         if evaluation == "STOP_LOSS_TOUCHED":
             if highest == 0 and result == "LOSS":
-                stop_fill = cls.number(record.get("exit_price"))
+                stop_fill = (
+                    cls.number(record.get("exit_price"))
+                    if record.get("stop_gap_filled") is True else stop
+                )
                 if stop_fill is None or stop_fill <= 0:
                     stop_fill = stop
                 return cls.directional_r(
@@ -226,7 +229,10 @@ class PaperMetrics:
                     return None
 
                 remaining = sum(weights[highest:])
-                stop_fill = cls.number(record.get("exit_price"))
+                stop_fill = (
+                    cls.number(record.get("exit_price"))
+                    if record.get("stop_gap_filled") is True else stop
+                )
                 if stop_fill is None or stop_fill <= 0:
                     stop_fill = stop
                 remaining_r = cls.directional_r(
@@ -402,7 +408,10 @@ class PaperMetrics:
 
         evaluation = str(record.get("evaluation_status", "")).upper()
         if evaluation == "STOP_LOSS_TOUCHED":
-            stop_fill = cls.number(record.get("exit_price"))
+            stop_fill = (
+                cls.number(record.get("exit_price"))
+                if record.get("stop_gap_filled") is True else stop
+            )
             if stop_fill is None or stop_fill <= 0:
                 stop_fill = stop
             exit_prices = targets[:highest] + [stop_fill]
