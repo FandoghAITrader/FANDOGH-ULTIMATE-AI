@@ -20,6 +20,8 @@ on:
       - "strategy_engine.py"
       - "strategy_regime_engine.py"
       - "strategy_ablation.py"
+      - "scripts/check_backtest_archive_readiness.py"
+      - "tests/test_backtest_archive_readiness.py"
       - "backtest_statistics.py"
       - "tests/test_strategy_ablation.py"
       - "tests/test_backtest_statistics.py"
@@ -59,6 +61,12 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Verify 16-day Futures archive readiness
+        run: >-
+          python scripts/check_backtest_archive_readiness.py
+          --market ALL --timeframe 1h --days 16
+          --output archive_integrity_report.json
+
       - name: Test profitability evidence gate
         run: |
           python -m unittest tests.test_profitability_evidence -v
@@ -86,6 +94,8 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: fandogh-paper-edge-evidence-${{ github.run_id }}
-          path: backtest_results/*.json
+          path: |
+            archive_integrity_report.json
+            backtest_results/*.json
           if-no-files-found: warn
           retention-days: 30
