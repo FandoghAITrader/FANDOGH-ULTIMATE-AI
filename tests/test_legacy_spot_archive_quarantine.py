@@ -24,7 +24,7 @@ class LegacySpotArchiveQuarantineTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            start_ms = 1_798_500_000_000
+            start_ms = 1_798_502_400_000
             end_ms = start_ms + 300_000
             result = load_archived_low_timeframe_candles(
                 "BTC/USD", "5m", start_ms, end_ms, archive_root=root
@@ -38,7 +38,7 @@ class LegacySpotArchiveQuarantineTests(unittest.TestCase):
             perp = root / "BTC_USDT_PERPETUAL" / "5m"
             spot.mkdir(parents=True)
             perp.mkdir(parents=True)
-            stamp = 1_798_500_000_000
+            stamp = 1_798_502_400_000
             header = "time,open,high,low,close,volume\n"
             (spot / "2026-12-29.csv").write_text(
                 header + f"{stamp},100,101,99,100,10\n", encoding="utf-8"
