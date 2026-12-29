@@ -58,7 +58,7 @@ It also deliberately keeps the following open:
 - A controlled Sentinel failure-path E2E run remains required.
 - Legacy Spot history files exist in the repository and must be traced before deletion.
 - Strategy ablation/independence evidence is required.
-- GitHub Actions references and workflow permissions require a complete repository-wide review.
+- The initial inventory found 105 mutable action references across 44 workflows; this branch pins those references to verified full-length SHAs. The audit now checks for regressions. Job-level permission scopes and transitive dependencies still require review.
 
 ## CI artifact
 
