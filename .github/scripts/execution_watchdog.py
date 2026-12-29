@@ -27,8 +27,8 @@ ARCHIVE_WORKFLOW_FILE = "archive-toobit-history.yml"
 ARCHIVE_STALE_AFTER = timedelta(minutes=35)
 ORDERBOOK_WORKFLOW_NAME = "Toobit Perpetual Order Book Archive"
 ORDERBOOK_WORKFLOW_FILE = "archive-toobit-orderbook.yml"
-ORDERBOOK_STALE_AFTER = timedelta(minutes=20)
-ORDERBOOK_RECOVERY_COOLDOWN = timedelta(minutes=15)
+ORDERBOOK_STALE_AFTER = timedelta(minutes=8)
+ORDERBOOK_RECOVERY_COOLDOWN = timedelta(minutes=10)
 ALERT_TITLE = "[WATCHDOG] FANDOGH scheduled scans need attention"
 ACTIONABLE_FAILURE_CONCLUSIONS = {"failure", "timed_out", "action_required"}
 
@@ -197,7 +197,7 @@ def evaluate_orderbook_archive_health(scheduled_runs, now=None):
     if latest.get("status") == "completed" and conclusion != "success":
         kind, detail = "orderbook_failed_run", "آخرین اجرای زمان‌بندی‌شدهٔ آرشیو دفتر سفارش Futures توبیت ناموفق بوده است."
     elif age is None or age > ORDERBOOK_STALE_AFTER:
-        kind, detail = "orderbook_stale_schedule", "از آخرین اجرای زمان‌بندی‌شدهٔ آرشیو دفتر سفارش Futures توبیت بیش از ۲۰ دقیقه گذشته است."
+        kind, detail = "orderbook_stale_schedule", "از آخرین اجرای زمان‌بندی‌شدهٔ آرشیو دفتر سفارش Futures توبیت بیش از ۸ دقیقه گذشته است."
     else:
         return None
     return {

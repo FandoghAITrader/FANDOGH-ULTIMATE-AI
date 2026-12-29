@@ -286,7 +286,7 @@ class ExecutionWatchdogTests(unittest.TestCase):
         runs = [{
             "name": "Toobit Perpetual Order Book Archive", "event": "schedule",
             "head_branch": "main", "status": "completed", "conclusion": "success",
-            "created_at": (self.now - timedelta(minutes=10)).isoformat(), "id": 401,
+            "created_at": (self.now - timedelta(minutes=5)).isoformat(), "id": 401,
         }]
         self.assertIsNone(evaluate_orderbook_archive_health(runs, self.now))
 
@@ -388,6 +388,28 @@ class ExecutionWatchdogTests(unittest.TestCase):
             "created_at": (self.now - timedelta(minutes=2)).isoformat(),
         }]
         self.assertFalse(should_dispatch_orderbook_recovery(runs, self.now))
+
+    def test_orderbook_schedule_alerts_after_eight_minutes(self):
+        runs = [{
+            "name": "Toobit Perpetual Order Book Archive",
+            "event": "schedule", "head_branch": "main",
+            "status": "completed", "conclusion": "success",
+            "created_at": (self.now - timedelta(minutes=9)).isoformat(),
+            "id": 405,
+        }]
+        incident = evaluate_orderbook_archive_health(runs, self.now)
+        self.assertEqual(incident["kind"], "orderbook_stale_schedule")
+
+    def test_orderbook_recovery_waits_ten_minutes_after_recent_success(self):
+        runs = [{
+            "name": "Toobit Perpetual Order Book Archive",
+            "event": "workflow_dispatch", "head_branch": "main",
+            "status": "completed", "conclusion": "success",
+            "created_at": (self.now - timedelta(minutes=9)).isoformat(),
+        }]
+        self.assertFalse(should_dispatch_orderbook_recovery(runs, self.now))
+        runs[0]["created_at"] = (self.now - timedelta(minutes=10)).isoformat()
+        self.assertTrue(should_dispatch_orderbook_recovery(runs, self.now))
 
     def test_manual_or_non_main_orderbook_runs_do_not_count(self):
         runs = [
