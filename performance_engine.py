@@ -1450,7 +1450,13 @@ class PerformanceEngine:
                 not included
                 or not isinstance(costs, dict)
                 or costs.get("funding_included") is not True
-                or not self.valid_number(costs.get("net_pnl"))
+                or any(
+                    not self.valid_number(costs.get(field))
+                    for field in (
+                        "gross_pnl", "fees", "slippage_bps", "slippage_cost",
+                        "net_pnl_before_funding", "funding_pnl", "net_pnl",
+                    )
+                )
                 or not self.valid_number(result.get("net_pnl_after_funding"))
                 or not math.isclose(
                     float(costs["net_pnl"]),
