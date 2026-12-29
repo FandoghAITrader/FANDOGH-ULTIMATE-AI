@@ -20,7 +20,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: toobit-low-timeframe-archive-main
+  group: toobit-archive-main
   cancel-in-progress: false
 
 jobs:
