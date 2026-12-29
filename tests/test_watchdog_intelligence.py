@@ -93,6 +93,47 @@ class WatchdogIntelligenceTests(unittest.TestCase):
         ]}])
         self.assertEqual(result["category"], "test_regression")
 
+    def test_conflicting_signatures_are_ambiguous_and_block_repair(self):
+        result = diagnose_failure(
+            {"name": "archive"},
+            log_excerpt="API rate limit exceeded: HTTP 429; connection reset by peer",
+        )
+        self.assertEqual(result["category"], "unknown")
+        self.assertEqual(result["confidence"], "low")
+        self.assertTrue(result["ambiguous"])
+        self.assertFalse(result["repair_allowed"])
+        self.assertEqual({x["category"] for x in result["candidate_categories"]},
+                         {"rate_limit", "network"})
+
+    def test_generic_status_or_tool_name_is_not_a_root_cause(self):
+        result = diagnose_failure(
+            {"name": "workflow", "display_title": "pytest job returned 403"},
+            log_excerpt="pytest started; request returned 403",
+        )
+        self.assertEqual(result["category"], "unknown")
+        self.assertEqual(result["confidence"], "low")
+        self.assertFalse(result["repair_allowed"])
+
+    def test_metadata_only_signature_has_low_confidence(self):
+        result = diagnose_failure(
+            {"name": "workflow", "display_title": "API rate limit exceeded"},
+            jobs=[{"steps": [{"name": "retry after rate limit", "conclusion": "failure"}]}],
+        )
+        self.assertEqual(result["category"], "rate_limit")
+        self.assertEqual(result["confidence"], "low")
+        self.assertFalse(result["repair_allowed"])
+
+    def test_single_specific_log_signature_has_provenance(self):
+        result = diagnose_failure(
+            {"name": "archive"},
+            log_excerpt="GitHub API rate limit exceeded: HTTP 429",
+        )
+        self.assertEqual(result["confidence"], "medium")
+        self.assertFalse(result["ambiguous"])
+        self.assertTrue(result["repair_allowed"])
+        self.assertTrue(any("log_excerpt" in item for item in result["evidence"]))
+        self.assertEqual(result["diagnosis_version"], 2)
+
     def test_old_runs_are_excluded_from_risk_window(self):
         runs = [{
             "name": "old", "status": "completed", "conclusion": "failure",
