@@ -66,6 +66,19 @@ class ExecutionWatchdogTests(unittest.TestCase):
             )
         self.assertEqual(excerpt, "")
 
+    def test_watchdog_timed_out_job_includes_cancelled_step_log(self):
+        archive_buffer = io.BytesIO()
+        with zipfile.ZipFile(archive_buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("0_Run_tests.txt", "Process exceeded time limit")
+        jobs = [{
+            "id": 812, "name": "tests", "conclusion": "timed_out",
+            "steps": [{"name": "Run tests", "conclusion": "cancelled"}],
+        }]
+        with patch("execution_watchdog.urlopen",
+                   return_value=io.BytesIO(archive_buffer.getvalue())):
+            excerpt = fetch_failed_job_log_excerpt("owner/repo", jobs, "token")
+        self.assertIn("Process exceeded time limit", excerpt)
+
     def test_watchdog_log_extraction_ignores_successful_step_logs(self):
         archive_buffer = io.BytesIO()
         with zipfile.ZipFile(archive_buffer, "w", zipfile.ZIP_DEFLATED) as archive:
