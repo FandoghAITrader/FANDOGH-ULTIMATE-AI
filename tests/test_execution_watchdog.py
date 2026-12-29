@@ -23,6 +23,7 @@ from execution_watchdog import (
     sentinel_health_markdown,
     build_repair_evidence_envelope,
     write_repair_evidence_envelope,
+    redact_log_excerpt,
 )
 
 
@@ -30,11 +31,13 @@ class ExecutionWatchdogTests(unittest.TestCase):
     def test_repair_evidence_envelope_requires_a_completed_failed_run(self):
         incident = {"kind": "workflow_failure", "run_id": 41, "conclusion": "failure", "detail": "test failure"}
         run = {"id": 41, "name": "FANDOGH ULTIMATE AI", "status": "completed", "conclusion": "failure"}
-        envelope = build_repair_evidence_envelope(incident, run, [{"name": "tests", "steps": [{"name": "Run tests", "conclusion": "failure"}]}])
+        envelope = build_repair_evidence_envelope(incident, run, [{"name": "tests", "steps": [{"name": "Run tests", "conclusion": "failure"}]}], "HTTP 429 rate limit")
         self.assertEqual(envelope["schema_version"], 1)
         self.assertEqual(envelope["run"]["id"], 41)
         self.assertEqual(envelope["jobs"][0]["steps"][0]["name"], "Run tests")
-        self.assertEqual(envelope["log_excerpt"], "")
+        self.assertEqual(envelope["log_excerpt"], "HTTP 429 rate limit")
+        self.assertEqual(redact_log_excerpt("token=super-secret-value"), "token=[REDACTED]")
+        self.assertEqual(redact_log_excerpt("Authorization: Bearer ghp_123456789012345678901234567890"), "Authorization: Bearer [REDACTED]")
         successful = dict(run, conclusion="success")
         self.assertIsNone(build_repair_evidence_envelope(incident, successful, []))
 
