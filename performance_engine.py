@@ -1704,7 +1704,41 @@ class PerformanceEngine:
                     continue
 
                 for candle_time, high, low in parsed:
-                    if candle_time < created_ms or candle_time <= last_seen:
+                    if candle_time <= last_seen:
+                        continue
+
+                    # A signal can be created in the middle of a candle. Its
+                    # OHLC range includes price action from before the PAPER
+                    # entry, so using the full range can invent an SL/TP hit.
+                    # Without lower-timeframe replay we cannot establish which
+                    # part of that range happened after entry; fail closed
+                    # instead of silently skipping the candle and biasing stats.
+                    candle_end_time = candle_time + int(interval_ms)
+                    if candle_time < created_ms:
+                        if candle_end_time > created_ms:
+                            reason = (
+                                "Signal was created inside this candle. "
+                                "The candle OHLC includes pre-entry price action; "
+                                "lower-timeframe replay is required to determine "
+                                "post-entry SL/TP events."
+                            )
+                            record.update({
+                                "status": "REVIEW_REQUIRED",
+                                "evaluation_status": "ENTRY_CANDLE_OVERLAP_UNVERIFIABLE",
+                                "review_reason": reason,
+                                "review_required_at": self.now(),
+                                "ambiguous_candle_time": candle_time,
+                                "last_evaluated_candle_time": candle_time,
+                            })
+                            events.append({
+                                "id": record["id"],
+                                "market": market,
+                                "event": "REVIEW_REQUIRED",
+                                "candle_time": candle_time,
+                                "reason": reason,
+                            })
+                            changed = True
+                            break
                         continue
 
                     if record.get("entry_candle_time") is None:
