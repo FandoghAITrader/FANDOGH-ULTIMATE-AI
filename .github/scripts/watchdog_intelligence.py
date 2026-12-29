@@ -237,6 +237,13 @@ def collect_independent_incidents(incidents):
     for incident in incidents:
         if not isinstance(incident, dict):
             continue
-        key = (incident.get("kind"), incident.get("run_id"))
+        kind = incident.get("kind")
+        run_id = incident.get("run_id")
+        if not isinstance(kind, str) or (
+            run_id is not None
+            and (not isinstance(run_id, (int, str)) or isinstance(run_id, bool))
+        ):
+            continue
+        key = (kind, run_id)
         unique[key] = incident
     return list(unique.values())
