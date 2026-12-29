@@ -205,5 +205,51 @@ def calculate_position_size(risk, rules, cost_model=None):
         "risk_budget": float(risk_amount),
         "risk_utilization_percent": float(estimated_loss / risk_amount * 100),
         "symbol": expected_symbol, "instrument_type": "USDT_PERPETUAL",
+        "contract_quantity_step": float(unit_step),
+        "underlying_step_size": float(underlying_step),
+        "min_underlying_quantity": float(min_qty),
         "sizing_mode": "PAPER_ONLY_EXCHANGE_RULES",
     }
+
+
+def split_position_into_thirds(position):
+    """Split a Toobit PAPER position into three lot-valid exit quantities.
+
+    The first two legs receive the same number of contract steps; the final
+    leg receives the remainder. Return underlying units, or None when three
+    individually valid exchange-sized exits cannot be represented.
+    """
+    if not isinstance(position, dict):
+        return None
+    try:
+        contracts = _decimal(position.get("quantity"), "position quantity")
+        multiplier = _decimal(position.get("contract_multiplier"), "contract multiplier")
+        contract_step = _decimal(position.get("contract_quantity_step"), "contract quantity step")
+        underlying_step = _decimal(position.get("underlying_step_size"), "underlying step size")
+        min_underlying = _decimal(position.get("min_underlying_quantity"), "minimum underlying quantity")
+        total_underlying = _decimal(position.get("underlying_quantity"), "underlying quantity")
+    except ValueError:
+        return None
+
+    raw_steps = contracts / contract_step
+    whole_steps = raw_steps.to_integral_value()
+    if raw_steps != whole_steps or contracts * multiplier != total_underlying:
+        return None
+
+    total_steps = int(whole_steps)
+    base_steps, remainder = divmod(total_steps, 3)
+    leg_steps = (base_steps, base_steps, base_steps + remainder)
+    min_steps = int((min_underlying / (contract_step * multiplier)).to_integral_value(rounding="ROUND_CEILING"))
+    if min_steps < 1 or any(value < min_steps for value in leg_steps):
+        return None
+
+    legs = []
+    for value in leg_steps:
+        underlying = contract_step * value * multiplier
+        if underlying % underlying_step != 0 or underlying < min_underlying:
+            return None
+        legs.append(float(underlying))
+
+    if not math.isclose(sum(legs), float(total_underlying), rel_tol=1e-10, abs_tol=1e-12):
+        return None
+    return legs
