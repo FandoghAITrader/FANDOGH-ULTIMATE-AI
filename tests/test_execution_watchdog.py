@@ -99,7 +99,7 @@ class ExecutionWatchdogTests(unittest.TestCase):
         archive_buffer = io.BytesIO()
         with zipfile.ZipFile(archive_buffer, "w", zipfile.ZIP_DEFLATED) as archive:
             for index in range(10):
-                archive.writestr(f"{index}_Run_tests.txt", b"\\xff" * 32_000)
+                archive.writestr(f"{index}_Run_tests.txt", bytes([255]) * 32_000)
         jobs = [{
             "id": 801, "name": "tests", "conclusion": "failure",
             "steps": [{"name": "Run tests", "conclusion": "failure"}],
