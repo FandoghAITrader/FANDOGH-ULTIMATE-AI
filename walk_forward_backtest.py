@@ -161,7 +161,7 @@ class WalkForwardBacktester:
         if trading_rules is not None:
             try:
                 position_size = calculate_position_size({"entry":entry,"stop_loss":stop,
-                    "risk_amount":risk["risk_amount"]}, trading_rules)
+                    "risk_amount":risk["risk_amount"]}, trading_rules, cost_model)
             except (KeyError, TypeError, ValueError) as error:
                 return {"status":"REJECTED","entry_index":entry_index,"exit_index":None,
                     "direction":direction,"entry":entry,"stop_loss":stop,
