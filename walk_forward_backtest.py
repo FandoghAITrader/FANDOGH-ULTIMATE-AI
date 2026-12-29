@@ -883,7 +883,12 @@ class WalkForwardBacktester:
             "data_end_time": int(frame.iloc[-1]["time"]),
             "risk_percent": float(risk_percent),
             "entry_model": "NEXT_CANDLE_OPEN",
-            "exit_model": "THREE_EQUAL_PARTIALS_STOP_OR_TP3",
+            "exit_model": (
+                "THREE_LOT_VALID_PARTIALS_STOP_OR_TP3"
+                if isinstance(trading_rules, dict)
+                and trading_rules.get("instrument_type") == "USDT_PERPETUAL"
+                else "THREE_EQUAL_PARTIALS_STOP_OR_TP3"
+            ),
             "same_candle_stop_target_policy": "AMBIGUOUS_EXCLUDED",
             "lookahead_policy": "SIGNAL_PROVIDER_RECEIVES_ONLY_CLOSED_PREFIX",
             "costs_included": bool(cost_model),

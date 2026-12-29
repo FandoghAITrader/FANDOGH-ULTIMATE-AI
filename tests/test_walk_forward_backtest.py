@@ -337,6 +337,7 @@ class WalkForwardBacktesterTests(unittest.TestCase):
         self.assertEqual(size["underlying_quantity"], 8.07)
         self.assertLessEqual(size["estimated_total_stop_risk_usdt"], size["risk_budget"])
         self.assertEqual(size["contract_multiplier"], 0.01)
+        self.assertEqual(result["exit_model"], "THREE_LOT_VALID_PARTIALS_STOP_OR_TP3")
 
     def test_perpetual_exchange_minimum_rejects_unfillable_paper_position(self):
         frame = candles([(100,101,99,100),(100,101,99,100),(100,101,99,100),(100,101.2,99.5,101),(101,102.2,100.5,102),(102,103.2,101.5,103)])
