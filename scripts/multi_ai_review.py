@@ -129,7 +129,7 @@ def main() -> int:
     results: dict[str, str] = {}
     providers = (
         ("Claude", os.getenv("ANTHROPIC_API_KEY"), (os.getenv("ANTHROPIC_MODEL") or "claude-opus-5-6"), call_claude),
-        ("Gemini", os.getenv("GEMINI_API_KEY"), (os.getenv("GEMINI_MODEL") or "gemini-4-hydrogen"), call_gemini),
+        ("Gemini", os.getenv("GEMINI_API_KEY"), (os.getenv("GEMINI_MODEL") or "gemini-3.8-flash"), call_gemini),
     )
     for name, key, model, caller in providers:
         if not key:
