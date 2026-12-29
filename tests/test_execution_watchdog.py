@@ -87,7 +87,7 @@ class ExecutionWatchdogTests(unittest.TestCase):
             "steps": [{"name": "Run tests", "conclusion": "failure"}],
         } for index in range(30)]
         with patch("execution_watchdog.urlopen",
-                   side_effect=URLError("unavailable")) as mocked:
+                   side_effect=OSError("unavailable")) as mocked:
             excerpt = fetch_failed_job_log_excerpt("owner/repo", jobs, "token")
         self.assertEqual(excerpt, "")
         self.assertEqual(mocked.call_count, 20)
