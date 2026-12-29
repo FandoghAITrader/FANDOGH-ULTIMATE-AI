@@ -116,5 +116,24 @@ class ToobitHistoryArchiveTests(unittest.TestCase):
                 self.assertEqual(len(list(csv.DictReader(handle))), 2)
 
 
+    def test_archive_rejects_conflicting_candle_without_overwriting_history(self):
+        timestamp = 1_800_000_000_000
+        original = {
+            "time": timestamp, "open": "10", "high": "12", "low": "9",
+            "close": "11", "volume": "5",
+        }
+        conflicting = dict(original, close="10.5")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            append_archive(root, "BTC_USDT_PERPETUAL", "5m", [original])
+            with self.assertRaisesRegex(ValueError, "Conflicting archived candle"):
+                append_archive(root, "BTC_USDT_PERPETUAL", "5m", [conflicting])
+            path = next((root / "BTC_USDT_PERPETUAL" / "5m").glob("*.csv"))
+            with path.open(encoding="utf-8", newline="") as handle:
+                rows = list(csv.DictReader(handle))
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["close"], "11")
+
+
 if __name__ == "__main__":
     unittest.main()
