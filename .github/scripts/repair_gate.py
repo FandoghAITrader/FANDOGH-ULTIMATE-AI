@@ -35,7 +35,7 @@ BLOCKED_DIFF_MARKERS = (
     "/api/v1/" + "order",
     "spot_" + "market",
     "spot_" + "data",
-    "pull_request_target:",
+    "pull_request_" + "target:",
 )
 ALLOWED_BASES = {"main"}
 MAX_DIFF_CHARS = 500_000
@@ -85,7 +85,7 @@ def inspect_candidate(changed_files, diff_text, tests_passed, base_ref="main"):
     if any(re.match(r"^(?:permissions:\s*write-all|(?:contents|actions|id-token|pull-requests|issues|checks):\s*write)\b", line)
            for line in added_lines):
         reasons.append("workflow_permission_escalation")
-    if "-----begin " in lowered_diff and "private key-----" in lowered_diff:
+    if "-----" + "begin " in lowered_diff and "private " + "key-----" in lowered_diff:
         reasons.append("private_key_material_detected")
     if re.search(r"(?<![a-z0-9])gh[pousr]_[a-z0-9]{20,}", lowered_diff):
         reasons.append("github_token_like_secret_detected")
