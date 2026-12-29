@@ -13,7 +13,7 @@ EXPECTED_SYNTHETIC_FAILURE_WORKFLOW = "FANDOGH Sentinel Failure Handoff E2E"
 # "timeout" alone must not establish a root cause.
 FAILURE_RULES = (
     ("rate_limit", ("api rate limit", "rate limit exceeded", "secondary rate limit",
-                    "too many requests", "http 429", "status code 429")),
+                    "too many requests", "http 429", "status code 429", "rate limit exceeded: 429")),
     ("permission", ("resource not accessible", "permission denied",
                     "insufficient permissions", "not authorized", "http 403 forbidden")),
     ("network", ("connection reset", "temporary failure in name resolution",
