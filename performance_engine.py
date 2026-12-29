@@ -1771,10 +1771,11 @@ class PerformanceEngine:
                             position.get("underlying_quantity")
                             if isinstance(position, dict) else None
                         )
+                        from position_sizing import split_position_into_thirds
+                        exit_thirds = split_position_into_thirds(position)
                         remaining_quantity = (
-                            float(total_quantity) * (3 - highest) / 3.0
-                            if self.valid_number(total_quantity)
-                            and float(total_quantity) > 0 else None
+                            sum(exit_thirds[highest:])
+                            if exit_thirds is not None else None
                         )
                         if remaining_quantity is not None and remaining_quantity > 0:
                             capture_exit_quote(
@@ -1809,10 +1810,11 @@ class PerformanceEngine:
                                     position.get("underlying_quantity")
                                     if isinstance(position, dict) else None
                                 )
+                                from position_sizing import split_position_into_thirds
+                                exit_thirds = split_position_into_thirds(position)
                                 target_quantity = (
-                                    float(total_quantity) / 3.0
-                                    if self.valid_number(total_quantity)
-                                    and float(total_quantity) > 0 else None
+                                    exit_thirds[target_number - 1]
+                                    if exit_thirds is not None else None
                                 )
                                 if target_quantity is not None and target_quantity > 0:
                                     capture_exit_quote(
