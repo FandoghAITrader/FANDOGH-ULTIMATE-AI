@@ -62,6 +62,7 @@ class MultiAIReviewTests(unittest.TestCase):
         self.assertEqual(args[0], multi_ai_review.GEMINI_URL)
         self.assertEqual(kwargs["json"]["model"], "test-model")
         self.assertEqual(kwargs["json"]["input"], "review this")
+        self.assertIs(kwargs["json"]["store"], False)
         self.assertEqual(kwargs["headers"]["x-goog-api-key"], "secret-test-key")
         self.assertNotIn("secret-test-key", str(kwargs["json"]))
 
