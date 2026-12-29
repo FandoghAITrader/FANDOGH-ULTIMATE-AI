@@ -39,8 +39,8 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
             ),
             ".github/workflows/ci.yml": (
                 "permissions:\n  contents: read\n"
-                "steps:\n  - uses: actions/checkout@v4\n"
-                "  - uses: actions/setup-python@0000000000000000000000000000000000000000\n"
+                "steps:\n  - name: Checkout\n    uses: actions/checkout@v4\n"
+                "  - name: Python\n    uses: actions/setup-python@0000000000000000000000000000000000000000\n"
             ),
             "data/market_history/BTC_USDT_SPOT/15m/sample.csv": "legacy\n",
         }
@@ -75,6 +75,7 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
             report = audit_repository(temp)
 
         self.assertEqual(report["market_isolation"]["legacy_spot_archive_file_count"], 1)
+        self.assertEqual(report["market_isolation"]["potential_production_spot_references"], [])
         self.assertEqual(len(report["supply_chain"]["unpinned_references"]), 1)
         self.assertEqual(report["supply_chain"]["action_reference_count"], 2)
 
