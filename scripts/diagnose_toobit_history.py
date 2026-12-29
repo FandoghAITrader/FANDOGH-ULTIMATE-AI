@@ -1,10 +1,13 @@
 """Probe Toobit low-timeframe kline availability without changing production logic."""
 import json
 import time
+import sys
+from pathlib import Path
 from datetime import datetime, timezone
 
 import requests
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from market_data import TIMEFRAME_MIN_CANDLES, fetch_toobit
 
 URL = "https://api.toobit.com/quote/v1/klines"
