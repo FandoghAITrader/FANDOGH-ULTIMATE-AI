@@ -10,7 +10,7 @@ import json
 import os
 import subprocess
 from datetime import datetime, timezone
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 BLOCKED_PATH_PARTS = {".env", "secrets", "credentials", "live_trading", "exchange_orders", "spot", "spot_" + "data"}
 BLOCKED_SUFFIXES = {".pem", ".key", ".p12", ".pfx"}
@@ -175,14 +175,60 @@ def collect_candidate_diff(base="origin/main", head="HEAD"):
     return names, diff, digest
 
 
+def load_sentinel_incident(path_value):
+    """Load a bounded, workspace-local Sentinel incident envelope; missing input fails closed."""
+    if not path_value:
+        return None
+    workspace = Path.cwd().resolve()
+    candidate = (workspace / path_value).resolve()
+    if workspace not in candidate.parents or not candidate.is_file():
+        raise ValueError("Sentinel incident file must be an existing workspace-local file.")
+    if candidate.stat().st_size > 100_000:
+        raise ValueError("Sentinel incident payload exceeds 100 KB.")
+    with candidate.open("r", encoding="utf-8") as handle:
+        payload = json.load(handle)
+    if not isinstance(payload, dict):
+        raise ValueError("Sentinel incident payload must be a JSON object.")
+    if not isinstance(payload.get("incident"), dict) or not isinstance(payload.get("run"), dict):
+        raise ValueError("Sentinel payload requires incident and run objects.")
+    jobs = payload.get("jobs", [])
+    if not isinstance(jobs, list) or not all(isinstance(item, dict) for item in jobs):
+        raise ValueError("Sentinel jobs must be a list of objects.")
+    log_excerpt = payload.get("log_excerpt", "")
+    if not isinstance(log_excerpt, str) or len(log_excerpt) > 50_000:
+        raise ValueError("Sentinel log excerpt must be text no longer than 50 KB.")
+    return payload
+
+
 def main():
     changed, diff, digest = collect_candidate_diff()
     tests_ok = os.getenv("FANDOGH_REPAIR_TESTS_PASSED") == "true"
+    diagnosis = {
+        "incident_id": "PR-" + os.getenv("GITHUB_REF_NAME", "unknown"),
+        "root_cause": "Candidate PR diff is not an operational incident diagnosis.",
+        "evidence": ["GitHub pull-request diff " + digest],
+        "confidence": "low",
+    }
+    incident_path = os.getenv("FANDOGH_SENTINEL_INCIDENT_FILE", "")
+    if incident_path:
+        try:
+            from repair_diagnosis import build_repair_diagnosis
+            payload = load_sentinel_incident(incident_path)
+            if payload:
+                diagnosis = build_repair_diagnosis(
+                    payload["incident"], payload["run"],
+                    jobs=payload.get("jobs", []),
+                    log_excerpt=payload.get("log_excerpt", ""),
+                )
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            diagnosis = {
+                "incident_id": "invalid-sentinel-payload",
+                "root_cause": "Sentinel incident payload failed validation.",
+                "evidence": [type(exc).__name__],
+                "confidence": "low",
+            }
     report = build_repair_lifecycle(
-        diagnosis={"incident_id": "PR-" + os.getenv("GITHUB_REF_NAME", "unknown"),
-                   "root_cause": "Candidate PR diff requires human-confirmed incident diagnosis.",
-                   "evidence": ["GitHub pull-request diff " + digest],
-                   "confidence": "low"},
+        diagnosis=diagnosis,
         proposal={"patch_ref": os.getenv("GITHUB_SHA", ""), "changed_files": changed, "diff": diff},
         validation={"tests": {name: tests_ok for name in REQUIRED_TESTS}, "diff_reviewed": True},
         pull_request={"url": os.getenv("GITHUB_SERVER_URL", "https://github.com") + "/" +
