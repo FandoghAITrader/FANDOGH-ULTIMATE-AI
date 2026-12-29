@@ -74,6 +74,9 @@ class WatchdogIntelligenceTests(unittest.TestCase):
             "created_at": (self.now - timedelta(minutes=5)).isoformat(),
         }
         self.assertFalse(is_expected_synthetic_failure(dict(base, event="schedule")))
+        missing_branch = dict(base, event="workflow_dispatch")
+        missing_branch.pop("head_branch")
+        self.assertFalse(is_expected_synthetic_failure(missing_branch))
         self.assertFalse(is_expected_synthetic_failure(dict(base, name="FANDOGH ULTIMATE AI", event="workflow_dispatch")))
         self.assertEqual(assess_operational_risk([dict(base, event="schedule")], self.now)["failed_runs"], 1)
 
