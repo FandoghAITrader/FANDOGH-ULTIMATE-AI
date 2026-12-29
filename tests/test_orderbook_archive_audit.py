@@ -60,8 +60,8 @@ class OrderBookArchiveAuditTests(unittest.TestCase):
         start = self.now - RECENT_WINDOW_MS + 300_000
         rows = [self.row(start + i * 300_000) for i in range(50)]
         rows.extend([
-            self.row(self.now - 55 * 60_000),
-            self.row(self.now - 5 * 60_000),
+            self.row(self.now - 60 * 60_000),
+            self.row(self.now - 10 * 60_000),
         ])
         self.write(rows)
         result = audit_market(self.root, "BTC/USD", now_ms=self.now)
