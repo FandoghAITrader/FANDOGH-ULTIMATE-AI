@@ -86,10 +86,11 @@ class FailureTriageTests(unittest.TestCase):
         archive_buffer = io.BytesIO()
         with zipfile.ZipFile(archive_buffer, "w", zipfile.ZIP_DEFLATED) as archive:
             for index in range(40):
-                archive.writestr(f"job-{index}.txt", ("diagnostic-line-" * 5000).encode())
+                archive.writestr(f"{index}_Run_tests.txt", ("diagnostic-line-" * 5000).encode())
         payload = archive_buffer.getvalue()
         response = io.BytesIO(payload)
-        jobs = [{"id": index + 1, "name": "failed", "conclusion": "failure"}
+        jobs = [{"id": index + 1, "name": "failed", "conclusion": "failure",
+                 "steps": [{"name": "Run tests", "conclusion": "failure"}]}
                 for index in range(20)]
         with patch.object(failure_triage, "urlopen", return_value=response) as mocked:
             excerpt = failure_triage.fetch_failed_job_log_excerpt("owner/repo", jobs, "token")
@@ -99,11 +100,12 @@ class FailureTriageTests(unittest.TestCase):
     def test_corrupt_compressed_log_data_fails_closed(self):
         valid_zip = io.BytesIO()
         with zipfile.ZipFile(valid_zip, "w") as archive:
-            archive.writestr("log.txt", "test")
+            archive.writestr("0_Run_tests.txt", "test")
         with patch.object(failure_triage, "urlopen", return_value=io.BytesIO(valid_zip.getvalue())), \
              patch.object(failure_triage.zipfile, "ZipFile", side_effect=zlib.error("bad deflate stream")):
             excerpt = failure_triage.fetch_failed_job_log_excerpt(
-                "owner/repo", [{"id": 9, "conclusion": "failure"}], "token"
+                "owner/repo", [{"id": 9, "conclusion": "failure",
+                 "steps": [{"name": "Run tests", "conclusion": "failure"}]}], "token"
             )
         self.assertEqual(excerpt, "")
 
@@ -111,7 +113,8 @@ class FailureTriageTests(unittest.TestCase):
         response = io.BytesIO(b"x" * (failure_triage.MAX_LOG_ARCHIVE_BYTES + 1))
         with patch.object(failure_triage, "urlopen", return_value=response) as mocked:
             excerpt = failure_triage.fetch_failed_job_log_excerpt(
-                "owner/repo", [{"id": 1, "conclusion": "failure"}], "token"
+                "owner/repo", [{"id": 1, "conclusion": "failure",
+                 "steps": [{"name": "Run tests", "conclusion": "failure"}]}], "token"
             )
         self.assertEqual(excerpt, "")
         self.assertEqual(mocked.call_count, 1)
