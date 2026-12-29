@@ -12,6 +12,11 @@ on:
         description: "Optional JSON envelope from Sentinel: incident, run, jobs, log_excerpt"
         required: false
         type: string
+      diff_reviewed:
+        description: "Human attestation that the candidate diff was independently reviewed"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   actions: read
@@ -93,6 +98,7 @@ jobs:
           GITHUB_SHA: ${{ github.sha }}
           GITHUB_PR_NUMBER: ${{ github.event.pull_request.number || '' }}
           FANDOGH_SENTINEL_INCIDENT_FILE: ${{ (github.event_name == 'workflow_dispatch' && inputs.incident_payload != '' && 'sentinel-incident.json') || (hashFiles('sentinel-incident.json') != '' && 'sentinel-incident.json') || '' }}
+          FANDOGH_DIFF_REVIEWED: ${{ github.event_name == 'workflow_dispatch' && inputs.diff_reviewed == true && 'true' || 'false' }}
         run: python .github/scripts/repair_lifecycle.py
 
       - name: Upload lifecycle evidence
