@@ -36,6 +36,8 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
             "tests/test_sentinel_failure_handoff_e2e.py": "# synthetic e2e test\n",
             "strategy_engine.py": "# strategies\n",
             "strategy_regime_engine.py": "# regimes\n",
+            "strategy_ablation.py": "def evaluate_strategy_ablation(): pass\n",
+            "tests/test_strategy_ablation.py": "# ablation tests\n",
             "market_data.py": (
                 "def require_perpetual_market_config(): pass\n"
                 'source = "TOOBIT_PERPETUAL"\n'
@@ -69,6 +71,10 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
         self.assertFalse(report["safety"]["live_trading_enabled"])
         self.assertFalse(report["safety"]["exchange_order_submission"])
         self.assertEqual(report["overall_status"], "NOT_PRODUCTION_READY")
+        self.assertEqual(
+            report["pillars"]["strategy_independence"]["status"],
+            "ABLATION_IMPLEMENTED_HISTORICAL_EVIDENCE_PENDING",
+        )
         self.assertTrue(any(
             "Historical funding is integrated" in evidence
             for evidence in report["pillars"]["execution_costs"]["evidence"]
