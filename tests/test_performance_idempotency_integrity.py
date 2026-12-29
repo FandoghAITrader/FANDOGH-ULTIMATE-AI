@@ -3,8 +3,18 @@ import json
 import os
 import tempfile
 import unittest
+import multiprocessing
 
 from performance_engine import PerformanceEngine
+
+
+def _register_production_signal_in_process(filename, report, barrier, results):
+    try:
+        engine = PerformanceEngine(filename)
+        barrier.wait(timeout=15)
+        results.put(engine.register_signal(report))
+    except Exception as exc:
+        results.put({"error": f"{type(exc).__name__}: {exc}"})
 
 
 class PerformanceIdempotencyIntegrityTests(unittest.TestCase):
@@ -275,6 +285,40 @@ class PerformanceIdempotencyIntegrityTests(unittest.TestCase):
         self.assertIsNone(restored.load_error)
         self.assertEqual(len(restored.records), 1)
         self.assertEqual(restored.records[0]["market"], "BTC/USD")
+        self.assertEqual(restored.records[0]["status"], "OPEN")
+
+
+
+    def test_separate_processes_register_only_one_active_market_signal(self):
+        context = multiprocessing.get_context("spawn")
+        report = self.production_report()
+        barrier = context.Barrier(2)
+        results = context.Queue()
+        processes = [
+            context.Process(
+                target=_register_production_signal_in_process,
+                args=(self.filename, report, barrier, results),
+            )
+            for _ in range(2)
+        ]
+
+        for process in processes:
+            process.start()
+
+        for process in processes:
+            process.join(timeout=30)
+            if process.is_alive():
+                process.terminate()
+                process.join(timeout=5)
+
+        self.assertTrue(all(process.exitcode == 0 for process in processes))
+        outcomes = [results.get(timeout=5) for _ in processes]
+        self.assertFalse(any(isinstance(value, dict) and "error" in value for value in outcomes))
+        self.assertEqual(sum(value is not None for value in outcomes), 1)
+
+        restored = PerformanceEngine(self.filename)
+        self.assertIsNone(restored.load_error)
+        self.assertEqual(len(restored.records), 1)
         self.assertEqual(restored.records[0]["status"], "OPEN")
 
 
