@@ -84,6 +84,19 @@ class ExecutionWatchdogTests(unittest.TestCase):
         successful = dict(run, conclusion="success")
         self.assertIsNone(build_repair_evidence_envelope(incident, successful, []))
 
+    def test_repair_evidence_envelope_rejects_malformed_inputs_and_mismatched_ids(self):
+        run = {"id": 45, "status": "completed", "conclusion": "failure"}
+        incident = {"kind": "workflow_failure", "run_id": 45}
+        self.assertIsNone(build_repair_evidence_envelope(incident, dict(run, id=True)))
+        self.assertIsNone(build_repair_evidence_envelope(
+            {"kind": "workflow_failure", "run_id": 46}, run
+        ))
+        self.assertIsNone(build_repair_evidence_envelope(incident, run, jobs=42))
+        envelope = build_repair_evidence_envelope(
+            incident, run, jobs=[{"name": "job", "steps": "malformed"}]
+        )
+        self.assertEqual(envelope["jobs"][0]["steps"], [])
+
     def test_repair_evidence_envelope_stays_within_loader_size_limits(self):
         incident = {"kind": "workflow_failure", "run_id": 43, "conclusion": "failure"}
         run = {"id": 43, "status": "completed", "conclusion": "failure"}
