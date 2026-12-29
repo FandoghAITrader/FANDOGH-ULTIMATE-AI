@@ -120,14 +120,16 @@ def main() -> int:
     event_path = os.environ["GITHUB_EVENT_PATH"]
     token = os.environ["GITHUB_TOKEN"]
     event = json.loads(Path(event_path).read_text(encoding="utf-8"))
-    pr_number = int(event["pull_request"]["number"])
+    pr_number = int(event.get("pull_request", {}).get("number") or os.environ.get("PR_NUMBER", "0"))
+    if pr_number <= 0:
+        raise ValueError("A valid pull-request number is required")
     diff = fetch_pr_diff(repository, pr_number, token)
     prompt = _review_prompt(repository, pr_number, diff)
 
     results: dict[str, str] = {}
     providers = (
-        ("Claude", os.getenv("ANTHROPIC_API_KEY"), os.getenv("ANTHROPIC_MODEL", "claude-opus-5-6"), call_claude),
-        ("Gemini", os.getenv("GEMINI_API_KEY"), os.getenv("GEMINI_MODEL", "gemini-4-hydrogen"), call_gemini),
+        ("Claude", os.getenv("ANTHROPIC_API_KEY"), (os.getenv("ANTHROPIC_MODEL") or "claude-opus-5-6"), call_claude),
+        ("Gemini", os.getenv("GEMINI_API_KEY"), (os.getenv("GEMINI_MODEL") or "gemini-4-hydrogen"), call_gemini),
     )
     for name, key, model, caller in providers:
         if not key:
