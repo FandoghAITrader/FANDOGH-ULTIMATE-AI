@@ -32,7 +32,7 @@ MAX_DIFF_CHARS = 500_000
 
 
 def _normalise_path(path: str) -> str:
-    value = str(path or "").replace("\\\\", "/").strip();
+    value = str(path or "").strip()
     while value.startswith("./"):
         value = value[2:]
     return value.lower()
