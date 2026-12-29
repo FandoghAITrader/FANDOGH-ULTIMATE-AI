@@ -524,9 +524,17 @@ def monitoring_report(bot, market_results):
             if isinstance(targets, (list, tuple)) else "ثبت نشده"
         )
 
-        highest = int(
-            record.get("highest_target_hit", 0) or 0
-        )
+        raw_highest = record.get("highest_target_hit", 0)
+        try:
+            if isinstance(raw_highest, bool):
+                raise ValueError("boolean target counter")
+            highest = int(raw_highest or 0)
+        except (TypeError, ValueError, OverflowError):
+            logger.warning(
+                "Invalid highest_target_hit in PAPER record id=%s; treating as zero",
+                signal_id,
+            )
+            highest = 0
 
         item = market_results.get(market, {})
         current, current_candle = latest_market_price(item, bot, market=market)
@@ -1081,6 +1089,12 @@ def filter_four_hour_candidates(candidates):
 def register_approved_candidates(bot, candidates, now=None):
     """Register at most the highest-quality candidate per global UTC timeframe slot."""
     registered = []
+    if not isinstance(candidates, (list, tuple)):
+        logger.error(
+            "Candidate dispatch rejected: expected list/tuple, received %s",
+            type(candidates).__name__,
+        )
+        return registered
     current_time = now or datetime.now(timezone.utc)
     if current_time.tzinfo is None:
         current_time = current_time.replace(tzinfo=timezone.utc)
@@ -1523,6 +1537,15 @@ def finalize_cycle(bot, performance_saved_before_report=False, exception_active=
             logger.exception("Telegram close failed")
 
 
+def _safe_markdown_table_cell(value, limit=240):
+    """Collapse untrusted text into one bounded Markdown table cell."""
+    text = str(value if value is not None else "Market data unavailable")
+    text = text.replace("\\", "/").replace("|", "/")
+    text = text.replace("\r", " ").replace("\n", " ")
+    text = " ".join(text.split())
+    return text[:limit]
+
+
 def build_cycle_health_summary(
     market_results, markets, analyzed_timeframes,
     risk_budget_available=None, funding_reconciliation=None,
@@ -1570,7 +1593,9 @@ def build_cycle_health_summary(
             market_status = "OK"
         else:
             error = item.get("error") if isinstance(item, dict) else None
-            detail = str(error or "Market data unavailable").replace("|", "/")
+            detail = _safe_markdown_table_cell(
+                error or "Market data unavailable"
+            )
             market_status = "ERROR"
         lines.append(f"| {market} | {market_status} | {detail} |")
     return "\n".join(lines)
