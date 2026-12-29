@@ -115,11 +115,11 @@ jobs:
           UPSTREAM_WORKFLOW: ${{ github.event.workflow_run.name || '' }}
           EVIDENCE_REQUIRED: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.name == 'FANDOGH Sentinel Failure Handoff E2E' && 'true' || 'false' }}
         run: |
-          ARGS="--mode annotate --report repair-lifecycle-report.json --event \"$EVENT_NAME\" --upstream \"$UPSTREAM_WORKFLOW\" --tests-passed"
+          ARGS=(--mode annotate --report repair-lifecycle-report.json --event "$EVENT_NAME" --upstream "$UPSTREAM_WORKFLOW" --tests-passed)
           if [ "$EVIDENCE_REQUIRED" = "true" ]; then
-            ARGS="$ARGS --evidence-required --path sentinel-incident.json"
+            ARGS+=(--evidence-required --path sentinel-incident.json)
           fi
-          python .github/scripts/guardian_hardening.py $ARGS
+          python .github/scripts/guardian_hardening.py "${ARGS[@]}"
 
       - name: Upload lifecycle evidence
         if: always()
