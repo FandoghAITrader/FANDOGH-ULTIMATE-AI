@@ -52,6 +52,12 @@ def evaluate_profitability_evidence(trades):
     for trade in closed:
         costs = trade.get("costs")
         risk_budget = trade.get("risk_budget")
+        if not _finite_positive(risk_budget):
+            position = trade.get("position_size")
+            risk_budget = (
+                position.get("risk_budget")
+                if isinstance(position, dict) else None
+            )
         timestamp = trade.get("entry_candle_time")
         if (
             not isinstance(costs, dict)
