@@ -49,15 +49,19 @@ class MultiAIReviewTests(unittest.TestCase):
     def test_gemini_response_is_extracted(self, post):
         response = Mock()
         response.json.return_value = {
-            "candidates": [{
-                "content": {"parts": [{"text": "Check boundary validation."}]}
+            "status": "completed",
+            "steps": [{
+                "type": "model_output",
+                "content": [{"type": "text", "text": "Check boundary validation."}]
             }]
         }
         post.return_value = response
         result = multi_ai_review.call_gemini("secret-test-key", "test-model", "review this")
         self.assertEqual(result, "Check boundary validation.")
         args, kwargs = post.call_args
-        self.assertIn("test-model:generateContent", args[0])
+        self.assertEqual(args[0], multi_ai_review.GEMINI_URL)
+        self.assertEqual(kwargs["json"]["model"], "test-model")
+        self.assertEqual(kwargs["json"]["input"], "review this")
         self.assertEqual(kwargs["headers"]["x-goog-api-key"], "secret-test-key")
         self.assertNotIn("secret-test-key", str(kwargs["json"]))
 
