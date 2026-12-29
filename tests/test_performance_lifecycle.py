@@ -481,7 +481,7 @@ class PerformanceLifecycleTests(unittest.TestCase):
 
         first_events = self.engine.evaluate_open_signals(
             market="BTC/USD",
-            candles=[{"time": first_candle, "high": 106, "low": 99}],
+            candles=[{"time": first_candle, "open": 100, "high": 106, "low": 99}],
             interval_ms=300_000,
         )
         self.assertEqual(
@@ -493,7 +493,7 @@ class PerformanceLifecycleTests(unittest.TestCase):
 
         second_events = self.engine.evaluate_open_signals(
             market="BTC/USD",
-            candles=[{"time": second_candle, "high": 103, "low": 94}],
+            candles=[{"time": second_candle, "open": 100, "high": 103, "low": 94}],
             interval_ms=300_000,
         )
         self.assertEqual(
@@ -527,7 +527,7 @@ class PerformanceLifecycleTests(unittest.TestCase):
 
         first_events = self.engine.evaluate_open_signals(
             market="BTC/USD",
-            candles=[{"time": first_candle, "high": 101, "low": 94}],
+            candles=[{"time": first_candle, "open": 100, "high": 101, "low": 94}],
             interval_ms=300_000,
         )
         self.assertEqual(
@@ -539,7 +539,7 @@ class PerformanceLifecycleTests(unittest.TestCase):
 
         second_events = self.engine.evaluate_open_signals(
             market="BTC/USD",
-            candles=[{"time": second_candle, "high": 106, "low": 97}],
+            candles=[{"time": second_candle, "open": 100, "high": 106, "low": 97}],
             interval_ms=300_000,
         )
         self.assertEqual(
