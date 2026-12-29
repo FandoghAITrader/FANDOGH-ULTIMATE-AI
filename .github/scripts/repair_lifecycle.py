@@ -189,9 +189,23 @@ def load_sentinel_incident(path_value):
         payload = json.load(handle)
     if not isinstance(payload, dict):
         raise ValueError("Sentinel incident payload must be a JSON object.")
+    if payload.get("schema_version") != 1:
+        raise ValueError("Unsupported Sentinel incident payload schema.")
     if not isinstance(payload.get("incident"), dict) or not isinstance(payload.get("run"), dict):
         raise ValueError("Sentinel payload requires incident and run objects.")
+    incident = payload["incident"]
+    run = payload["run"]
+    if not isinstance(run.get("id"), int) or run.get("id") <= 0:
+        raise ValueError("Sentinel run ID must be a positive integer.")
+    if incident.get("run_id") != run.get("id"):
+        raise ValueError("Sentinel incident and run IDs do not match.")
+    if run.get("status") != "completed" or run.get("conclusion") not in {"failure", "timed_out", "action_required"}:
+        raise ValueError("Sentinel payload must reference a completed actionable failure.")
+    if incident.get("conclusion") != run.get("conclusion"):
+        raise ValueError("Sentinel incident and run conclusions do not match.")
     jobs = payload.get("jobs", [])
+    if len(jobs) > 100:
+        raise ValueError("Sentinel payload contains too many jobs.")
     if not isinstance(jobs, list) or not all(isinstance(item, dict) for item in jobs):
         raise ValueError("Sentinel jobs must be a list of objects.")
     log_excerpt = payload.get("log_excerpt", "")
