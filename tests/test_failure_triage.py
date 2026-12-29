@@ -15,6 +15,23 @@ class FailureTriageTests(unittest.TestCase):
     def setUp(self):
         self.now = datetime(2026, 12, 29, 0, 0, tzinfo=timezone.utc)
 
+    def test_parse_timestamp_normalizes_naive_values_to_utc(self):
+        parsed = failure_triage.parse_timestamp("2026-12-29T00:00:00")
+        self.assertEqual(parsed.tzinfo, timezone.utc)
+        self.assertEqual(parsed, self.now)
+
+    def test_failed_job_summary_bounds_untrusted_metadata(self):
+        summary = failure_triage.failed_job_summary({"jobs": [{
+            "id": 2, "name": "n" * 1000, "html_url": "u" * 2000,
+            "conclusion": "failure",
+            "steps": [{"name": "s" * 1000, "conclusion": "failure"} for _ in range(100)],
+        }]})
+        self.assertEqual(len(summary), 1)
+        self.assertEqual(len(summary[0]["name"]), 200)
+        self.assertEqual(len(summary[0]["url"]), 1000)
+        self.assertEqual(len(summary[0]["steps"]), 50)
+        self.assertEqual(len(summary[0]["failed_steps"][0]), 200)
+
     def test_selects_recent_main_failures_only(self):
         runs = [
             {"id": 1, "head_branch": "main", "status": "completed", "conclusion": "failure",
