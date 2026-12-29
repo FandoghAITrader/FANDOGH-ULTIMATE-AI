@@ -189,6 +189,17 @@ class WalkForwardBacktester:
                     "take_profits":targets,"risk_budget":risk.get("risk_amount"),
                     "highest_target_hit":0,"gross_r":None,"position_size":None,
                     "reason":"EXCHANGE_POSITION_SIZE_REJECTED","sizing_error":str(error)}
+        exit_weights = None
+        if position_size is not None:
+            exit_legs = split_position_into_thirds(position_size)
+            if exit_legs is None:
+                return {"status":"REJECTED","entry_index":entry_index,"exit_index":None,
+                    "direction":direction,"entry":entry,"stop_loss":stop,
+                    "take_profits":targets,"risk_budget":risk.get("risk_amount"),
+                    "highest_target_hit":0,"gross_r":None,"position_size":None,
+                    "reason":"UNREPRESENTABLE_PARTIAL_EXIT_LOT_SIZE"}
+            exit_total = sum(exit_legs)
+            exit_weights = [value / exit_total for value in exit_legs]
         highest = 0
         target_hit_indices = [None,None,None]
         for index in range(entry_index,len(frame)):
@@ -219,7 +230,7 @@ class WalkForwardBacktester:
                     "costs":self._trade_costs(direction,entry,targets[:highest]+[stop_fill],
                         position_size,cost_model,(trading_rules or {}).get("instrument_type")),
                     "highest_target_hit":highest,
-                    "gross_r":self._trade_result(direction,entry,stop,targets,highest,exit_price=stop_fill),
+                    "gross_r":self._trade_result(direction,entry,stop,targets,highest,exit_price=stop_fill,weights=exit_weights),
                     "reason":"STOP_LOSS"}
             highest = new_highest
             if highest == 3:
@@ -233,9 +244,7 @@ class WalkForwardBacktester:
                     "highest_target_hit":highest,
                     "gross_r":self._trade_result(
                         direction,entry,stop,targets,highest,
-                        weights=([value / sum(split_position_into_thirds(position_size))
-                                  for value in split_position_into_thirds(position_size)]
-                                 if position_size is not None and split_position_into_thirds(position_size) else None)),
+                        weights=exit_weights),
                     "reason":"TP3"}
         return {"status":"UNRESOLVED","entry_index":entry_index,"exit_index":None,
             "direction":direction,"entry":entry,"stop_loss":stop,"take_profits":targets,
