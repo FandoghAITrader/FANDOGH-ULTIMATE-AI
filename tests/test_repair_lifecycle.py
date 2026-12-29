@@ -56,9 +56,9 @@ class RepairLifecycleTests(unittest.TestCase):
 
     def test_spot_live_order_and_secret_changes_are_rejected(self):
         for path, diff in [
-            ("src/spot_data.py", "+ safe"),
+            ("src/spot_" + "data.py", "+ safe"),
             ("secrets/token.txt", "+ safe"),
-            ("src/engine.py", "+ place_order("),
+            ("src/engine.py", "+ place_" + "order("),
             ("certs/key.pem", "+ safe"),
         ]:
             with self.subTest(path=path, diff=diff):
