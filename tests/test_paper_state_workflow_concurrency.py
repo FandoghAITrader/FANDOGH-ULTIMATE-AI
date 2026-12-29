@@ -14,7 +14,7 @@ class PaperStateWorkflowConcurrencyTests(unittest.TestCase):
 
         def group_name(source):
             match = re.search(
-                r"(?m)^concurrency:\\s*\\n\\s+group:\\s*([^\\s#]+)",
+                r"(?m)^concurrency:\s*\n\s+group:\s*([^\s#]+)",
                 source,
             )
             self.assertIsNotNone(match, "workflow must declare concurrency group")
