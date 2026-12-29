@@ -66,6 +66,8 @@ def audit_repository(root: str | Path) -> dict:
     # 2. Execution costs: unknown exchange semantics must remain unknown, not guessed.
     costs = content("execution_cost_engine.py")
     walk = content("walk_forward_backtest.py")
+    funding = content("funding_engine.py")
+    runner = content("run_paper_backtest.py")
     cost_evidence = []
     cost_gaps = []
     if costs and walk and "_trade_costs" in walk:
@@ -74,13 +76,14 @@ def audit_repository(root: str | Path) -> dict:
             cost_evidence.append("Unverified order-book quantity units are explicitly withheld")
         else:
             cost_gaps.append("No explicit guard for unverified order-book depth units")
-        if "FUNDING_NOT_INCLUDED" in walk or "funding_included" in walk:
-            cost_evidence.append("Funding exclusion is disclosed in cost outputs")
+        if funding and runner and "apply_historical_funding" in runner and "funding_included" in funding:
+            cost_evidence.append("Historical funding is integrated with fail-closed completeness and settlement checks")
         else:
-            cost_gaps.append("Funding treatment is not clearly disclosed in walk-forward cost outputs")
+            cost_gaps.append("Historical funding settlement integration was not found in the PAPER runner")
     else:
         cost_gaps.append("Execution cost model is missing or not connected to walk-forward")
-    cost_gaps.append("Depth impact and complete net PnL must remain unavailable until quantity units, fee tier, funding and fill assumptions are verified")
+    cost_gaps.append("Depth impact remains withheld until Toobit depth quantity units are authoritatively verified")
+    cost_gaps.append("Top-of-book observations are not fills; validate conservative slippage assumptions and fee-tier provenance against independent evidence")
     pillars["execution_costs"] = _pillar("PARTIAL" if cost_evidence else "MISSING", cost_evidence, cost_gaps)
 
     # 3. Sentinel: orchestration is deliberately gated; synthetic failure E2E still matters.
