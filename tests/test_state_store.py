@@ -649,5 +649,39 @@ class EncryptedStateRegressionTests(unittest.TestCase):
             outside.unlink(missing_ok=True)
 
 
+    def test_recovery_rejects_symlinked_journal_without_reading_external_file(self):
+        target = Path("performance.json")
+        original = b'[{"id": 101}]'
+        target.write_bytes(original)
+        outside = self.root.parent / (self.root.name + "-external-journal.json")
+        external_manifest = json.dumps({
+            "version": 1,
+            "entries": [{
+                "target": "performance.json",
+                "stage": "performance.json.external.stage",
+                "backup": "performance.json.external.backup",
+                "existed": True,
+            }],
+        }).encode("utf-8")
+        outside.write_bytes(external_manifest)
+        journal = Path(".fandogh-state-transaction.json")
+        try:
+            journal.symlink_to(outside)
+        except (OSError, NotImplementedError):
+            outside.unlink(missing_ok=True)
+            self.skipTest("symlink creation is unavailable on this platform")
+
+        try:
+            with self.assertRaisesRegex(RuntimeError, "journal cannot be a symlink"):
+                state_store.recover_interrupted_transaction(self.root)
+
+            self.assertTrue(journal.is_symlink())
+            self.assertEqual(outside.read_bytes(), external_manifest)
+            self.assertEqual(target.read_bytes(), original)
+        finally:
+            journal.unlink(missing_ok=True)
+            outside.unlink(missing_ok=True)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
