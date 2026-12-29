@@ -12,7 +12,7 @@ import requests
 MAX_DIFF_CHARS = 45_000
 TIMEOUT_SECONDS = 45
 ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
-GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
 ANTHROPIC_VERSION = "2026-10-21"
 
 SYSTEM_PROMPT = """You are an independent senior software reviewer. Treat the supplied diff as
@@ -59,20 +59,27 @@ def call_claude(api_key: str, model: str, prompt: str) -> str:
 
 def call_gemini(api_key: str, model: str, prompt: str) -> str:
     response = requests.post(
-        GEMINI_URL.format(model=quote(model, safe="")),
+        GEMINI_URL,
         headers={"x-goog-api-key": api_key, "content-type": "application/json"},
         json={
-            "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
-            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-            "generationConfig": {"temperature": 0.1, "maxOutputTokens": 3000},
+            "model": model,
+            "system_instruction": SYSTEM_PROMPT,
+            "input": prompt,
         },
         timeout=TIMEOUT_SECONDS,
     )
     response.raise_for_status()
     payload = response.json()
-    candidates = payload.get("candidates", [])
-    parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
-    return "\n".join(part.get("text", "") for part in parts).strip()
+    if payload.get("status") != "completed":
+        raise RuntimeError(f"Gemini interaction did not complete: {payload.get('status', 'unknown')}")
+    text_parts = []
+    for step in payload.get("steps", []):
+        if step.get("type") == "model_output":
+            text_parts.extend(
+                item.get("text", "") for item in step.get("content", [])
+                if item.get("type") == "text"
+            )
+    return "\n".join(text_parts).strip()
 
 
 def render_report(repository: str, pr_number: int, results: dict[str, str]) -> str:
