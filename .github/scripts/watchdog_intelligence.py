@@ -172,7 +172,7 @@ def assess_operational_risk(runs, now=None):
     recent_failures = sum(1 for r in recent_half if r.get("status") == "completed"
                           and r.get("conclusion") in FAILED_CONCLUSIONS)
     prior_failures = sum(1 for r in prior_half if r.get("status") == "completed"
-                         and r.get("conclusion") not in {"success", None})
+                         and r.get("conclusion") in FAILED_CONCLUSIONS)
     trend = "increasing" if recent_failures > prior_failures else (
         "decreasing" if recent_failures < prior_failures else "stable")
     by_workflow = {}
