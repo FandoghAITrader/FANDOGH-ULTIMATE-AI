@@ -51,7 +51,12 @@ class WatchdogIntelligenceTests(unittest.TestCase):
             "status": "completed", "conclusion": "failure",
             "created_at": (self.now - timedelta(minutes=5)).isoformat(),
         }
-        result = assess_operational_risk([run], self.now)
+        healthy_run = {
+            "name": "FANDOGH Failure Triage", "event": "schedule",
+            "status": "completed", "conclusion": "success",
+            "created_at": (self.now - timedelta(minutes=4)).isoformat(),
+        }
+        result = assess_operational_risk([run, healthy_run], self.now)
         self.assertTrue(is_expected_synthetic_failure(run))
         self.assertEqual(result["failed_runs"], 0)
         self.assertEqual(result["recent_3h_failures"], 0)
