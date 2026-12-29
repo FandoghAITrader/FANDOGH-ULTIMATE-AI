@@ -25,6 +25,7 @@ WORKFLOW_FILE = "run.yml"
 ARCHIVE_WORKFLOW_NAME = "Toobit Low-Timeframe Candle Archive"
 ARCHIVE_WORKFLOW_FILE = "archive-toobit-history.yml"
 ARCHIVE_STALE_AFTER = timedelta(minutes=35)
+ARCHIVE_RECOVERY_COOLDOWN = timedelta(minutes=10)
 ORDERBOOK_WORKFLOW_NAME = "Toobit Perpetual Order Book Archive"
 ORDERBOOK_WORKFLOW_FILE = "archive-toobit-orderbook.yml"
 ORDERBOOK_STALE_AFTER = timedelta(minutes=8)
@@ -167,6 +168,34 @@ def evaluate_archive_health(scheduled_runs, now=None):
             "conclusion": conclusion,
             "url": latest.get("html_url") or f"https://github.com/{repo}/actions/workflows/{ARCHIVE_WORKFLOW_FILE}",
             "detail": detail}
+
+def should_dispatch_archive_recovery(runs, now=None):
+    """Throttle recovery of the read-only low-timeframe candle archive."""
+    now = now or datetime.now(timezone.utc)
+    candidates = [
+        item for item in (runs or [])
+        if item.get("name") == ARCHIVE_WORKFLOW_NAME
+        and item.get("event") in {"schedule", "workflow_dispatch", "push"}
+        and item.get("head_branch", "main") == "main"
+    ]
+    candidates.sort(
+        key=lambda item: parse_timestamp(item.get("created_at"))
+        or datetime.min.replace(tzinfo=timezone.utc),
+        reverse=True,
+    )
+    latest = candidates[0] if candidates else None
+    if latest is None:
+        return True
+    if latest.get("status") in {"queued", "in_progress"}:
+        return False
+    created = parse_timestamp(latest.get("created_at"))
+    if created is None:
+        return True
+    age = now - created
+    if latest.get("conclusion") == "success" and age <= ARCHIVE_STALE_AFTER:
+        return False
+    return age >= ARCHIVE_RECOVERY_COOLDOWN
+
 
 def evaluate_orderbook_archive_health(scheduled_runs, now=None):
     """Detect missing, failed, or stale scheduled Toobit perpetual depth collection."""
@@ -587,6 +616,11 @@ def main():
     )
     archive_runs = archive_data.get("workflow_runs", [])
     archive_incident = evaluate_archive_health(archive_runs)
+    archive_recovery_query = urlencode({"branch": "main", "per_page": 20})
+    archive_recovery_data = api_request(
+        "GET", f"/repos/{repo}/actions/workflows/{ARCHIVE_WORKFLOW_FILE}/runs?{archive_recovery_query}", token
+    )
+    archive_recovery_runs = archive_recovery_data.get("workflow_runs", [])
     latest_archive_run = max(
         (item for item in archive_runs
          if item.get("name") == ARCHIVE_WORKFLOW_NAME
@@ -595,8 +629,19 @@ def main():
         key=lambda item: parse_timestamp(item.get("created_at")) or datetime.min.replace(tzinfo=timezone.utc),
         default=None,
     )
-    if latest_archive_run and maybe_retry_archive_run(latest_archive_run, token, repo):
+    archive_retry_requested = bool(
+        latest_archive_run and maybe_retry_archive_run(latest_archive_run, token, repo)
+    )
+    if archive_retry_requested:
         print("FANDOGH watchdog: archive retry requested; awaiting workflow_run confirmation.")
+    elif archive_incident and should_dispatch_archive_recovery(archive_recovery_runs):
+        api_request(
+            "POST",
+            f"/repos/{repo}/actions/workflows/{ARCHIVE_WORKFLOW_FILE}/dispatches",
+            token,
+            {"ref": "main"},
+        )
+        print("FANDOGH watchdog: dispatched read-only Toobit low-timeframe candle archive recovery.")
     orderbook_query = urlencode({"branch": "main", "per_page": 20})
     orderbook_data = api_request(
         "GET",
