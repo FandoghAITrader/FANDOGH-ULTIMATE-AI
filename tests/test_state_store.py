@@ -341,8 +341,10 @@ class EncryptedStateRegressionTests(unittest.TestCase):
     def test_encrypt_recovers_interrupted_plaintext_before_reading_it(self):
         original_performance = b'[{"id": 51}]'
         original_report = b'{"stable": true}'
+        original_opportunities = b'[{"id": 52}]'
         Path("performance.json").write_bytes(original_performance)
         Path("report_state.json").write_bytes(original_report)
+        Path("opportunities.json").write_bytes(original_opportunities)
 
         real_replace = os.replace
         calls = {"count": 0}
