@@ -58,6 +58,64 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Verify Futures archive readiness for selected backtest
+        env:
+          BACKTEST_MARKET: ${{ github.event_name == 'schedule' && 'ALL' || inputs.market }}
+          BACKTEST_TIMEFRAME: ${{ github.event_name == 'schedule' && '4h' || inputs.timeframe }}
+          BACKTEST_DAYS: ${{ github.event_name == 'schedule' && '60' || inputs.days }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import runpy
+          from pathlib import Path
+
+          audit_archive = runpy.run_path(
+              "scripts/audit_market_history_archive.py"
+          )["audit_archive"]
+          report = audit_archive()
+          Path("archive_integrity_report.json").write_text(
+              json.dumps(report, indent=2) + "\\n", encoding="utf-8"
+          )
+
+          market = os.environ["BACKTEST_MARKET"]
+          timeframe = os.environ["BACKTEST_TIMEFRAME"]
+          days = int(os.environ["BACKTEST_DAYS"])
+          if timeframe == "ALL":
+              targets = ("1h_90d", "4h_90d")
+          elif timeframe == "1h":
+              targets = ("1h_16d",) if days <= 16 else ("1h_90d",)
+          elif timeframe == "4h":
+              targets = ("4h_60d",) if days <= 60 else ("4h_90d",)
+          else:
+              raise SystemExit(f"Unsupported backtest timeframe: {timeframe}")
+
+          market_keys = {
+              "BTC/USD": "BTC_USDT_PERPETUAL",
+              "XAU/USD": "XAU_USDT_PERPETUAL",
+          }
+          selected_markets = (
+              tuple(market_keys.values()) if market == "ALL"
+              else (market_keys[market],)
+          )
+          for target in targets:
+              target_report = report["targets"].get(target, {})
+              for market_key in selected_markets:
+                  ready = target_report.get("markets", {}).get(
+                      market_key, {}
+                  ).get("auxiliary_archive_ready", False)
+                  if not ready:
+                      raise SystemExit(
+                          f"Archive readiness blocked: {target} / {market_key}"
+                      )
+          print(
+              "Futures archive readiness confirmed for "
+              + ", ".join(targets)
+              + " / "
+              + ", ".join(selected_markets)
+          )
+          PY
+
       - name: Run production-pipeline walk-forward backtest
         env:
           PAPER_BTC_FEE_RATE: ${{ vars.PAPER_BTC_FEE_RATE }}
@@ -80,6 +138,8 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: fandogh-paper-backtest-${{ github.run_id }}
-          path: backtest_results/*.json
+          path: |
+            archive_integrity_report.json
+            backtest_results/*.json
           if-no-files-found: ignore
           retention-days: 30
