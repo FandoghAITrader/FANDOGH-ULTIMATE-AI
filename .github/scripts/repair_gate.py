@@ -32,7 +32,10 @@ MAX_DIFF_CHARS = 500_000
 
 
 def _normalise_path(path: str) -> str:
-    return str(path or "").replace("\\", "/").strip().lstrip("./").lower()
+    value = str(path or "").replace("\\\\", "/").strip();
+    while value.startswith("./"):
+        value = value[2:]
+    return value.lower()
 
 
 def inspect_candidate(changed_files, diff_text, tests_passed, base_ref="main"):
