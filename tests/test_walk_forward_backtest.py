@@ -203,7 +203,9 @@ class WalkForwardBacktesterTests(unittest.TestCase):
     def test_perpetual_fee_and_slippage_are_applied_but_net_is_withheld_for_funding(self):
         costs = self.engine._trade_costs(
             "LONG", 100.0, [105.0, 110.0, 115.0],
-            {"underlying_quantity": 3.0},
+            {"quantity": 3.0, "contract_multiplier": 1.0,
+             "contract_quantity_step": 1.0, "underlying_step_size": 1.0,
+             "min_underlying_quantity": 1.0, "underlying_quantity": 3.0},
             {"fee_rate": 0.001, "slippage_bps": 10, "source": "TEST"},
             "USDT_PERPETUAL",
         )
@@ -213,6 +215,40 @@ class WalkForwardBacktesterTests(unittest.TestCase):
         self.assertLess(costs["net_pnl_before_funding"], costs["gross_pnl"])
         self.assertGreater(costs["fees"], 0)
         self.assertGreater(costs["slippage_cost"], 0)
+
+    def test_lot_valid_partial_exit_weights_are_used_for_gross_r(self):
+        value = self.engine._trade_result(
+            "LONG", 100.0, 99.0, [105.0, 110.0, 115.0], 3,
+            weights=[0.3, 0.3, 0.4],
+        )
+        self.assertAlmostEqual(value, 1.05 * 1.0 / 1.0)
+
+    def test_perpetual_costs_use_lot_valid_exit_quantities(self):
+        position = {
+            "quantity": 10.0,
+            "contract_multiplier": 0.01,
+            "contract_quantity_step": 1.0,
+            "underlying_step_size": 0.01,
+            "min_underlying_quantity": 0.01,
+            "underlying_quantity": 0.1,
+        }
+        costs = self.engine._trade_costs(
+            "LONG", 100.0, [105.0, 110.0, 115.0],
+            position,
+            {"fee_rate": 0.001, "slippage_bps": 0, "source": "TEST"},
+            "USDT_PERPETUAL",
+        )
+        self.assertIsNotNone(costs)
+        self.assertAlmostEqual(costs["gross_pnl"], 1.05)
+
+    def test_perpetual_costs_reject_position_without_lot_metadata(self):
+        costs = self.engine._trade_costs(
+            "LONG", 100.0, [105.0, 110.0, 115.0],
+            {"underlying_quantity": 3.0},
+            {"fee_rate": 0.001, "slippage_bps": 10, "source": "TEST"},
+            "USDT_PERPETUAL",
+        )
+        self.assertIsNone(costs)
 
     def test_unknown_instrument_type_does_not_assume_spot_costs(self):
         costs = self.engine._trade_costs(
