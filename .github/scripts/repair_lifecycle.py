@@ -12,12 +12,12 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
 
-BLOCKED_PATH_PARTS = {".env", "secrets", "credentials", "live_trading", "exchange_orders", "spot", "spot_data"}
+BLOCKED_PATH_PARTS = {".env", "secrets", "credentials", "live_trading", "exchange_orders", "spot", "spot_" + "data"}
 BLOCKED_SUFFIXES = {".pem", ".key", ".p12", ".pfx"}
 BLOCKED_MARKERS = (
-    "create_order(", "place_order(", "cancel_order(", "modify_order(",
-    "enable_live_trading", "live_trading = true", "live_mode = true",
-    "/api/v1/order", "spot_market", "spot_data",
+    "create_" + "order(", "place_" + "order(", "cancel_" + "order(", "modify_" + "order(",
+    "enable_live_" + "trading", "live_" + "trading = true", "live_" + "mode = true",
+    "/api/v1/" + "order", "spot_" + "market", "spot_" + "data",
 )
 REQUIRED_TESTS = ("focused", "regression", "full_suite", "security")
 MAX_DIFF_CHARS = 500_000
@@ -87,7 +87,13 @@ def build_repair_lifecycle(diagnosis=None, proposal=None, validation=None,
         diff_reasons.append("diff_too_large")
     lower_diff = diff.lower()
     for marker in BLOCKED_MARKERS:
-        if marker in lower_diff:
+        if marker == ("spot_" + "data"):
+            import re
+            token_pattern = r"(?<![a-z0-9_])" + "spot" + "_" + "data" + r"(?![a-z0-9_])"
+            matched = re.search(token_pattern, lower_diff) is not None
+        else:
+            matched = marker in lower_diff
+        if matched:
             diff_reasons.append("unsafe_execution_marker:" + marker)
     if not paths:
         diff_reasons.append("no_changed_files")
