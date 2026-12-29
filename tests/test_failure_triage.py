@@ -41,6 +41,34 @@ class FailureTriageTests(unittest.TestCase):
             "name": "Run tests", "conclusion": "failure"
         })
 
+    def test_failed_job_summary_preserves_job_id_for_log_lookup(self):
+        summary = failure_triage.failed_job_summary({"jobs": [
+            {"id": 1234, "name": "tests", "conclusion": "failure", "steps": []}
+        ]})
+        self.assertEqual(summary[0]["id"], 1234)
+
+    @patch.object(failure_triage, "urlopen", side_effect=failure_triage.URLError("logs unavailable"))
+    def test_log_retrieval_failure_returns_no_evidence(self, _urlopen):
+        excerpt = failure_triage.fetch_failed_job_log_excerpt(
+            "owner/repo", [{"id": 1234, "conclusion": "failure"}], "token"
+        )
+        self.assertEqual(excerpt, "")
+        diagnosis = failure_triage.diagnose_failure(
+            {"name": "workflow"}, [{"steps": [{"name": "test", "conclusion": "failure"}]}],
+            excerpt,
+        )
+        self.assertEqual(diagnosis["confidence"], "low")
+        self.assertFalse(diagnosis["repair_allowed"])
+
+    def test_log_redaction_removes_common_credentials(self):
+        excerpt = failure_triage.redact_log_excerpt(
+            "Authorization: Bearer abcdefghijklmnop token=secret-value "
+            "123456:abcdefghijklmnopqrstuvwxyz"
+        )
+        self.assertNotIn("abcdefghijklmnop", excerpt)
+        self.assertNotIn("secret-value", excerpt)
+        self.assertNotIn("123456:abcdefghijklmnopqrstuvwxyz", excerpt)
+
     def test_issue_title_is_unique_per_workflow_run(self):
         run = {"id": 9001, "name": "Full Project Test Suite"}
         self.assertEqual(
@@ -141,9 +169,13 @@ class FailureTriageTests(unittest.TestCase):
                 {"name": "Run tests", "conclusion": "failure"}]}]},
             {"html_url": "https://github.com/example/issues/77"},
         ]
-        result = failure_triage.triage_failures("owner/repo", "token", now=self.now)
+        with patch.object(failure_triage, "fetch_failed_job_log_excerpt",
+                          return_value="API rate limit exceeded: HTTP 429") as log_fetch:
+            result = failure_triage.triage_failures("owner/repo", "token", now=self.now)
         self.assertEqual(result["selected"], 1)
         self.assertEqual(result["created"][0]["run_id"], 9010)
+        self.assertEqual(result["created"][0]["diagnosis"]["confidence"], "medium")
+        log_fetch.assert_called_once()
         self.assertEqual(api.call_count, 4)
 
     @patch.object(failure_triage, "api_request")
