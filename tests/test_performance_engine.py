@@ -329,6 +329,34 @@ class PerformanceEngineTests(unittest.TestCase):
             pending[0]["event"], "REVIEW_REQUIRED"
         )
 
+    def test_long_stop_without_candle_open_requires_review(self):
+        signal_id = self.register_long()
+        events = self.engine.evaluate_open_signals(
+            "BTC/USD", self.evaluate_future_candle(high=99, low=94)
+        )
+        record = next(item for item in self.engine.records if item["id"] == signal_id)
+        self.assertEqual(record["status"], "REVIEW_REQUIRED")
+        self.assertEqual(
+            record["evaluation_status"],
+            "STOP_FILL_UNVERIFIABLE_OPEN_MISSING",
+        )
+        self.assertIsNone(record.get("exit_price"))
+        self.assertTrue(any(event["event"] == "REVIEW_REQUIRED" for event in events))
+
+    def test_short_stop_without_candle_open_requires_review(self):
+        signal_id = self.register_short()
+        events = self.engine.evaluate_open_signals(
+            "BTC/USD", self.evaluate_future_candle(high=106, low=101)
+        )
+        record = next(item for item in self.engine.records if item["id"] == signal_id)
+        self.assertEqual(record["status"], "REVIEW_REQUIRED")
+        self.assertEqual(
+            record["evaluation_status"],
+            "STOP_FILL_UNVERIFIABLE_OPEN_MISSING",
+        )
+        self.assertIsNone(record.get("exit_price"))
+        self.assertTrue(any(event["event"] == "REVIEW_REQUIRED" for event in events))
+
     def test_long_stop_gap_at_open_fills_worse_than_stop_before_later_target(self):
         signal_id = self.register_long()
         candles = self.evaluate_future_candle(high=106, low=89)
