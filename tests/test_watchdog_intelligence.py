@@ -152,6 +152,15 @@ class WatchdogIntelligenceTests(unittest.TestCase):
         self.assertEqual(result["recent_3h_failures"], 0)
         self.assertEqual(result["level"], "normal")
 
+    def test_prior_cancelled_and_skipped_runs_do_not_count_as_failures(self):
+        runs = [{
+            "name": "Archive", "status": "completed", "conclusion": conclusion,
+            "created_at": (self.now - timedelta(hours=4, minutes=index)).isoformat()
+        } for index, conclusion in enumerate(["cancelled", "skipped"])]
+        result = assess_operational_risk(runs, self.now)
+        self.assertEqual(result["prior_3h_failures"], 0)
+        self.assertEqual(result["failed_runs"], 0)
+
     def test_timed_out_and_action_required_runs_remain_failures(self):
         runs = [{
             "name": "Archive", "status": "completed", "conclusion": conclusion,
