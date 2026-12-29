@@ -24,6 +24,7 @@ The audit is read-only. It reports evidence and unresolved gates; it does not co
    - Prove the synthetic failure path from bounded/redacted evidence through diagnosis, candidate proposal and the independent human-review gate. A synthetic E2E test now covers the evidence-to-gate path; live workflow_run artifact upload/download and post-merge telemetry remain separate integration gates.
    - Missing, malformed, oversized, stale, or untrusted evidence must block the repair path.
    - Exit: repeatable failure-path E2E evidence. No automatic patch application, merge, or rollback.
+   - A manual-only producer workflow is configured to upload a bounded synthetic failure artifact and intentionally finish red, so the real GitHub workflow_run consumer can be checked after an explicit operator dispatch on main. This is not a production incident and is not dispatched automatically.
 
 4. **Historical data and walk-forward validation**
    - Verify source, instrument, timestamps, candle closure, gaps, duplicates, timezone, mark/last-price semantics, and funding coverage.
