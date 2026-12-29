@@ -15,7 +15,7 @@ The audit is read-only. It reports evidence and unresolved gates; it does not co
    - Exit: reproducible report with at least 30 closed trades across at least 10 independent UTC days, plus a longer holdout and sensitivity review. These are minimum interpretation gates, not a guarantee of future performance.
 
 2. **Execution costs and fill realism**
-   - Separate observed spread, configured fees, slippage assumptions, funding, and depth impact.
+   - Separate observed spread, configured fees, slippage assumptions, funding, and depth impact. A joint 3×3 fee/slippage stress grid now evaluates harsher assumptions for closed PAPER trades without changing signals or risk.
    - Preserve explicit unknowns. Never infer the unit of Toobit depth quantities without authoritative contract documentation and validation.
    - Distinguish theoretical candle outcomes from observed quotes and simulated fills.
    - Exit: reconciled fee tier, funding history, quantity unit/contract multiplier, conservative fill model, and tests for partial exits, gaps, stale books, and adverse fills.
