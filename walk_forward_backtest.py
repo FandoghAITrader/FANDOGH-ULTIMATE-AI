@@ -530,8 +530,15 @@ class WalkForwardBacktester:
                     "observation_type": "POST_CANDLE_TOP_OF_BOOK_OBSERVATION_NOT_EXECUTION",
                 } for level, _, _ in legs]
         else:
-            # Legacy observations predate exchange lot metadata; retain their
-            # historical equal-third estimate, clearly separate from current sizing.
+            # Current all-in-risk positions must carry exchange lot metadata.
+            # Equal-third estimates are reserved for older archived positions.
+            if "estimated_total_stop_risk_usdt" in position:
+                return [{
+                    "level": level,
+                    "status": "UNAVAILABLE",
+                    "reason": "MISSING_EXIT_LOT_METADATA_FOR_CURRENT_PERPETUAL",
+                    "observation_type": "POST_CANDLE_TOP_OF_BOOK_OBSERVATION_NOT_EXECUTION",
+                } for level, _, _ in legs]
             base_quantity = total_quantity / 3.0
             exit_quantities = [
                 base_quantity if index < len(legs) - 1
