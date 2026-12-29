@@ -73,7 +73,7 @@ class RepairLifecycleTests(unittest.TestCase):
         for diff in (
             "+ live_trading=True",
             "+ live_mode =" + "\n" + " True",
-            "+ place_order " + "\\n" + "(symbol, quantity)",
+            "+ place_order " + "\n" + "(symbol, quantity)",
             "+ create_order" + "\t" + "(",
         ):
             with self.subTest(diff=diff):
