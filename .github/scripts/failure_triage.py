@@ -117,15 +117,15 @@ def redact_log_excerpt(value):
     text = str(value or "")[-50_000:]
     patterns = (
         # Authorization headers, including quoted values.
-        (r"(?i)(authorization\\s*:\\s*(?:bearer|token)\\s+)[\"']?[^\\s\"']+[\"']?", r"\\1[REDACTED]"),
+        (r"(?i)(authorization\s*:\s*(?:bearer|token)\s+)[\"']?[^\s\"']+[\"']?", r"\1[REDACTED]"),
         # Key/value and JSON-style secrets; consume complete quoted values, including spaces.
-        (r"(?i)((?:token|api[_-]?key|secret|password|client[_-]?secret|access[_-]?token|refresh[_-]?token|bot[_-]?token|private[_-]?key)\\s*[\"']?\\s*[:=]\\s*)(?:\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|[^\\s,;&]+)", r"\\1[REDACTED]"),
-        (r"\\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\\b", "[REDACTED_GITHUB_TOKEN]"),
-        (r"\\b[0-9]{6,}:[A-Za-z0-9_-]{20,}\\b", "[REDACTED_BOT_TOKEN]"),
-        (r"\\bAKIA[0-9A-Z]{16}\\b", "[REDACTED_AWS_ACCESS_KEY]"),
-        (r"\\bxox[baprs]-[A-Za-z0-9-]{10,}\\b", "[REDACTED_SLACK_TOKEN]"),
-        (r"\\beyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\b", "[REDACTED_JWT]"),
-        (r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----", "[REDACTED_PRIVATE_KEY]"),
+        (r"(?i)((?:token|api[_-]?key|secret|password|client[_-]?secret|access[_-]?token|refresh[_-]?token|bot[_-]?token|private[_-]?key)\s*[\"']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;&]+)", r"\1[REDACTED]"),
+        (r"\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b", "[REDACTED_GITHUB_TOKEN]"),
+        (r"\b[0-9]{6,}:[A-Za-z0-9_-]{20,}\b", "[REDACTED_BOT_TOKEN]"),
+        (r"\bAKIA[0-9A-Z]{16}\b", "[REDACTED_AWS_ACCESS_KEY]"),
+        (r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b", "[REDACTED_SLACK_TOKEN]"),
+        (r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b", "[REDACTED_JWT]"),
+        (r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----", "[REDACTED_PRIVATE_KEY]"),
     )
     for pattern, replacement in patterns:
         text = re.sub(pattern, replacement, text)
