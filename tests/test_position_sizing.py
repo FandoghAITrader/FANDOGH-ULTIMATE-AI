@@ -77,6 +77,38 @@ class PositionSizingTests(unittest.TestCase):
         }
         self.assertIsNone(split_position_into_thirds(invalid))
 
+    def test_partial_exit_split_rejects_each_missing_lot_rule(self):
+        valid = {
+            "quantity": 10.0, "contract_multiplier": 0.01,
+            "contract_quantity_step": 1.0, "underlying_step_size": 0.01,
+            "min_underlying_quantity": 0.01, "underlying_quantity": 0.1,
+        }
+        for key in ("contract_quantity_step", "underlying_step_size", "min_underlying_quantity"):
+            with self.subTest(missing=key):
+                incomplete = dict(valid)
+                del incomplete[key]
+                self.assertIsNone(split_position_into_thirds(incomplete))
+
+    def test_partial_exit_split_rejects_off_step_and_below_minimum_legs(self):
+        valid = {
+            "quantity": 10.0, "contract_multiplier": 0.01,
+            "contract_quantity_step": 1.0, "underlying_step_size": 0.01,
+            "min_underlying_quantity": 0.01, "underlying_quantity": 0.1,
+        }
+        off_step = dict(valid, underlying_step_size=0.03)
+        self.assertIsNone(split_position_into_thirds(off_step))
+
+        below_minimum = dict(valid, min_underlying_quantity=0.04)
+        self.assertIsNone(split_position_into_thirds(below_minimum))
+
+    def test_partial_exit_split_rejects_non_integral_contract_steps(self):
+        invalid = {
+            "quantity": 10.5, "contract_multiplier": 0.01,
+            "contract_quantity_step": 1.0, "underlying_step_size": 0.01,
+            "min_underlying_quantity": 0.01, "underlying_quantity": 0.105,
+        }
+        self.assertIsNone(split_position_into_thirds(invalid))
+
     def test_perpetual_minimum_quantity_is_checked_in_underlying_units(self):
         rules = parse_market_rules(self.info, "XAU/USD", self.xau_config)
         rules["min_qty"] = "0.001"
