@@ -127,7 +127,7 @@ class RunCyclePaperRReportTests(unittest.TestCase):
             },
         )
 
-        self.assertIn("سه بخش مساوی", report)
+        self.assertIn("حجم خروج هر هدف مطابق گام و حداقل حجم معتبر قرارداد", report)
         self.assertIn("کارمزد و لغزش قیمت", report)
         self.assertIn("تضمین عملکرد آینده نیست", report)
 

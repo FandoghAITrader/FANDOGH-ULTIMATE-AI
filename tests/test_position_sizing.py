@@ -1,6 +1,6 @@
 import unittest
 
-from position_sizing import calculate_position_size, parse_market_rules
+from position_sizing import calculate_position_size, parse_market_rules, split_position_into_thirds
 
 
 class PositionSizingTests(unittest.TestCase):
@@ -54,6 +54,28 @@ class PositionSizingTests(unittest.TestCase):
         self.assertLessEqual(result["estimated_total_stop_risk_usdt"], 10)
         self.assertGreater(result["estimated_round_trip_cost_usdt"], 0)
         self.assertEqual(result["quantity_unit"], "CONTRACTS")
+
+    def test_position_size_exposes_lot_valid_partial_exit_metadata(self):
+        rules = parse_market_rules(self.info, "XAU/USD", self.xau_config)
+        result = calculate_position_size(
+            {"entry": 2000, "stop_loss": 1990, "risk_amount": 10},
+            rules, self.cost_model,
+        )
+        legs = split_position_into_thirds(result)
+        self.assertEqual(result["contract_quantity_step"], 1.0)
+        self.assertEqual(result["underlying_step_size"], 0.01)
+        self.assertEqual(result["min_underlying_quantity"], 0.01)
+        self.assertEqual(legs, [0.22, 0.22, 0.23])
+        self.assertAlmostEqual(sum(legs), result["underlying_quantity"])
+
+    def test_partial_exit_split_rejects_missing_or_inconsistent_metadata(self):
+        self.assertIsNone(split_position_into_thirds({"underlying_quantity": 1.0}))
+        invalid = {
+            "quantity": 3.0, "contract_multiplier": 0.01,
+            "contract_quantity_step": 1.0, "underlying_step_size": 0.01,
+            "min_underlying_quantity": 0.01, "underlying_quantity": 0.04,
+        }
+        self.assertIsNone(split_position_into_thirds(invalid))
 
     def test_perpetual_minimum_quantity_is_checked_in_underlying_units(self):
         rules = parse_market_rules(self.info, "XAU/USD", self.xau_config)

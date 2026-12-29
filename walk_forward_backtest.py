@@ -10,7 +10,7 @@ from statistics import median
 import pandas as pd
 
 from risk_engine import RiskEngine
-from position_sizing import calculate_position_size
+from position_sizing import calculate_position_size, split_position_into_thirds
 from backtest_statistics import evaluate_trade_sample, evaluate_execution_cost_stress
 from profitability_evidence import evaluate_profitability_evidence
 from signal_context_diagnostics import summarize_signal_context
@@ -67,22 +67,27 @@ class WalkForwardBacktester:
         return frame
 
     @staticmethod
-    def _trade_result(direction, entry, stop, targets, highest, exit_price=None):
+    def _trade_result(direction, entry, stop, targets, highest, exit_price=None, weights=None):
         risk = abs(entry - stop)
         if risk <= 0:
             return None
+        weights = weights or [1.0 / 3.0] * 3
+        if len(weights) != 3 or any(not math.isfinite(float(x)) or float(x) < 0 for x in weights):
+            return None
+        if not math.isclose(sum(weights), 1.0, rel_tol=1e-9, abs_tol=1e-9):
+            return None
         realized = sum(
-            ((targets[i] - entry) if direction == "LONG" else (entry - targets[i])) / risk / 3.0
+            (((targets[i] - entry) if direction == "LONG" else (entry - targets[i])) / risk) * weights[i]
             for i in range(highest)
         )
         if exit_price is None:
-            return realized - (3 - highest) / 3.0
+            return realized - sum(weights[highest:])
         remaining_r = (
             (exit_price - entry) / risk
             if direction == "LONG"
             else (entry - exit_price) / risk
         )
-        return realized + remaining_r * (3 - highest) / 3.0
+        return realized + remaining_r * sum(weights[highest:])
 
 
     @staticmethod
@@ -111,11 +116,21 @@ class WalkForwardBacktester:
             or not math.isfinite(entry) or entry <= 0
         ):
             return None
+        legs = split_position_into_thirds(position_size)
+        if legs is None:
+            return None
+        if len(exits) == 3:
+            exit_quantities = legs
+        elif len(exits) >= 1:
+            exit_quantities = legs[:len(exits) - 1] + [sum(legs[len(exits) - 1:])]
+        else:
+            return None
+        if len(exit_quantities) != len(exits):
+            return None
         slip = slippage_bps / 10000.0
         entry_fill = entry * (1 + slip if direction == "LONG" else 1 - slip)
         gross_pnl = pnl_after_slippage = exit_notional = 0.0
-        for index, raw_exit in enumerate(exits):
-            units = quantity / 3.0 if index < len(exits) - 1 else quantity - quantity / 3.0 * (len(exits) - 1)
+        for raw_exit, units in zip(exits, exit_quantities):
             exit_fill = raw_exit * (1 - slip if direction == "LONG" else 1 + slip)
             if direction == "LONG":
                 gross_pnl += units * (raw_exit - entry)
@@ -162,12 +177,29 @@ class WalkForwardBacktester:
             try:
                 position_size = calculate_position_size({"entry":entry,"stop_loss":stop,
                     "risk_amount":risk["risk_amount"]}, trading_rules, cost_model)
+                if split_position_into_thirds(position_size) is None:
+                    return {"status":"REJECTED","entry_index":entry_index,"exit_index":None,
+                        "direction":direction,"entry":entry,"stop_loss":stop,
+                        "take_profits":targets,"risk_budget":risk.get("risk_amount"),
+                        "highest_target_hit":0,"gross_r":None,"position_size":None,
+                        "reason":"UNREPRESENTABLE_PARTIAL_EXIT_LOT_SIZE"}
             except (KeyError, TypeError, ValueError) as error:
                 return {"status":"REJECTED","entry_index":entry_index,"exit_index":None,
                     "direction":direction,"entry":entry,"stop_loss":stop,
                     "take_profits":targets,"risk_budget":risk.get("risk_amount"),
                     "highest_target_hit":0,"gross_r":None,"position_size":None,
                     "reason":"EXCHANGE_POSITION_SIZE_REJECTED","sizing_error":str(error)}
+        exit_weights = None
+        if position_size is not None:
+            exit_legs = split_position_into_thirds(position_size)
+            if exit_legs is None:
+                return {"status":"REJECTED","entry_index":entry_index,"exit_index":None,
+                    "direction":direction,"entry":entry,"stop_loss":stop,
+                    "take_profits":targets,"risk_budget":risk.get("risk_amount"),
+                    "highest_target_hit":0,"gross_r":None,"position_size":None,
+                    "reason":"UNREPRESENTABLE_PARTIAL_EXIT_LOT_SIZE"}
+            exit_total = sum(exit_legs)
+            exit_weights = [value / exit_total for value in exit_legs]
         highest = 0
         target_hit_indices = [None,None,None]
         for index in range(entry_index,len(frame)):
@@ -198,7 +230,7 @@ class WalkForwardBacktester:
                     "costs":self._trade_costs(direction,entry,targets[:highest]+[stop_fill],
                         position_size,cost_model,(trading_rules or {}).get("instrument_type")),
                     "highest_target_hit":highest,
-                    "gross_r":self._trade_result(direction,entry,stop,targets,highest,exit_price=stop_fill),
+                    "gross_r":self._trade_result(direction,entry,stop,targets,highest,exit_price=stop_fill,weights=exit_weights),
                     "reason":"STOP_LOSS"}
             highest = new_highest
             if highest == 3:
@@ -210,7 +242,9 @@ class WalkForwardBacktester:
                     "costs":self._trade_costs(direction,entry,targets,position_size,cost_model,
                         (trading_rules or {}).get("instrument_type")),
                     "highest_target_hit":highest,
-                    "gross_r":self._trade_result(direction,entry,stop,targets,highest),
+                    "gross_r":self._trade_result(
+                        direction,entry,stop,targets,highest,
+                        weights=exit_weights),
                     "reason":"TP3"}
         return {"status":"UNRESOLVED","entry_index":entry_index,"exit_index":None,
             "direction":direction,"entry":entry,"stop_loss":stop,"take_profits":targets,
@@ -465,15 +499,48 @@ class WalkForwardBacktester:
             } for level, _, _ in legs]
 
         fee_rate = cost_model.get("fee_rate") if isinstance(cost_model, dict) else None
+        lot_keys = ("contract_quantity_step", "underlying_step_size", "min_underlying_quantity")
+        has_lot_metadata = any(key in position for key in lot_keys)
+        if has_lot_metadata:
+            if not all(key in position for key in lot_keys):
+                exit_quantities = None
+            else:
+                full_lot_legs = split_position_into_thirds(position)
+                if full_lot_legs is None:
+                    exit_quantities = None
+                elif len(legs) == 3:
+                    exit_quantities = full_lot_legs
+                else:
+                    exit_quantities = (
+                        full_lot_legs[:len(legs) - 1]
+                        + [sum(full_lot_legs[len(legs) - 1:])]
+                    )
+            if exit_quantities is None or len(exit_quantities) != len(legs):
+                return [{
+                    "level": level,
+                    "status": "UNAVAILABLE",
+                    "reason": "INVALID_OR_INCOMPLETE_EXIT_LOT_METADATA",
+                    "observation_type": "POST_CANDLE_TOP_OF_BOOK_OBSERVATION_NOT_EXECUTION",
+                } for level, _, _ in legs]
+            if not math.isclose(sum(exit_quantities), total_quantity, rel_tol=1e-8, abs_tol=1e-10):
+                return [{
+                    "level": level,
+                    "status": "UNAVAILABLE",
+                    "reason": "EXIT_LOT_QUANTITY_MISMATCH",
+                    "observation_type": "POST_CANDLE_TOP_OF_BOOK_OBSERVATION_NOT_EXECUTION",
+                } for level, _, _ in legs]
+        else:
+            # Legacy observations predate exchange lot metadata; retain their
+            # historical equal-third estimate, clearly separate from current sizing.
+            base_quantity = total_quantity / 3.0
+            exit_quantities = [
+                base_quantity if index < len(legs) - 1
+                else total_quantity - base_quantity * (len(legs) - 1)
+                for index in range(len(legs))
+            ]
+
         observations = []
-        allocated = 0.0
-        for index, (level, theoretical_price, candle_time) in enumerate(legs):
-            quantity = (
-                total_quantity - allocated
-                if index == len(legs) - 1
-                else total_quantity / 3.0
-            )
-            allocated += quantity
+        for (level, theoretical_price, candle_time), quantity in zip(legs, exit_quantities):
             base = {
                 "level": level,
                 "status": "UNAVAILABLE",

@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - fix/backtest-lot-valid-exit-parity-main
     paths:
       - ".github/workflows/paper-walk-forward-backtest.yml"
       - "run_paper_backtest.py"
