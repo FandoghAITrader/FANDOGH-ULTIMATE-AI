@@ -338,6 +338,114 @@ class EncryptedStateRegressionTests(unittest.TestCase):
         close_descriptor.assert_called_once_with(123)
 
 
+    def test_encrypt_recovers_interrupted_plaintext_before_reading_it(self):
+        original_performance = b'[{"id": 51}]'
+        original_report = b'{"stable": true}'
+        Path("performance.json").write_bytes(original_performance)
+        Path("report_state.json").write_bytes(original_report)
+
+        real_replace = os.replace
+        calls = {"count": 0}
+
+        def interrupt_after_first_target(source, destination):
+            calls["count"] += 1
+            if calls["count"] == 3:
+                raise SystemExit("simulated interrupted plaintext restore")
+            return real_replace(source, destination)
+
+        with patch("state_store.os.replace", side_effect=interrupt_after_first_target):
+            with self.assertRaises(SystemExit):
+                state_store.transactional_write_files({
+                    Path("performance.json"): b'[{"id": 999}]',
+                    Path("report_state.json"): b'{"new": true}',
+                })
+
+        encrypted_directory = self.root / "encrypted"
+        with patch.dict(os.environ, {state_store.KEY_ENV: self.key.decode("ascii")}):
+            state_store.encrypt_state(encrypted_directory)
+
+        restored = self.cipher.decrypt(
+            (encrypted_directory / "performance.json.enc").read_bytes()
+        )
+        self.assertEqual(restored, original_performance)
+        self.assertFalse(Path(".fandogh-state-transaction.json").exists())
+
+    def test_restore_recovers_interrupted_encrypted_source_before_reading_it(self):
+        encrypted_directory = self.root / "encrypted"
+        self.encrypt_valid_state(encrypted_directory)
+        original = (encrypted_directory / "performance.json.enc").read_bytes()
+        replacement = self.cipher.encrypt(b'[{"id": 777}]')
+
+        real_replace = os.replace
+        calls = {"count": 0}
+
+        def interrupt_after_first_target(source, destination):
+            calls["count"] += 1
+            if calls["count"] == 3:
+                raise SystemExit("simulated interrupted encrypted write")
+            return real_replace(source, destination)
+
+        with patch("state_store.os.replace", side_effect=interrupt_after_first_target):
+            with self.assertRaises(SystemExit):
+                state_store.transactional_write_files({
+                    encrypted_directory / "performance.json.enc": replacement,
+                    encrypted_directory / "report_state.json.enc": b"new-report",
+                })
+
+        with patch.dict(os.environ, {state_store.KEY_ENV: self.key.decode("ascii")}):
+            state_store.restore_state(encrypted_directory)
+
+        self.assertEqual(Path("performance.json").read_bytes(), b'[{"id": 1, "mode": "PAPER_ONLY"}]')
+        self.assertFalse((encrypted_directory / ".fandogh-state-transaction.json").exists())
+
+    def test_journal_publish_directory_sync_failure_rolls_back_and_cleans(self):
+        original = b'[{"id": 61}]'
+        Path("performance.json").write_bytes(original)
+        Path("report_state.json").write_bytes(b'{"stable": true}')
+
+        real_sync = state_store.fsync_directory
+        calls = {"count": 0}
+
+        def fail_journal_publish_sync(directory):
+            calls["count"] += 1
+            if calls["count"] == 2:
+                raise OSError("journal directory sync failed")
+            return real_sync(directory)
+
+        with patch("state_store.fsync_directory", side_effect=fail_journal_publish_sync):
+            with self.assertRaisesRegex(OSError, "journal directory sync failed"):
+                state_store.transactional_write_files({
+                    Path("performance.json"): b'[{"id": 999}]',
+                    Path("report_state.json"): b'{"new": true}',
+                })
+
+        self.assertEqual(Path("performance.json").read_bytes(), original)
+        self.assertEqual(list(self.root.glob("*.backup")), [])
+        self.assertFalse(Path(".fandogh-state-transaction.json").exists())
+
+    def test_uncertain_journal_removal_preserves_recovery_backups(self):
+        Path("performance.json").write_bytes(b'[{"id": 71}]')
+        Path("report_state.json").write_bytes(b'{"stable": true}')
+
+        real_sync = state_store.fsync_directory
+        calls = {"count": 0}
+
+        def fail_after_journal_unlink(directory):
+            calls["count"] += 1
+            if calls["count"] == 5:
+                raise OSError("journal removal sync failed")
+            return real_sync(directory)
+
+        with patch("state_store.fsync_directory", side_effect=fail_after_journal_unlink):
+            with self.assertRaisesRegex(RuntimeError, "commit status is uncertain"):
+                state_store.transactional_write_files({
+                    Path("performance.json"): b'[{"id": 999}]',
+                    Path("report_state.json"): b'{"new": true}',
+                })
+
+        self.assertFalse(Path(".fandogh-state-transaction.json").exists())
+        self.assertEqual(len(list(self.root.glob("*.backup"))), 2)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
