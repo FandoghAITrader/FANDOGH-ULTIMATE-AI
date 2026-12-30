@@ -87,6 +87,14 @@ class PlusResearchTests(unittest.TestCase):
         self.assertEqual(result["summary"]["open_at_end"], 1)
         self.assertIsNone(result["trades"][0]["net_r"])
 
+    def test_shadow_ignores_ambiguous_two_sided_sweep(self):
+        data = base_frame(40)
+        # One candle sweeps both the previous high and low, so direction is ambiguous.
+        data.loc[26, ["open", "high", "low", "close"]] = [100.0, 103.0, 97.0, 100.0]
+        data.loc[30, ["open", "high", "low", "close"]] = [102.5, 103.0, 102.0, 102.8]
+        result = shadow_sweep_fvg(data, fee_rate=0.0, slippage_bps=0.0)
+        self.assertEqual(result["summary"]["total_signals_traded"], 0)
+
     def test_shadow_rejects_bad_costs(self):
         with self.assertRaises(ValueError):
             shadow_sweep_fvg(base_frame(40), fee_rate=-0.1)
