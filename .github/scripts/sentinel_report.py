@@ -77,12 +77,34 @@ def fetch_orderbook_quality_report(repository: str, run_id: int, token: str):
         return json.loads(archive.read(candidates[0]).decode("utf-8"))
 
 
+class _StripAuthorizationOnCrossHostRedirect(urllib.request.HTTPRedirectHandler):
+    """Do not forward GitHub bearer credentials to artifact storage hosts."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected is None:
+            return None
+        source = urlparse(req.full_url)
+        destination = urlparse(newurl)
+        if (source.scheme, source.netloc) != (destination.scheme, destination.netloc):
+            redirected.remove_header("Authorization")
+            redirected.unredirected_hdrs.pop("Authorization", None)
+        return redirected
+
+
+def _open_artifact_download(request, timeout=20):
+    opener = urllib.request.build_opener(_StripAuthorizationOnCrossHostRedirect)
+    return opener.open(request, timeout=timeout)
+
+
 def fetch_previous_notification_state(runs, repository, token, current_run_id=None):
     """Load dedupe state from the newest completed Sentinel report artifact."""
     candidates = sorted(
         (
             run for run in runs
             if run.get("name") == "FANDOGH SENTINEL X"
+            and run.get("head_branch") == "main"
+            and run.get("event") in {"schedule", "push", "workflow_dispatch"}
             and run.get("status") == "completed"
             and run.get("id") != current_run_id
         ),
@@ -110,14 +132,18 @@ def fetch_previous_notification_state(runs, repository, token, current_run_id=No
                 artifact["archive_download_url"],
                 headers={"Authorization": f"Bearer {token}", "User-Agent": USER_AGENT},
             )
-            with urllib.request.urlopen(request, timeout=20) as response:
-                payload = response.read()
+            with _open_artifact_download(request, timeout=20) as response:
+                payload = response.read(5 * 1024 * 1024 + 1)
+            if len(payload) > 5 * 1024 * 1024:
+                continue
             with zipfile.ZipFile(io.BytesIO(payload)) as archive:
                 names = [
                     name for name in archive.namelist()
                     if name.rsplit("/", 1)[-1] == "sentinel_health_report.json"
                 ]
                 if len(names) != 1:
+                    continue
+                if archive.getinfo(names[0]).file_size > 1024 * 1024:
                     continue
                 previous_report = json.loads(archive.read(names[0]).decode("utf-8"))
             notification = previous_report.get("notification")
