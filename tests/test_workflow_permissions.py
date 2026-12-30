@@ -61,8 +61,9 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
         )
 
     def test_four_hour_writer_uses_the_same_state_lock_and_durable_dispatch(self):
+        self.assertIn('    - cron: "17 */4 * * *"', self.four_hour)
+        self.assertIn('FANDOGH_BEST_SIGNAL_ONLY: "1"', self.four_hour)
         self.assertIn("workflow_dispatch:", self.four_hour)
-        self.assertNotIn("  schedule:", self.four_hour)
         self.assertIn("group: fandogh-paper-state", self.four_hour)
         self.assertIn('PAPER_DEFER_TELEGRAM_DELIVERY: "1"', self.four_hour)
         self.assertIn("python durable_notification_dispatch.py", self.four_hour)
