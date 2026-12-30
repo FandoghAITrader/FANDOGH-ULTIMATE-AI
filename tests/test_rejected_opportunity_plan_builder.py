@@ -22,6 +22,9 @@ class RejectedOpportunityPlanBuilderTests(unittest.TestCase):
                 "instrument_type": "USDT_PERPETUAL",
             },
             "tick_size": 0.01,
+            "best_bid": 99.9 if market == "BTC/USD" else 1999.9,
+            "best_ask": 100.1 if market == "BTC/USD" else 2000.1,
+            "book_age_seconds": 1.0,
             "signal_timeframe": timeframe,
         }
 
