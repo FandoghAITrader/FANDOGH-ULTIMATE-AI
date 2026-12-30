@@ -22,8 +22,8 @@ class PaperWatchdogTests(unittest.TestCase):
         }
         self.assertIn("alert=false\n", string_values)
         self.assertNotIn(r"alert=false\n", string_values)
-        self.assertTrue(any(value.startswith("🚨 FANDOGH ULTIMATE AI — PAPER WATCHDOG\\n") for value in string_values))
-        self.assertFalse(any(value.startswith(r"🚨 FANDOGH ULTIMATE AI — PAPER WATCHDOG\\n") for value in string_values))
+        self.assertTrue(any(value.startswith("🚨 FANDOGH ULTIMATE AI — PAPER WATCHDOG\n") for value in string_values))
+        self.assertFalse(any(value.startswith(r"🚨 FANDOGH ULTIMATE AI — PAPER WATCHDOG\n") for value in string_values))
 
     def test_recent_success_is_healthy(self):
         runs = [{
