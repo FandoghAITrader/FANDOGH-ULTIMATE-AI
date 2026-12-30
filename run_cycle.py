@@ -1661,8 +1661,7 @@ def build_cycle_health_summary(
     market_results = market_results if isinstance(market_results, dict) else {}
     available = [
         market for market in markets
-        if isinstance(market_results.get(market), dict)
-        and market_results[market].get("status") == "OK"
+        if has_valid_perpetual_market_data(market, market_results.get(market))
     ]
     unavailable = [market for market in markets if market not in available]
     expected_timeframes = len(markets) * 2
@@ -1695,11 +1694,14 @@ def build_cycle_health_summary(
     ]
     for market in markets:
         item = market_results.get(market)
-        if isinstance(item, dict) and item.get("status") == "OK":
-            detail = "Valid market data received"
+        if has_valid_perpetual_market_data(market, item):
+            detail = "Verified Toobit USDT perpetual market data received"
             market_status = "OK"
         else:
-            error = item.get("error") if isinstance(item, dict) else None
+            if isinstance(item, dict) and item.get("status") == "OK":
+                error = "Unverified or mismatched Toobit perpetual contract identity"
+            else:
+                error = item.get("error") if isinstance(item, dict) else None
             detail = str(error or "Market data unavailable").replace("|", "/")
             market_status = "ERROR"
         lines.append(f"| {market} | {market_status} | {detail} |")
