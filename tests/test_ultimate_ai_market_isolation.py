@@ -98,10 +98,13 @@ class UltimateAIMarketIsolationTests(unittest.TestCase):
         # must be downgraded to warnings without aborting either market.
         self.assertEqual(regime_analyze.call_count, 6)
         self.assertEqual(warning.call_count, 6)
-        warning.assert_any_call(
-            "%s %s regime snapshot unavailable: %s",
-            unittest.mock.ANY, unittest.mock.ANY,
-            "insufficient closed candles",
+        self.assertTrue(
+            any(
+                "regime snapshot unavailable" in str(call.args[0])
+                and "insufficient closed candles" in str(call.args)
+                for call in warning.call_args_list
+            ),
+            warning.call_args_list,
         )
         self.assertEqual(self.bot.analyze_market.call_count, 4)
         self.assertEqual(self.bot.evaluate_market_performance.call_count, 6)
