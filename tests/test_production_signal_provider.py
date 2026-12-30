@@ -84,6 +84,7 @@ class ProductionSignalProviderTests(unittest.TestCase):
         self.assertEqual(ai.last_item["timeframes"]["1h"][-1]["time"], last_open)
         self.assertEqual(ai.last_item["data_source"], "TOOBIT_PERPETUAL")
         self.assertEqual(ai.last_item["historical_data_source"], "TEST_FIXTURE")
+        self.assertIs(ai.last_item["paper_backtest_mode"], True)
         self.assertEqual(ai.last_item["source_symbol"], "BTC-SWAP-USDT")
         self.assertEqual(result["signal_context"]["data_source"], "TOOBIT_PERPETUAL")
         self.assertEqual(result["signal_context"]["historical_data_source"], "TEST_FIXTURE")
