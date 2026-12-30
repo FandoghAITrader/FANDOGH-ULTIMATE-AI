@@ -249,6 +249,30 @@ class EncryptedStateRegressionTests(unittest.TestCase):
             ["performance.json.enc", "report_state.json.enc"],
         )
 
+    def test_atomic_write_fsyncs_parent_directory_after_replace(self):
+        destination = self.root / "state.json"
+
+        with patch("state_store.fsync_directory") as sync_directory:
+            state_store.atomic_write(destination, b"durable")
+
+        self.assertEqual(destination.read_bytes(), b"durable")
+        sync_directory.assert_called_once_with(self.root)
+
+    def test_transactional_write_fsyncs_staging_and_replacement_directories(self):
+        first = self.root / "first.json"
+        second = self.root / "second.json"
+
+        with patch("state_store.fsync_directory") as sync_directory:
+            state_store.transactional_write_files({
+                first: b"one",
+                second: b"two",
+            })
+
+        self.assertEqual(first.read_bytes(), b"one")
+        self.assertEqual(second.read_bytes(), b"two")
+        self.assertEqual(sync_directory.call_count, 3)
+        self.assertTrue(all(call.args == (self.root,) for call in sync_directory.call_args_list))
+
     def test_atomic_write_failure_preserves_existing_file_and_cleans_temp(self):
         destination = self.root / "state.json"
         destination.write_bytes(b"original")
