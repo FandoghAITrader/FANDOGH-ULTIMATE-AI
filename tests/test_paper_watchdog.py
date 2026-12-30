@@ -1,9 +1,10 @@
 import ast
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 
-from paper_watchdog import evaluate_schedule_health
+from paper_watchdog import artifact_exists, evaluate_schedule_health
 
 
 class PaperWatchdogTests(unittest.TestCase):
@@ -24,6 +25,24 @@ class PaperWatchdogTests(unittest.TestCase):
         self.assertNotIn(r"alert=false\n", string_values)
         self.assertTrue(any(value.startswith("🚨 FANDOGH ULTIMATE AI — PAPER WATCHDOG\n") for value in string_values))
         self.assertFalse(any(value.startswith(r"🚨 FANDOGH ULTIMATE AI — PAPER WATCHDOG\n") for value in string_values))
+
+
+    def test_artifact_lookup_scans_beyond_old_ten_page_limit(self):
+        def fake_request(url, token):
+            page = int(url.rsplit("page=", 1)[1])
+            if page <= 10:
+                return {"artifacts": [{"name": f"other-{page}", "expired": False}] * 100}
+            if page == 11:
+                return {"artifacts": [{"name": "target-alert", "expired": False}]}
+            raise AssertionError("lookup should stop after the short page")
+
+        with patch("paper_watchdog._request_json", side_effect=fake_request):
+            self.assertTrue(artifact_exists("owner/repo", "token", "target-alert"))
+
+    def test_artifact_lookup_rejects_malformed_response(self):
+        with patch("paper_watchdog._request_json", return_value={"unexpected": []}):
+            with self.assertRaises(RuntimeError):
+                artifact_exists("owner/repo", "token", "target-alert")
 
     def test_recent_success_is_healthy(self):
         runs = [{
