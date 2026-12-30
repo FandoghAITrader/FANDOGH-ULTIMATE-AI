@@ -108,13 +108,17 @@ def evaluate_schedule_health(runs, now=None, stale_after_seconds=DEFAULT_STALE_A
 
 
 def artifact_exists(repository, token, artifact_name):
-    for page in range(1, 11):
+    # Seven-day retention can exceed 1,000 artifacts (the old ten-page cap).
+    # Continue until GitHub returns a short page; bound the loop defensively.
+    for page in range(1, 1001):
         query = urlencode({"per_page": 100, "page": page})
         payload = _request_json(
             f"{GITHUB_API}/repos/{repository}/actions/artifacts?{query}",
             token,
         )
-        artifacts = payload.get("artifacts", [])
+        if not isinstance(payload, dict) or not isinstance(payload.get("artifacts"), list):
+            raise RuntimeError("GitHub returned an invalid artifacts response")
+        artifacts = payload["artifacts"]
         if any(
             isinstance(item, dict)
             and item.get("name") == artifact_name
@@ -124,7 +128,7 @@ def artifact_exists(repository, token, artifact_name):
             return True
         if len(artifacts) < 100:
             return False
-    raise RuntimeError("Could not complete watchdog alert deduplication lookup")
+    raise RuntimeError("Watchdog artifact lookup exceeded its safety page limit")
 
 
 def send_telegram_alert(token, chat_id, message):
@@ -170,7 +174,22 @@ def main():
         return
 
     alert_key = health["alert_key"]
-    if artifact_exists(repository, github_token, alert_key):
+    try:
+        already_alerted = artifact_exists(repository, github_token, alert_key)
+    except (HTTPError, URLError, TimeoutError, OSError, ValueError, RuntimeError) as exc:
+        # Fail closed: never send an alert when deduplication cannot be verified.
+        warning = (
+            "Watchdog deduplication lookup failed; alert suppressed to prevent "
+            f"duplicate Telegram notifications ({type(exc).__name__})."
+        )
+        print(f"::warning::{warning}")
+        print(warning)
+        if output_path:
+            with open(output_path, "a", encoding="utf-8") as output:
+                output.write("alert=false\\n")
+        return
+
+    if already_alerted:
         print(f"Watchdog alert already sent for this stale window: {alert_key}")
         if output_path:
             with open(output_path, "a", encoding="utf-8") as output:
