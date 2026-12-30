@@ -186,7 +186,7 @@ def main():
         print(warning)
         if output_path:
             with open(output_path, "a", encoding="utf-8") as output:
-                output.write("alert=false\\n")
+                output.write("alert=false\n")
         return
 
     if already_alerted:
