@@ -1,0 +1,114 @@
+"""Chronological out-of-sample evaluation for FANDOGH PLUS.
+
+This is a fixed-rule walk-forward replay, not parameter training or optimization.
+Each fold uses only candles available up to its end; the strategy is allowed to
+scan signals only from the fold's test start. Positions are closed at fold
+boundaries for accounting purposes: unresolved positions remain OPEN_AT_END
+and are excluded from closed-trade metrics.
+"""
+import math
+
+import pandas as pd
+
+from plus_replay import _trade_metrics
+from plus_research import shadow_sweep_fvg
+
+
+def walk_forward_replay(
+    candles,
+    market,
+    market_context,
+    fee_rate,
+    slippage_bps,
+    folds=5,
+    warmup_rows=30,
+):
+    if not isinstance(candles, pd.DataFrame):
+        raise ValueError("candles must be a pandas DataFrame")
+    if isinstance(folds, bool) or not isinstance(folds, int) or not 2 <= folds <= 20:
+        raise ValueError("folds must be an integer between 2 and 20")
+    if (
+        isinstance(warmup_rows, bool)
+        or not isinstance(warmup_rows, int)
+        or warmup_rows < 30
+    ):
+        raise ValueError("warmup_rows must be an integer of at least 30")
+    if "time" not in candles.columns:
+        raise ValueError("timestamped candles are required for walk-forward replay")
+    times = pd.to_numeric(candles["time"], errors="coerce")
+    if times.isna().any() or times.duplicated().any() or not times.is_monotonic_increasing:
+        raise ValueError("walk-forward timestamps must be valid, unique, and ascending")
+    available = len(candles) - warmup_rows
+    if available < folds:
+        raise ValueError("not enough out-of-sample candles for the requested fold count")
+
+    fold_reports = []
+    all_trades = []
+    for fold_index in range(folds):
+        test_start = warmup_rows + (available * fold_index // folds)
+        test_end = warmup_rows + (available * (fold_index + 1) // folds)
+        if test_end - test_start < 1:
+            raise ValueError("each walk-forward fold must contain test candles")
+
+        # Expanding historical context, but signal scanning starts exactly at
+        # test_start. No warm-up trade can consume the strategy's position slot.
+        prefix = candles.iloc[:test_end].copy().reset_index(drop=True)
+        result = shadow_sweep_fvg(
+            prefix,
+            market=market,
+            market_context=market_context,
+            fee_rate=fee_rate,
+            slippage_bps=slippage_bps,
+            start_index=test_start,
+        )
+        fold_trades = result["trades"]
+        if any(
+            trade.get("signal_index", -1) < test_start
+            or trade.get("signal_index", -1) >= test_end
+            for trade in fold_trades
+        ):
+            raise ValueError("strategy returned a trade outside its out-of-sample fold")
+        closed = [trade for trade in fold_trades if trade.get("status") == "CLOSED"]
+        fold_reports.append({
+            "fold": fold_index + 1,
+            "train_context_candles": test_start,
+            "test_start_index": test_start,
+            "test_end_index_exclusive": test_end,
+            "test_start_time": int(times.iloc[test_start]),
+            "test_end_time": int(times.iloc[test_end - 1]),
+            "test_candles": test_end - test_start,
+            "metrics": _trade_metrics(fold_trades),
+            "open_at_fold_end": sum(t.get("status") == "OPEN_AT_END" for t in fold_trades),
+            "closed_trades": len(closed),
+        })
+        all_trades.extend(fold_trades)
+
+    closed_trades = [trade for trade in all_trades if trade.get("status") == "CLOSED"]
+    total_test_candles = sum(fold["test_candles"] for fold in fold_reports)
+    return {
+        "schema_version": 1,
+        "project": "FANDOGH ULTIMATE AI",
+        "research_module": "FANDOGH PLUS",
+        "market": market,
+        "symbol": market_context["source_symbol"],
+        "instrument_type": market_context["instrument_type"],
+        "fold_count": folds,
+        "warmup_rows": warmup_rows,
+        "test_candles": total_test_candles,
+        "folds": fold_reports,
+        "overall_oos": _trade_metrics(all_trades),
+        "closed_trade_count": len(closed_trades),
+        "open_at_fold_boundaries": sum(fold["open_at_fold_end"] for fold in fold_reports),
+        "training_mode": "HISTORICAL_CONTEXT_ONLY_NO_PARAMETER_FITTING",
+        "positions_reset_at_fold_boundaries": True,
+        "mode": "PAPER_RESEARCH_ONLY",
+        "decision_effect": "NONE",
+        "orders_submitted": 0,
+        "profitability_claim": False,
+        "limitations": [
+            "No parameter fitting or optimization is performed.",
+            "Unresolved positions are not carried into the next fold.",
+            "Funding is not included; use the verified funding adjustment workflow separately.",
+            "Results are historical diagnostics and do not establish future profitability.",
+        ],
+    }
