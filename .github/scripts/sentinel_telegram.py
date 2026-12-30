@@ -36,7 +36,10 @@ def _valid_incident(incident, repository):
     return (
         parsed.scheme == "https"
         and parsed.hostname == "github.com"
+        and parsed.netloc == "github.com"
         and parsed.path.rstrip("/") == expected_path
+        and not parsed.query
+        and not parsed.fragment
         and not parsed.username
         and not parsed.password
     )
