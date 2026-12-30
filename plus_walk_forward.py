@@ -7,7 +7,6 @@ boundaries for accounting purposes: unresolved positions remain OPEN_AT_END
 and are excluded from closed-trade metrics.
 """
 import hashlib
-import json
 import math
 
 import pandas as pd
