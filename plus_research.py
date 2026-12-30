@@ -22,6 +22,22 @@ def _number(value):
     return result if math.isfinite(result) else None
 
 
+def _validate_perpetual_context(market, market_context):
+    expected = {
+        "BTC/USD": "BTC-SWAP-USDT",
+        "XAU/USD": "XAU-SWAP-USDT",
+    }
+    if market not in expected or not isinstance(market_context, dict):
+        raise ValueError("verified market context is required")
+    if (
+        market_context.get("status") != "OK"
+        or market_context.get("data_source") != "TOOBIT_PERPETUAL"
+        or market_context.get("source_symbol") != expected[market]
+        or market_context.get("instrument_type") != "USDT_PERPETUAL"
+    ):
+        raise ValueError("PLUS research accepts verified Toobit USDT perpetual data only")
+
+
 def _validated_frame(candles, minimum_rows):
     if not isinstance(candles, pd.DataFrame):
         raise ValueError("candles must be a pandas DataFrame")
@@ -60,13 +76,14 @@ def _validated_frame(candles, minimum_rows):
     return data.reset_index(drop=True)
 
 
-def evaluate_filters(candles, side, minimum_history=250):
+def evaluate_filters(candles, side, market, market_context, minimum_history=250):
     """Return four independent, descriptive filter flags for the latest closed bar.
 
     The caller is responsible for ensuring the final row is a completed candle.
     Flags are diagnostics only: none of them vetoes or modifies a production
     FANDOGH signal.
     """
+    _validate_perpetual_context(market, market_context)
     if side not in ("LONG", "SHORT"):
         raise ValueError("side must be LONG or SHORT")
     if isinstance(minimum_history, bool) or not isinstance(minimum_history, int):
@@ -131,8 +148,10 @@ def evaluate_filters(candles, side, minimum_history=250):
 
 def shadow_sweep_fvg(
     candles,
-    fee_rate=0.0008,
-    slippage_bps=2.0,
+    market=None,
+    market_context=None,
+    fee_rate=None,
+    slippage_bps=None,
     swing_lookback=5,
     sweep_lookback=20,
 ):
@@ -145,12 +164,13 @@ def shadow_sweep_fvg(
     estimated on entry notional. End-of-sample positions remain OPEN and are
     excluded from closed-trade statistics.
     """
+    _validate_perpetual_context(market, market_context)
     fee = _number(fee_rate)
     slip = _number(slippage_bps)
     if fee is None or fee < 0 or fee >= 0.05:
-        raise ValueError("fee_rate must be finite and in [0, 0.05)")
+        raise ValueError("explicit fee_rate is required and must be in [0, 0.05)")
     if slip is None or slip < 0 or slip > 500:
-        raise ValueError("slippage_bps must be finite and in [0, 500]")
+        raise ValueError("explicit slippage_bps is required and must be in [0, 500]")
     if (
         isinstance(swing_lookback, bool)
         or not isinstance(swing_lookback, int)
