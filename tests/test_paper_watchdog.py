@@ -44,6 +44,11 @@ class PaperWatchdogTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 artifact_exists("owner/repo", "token", "target-alert")
 
+    def test_artifact_lookup_error_is_a_delivery_risk_not_a_healthy_result(self):
+        with patch("paper_watchdog._request_json", side_effect=RuntimeError("API unavailable")):
+            with self.assertRaises(RuntimeError):
+                artifact_exists("owner/repo", "token", "alert-key")
+
     def test_orderbook_stale_is_not_masked_by_healthy_candle_archive(self):
         healthy = [{"id": 101, "event": "schedule", "status": "completed",
                     "conclusion": "success",
