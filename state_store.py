@@ -82,7 +82,7 @@ def _safe_transaction_name(name):
         isinstance(name, str)
         and bool(name)
         and name not in (".", "..")
-        and "\\x00" not in name
+        and "\x00" not in name
         and "/" not in name
         and "\\\\" not in name
         and Path(name).name == name
@@ -193,8 +193,25 @@ def recover_interrupted_transaction(directory):
         if target_names.intersection(artifact_names):
             raise ValueError("transaction targets collide with recovery artifacts")
 
-        # Roll back in reverse replacement order. Missing or non-regular
-        # backups are treated as corruption; never follow a backup symlink.
+        # Validate every recovery backup before changing any target. This
+        # prevents a late corrupt backup from leaving a partially rolled-back
+        # set of files when recovery could have failed before the first write.
+        for target_name, stage_name, backup_name, existed, backup_sha256 in normalized:
+            if not existed:
+                continue
+            backup = directory / backup_name
+            if backup.is_symlink() or not backup.is_file():
+                raise RuntimeError(
+                    f"Required recovery backup is missing or unsafe: {target_name}"
+                )
+            backup_content = backup.read_bytes()
+            if hashlib.sha256(backup_content).hexdigest() != backup_sha256:
+                raise RuntimeError(
+                    f"Recovery backup checksum mismatch: {target_name}"
+                )
+
+        # Roll back in reverse replacement order. Backups have all been
+        # validated above and are retained until journal removal is durable.
         for target_name, stage_name, backup_name, existed, backup_sha256 in reversed(normalized):
             target = directory / target_name
             stage = directory / stage_name
@@ -208,16 +225,9 @@ def recover_interrupted_transaction(directory):
                     raise RuntimeError(
                         f"Required recovery backup is missing or unsafe: {target_name}"
                     )
-                # Verify backup integrity before restoring. Never replace a
-                # known-good target with truncated or corrupted recovery data.
-                backup_content = backup.read_bytes()
-                if hashlib.sha256(backup_content).hexdigest() != backup_sha256:
-                    raise RuntimeError(
-                        f"Recovery backup checksum mismatch: {target_name}"
-                    )
                 # Copy atomically rather than consuming the backup. If recovery
                 # itself is interrupted, the same backup remains available.
-                atomic_write(target, backup_content)
+                atomic_write(target, backup.read_bytes())
             else:
                 target.unlink(missing_ok=True)
                 fsync_directory(directory)
