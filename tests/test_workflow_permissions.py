@@ -11,6 +11,7 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
         self.full_suite = (workflows / "full_project_tests.yml").read_text(encoding="utf-8")
         self.four_hour = (workflows / "four_hour_best_paper_signal.yml").read_text(encoding="utf-8")
         self.watchdog = (workflows / "paper_watchdog.yml").read_text(encoding="utf-8")
+        self.historical_audit = (workflows / "paper-state-instrument-audit.yml").read_text(encoding="utf-8")
         self.analysis, remainder = self.workflow.split(
             "  publish-paper-state:", 1
         )
@@ -29,6 +30,14 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
         self.assertIn("python paper_watchdog.py", self.watchdog)
         self.assertNotIn("paper-state", self.watchdog)
         self.assertNotIn("contents: write", self.watchdog)
+
+    def test_historical_paper_audit_is_read_only_and_publishes_its_report(self):
+        self.assertIn("permissions:\\n  contents: read", self.historical_audit)
+        self.assertNotIn("contents: write", self.historical_audit)
+        self.assertIn("python paper_historical_integrity_audit.py", self.historical_audit)
+        self.assertIn("data/market_history", self.historical_audit)
+        self.assertIn("fandogh-historical-paper-integrity", self.historical_audit)
+        self.assertIn("retention-days: 30", self.historical_audit)
 
     def test_analysis_job_has_read_only_repository_permissions(self):
         self.assertIn("permissions:\n      contents: read", self.analysis)
