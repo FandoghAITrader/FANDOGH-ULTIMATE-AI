@@ -327,7 +327,7 @@ class FundingAdjustmentTests(unittest.TestCase):
     def test_negative_funding_reverses_cashflow(self):
         result = apply_funding_to_trade(
             self._trade("LONG"), self._history(-0.001), self._marks(),
-            1000, 3000, 1.0,
+            1000, 3000, 1.0, self._rules(),
         )
         self.assertAlmostEqual(result["funding_cost_quote"], -0.1)
 
@@ -367,7 +367,7 @@ class FundingAdjustmentTests(unittest.TestCase):
         history["pagination_complete"] = False
         with self.assertRaises(ValueError):
             apply_funding_to_trade(
-                self._trade(), history, self._marks(), 1000, 3000, 1.0,
+                self._trade(), history, self._marks(), 1000, 3000, 1.0, self._rules(),
             )
 
 
