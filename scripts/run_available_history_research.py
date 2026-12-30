@@ -331,11 +331,13 @@ def build_console_summary(reports):
                 "in_sample": {
                     "status": in_sample.get("status"),
                     "closed_trade_metrics": in_sample.get("closed_trade_metrics"),
+                    "direction_breakdown": in_sample.get("direction_breakdown"),
                     "regime_direction_breakdown": in_sample.get("regime_direction_breakdown"),
                 },
                 "out_of_sample": {
                     "status": out_of_sample.get("status"),
                     "closed_trade_metrics": out_of_sample.get("closed_trade_metrics"),
+                    "direction_breakdown": out_of_sample.get("direction_breakdown"),
                     "regime_direction_breakdown": out_of_sample.get("regime_direction_breakdown"),
                 },
             },
@@ -369,6 +371,7 @@ def main():
                 "segment_start_index": result.get("segment_start_index"),
                 "segment_end_index_exclusive": result.get("segment_end_index_exclusive"),
                 "closed_trade_metrics": result.get("closed_trade_metrics"),
+                "direction_breakdown": result.get("direction_breakdown"),
                 "regime_direction_breakdown": result.get("regime_direction_breakdown"),
                 "open_at_archive_end": result.get("open_at_archive_end"),
             }
