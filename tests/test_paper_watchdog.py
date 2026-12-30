@@ -1,4 +1,5 @@
 import unittest
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 from paper_watchdog import evaluate_schedule_health
@@ -7,6 +8,15 @@ from paper_watchdog import evaluate_schedule_health
 class PaperWatchdogTests(unittest.TestCase):
     def setUp(self):
         self.now = datetime(2026, 12, 30, 12, 0, tzinfo=timezone.utc)
+
+    def test_github_outputs_and_telegram_message_use_real_newlines(self):
+        source = (Path(__file__).resolve().parents[1] / "paper_watchdog.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn(String := 'output.write("alert=false\\n")', source)
+        self.assertNotIn('output.write("alert=false\\\\n")', source)
+        self.assertIn('"🚨 FANDOGH ULTIMATE AI — PAPER WATCHDOG\\n"', source)
+        self.assertNotIn('"🚨 FANDOGH ULTIMATE AI — PAPER WATCHDOG\\\\n"', source)
 
     def test_recent_success_is_healthy(self):
         runs = [{
