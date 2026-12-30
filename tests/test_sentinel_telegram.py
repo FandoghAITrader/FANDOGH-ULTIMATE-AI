@@ -73,6 +73,15 @@ class SentinelTelegramDeliveryTests(unittest.TestCase):
         self.assertEqual(result["status"], "disabled_missing_credentials")
         sender.assert_not_called()
 
+    def test_pull_request_context_never_sends_live_alerts(self):
+        sender = Mock(return_value=True)
+        result = deliver_incidents(
+            [incident()], REPOSITORY, token="test-token", chat_id="test-chat",
+            sender=sender, enabled=False,
+        )
+        self.assertEqual(result["status"], "disabled_non_operational_event")
+        sender.assert_not_called()
+
     def test_failed_delivery_is_not_marked_as_delivered(self):
         item = incident()
         sender = Mock(return_value=False)
