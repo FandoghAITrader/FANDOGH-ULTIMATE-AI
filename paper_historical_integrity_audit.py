@@ -1,7 +1,7 @@
 """Read-only integrity audit for historical PAPER trade lifecycle records.
 
 This audit never edits performance.json and never replays mark-price candles as
-traded-contract OHLC. Archived 5m/15m contract candles are used only to detect
+traded-contract OHLC. Archived 1m/5m/15m contract candles are used only to detect
 possible entry-candle overlap; they cannot prove intrabar event ordering.
 """
 import argparse
@@ -17,7 +17,7 @@ EXPECTED_ARCHIVE_MARKETS = {
     "BTC/USD": "BTC_USDT_PERPETUAL",
     "XAU/USD": "XAU_USDT_PERPETUAL",
 }
-SUPPORTED_ARCHIVE_INTERVALS = {300_000: "5m", 900_000: "15m"}
+SUPPORTED_ARCHIVE_INTERVALS = {60_000: "1m", 300_000: "5m", 900_000: "15m"}
 CURRENT_LIFECYCLE_POLICY_VERSION = 2
 
 
@@ -68,7 +68,7 @@ def load_contract_candles(archive_root, market, interval_ms):
     directory = Path(archive_root) / archive_market / interval_name
     candles = {}
     if not directory.is_dir():
-        return candles
+        return None
     for path in sorted(directory.glob("*.csv")):
         with path.open("r", encoding="utf-8", newline="") as handle:
             for row in csv.DictReader(handle):
@@ -174,7 +174,17 @@ def audit_historical_records(records, archive_root="data/market_history"):
                     archive_cache[cache_key] = load_contract_candles(
                         archive_root, market, interval
                     )
-                candle = archive_cache[cache_key].get(entry_time)
+                archived_candles = archive_cache[cache_key]
+                if archived_candles is None:
+                    evidence["entry_candle_archive"] = (
+                        "NO_1M_TRADED_CONTRACT_OHLC_ARCHIVE"
+                        if interval == 60_000
+                        else "NO_MATCHING_TRADED_CONTRACT_OHLC_ARCHIVE"
+                    )
+                    reasons.append("ENTRY_CANDLE_ARCHIVE_UNAVAILABLE")
+                    candle = None
+                else:
+                    candle = archived_candles.get(entry_time)
                 if candle:
                     counts["records_with_archived_entry_candle"] += 1
                     direction = str(record.get("direction") or "").upper()
@@ -208,20 +218,16 @@ def audit_historical_records(records, archive_root="data/market_history"):
                         reasons.append("ENTRY_CANDLE_LEVEL_TOUCH_UNVERIFIED")
                     if "STOP_LOSS" in hits and any(item.startswith("TP") for item in hits):
                         reasons.append("ENTRY_CANDLE_STOP_TARGET_AMBIGUITY")
-                else:
+                elif archived_candles is not None:
                     evidence["entry_candle_archive"] = "EXACT_CANDLE_NOT_FOUND"
                     reasons.append("ENTRY_CANDLE_ARCHIVE_GAP")
-            elif interval == 60_000:
-                evidence["entry_candle_archive"] = "NO_1M_TRADED_CONTRACT_OHLC_ARCHIVE"
-                reasons.append("ENTRY_CANDLE_ARCHIVE_UNAVAILABLE")
             else:
                 evidence["entry_candle_archive"] = "NO_MATCHING_TRADED_CONTRACT_OHLC_ARCHIVE"
                 reasons.append("ENTRY_CANDLE_ARCHIVE_UNAVAILABLE")
 
         elif interval == 60_000:
-            # The repository archives 1m mark prices, not 1m traded-contract OHLC.
-            # Mark-price candles are deliberately never substituted for contract fills.
-            evidence["entry_candle_archive"] = "NO_1M_TRADED_CONTRACT_OHLC_ARCHIVE"
+            # No overlap candidate; the entry candle does not need intrabar replay.
+            evidence["entry_candle_archive"] = "NOT_REQUIRED_NO_ENTRY_OVERLAP"
 
         net_metrics = PaperMetrics.trade_net_metrics(record)
         if net_metrics is None:
@@ -252,8 +258,9 @@ def audit_historical_records(records, archive_root="data/market_history"):
         "trade_outcomes_rewritten": False,
         "full_intrabar_replay_verified": False,
         "limitation": (
-            "The repository has no 1m traded-contract OHLC archive. "
-            "1m mark-price history is not substituted for traded-contract fills. "
+            "The 1m traded-contract OHLC archive begins only when its collector is deployed; "
+            "earlier missing coverage cannot be recreated from 1m mark-price candles. "
+            "Mark prices are never substituted for traded-contract fills. "
             "A flagged overlap is a review candidate, not proof of a wrong outcome."
         ),
         "counts": counts,
