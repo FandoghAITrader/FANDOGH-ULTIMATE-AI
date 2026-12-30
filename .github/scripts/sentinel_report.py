@@ -9,6 +9,7 @@ import urllib.error
 import urllib.request
 import zipfile
 from datetime import datetime, timezone
+from urllib.parse import urlparse
 
 ROOT = "https://api.github.com"
 WATCHED = {
@@ -159,7 +160,13 @@ def build_checks(runs, now=None):
         status = "unknown"
         conclusion = latest.get("conclusion")
         if latest.get("status") == "completed":
-            status = "healthy" if conclusion == "success" else "failed"
+            if conclusion == "success":
+                status = "healthy"
+            elif conclusion in {"failure", "timed_out", "action_required", "startup_failure"}:
+                status = "failed"
+            elif conclusion in {"cancelled", "skipped", "neutral", "stale"}:
+                # A cancelled/skipped run is not proof of a component failure.
+                status = "degraded"
         elif latest.get("status") in {"queued", "in_progress"}:
             status = "degraded"
         checks.append({
@@ -193,13 +200,25 @@ def build_incidents(checks):
         run_id = check.get("run_id")
         if not isinstance(run_id, int) or isinstance(run_id, bool) or run_id <= 0:
             continue
+        evidence_ref = check.get("evidence_ref")
+        parsed_evidence = urlparse(evidence_ref) if isinstance(evidence_ref, str) else None
+        expected_path = (
+            f"/{os.environ.get('GITHUB_REPOSITORY', '').strip('/')}/actions/runs/{run_id}"
+        )
+        if (
+            parsed_evidence is None
+            or parsed_evidence.scheme != "https"
+            or parsed_evidence.hostname != "github.com"
+            or parsed_evidence.path.rstrip("/") != expected_path
+        ):
+            continue
         incidents.append({
             "component": str(check.get("name") or "unknown")[:160],
             "severity": str(check.get("severity") or "high")[:24],
             "code": "workflow_failed",
             "detail": str(check.get("detail") or "Completed workflow run failed")[:500],
             "run_id": run_id,
-            "evidence_ref": str(check.get("evidence_ref") or "")[:1000],
+            "evidence_ref": evidence_ref[:1000],
         })
     return incidents
 
