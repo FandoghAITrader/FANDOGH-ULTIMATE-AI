@@ -36,6 +36,15 @@ def run_historical_walk_forward(
         or snapshot.get("decision_effect") != "NONE"
     ):
         raise ValueError("verified PAPER research snapshot is required")
+    # Validate any supplied contract quantity against the verified Toobit
+    # LOT_SIZE rules even when this particular sample has no closed trades.
+    # Otherwise an invalid PAPER quantity could silently pass on a quiet sample.
+    validated_quantity = None
+    if quantity_contracts is not None:
+        validated_quantity = _validate_contract_quantity(
+            quantity_contracts, snapshot.get("trading_rules")
+        )
+
     replay_args = {
         "folds": folds,
         "warmup_rows": warmup_rows,
@@ -68,7 +77,7 @@ def run_historical_walk_forward(
                 "funding-eligible closed trades"
             )
         rules = snapshot.get("trading_rules")
-        quantity = _validate_contract_quantity(quantity_contracts, rules)
+        quantity = validated_quantity
         from market_data import fetch_historical_funding_rates, fetch_historical_mark_prices
         funding_start = min(window[0] for window in funding_windows)
         funding_end = max(window[1] for window in funding_windows)
