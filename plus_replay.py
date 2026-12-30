@@ -1,23 +1,29 @@
 """Historical PAPER replay harness for FANDOGH PLUS.
 
-Downloads only validated Toobit USDT perpetual candles. Produces a deterministic
-research report; it never submits orders or changes production state.
+Downloads only validated Toobit USDT perpetual data. Funding-adjusted metrics
+are emitted only when complete funding and exact 1m mark-price history exist.
+This module never submits orders or changes production state.
 """
 import argparse
 import hashlib
 import json
 import math
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 import pandas as pd
 
-from plus_research import fetch_historical_research_snapshot, shadow_sweep_fvg
+from plus_research import (
+    fetch_historical_research_snapshot,
+    shadow_sweep_fvg,
+    apply_funding_to_trade,
+)
 
 
-def _trade_metrics(trades):
+def _trade_metrics(trades, value_key="net_r"):
     closed = [item for item in trades if item.get("status") == "CLOSED"]
-    values = [float(item["net_r"]) for item in closed]
+    values = [float(item[value_key]) for item in closed]
     wins = [value for value in values if value > 0]
     losses = [-value for value in values if value < 0]
     equity = 0.0
@@ -43,13 +49,39 @@ def _trade_metrics(trades):
     }
 
 
-def build_replay_report(snapshot, fee_rate, slippage_bps):
+def _validate_contract_quantity(quantity_contracts, rules):
+    try:
+        quantity = Decimal(str(quantity_contracts))
+        multiplier = Decimal(str(rules["contract_multiplier"]))
+        step = Decimal(str(rules["step_size"]))
+        min_qty = Decimal(str(rules["min_qty"]))
+        max_qty = Decimal(str(rules["max_qty"]))
+    except (KeyError, InvalidOperation, TypeError, ValueError) as error:
+        raise ValueError("valid quantity and complete Toobit contract rules are required") from error
+    if (
+        not all(value.is_finite() for value in (quantity, multiplier, step, min_qty, max_qty))
+        or quantity <= 0 or multiplier <= 0 or step <= 0
+        or min_qty <= 0 or max_qty < min_qty
+    ):
+        raise ValueError("invalid contract quantity/rule values")
+    underlying = quantity * multiplier
+    steps = underlying / step
+    if steps != steps.to_integral_value() or underlying < min_qty or underlying > max_qty:
+        raise ValueError("quantity violates Toobit contract LOT_SIZE rules")
+    return float(quantity)
+
+
+def build_replay_report(
+    snapshot, fee_rate, slippage_bps, funding_history=None,
+    mark_price_history=None, quantity_contracts=None,
+):
     if not isinstance(snapshot, dict) or snapshot.get("decision_effect") != "NONE":
         raise ValueError("isolated PAPER research snapshot is required")
     market = snapshot.get("market")
     interval = snapshot.get("timeframe")
     context = snapshot.get("market_context")
     candles = snapshot.get("candles")
+    rules = snapshot.get("trading_rules")
     if market not in ("BTC/USD", "XAU/USD") or not isinstance(candles, pd.DataFrame):
         raise ValueError("unsupported or malformed research snapshot")
     result = shadow_sweep_fvg(
@@ -58,14 +90,41 @@ def build_replay_report(snapshot, fee_rate, slippage_bps):
     )
     trades = result["trades"]
     closed = [trade for trade in trades if trade["status"] == "CLOSED"]
+    funding_applied = False
+    funding_events = 0
+    if funding_history is not None or mark_price_history is not None or quantity_contracts is not None:
+        if not closed or not isinstance(funding_history, dict) or not isinstance(mark_price_history, dict):
+            raise ValueError("complete funding and mark-price histories are required for funding adjustment")
+        quantity = _validate_contract_quantity(quantity_contracts, rules)
+        for trade in closed:
+            entry_time = int(candles["time"].iloc[trade["entry_index"]])
+            exit_time = int(candles["time"].iloc[trade["exit_index"]])
+            adjusted = apply_funding_to_trade(
+                trade, funding_history, mark_price_history,
+                entry_time, exit_time, quantity, rules,
+            )
+            trade["entry_time_ms"] = entry_time
+            trade["exit_time_ms"] = exit_time
+            trade["funding"] = adjusted
+            trade["net_r_after_funding"] = adjusted["net_r_after_funding"]
+            funding_events += adjusted["funding_event_count"]
+        funding_applied = True
+    else:
+        quantity = None
+
     sides = {}
+    sides_after_funding = {}
     for side in ("LONG", "SHORT"):
-        sides[side] = _trade_metrics([trade for trade in closed if trade["side"] == side])
+        side_trades = [trade for trade in closed if trade["side"] == side]
+        sides[side] = _trade_metrics(side_trades)
+        if funding_applied:
+            sides_after_funding[side] = _trade_metrics(side_trades, "net_r_after_funding")
+
     serialized = candles[["time", "open", "high", "low", "close", "volume"]].to_json(
         orient="records", double_precision=15
     ).encode("utf-8")
-    return {
-        "schema_version": 1,
+    report = {
+        "schema_version": 2,
         "project": "FANDOGH ULTIMATE AI",
         "research_module": "FANDOGH PLUS",
         "market": market,
@@ -83,8 +142,10 @@ def build_replay_report(snapshot, fee_rate, slippage_bps):
         "cost_model": {
             "fee_rate_per_side": float(fee_rate),
             "slippage_bps_per_side": float(slippage_bps),
-            "funding_included": False,
-            "funding_status": "NOT_APPLIED",
+            "funding_included": funding_applied,
+            "funding_status": "APPLIED" if funding_applied else "NOT_APPLIED",
+            "funding_event_count": funding_events,
+            "quantity_contracts": quantity,
         },
         "overall": _trade_metrics(trades),
         "by_side": sides,
@@ -96,13 +157,49 @@ def build_replay_report(snapshot, fee_rate, slippage_bps):
         "orders_submitted": 0,
         "profitability_claim": False,
     }
+    if funding_applied:
+        report["overall_after_funding"] = _trade_metrics(trades, "net_r_after_funding")
+        report["by_side_after_funding"] = sides_after_funding
+    return report
 
 
-def run_historical_replay(market, interval, start_time_ms, end_time_ms, fee_rate, slippage_bps):
+def run_historical_replay(
+    market, interval, start_time_ms, end_time_ms, fee_rate,
+    slippage_bps, quantity_contracts=None,
+):
     snapshot = fetch_historical_research_snapshot(
         market, interval, start_time_ms, end_time_ms
     )
-    return build_replay_report(snapshot, fee_rate, slippage_bps)
+    # First determine holding windows from the raw shadow replay.
+    preliminary = shadow_sweep_fvg(
+        snapshot["candles"], market=market,
+        market_context=snapshot["market_context"],
+        fee_rate=fee_rate, slippage_bps=slippage_bps,
+    )
+    closed = [trade for trade in preliminary["trades"] if trade["status"] == "CLOSED"]
+    if not closed:
+        return build_replay_report(snapshot, fee_rate, slippage_bps)
+    if quantity_contracts is None:
+        raise ValueError("--quantity-contracts is required when the replay contains closed trades")
+    _validate_contract_quantity(quantity_contracts, snapshot["trading_rules"])
+
+    from market_data import fetch_historical_funding_rates, fetch_historical_mark_prices
+
+    entry_times = [int(snapshot["candles"]["time"].iloc[t["entry_index"]]) for t in closed]
+    exit_times = [int(snapshot["candles"]["time"].iloc[t["exit_index"]]) for t in closed]
+    funding_start = min(entry_times)
+    history_end = max(exit_times)
+    # Exact settlement marks are required; the downloader records empty pages,
+    # and the adjustment layer rejects any such incomplete range.
+    funding = fetch_historical_funding_rates(market, funding_start, history_end)
+    marks = fetch_historical_mark_prices(
+        market, funding_start, history_end, interval="1m",
+    )
+    return build_replay_report(
+        snapshot, fee_rate, slippage_bps,
+        funding_history=funding, mark_price_history=marks,
+        quantity_contracts=quantity_contracts,
+    )
 
 
 def main():
@@ -112,6 +209,7 @@ def main():
     parser.add_argument("--days", type=int, default=90)
     parser.add_argument("--fee-rate", type=float, required=True, help="fee rate per side, e.g. 0.0006")
     parser.add_argument("--slippage-bps", type=float, required=True, help="slippage basis points per side")
+    parser.add_argument("--quantity-contracts", type=float, help="explicit PAPER quantity in Toobit contracts")
     parser.add_argument("--output", default="artifacts/fandogh_plus_replay.json")
     args = parser.parse_args()
     if args.days < 2 or args.days > 3650:
@@ -120,16 +218,20 @@ def main():
         parser.error("--fee-rate must be finite and in [0, 0.05)")
     if not math.isfinite(args.slippage_bps) or not 0 <= args.slippage_bps <= 500:
         parser.error("--slippage-bps must be finite and in [0, 500]")
+    if args.quantity_contracts is not None and (
+        not math.isfinite(args.quantity_contracts) or args.quantity_contracts <= 0
+    ):
+        parser.error("--quantity-contracts must be finite and positive")
     end_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
     start_ms = end_ms - args.days * 86_400_000
     report = run_historical_replay(
         args.market, args.timeframe, start_ms, end_ms,
-        args.fee_rate, args.slippage_bps,
+        args.fee_rate, args.slippage_bps, args.quantity_contracts,
     )
     destination = Path(args.output)
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
-    print(json.dumps({
+    summary = {
         "status": "OK",
         "output": str(destination),
         "market": report["market"],
@@ -141,7 +243,10 @@ def main():
         "funding_status": report["cost_model"]["funding_status"],
         "mode": report["mode"],
         "orders_submitted": 0,
-    }, indent=2))
+    }
+    if report["cost_model"]["funding_included"]:
+        summary["expectancy_after_funding_r"] = report["overall_after_funding"]["expectancy_net_r"]
+    print(json.dumps(summary, indent=2))
 
 
 if __name__ == "__main__":
