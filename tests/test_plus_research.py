@@ -52,7 +52,7 @@ class PlusResearchTests(unittest.TestCase):
         data = base_frame()
         data.loc[10, "time"] = data.loc[9, "time"]
         with self.assertRaises(ValueError):
-            evaluate_filters(data, "LONG")
+            evaluate_filters(data, "LONG", "BTC/USD", TOOBIT_CONTEXT)
 
     def test_rejects_invalid_side(self):
         with self.assertRaises(ValueError):
@@ -79,7 +79,7 @@ class PlusResearchTests(unittest.TestCase):
         data.loc[26, ["open", "high", "low", "close"]] = [99.5, 100.0, 98.0, 99.8]
         data.loc[30, ["open", "high", "low", "close"]] = [102.5, 103.0, 102.0, 102.8]
         data.loc[31, ["open", "high", "low", "close"]] = [103.0, 114.0, 97.0, 103.5]
-        result = shadow_sweep_fvg(data, fee_rate=0.0, slippage_bps=0.0)
+        result = shadow_sweep_fvg(data, market="BTC/USD", market_context=TOOBIT_CONTEXT, fee_rate=0.0, slippage_bps=0.0)
         self.assertEqual(result["summary"]["closed_trades"], 1)
         self.assertEqual(result["trades"][0]["exit_reason"], "STOP")
         self.assertEqual(result["trades"][0]["net_r"], -1.0)
