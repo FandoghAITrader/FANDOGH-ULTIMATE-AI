@@ -168,6 +168,26 @@ def send_telegram_alert(token, chat_id, message):
         raise RuntimeError("Telegram did not confirm watchdog alert delivery")
 
 
+
+def should_send_alert(repository, token, alert_key):
+    """Return whether to send; fail open if deduplication cannot be verified.
+
+    Watchdog alerts are operationally important. When GitHub's artifact API is
+    unavailable, send rather than silently suppress; this trades possible
+    duplicates for avoiding a lost alert.
+    """
+    try:
+        return not artifact_exists(repository, token, alert_key)
+    except (HTTPError, URLError, TimeoutError, OSError, ValueError, RuntimeError) as exc:
+        warning = (
+            "Watchdog deduplication lookup failed; sending alert anyway "
+            f"to avoid losing the notification ({type(exc).__name__})."
+        )
+        print(f"::warning::{warning}")
+        print(warning)
+        return True
+
+
 def main():
     repository = os.environ.get("GITHUB_REPOSITORY", "").strip()
     github_token = os.environ.get("GH_TOKEN", "").strip()
@@ -203,20 +223,7 @@ def main():
         return
 
     alert_key = health["alert_key"]
-    try:
-        already_alerted = artifact_exists(repository, github_token, alert_key)
-    except (HTTPError, URLError, TimeoutError, OSError, ValueError, RuntimeError) as exc:
-        # Prefer delivering a critical watchdog alert over suppressing it.
-        # The artifact is still persisted after Telegram confirms delivery.
-        # If GitHub's deduplication API is unavailable, a duplicate is possible.
-        warning = (
-            "Watchdog deduplication lookup failed; sending alert anyway "
-            f"to avoid losing the notification ({type(exc).__name__})."
-        )
-        print(f"::warning::{warning}")
-        print(warning)
-        already_alerted = False
-
+    already_alerted = not should_send_alert(repository, github_token, alert_key)
     if already_alerted:
         print(f"Watchdog alert already sent for this stale window: {alert_key}")
         if output_path:
