@@ -1,0 +1,74 @@
+name: FANDOGH PLUS Live Shadow Observation
+
+on:
+  workflow_dispatch:
+    inputs:
+      fee_rate:
+        description: "Toobit taker/maker fee rate per side as decimal (for example, 0.0006)"
+        required: true
+        type: string
+      slippage_bps:
+        description: "Assumed slippage per side in basis points (must be explicitly chosen)"
+        required: true
+        type: string
+      timeframe:
+        description: "Candle timeframe"
+        required: true
+        default: "15m"
+        type: choice
+        options:
+          - 15m
+          - 1h
+          - 4h
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fandogh-plus-live-shadow-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plus-live-shadow:
+    name: Read-only Toobit perpetual research
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout selected commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run isolated PLUS shadow observer
+        env:
+          FEE_RATE: ${{ inputs.fee_rate }}
+          SLIPPAGE_BPS: ${{ inputs.slippage_bps }}
+          TIMEFRAME: ${{ inputs.timeframe }}
+        run: |
+          python -u plus_shadow_cycle.py \
+            --fee-rate "$FEE_RATE" \
+            --slippage-bps "$SLIPPAGE_BPS" \
+            --timeframe "$TIMEFRAME" \
+            --output artifacts/plus_shadow_observation.json
+
+      - name: Upload research report
+        if: always() && hashFiles('artifacts/plus_shadow_observation.json') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: fandogh-plus-shadow-${{ github.run_id }}
+          path: artifacts/plus_shadow_observation.json
+          if-no-files-found: error
+          retention-days: 14
