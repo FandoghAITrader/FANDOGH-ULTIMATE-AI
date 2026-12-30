@@ -154,6 +154,25 @@ class PaperWatchdogTests(unittest.TestCase):
         self.assertEqual(result["max_cadence_gap_minutes"], 30.0)
         self.assertIn("cadence", result["alert_key"])
 
+    def test_schedule_gap_crossing_six_hour_window_boundary_is_detected(self):
+        runs = [{
+            "id": 1, "event": "schedule", "status": "completed",
+            "conclusion": "success",
+            "created_at": (self.now - timedelta(hours=6, minutes=5)).isoformat(),
+        }]
+        for index in range(66):
+            created = self.now - timedelta(hours=5, minutes=30) + timedelta(minutes=5 * index)
+            runs.append({
+                "id": 2 + index, "event": "schedule",
+                "status": "completed", "conclusion": "success",
+                "created_at": created.isoformat(),
+            })
+        result = evaluate_schedule_health(runs, now=self.now)
+        self.assertTrue(result["stale"])
+        self.assertEqual(result["reason"], "missed scheduled-run interval")
+        self.assertEqual(result["cadence_gap_count"], 1)
+        self.assertEqual(result["max_cadence_gap_minutes"], 35.0)
+
     def test_regular_recent_runs_with_active_run_do_not_trigger_cadence_alert(self):
         runs = [
             {"id": 13, "event": "schedule", "status": "in_progress",
