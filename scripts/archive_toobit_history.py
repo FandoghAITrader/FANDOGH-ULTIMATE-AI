@@ -184,11 +184,30 @@ def append_archive(root, symbol_key, interval, candles):
         existing = {}
         if path.exists():
             with path.open("r", newline="", encoding="utf-8") as handle:
-                for row in csv.DictReader(handle):
-                    existing[int(row["time"])] = row
+                reader = csv.DictReader(handle)
+                if tuple(reader.fieldnames or ()) != FIELDS:
+                    raise ValueError(f"Invalid archive header: {path}")
+                for row in reader:
+                    timestamp = int(row["time"])
+                    previous = existing.get(timestamp)
+                    if previous is not None and any(
+                        str(previous[field]) != str(row[field]) for field in FIELDS
+                    ):
+                        raise ValueError(
+                            f"Conflicting archived candle at duplicate timestamp: {path} {timestamp}"
+                        )
+                    existing[timestamp] = row
         before = len(existing)
         for candle in incoming:
-            existing[int(candle["time"])] = candle
+            timestamp = int(candle["time"])
+            previous = existing.get(timestamp)
+            if previous is not None and any(
+                str(previous[field]) != str(candle[field]) for field in FIELDS
+            ):
+                raise ValueError(
+                    f"Conflicting archived candle at identical timestamp: {path} {timestamp}"
+                )
+            existing[timestamp] = candle
         temporary = path.with_suffix(".csv.tmp")
         with temporary.open("w", newline="", encoding="utf-8") as handle:
             writer = csv.DictWriter(handle, fieldnames=FIELDS)
