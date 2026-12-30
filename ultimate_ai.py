@@ -965,11 +965,6 @@ class UltimateAI:
                 entry_timeframe_result=entry_context,
                 atr=atr,
                 max_deviation_atr=1.0,
-                direction=direction,
-                best_bid=item.get("best_bid"),
-                best_ask=item.get("best_ask"),
-                book_age_seconds=item.get("book_age_seconds"),
-                max_quote_age_seconds=30.0,
             )
             levels = self.risk_engine.calculate(
                 direction=direction,
