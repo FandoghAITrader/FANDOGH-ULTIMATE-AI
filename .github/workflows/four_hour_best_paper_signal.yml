@@ -86,8 +86,7 @@ jobs:
           git worktree remove --force /tmp/fandogh-paper-state
 
   deliver-paper-notifications:
-    needs: [best-paper-signal, persist-paper-state]
-    if: needs.persist-paper-state.result == 'success'
+    needs: best-paper-signal
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
