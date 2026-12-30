@@ -338,6 +338,51 @@ class EncryptedStateRegressionTests(unittest.TestCase):
         self.assertTrue(journal.is_file())
         self.assertTrue(backup.is_file())
 
+    def test_recovery_preflights_all_backup_checksums_before_any_restore(self):
+        journal = self.root / ".fandogh-state-transaction.json"
+        entries = []
+        targets = {
+            "performance.json": (b"old-performance", b"new-performance"),
+            "report_state.json": (b"old-report", b"new-report"),
+        }
+        for name, (original, current) in targets.items():
+            target = self.root / name
+            target.write_bytes(current)
+            backup = self.root / f"{name}.recovery.backup"
+            backup.write_bytes(original)
+            stage = self.root / f"{name}.recovery.stage"
+            stage.write_bytes(b"staged")
+            digest = __import__("hashlib").sha256(original).hexdigest()
+            entries.append({
+                "target": name,
+                "stage": stage.name,
+                "backup": backup.name,
+                "existed": True,
+                "backup_sha256": digest,
+            })
+
+        # Corrupt only the second backup. The first valid backup must not be
+        # applied before the full manifest has passed integrity validation.
+        (self.root / entries[1]["backup"]).write_bytes(b"tampered")
+        journal.write_text(
+            json.dumps({"version": 1, "entries": entries}),
+            encoding="utf-8",
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "could not be safely recovered"):
+            state_store.recover_interrupted_transaction(self.root)
+
+        self.assertEqual(
+            (self.root / "performance.json").read_bytes(),
+            b"new-performance",
+        )
+        self.assertEqual(
+            (self.root / "report_state.json").read_bytes(),
+            b"new-report",
+        )
+        self.assertTrue(journal.is_file())
+        self.assertTrue((self.root / entries[0]["backup"]).is_file())
+
     def test_transaction_journal_rejects_windows_path_separator(self):
         journal = self.root / ".fandogh-state-transaction.json"
         journal.write_text(json.dumps({
