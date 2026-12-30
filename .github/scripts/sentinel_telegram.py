@@ -94,12 +94,26 @@ def send_telegram_alert(token, chat_id, message):
 
 
 def deliver_incidents(incidents, repository, already_sent=None, token=None, chat_id=None,
-                      sender=send_telegram_alert):
+                      sender=send_telegram_alert, enabled=True):
     """Deliver new verified incidents and return durable dedupe state.
 
     Only confirmed Telegram success is added to delivered_fingerprints. Failed
     sends remain eligible for a later bounded attempt; no infinite retry loop.
     """
+    if not enabled:
+        previous = list(dict.fromkeys(
+            value for value in (already_sent or [])
+            if isinstance(value, str) and len(value) == 20
+        ))
+        return {
+            "status": "disabled_non_operational_event",
+            "sent_count": 0,
+            "duplicate_count": 0,
+            "failed_count": 0,
+            "rejected_count": 0,
+            "delivered_fingerprints": previous,
+            "attempted_fingerprints": [],
+        }
     token = token if token is not None else os.getenv("BOT_TOKEN")
     chat_id = chat_id if chat_id is not None else os.getenv("CHAT_ID")
     previous = list(dict.fromkeys(
