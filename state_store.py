@@ -84,7 +84,7 @@ def _safe_transaction_name(name):
         and name not in (".", "..")
         and "\x00" not in name
         and "/" not in name
-        and "\\\\" not in name
+        and "\\" not in name
         and Path(name).name == name
     )
 
