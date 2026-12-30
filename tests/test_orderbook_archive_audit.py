@@ -53,6 +53,10 @@ class OrderBookArchiveAuditTests(unittest.TestCase):
         self.assertEqual(result["snapshot_count"], 72)
         self.assertEqual(result["recent_snapshot_count"], 72)
         self.assertEqual(result["recent_median_gap_minutes"], 5.0)
+        self.assertEqual(result["short_snapshot_count"], 6)
+        self.assertEqual(result["short_median_gap_minutes"], 5.0)
+        self.assertEqual(result["short_max_gap_minutes"], 5.0)
+        self.assertTrue(result["short_cadence_ok"])
         self.assertTrue(result["cadence_ok"])
         self.assertFalse(result["depth_impact_estimation_allowed"])
 
@@ -92,6 +96,22 @@ class OrderBookArchiveAuditTests(unittest.TestCase):
         self.assertTrue(result["cadence_ok"])
         self.assertGreater(result["max_observed_gap_minutes"], 15)
 
+    def test_short_window_exposes_recovery_without_overriding_six_hour_warmup(self):
+        rows = []
+        for batch_start in (25, 15, 5):
+            rows.extend([
+                self.row(self.now - batch_start * 60_000),
+                self.row(self.now - (batch_start - 1) * 60_000),
+                self.row(self.now - (batch_start - 2) * 60_000),
+            ])
+        self.write(rows)
+        result = audit_market(self.root, "BTC/USD", now_ms=self.now)
+        self.assertEqual(result["status"], "WARMING_UP")
+        self.assertTrue(result["short_window_complete"])
+        self.assertTrue(result["short_cadence_ok"])
+        self.assertEqual(result["short_max_gap_minutes"], 8.0)
+        self.assertFalse(result["recent_window_complete"])
+
     def test_stale_archive_is_explicit(self):
         start = int(datetime(2026, 12, 28, 11, 0, tzinfo=timezone.utc).timestamp() * 1000)
         self.write([self.row(start), self.row(start + 5 * 60_000)])
@@ -119,6 +139,7 @@ class OrderBookArchiveAuditTests(unittest.TestCase):
         self.assertIn("NO_DATA", summary)
         self.assertIn("does **not** mean sampling coverage is complete", summary)
         self.assertIn("rolling six-hour window", summary)
+        self.assertIn("rolling 30-minute diagnostic window", summary)
 
     def test_cli_runs_from_scripts_path_and_writes_report(self):
         import subprocess
