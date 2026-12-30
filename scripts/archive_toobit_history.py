@@ -22,8 +22,9 @@ SYMBOLS = {
     "XAU_USDT_PERPETUAL": "XAU-SWAP-USDT",
 }
 INTERVALS_MS = {"1m": 60_000, "5m": 300_000, "15m": 900_000}
-# Observed Toobit availability was approximately 7 days for 5m and 30 days
-# for 15m. Bootstrap inside a safety margin; never assume older rows exist.
+# 1m uses a deliberately short 12-hour bootstrap horizon; Toobit does not
+# publish a guaranteed 1m retention window. 5m/15m use conservative observed
+# availability windows. Every missing interval fails closed; none are filled.
 BOOTSTRAP_DAYS = {"1m": 0.5, "5m": 6, "15m": 28}
 PAGE_LIMIT = 1000
 MAX_PAGES_PER_FEED = 100
