@@ -91,7 +91,7 @@ class PlusResearchTests(unittest.TestCase):
         data.loc[31:, ["open", "high", "low", "close"]] = [
             [103.0, 104.0, 102.5, 103.5]
         ] * 9
-        result = shadow_sweep_fvg(data, fee_rate=0.0, slippage_bps=0.0)
+        result = shadow_sweep_fvg(data, market="BTC/USD", market_context=TOOBIT_CONTEXT, fee_rate=0.0, slippage_bps=0.0)
         self.assertEqual(result["summary"]["open_at_end"], 1)
         self.assertIsNone(result["trades"][0]["net_r"])
 
@@ -100,7 +100,7 @@ class PlusResearchTests(unittest.TestCase):
         # One candle sweeps both the previous high and low, so direction is ambiguous.
         data.loc[26, ["open", "high", "low", "close"]] = [100.0, 103.0, 97.0, 100.0]
         data.loc[30, ["open", "high", "low", "close"]] = [102.5, 103.0, 102.0, 102.8]
-        result = shadow_sweep_fvg(data, fee_rate=0.0, slippage_bps=0.0)
+        result = shadow_sweep_fvg(data, market="BTC/USD", market_context=TOOBIT_CONTEXT, fee_rate=0.0, slippage_bps=0.0)
         self.assertEqual(result["summary"]["total_signals_traded"], 0)
 
     def test_rejects_non_toobit_or_spot_market_context(self):
