@@ -96,7 +96,8 @@ class CycleHealthSummaryTests(unittest.TestCase):
             analyzed_timeframes=2,
         )
         self.assertIn("BTC/USD | ERROR | Unverified or mismatched", summary)
-        self.assertIn("1/2", summary)
+        self.assertIn("0/2", summary)
+        self.assertIn("Overall status: **FAILED**", summary)
 
     def test_incomplete_timeframe_analysis_is_degraded(self):
         summary = build_cycle_health_summary(
