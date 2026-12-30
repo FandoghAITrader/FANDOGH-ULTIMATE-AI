@@ -1081,6 +1081,37 @@ class UltimateAI:
             )
         return True
 
+    @staticmethod
+    def resolve_analysis_entry_price(
+        item, main_timeframe_price, entry_timeframe_result, atr, direction
+    ):
+        """Resolve a reference price without weakening live quote requirements."""
+        if isinstance(item, dict) and item.get("paper_backtest_mode") is True:
+            # Historical PAPER has no contemporaneous executable order book.
+            # Use the latest completed entry-timeframe candle as a reference;
+            # WalkForwardBacktester independently enters at the next main
+            # candle open and enforces the existing one-ATR gap guard.
+            return resolve_entry_price(
+                main_timeframe_price=main_timeframe_price,
+                entry_timeframe_result=entry_timeframe_result,
+                atr=atr,
+                max_deviation_atr=1.0,
+            )
+
+        # Live PAPER analysis still requires a fresh, direction-aware
+        # Toobit bid/ask quote. Never weaken the live execution guard.
+        return resolve_entry_price(
+            main_timeframe_price=main_timeframe_price,
+            entry_timeframe_result=entry_timeframe_result,
+            atr=atr,
+            max_deviation_atr=1.0,
+            direction=direction,
+            best_bid=item.get("best_bid") if isinstance(item, dict) else None,
+            best_ask=item.get("best_ask") if isinstance(item, dict) else None,
+            book_age_seconds=item.get("book_age_seconds") if isinstance(item, dict) else None,
+            max_quote_age_seconds=30.0,
+        )
+
     def analyze_market(self, market, item, timeframe=None):
 
         self.validate_signal_instrument_context(market, item)
@@ -1562,35 +1593,13 @@ class UltimateAI:
             return None
 
         try:
-            if item.get("paper_backtest_mode") is True:
-                # Historical PAPER has no contemporaneous executable order book.
-                # Use the latest completed entry-timeframe candle as a reference;
-                # WalkForwardBacktester independently enters at the next main
-                # candle open and enforces the existing one-ATR gap guard.
-                entry = resolve_entry_price(
-                    main_timeframe_price=main_price,
-                    entry_timeframe_result=timeframe_results.get(
-                        entry_timeframe
-                    ),
-                    atr=atr,
-                    max_deviation_atr=1.0,
-                )
-            else:
-                # Live PAPER analysis still requires a fresh, direction-aware
-                # Toobit bid/ask quote. Never weaken the live execution guard.
-                entry = resolve_entry_price(
-                    main_timeframe_price=main_price,
-                    entry_timeframe_result=timeframe_results.get(
-                        entry_timeframe
-                    ),
-                    atr=atr,
-                    max_deviation_atr=1.0,
-                    direction=proposed_direction,
-                    best_bid=item.get("best_bid"),
-                    best_ask=item.get("best_ask"),
-                    book_age_seconds=item.get("book_age_seconds"),
-                    max_quote_age_seconds=30.0,
-                )
+            entry = self.resolve_analysis_entry_price(
+                item=item,
+                main_timeframe_price=main_price,
+                entry_timeframe_result=timeframe_results.get(entry_timeframe),
+                atr=atr,
+                direction=proposed_direction,
+            )
         except ValueError as error:
             logger.info(
                 "%s: signal rejected by entry price guard: %s",
