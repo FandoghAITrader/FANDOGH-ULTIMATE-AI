@@ -7,7 +7,6 @@ on:
   push:
     branches:
       - main
-      - "backup/full-project-snapshot-*"
 
 permissions:
   contents: read
@@ -20,7 +19,9 @@ jobs:
   create-backup:
     name: Create sanitized source snapshot
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The full-history Gitleaks scan was cancelled at exactly the previous
+    # 30-minute job limit. Keep the full-history scan and allow it to finish.
+    timeout-minutes: 120
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -31,7 +32,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.24.2 detect \
+          docker run --rm -v "$PWD:/repo" zricethezav/gitleaks@sha256:b5918eb91b8d2473cec722f066abb4352e4ffdc4ec9f4283ec143aba9ec9ebc4 detect \
             --source=/repo \
             --log-opts="--all" \
             --redact \
