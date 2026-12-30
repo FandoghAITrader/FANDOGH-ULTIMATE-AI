@@ -269,7 +269,7 @@ def main():
             overdue_lines.append(f"- {label}: last success {last_success}; elapsed {age_minutes}")
     message = (
         "🚨 FANDOGH ULTIMATE AI — PAPER WATCHDOG\n"
-        "Scheduled workflow overdue:\n"
+        "Scheduled workflow health issue:\n"
         + "\n".join(overdue_lines)
         + "\nNo trade was placed by this watchdog. Check GitHub Actions."
     )
