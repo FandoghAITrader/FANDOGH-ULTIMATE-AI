@@ -45,10 +45,14 @@ jobs:
         run: |
           python -m unittest discover -s tests -p "test_watchdog_supervisor.py" -v
           python -m unittest discover -s tests -p "test_sentinel_incidents.py" -v
+          python -m unittest discover -s tests -p "test_sentinel_telegram.py" -v
       - name: Run Sentinel X health aggregation
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.CHAT_ID }}
         run: python .github/scripts/sentinel_report.py
       - name: Upload health report
         if: always()
