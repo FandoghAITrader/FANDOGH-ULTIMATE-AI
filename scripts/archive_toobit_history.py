@@ -29,6 +29,11 @@ BOOTSTRAP_DAYS = {"1m": 0.5, "5m": 6, "15m": 28}
 PAGE_LIMIT = 1000
 MAX_PAGES_PER_FEED = 100
 FIELDS = ("time", "open", "high", "low", "close", "volume")
+
+
+class ConflictingArchiveRowError(ValueError):
+    """Raised when one exchange timestamp maps to different candle values."""
+
 TIMEOUT_SECONDS = 25
 
 
@@ -88,7 +93,7 @@ def normalize_rows(rows, interval, now_ms):
             # Never persist a candle that has not fully closed.
             if timestamp + interval_ms > now_ms:
                 continue
-            normalized[timestamp] = {
+            candle = {
                 "time": timestamp,
                 "open": format(open_value, ".15g"),
                 "high": format(high_value, ".15g"),
@@ -96,6 +101,14 @@ def normalize_rows(rows, interval, now_ms):
                 "close": format(close_value, ".15g"),
                 "volume": format(volume_value, ".15g"),
             }
+            previous = normalized.get(timestamp)
+            if previous is not None and previous != candle:
+                raise ConflictingArchiveRowError(
+                    f"Conflicting Toobit OHLCV rows at identical timestamp: {timestamp}"
+                )
+            normalized[timestamp] = candle
+        except ConflictingArchiveRowError:
+            raise
         except (TypeError, ValueError, OverflowError) as error:
             raise ValueError(f"Malformed Toobit kline row: {row!r}") from error
     return [normalized[key] for key in sorted(normalized)]
@@ -184,11 +197,30 @@ def append_archive(root, symbol_key, interval, candles):
         existing = {}
         if path.exists():
             with path.open("r", newline="", encoding="utf-8") as handle:
-                for row in csv.DictReader(handle):
-                    existing[int(row["time"])] = row
+                reader = csv.DictReader(handle)
+                if tuple(reader.fieldnames or ()) != FIELDS:
+                    raise ValueError(f"Invalid archive header: {path}")
+                for row in reader:
+                    timestamp = int(row["time"])
+                    previous = existing.get(timestamp)
+                    if previous is not None and any(
+                        str(previous[field]) != str(row[field]) for field in FIELDS
+                    ):
+                        raise ValueError(
+                            f"Conflicting archived candle at duplicate timestamp: {path} {timestamp}"
+                        )
+                    existing[timestamp] = row
         before = len(existing)
         for candle in incoming:
-            existing[int(candle["time"])] = candle
+            timestamp = int(candle["time"])
+            previous = existing.get(timestamp)
+            if previous is not None and any(
+                str(previous[field]) != str(candle[field]) for field in FIELDS
+            ):
+                raise ValueError(
+                    f"Conflicting archived candle at identical timestamp: {path} {timestamp}"
+                )
+            existing[timestamp] = candle
         temporary = path.with_suffix(".csv.tmp")
         with temporary.open("w", newline="", encoding="utf-8") as handle:
             writer = csv.DictWriter(handle, fieldnames=FIELDS)

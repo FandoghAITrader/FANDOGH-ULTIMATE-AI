@@ -77,13 +77,19 @@ def normalize_rows(rows, symbol, now_ms):
         # Never persist an unfinished mark-price candle.
         if timestamp + INTERVAL_MS > now_ms:
             continue
-        normalized[timestamp] = {
+        candle = {
             "time": timestamp,
             "open": format(open_price, ".15g"),
             "high": format(high, ".15g"),
             "low": format(low, ".15g"),
             "close": format(close, ".15g"),
         }
+        previous = normalized.get(timestamp)
+        if previous is not None and previous != candle:
+            raise ValueError(
+                f"Conflicting Toobit mark-price rows at identical timestamp: {timestamp}"
+            )
+        normalized[timestamp] = candle
     return [normalized[key] for key in sorted(normalized)]
 
 
@@ -177,12 +183,28 @@ def append_archive(root, symbol_key, candles):
             with path.open("r", newline="", encoding="utf-8") as handle:
                 reader = csv.DictReader(handle)
                 if tuple(reader.fieldnames or ()) != FIELDS:
-                    raise ValueError(f"Invalid mark-price archive header: {path}")
+                    raise ValueError(f"Invalid archive header: {path}")
                 for row in reader:
-                    existing[int(row["time"])] = row
+                    timestamp = int(row["time"])
+                    previous = existing.get(timestamp)
+                    if previous is not None and any(
+                        str(previous[field]) != str(row[field]) for field in FIELDS
+                    ):
+                        raise ValueError(
+                            f"Conflicting archived mark candle at duplicate timestamp: {path} {timestamp}"
+                        )
+                    existing[timestamp] = row
         before = len(existing)
         for candle in incoming:
-            existing[int(candle["time"])] = candle
+            timestamp = int(candle["time"])
+            previous = existing.get(timestamp)
+            if previous is not None and any(
+                str(previous[field]) != str(candle[field]) for field in FIELDS
+            ):
+                raise ValueError(
+                    f"Conflicting archived mark candle at identical timestamp: {path} {timestamp}"
+                )
+            existing[timestamp] = candle
         temporary = path.with_suffix(".csv.tmp")
         with temporary.open("w", newline="", encoding="utf-8") as handle:
             writer = csv.DictWriter(handle, fieldnames=FIELDS)

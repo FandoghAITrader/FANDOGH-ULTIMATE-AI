@@ -49,6 +49,15 @@ class ToobitHistoryArchiveTests(unittest.TestCase):
         result = normalize_rows(rows, "5m", base + interval)
         self.assertEqual([row["time"] for row in result], [base - interval, base])
 
+    def test_normalize_rejects_conflicting_duplicate_timestamp_rows(self):
+        base = 1_800_000_000_000
+        rows = [
+            [base, "10", "12", "9", "11", "5"],
+            [base, "10", "12", "9", "10.5", "5"],
+        ]
+        with self.assertRaisesRegex(ValueError, "Conflicting Toobit OHLCV rows"):
+            normalize_rows(rows, "5m", base + 300_000)
+
     def test_one_minute_perpetual_ohlcv_is_supported_and_open_candle_is_discarded(self):
         interval = 60_000
         base = 1_800_000_000_000
@@ -186,6 +195,23 @@ class ToobitHistoryArchiveTests(unittest.TestCase):
             files = list((root / "BTC_USDT_SPOT" / "5m").glob("*.csv"))
             with files[0].open(encoding="utf-8", newline="") as handle:
                 self.assertEqual(len(list(csv.DictReader(handle))), 2)
+
+
+    def test_archive_rejects_timestamp_conflicts_and_invalid_headers(self):
+        base = 1_800_000_000_000
+        candle = {"time": base, "open": "10", "high": "12", "low": "9",
+                  "close": "11", "volume": "5"}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            append_archive(root, "BTC_USDT_PERPETUAL", "5m", [candle])
+            conflict = dict(candle, close="10.5")
+            with self.assertRaisesRegex(ValueError, "Conflicting archived candle"):
+                append_archive(root, "BTC_USDT_PERPETUAL", "5m", [conflict])
+            path = next(root.rglob("*.csv"))
+            path.write_text("timestamp,open,high,low,close,volume\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Invalid archive header"):
+                append_archive(root, "BTC_USDT_PERPETUAL", "5m", [candle])
+
 
 
 if __name__ == "__main__":

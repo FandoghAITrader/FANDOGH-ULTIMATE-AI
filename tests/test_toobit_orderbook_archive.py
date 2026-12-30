@@ -284,5 +284,20 @@ class ToobitOrderBookArchiveTests(unittest.TestCase):
                 append_snapshot(Path(directory), conflicting)
 
 
+    def test_archive_rejects_header_and_non_price_field_conflicts(self):
+        row = normalize_snapshot(self.payload, self.market, self.symbol, self.now)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            append_snapshot(root, row)
+            changed_metadata = dict(row, quantity_unit="DIFFERENT_UNIT")
+            with self.assertRaisesRegex(ValueError, "Conflicting order-book snapshot"):
+                append_snapshot(root, changed_metadata)
+            path = next(root.rglob("*.csv"))
+            path.write_text("timestamp_ms,wrong\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Invalid order-book archive header"):
+                append_snapshot(root, row)
+
+
+
 if __name__ == "__main__":
     unittest.main()
