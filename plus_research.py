@@ -398,3 +398,116 @@ def fetch_verified_snapshot(market, interval="15m", now_ms=None):
     return build_verified_snapshot(
         market, market_results.get(market), interval=interval, now_ms=now_ms
     )
+
+
+def apply_funding_to_trade(
+    trade,
+    funding_history,
+    mark_price_by_settlement,
+    entry_time_ms,
+    exit_time_ms,
+    quantity_units,
+):
+    """Apply settled Toobit funding to a closed shadow trade.
+
+    mark_price_by_settlement must contain an exact, validated Toobit mark price
+    for every settlement timestamp included in the holding interval. Missing
+    settlements or incomplete pagination fail closed; no funding is guessed.
+    Positive returned funding_cost_quote means a cost to the strategy, negative
+    means a credit. The caller must source marks from Toobit mark-price history.
+    """
+    if not isinstance(trade, dict) or trade.get("status") != "CLOSED":
+        raise ValueError("a closed shadow trade is required")
+    side = trade.get("side")
+    if side not in ("LONG", "SHORT"):
+        raise ValueError("trade side must be LONG or SHORT")
+    entry = _number(trade.get("entry"))
+    stop = _number(trade.get("stop"))
+    net_r = _number(trade.get("net_r"))
+    quantity = _number(quantity_units)
+    if (
+        entry is None or stop is None or net_r is None or quantity is None
+        or entry <= 0 or stop <= 0 or quantity <= 0 or entry == stop
+    ):
+        raise ValueError("trade prices, net R, and quantity must be valid")
+    if (
+        isinstance(entry_time_ms, bool) or not isinstance(entry_time_ms, int)
+        or isinstance(exit_time_ms, bool) or not isinstance(exit_time_ms, int)
+        or entry_time_ms <= 0 or exit_time_ms <= entry_time_ms
+    ):
+        raise ValueError("invalid trade holding timestamps")
+
+    expected_symbols = {
+        "BTC/USD": "BTC-SWAP-USDT",
+        "XAU/USD": "XAU-SWAP-USDT",
+    }
+    market = funding_history.get("market") if isinstance(funding_history, dict) else None
+    symbol = expected_symbols.get(market)
+    if (
+        symbol is None
+        or funding_history.get("symbol") != symbol
+        or funding_history.get("source") != "TOOBIT_PUBLIC_HISTORICAL_FUNDING_RATE"
+        or funding_history.get("pagination_complete") is not True
+    ):
+        raise ValueError("complete Toobit historical funding coverage is required")
+    records = funding_history.get("records")
+    if not isinstance(records, list) or not isinstance(mark_price_by_settlement, dict):
+        raise ValueError("funding records and exact settlement mark prices are required")
+
+    seen_ids = set()
+    seen_times = set()
+    events = []
+    total_cost = 0.0
+    for record in records:
+        if not isinstance(record, dict):
+            raise ValueError("invalid funding record")
+        try:
+            record_id = int(record["id"])
+            settle_time = int(record["settle_time"])
+            rate = float(record["settle_rate"])
+        except (KeyError, TypeError, ValueError, OverflowError) as error:
+            raise ValueError("malformed funding record") from error
+        if (
+            record_id <= 0 or settle_time <= 0 or not math.isfinite(rate)
+            or record.get("symbol") != symbol
+            or record.get("source") != "TOOBIT_HISTORY_FUNDING_RATE"
+            or record_id in seen_ids or settle_time in seen_times
+        ):
+            raise ValueError("invalid or duplicate funding settlement")
+        seen_ids.add(record_id)
+        seen_times.add(settle_time)
+        if not entry_time_ms < settle_time <= exit_time_ms:
+            continue
+        mark = _number(mark_price_by_settlement.get(settle_time))
+        if mark is None:
+            mark = _number(mark_price_by_settlement.get(str(settle_time)))
+        if mark is None or mark <= 0:
+            raise ValueError(
+                f"exact Toobit mark price missing for funding settlement {settle_time}"
+            )
+        # Positive rates charge longs and credit shorts; negative rates reverse.
+        signed_cost = mark * quantity * rate * (1.0 if side == "LONG" else -1.0)
+        total_cost += signed_cost
+        events.append({
+            "settle_time": settle_time,
+            "funding_rate": rate,
+            "mark_price": mark,
+            "signed_cost_quote": signed_cost,
+        })
+
+    initial_risk_quote = abs(entry - stop) * quantity
+    if initial_risk_quote <= 0 or not math.isfinite(total_cost):
+        raise ValueError("invalid funding-adjusted risk calculation")
+    funding_r = total_cost / initial_risk_quote
+    return {
+        "status": "OK",
+        "funding_source": funding_history["source"],
+        "funding_events": events,
+        "funding_event_count": len(events),
+        "funding_cost_quote": total_cost,
+        "funding_r": funding_r,
+        "net_r_after_funding": net_r - funding_r,
+        "mark_price_source": "EXACT_TOOBIT_SETTLEMENT_TIMESTAMP",
+        "decision_effect": "NONE",
+        "mode": "PAPER_RESEARCH_ONLY",
+    }
