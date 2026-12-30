@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: fandogh-full-backup-\${{ github.ref }}
+  group: fandogh-full-backup-snapshot
   cancel-in-progress: false
 
 jobs:
@@ -67,7 +67,7 @@ jobs:
       - name: Upload backup artifact
         uses: actions/upload-artifact@v4
         with:
-          name: FANDOGH_ULTIMATE_AI_BACKUP_\${{ github.sha }}
+          name: FANDOGH_ULTIMATE_AI_BACKUP_2026-12-30
           path: backup/
           if-no-files-found: error
           retention-days: 90
