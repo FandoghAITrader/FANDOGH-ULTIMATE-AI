@@ -79,7 +79,7 @@ def _expected_result(record):
     if isinstance(highest, bool) or not isinstance(highest, int) or not 0 <= highest <= 3:
         return None
     if evaluation == "TP3_TOUCHED":
-        return "WIN" if highest == 3 else None
+        return "WIN" if highest == 3 else "__INVALID_STATE__"
     if evaluation in {
         "STOP_LOSS_TOUCHED",
         "STOP_LOSS_TOUCHED_GAP_AWARE",
@@ -128,7 +128,10 @@ def audit_historical_records(records, archive_root="data/market_history"):
             reasons.append("LEGACY_LIFECYCLE_POLICY_UNVERIFIED")
 
         expected = _expected_result(record)
-        if expected is not None and str(record.get("result") or "").upper() != expected:
+        if expected is not None and (
+            expected == "__INVALID_STATE__"
+            or str(record.get("result") or "").upper() != expected
+        ):
             reasons.append("RESULT_EVALUATION_CONTRADICTION")
             counts["outcome_contradictions"] += 1
 
@@ -200,6 +203,9 @@ def audit_historical_records(records, archive_root="data/market_history"):
                 else:
                     evidence["entry_candle_archive"] = "EXACT_CANDLE_NOT_FOUND"
                     reasons.append("ENTRY_CANDLE_ARCHIVE_GAP")
+            elif interval == 60_000:
+                evidence["entry_candle_archive"] = "NO_1M_TRADED_CONTRACT_OHLC_ARCHIVE"
+                reasons.append("ENTRY_CANDLE_ARCHIVE_UNAVAILABLE")
             else:
                 evidence["entry_candle_archive"] = "NO_MATCHING_TRADED_CONTRACT_OHLC_ARCHIVE"
                 reasons.append("ENTRY_CANDLE_ARCHIVE_UNAVAILABLE")
