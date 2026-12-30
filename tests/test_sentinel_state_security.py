@@ -1,4 +1,7 @@
+import io
+import json
 import os
+import zipfile
 import sys
 import unittest
 from unittest.mock import patch
@@ -32,6 +35,50 @@ class SentinelArtifactStateSecurityTests(unittest.TestCase):
             "https://api.github.com/repos/example/repo/actions/artifacts/1/zip",
         )
         self.assertEqual(redirected.get_header("Authorization"), "Bearer TOP_SECRET")
+
+    @patch("sentinel_report._open_artifact_download")
+    @patch("sentinel_report.github_get")
+    def test_orderbook_artifact_uses_secure_bounded_download(self, github_get, open_download):
+        report = {"overall_status": "INTEGRITY_OK_FRESH_REGULAR"}
+        archive_buffer = io.BytesIO()
+        with zipfile.ZipFile(archive_buffer, "w") as archive:
+            archive.writestr("reports/orderbook_archive_quality_report.json", json.dumps(report))
+        github_get.return_value = {
+            "artifacts": [{
+                "name": "toobit-orderbook-quality-report",
+                "expired": False,
+                "archive_download_url": "https://api.github.com/artifact/1/zip",
+            }]
+        }
+        open_download.return_value = io.BytesIO(archive_buffer.getvalue())
+
+        result = sentinel_report.fetch_orderbook_quality_report(
+            "example/repo", 123, "test-token"
+        )
+
+        self.assertEqual(result, report)
+        request = open_download.call_args.args[0]
+        self.assertEqual(request.get_header("Authorization"), "Bearer test-token")
+        self.assertEqual(open_download.call_args.kwargs, {"timeout": 30})
+
+    @patch("sentinel_report._open_artifact_download")
+    @patch("sentinel_report.github_get")
+    def test_orderbook_artifact_rejects_oversized_download(self, github_get, open_download):
+        github_get.return_value = {
+            "artifacts": [{
+                "name": "toobit-orderbook-quality-report",
+                "expired": False,
+                "archive_download_url": "https://api.github.com/artifact/1/zip",
+            }]
+        }
+        open_download.return_value = io.BytesIO(b"x" * (5 * 1024 * 1024 + 1))
+
+        result = sentinel_report.fetch_orderbook_quality_report(
+            "example/repo", 123, "test-token"
+        )
+
+        self.assertIsNone(result)
+        self.assertEqual(open_download.call_count, 1)
 
     @patch("sentinel_report.github_get", return_value={"artifacts": []})
     def test_dedupe_state_ignores_pull_request_and_non_main_runs(self, github_get):

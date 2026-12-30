@@ -65,14 +65,20 @@ def fetch_orderbook_quality_report(repository: str, run_id: int, token: str):
         artifact["archive_download_url"],
         headers={"Authorization": f"Bearer {token}", "User-Agent": USER_AGENT},
     )
-    with urllib.request.urlopen(request, timeout=30) as response:
-        payload = response.read()
+    # Artifact downloads may redirect to a separate storage host. Use the
+    # credential-stripping redirect handler and bound both archive and JSON size.
+    with _open_artifact_download(request, timeout=30) as response:
+        payload = response.read(5 * 1024 * 1024 + 1)
+    if len(payload) > 5 * 1024 * 1024:
+        return None
     with zipfile.ZipFile(io.BytesIO(payload)) as archive:
         candidates = [
             name for name in archive.namelist()
-            if name.endswith("orderbook_archive_quality_report.json")
+            if name.rsplit("/", 1)[-1] == "orderbook_archive_quality_report.json"
         ]
         if len(candidates) != 1:
+            return None
+        if archive.getinfo(candidates[0]).file_size > 1024 * 1024:
             return None
         return json.loads(archive.read(candidates[0]).decode("utf-8"))
 
