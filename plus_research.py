@@ -172,7 +172,7 @@ def shadow_sweep_fvg(
 
     while i < len(data) - 1:
         swept_sides = set()
-        for j in range(max(sweep_lookback, i - 5), i):
+        for j in range(max(sweep_lookback, i - swing_lookback), i):
             prior_low = min(l[j - sweep_lookback:j])
             prior_high = max(h[j - sweep_lookback:j])
             if l[j] < prior_low and c[j] > prior_low:
@@ -183,6 +183,9 @@ def shadow_sweep_fvg(
         bullish_gap = l[i] > h[i - 2]
         bearish_gap = h[i] < l[i - 2]
         candidates = []
+        if len(swept_sides) != 1:
+            i += 1
+            continue
         if "LONG" in swept_sides and bullish_gap:
             candidates.append("LONG")
         if "SHORT" in swept_sides and bearish_gap:
