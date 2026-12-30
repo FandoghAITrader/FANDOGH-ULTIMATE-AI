@@ -54,6 +54,28 @@ class ToobitOrderBookArchiveTests(unittest.TestCase):
             finally:
                 os.chdir(original_cwd)
 
+    def test_main_persists_run_diagnostics_when_collection_has_errors(self):
+        failed = [{
+            "market": "XAU/USD",
+            "symbol": "XAU-SWAP-USDT",
+            "sample_index": 2,
+            "status": "ERROR",
+            "error": "temporary API timeout",
+        }]
+        original_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as directory:
+            try:
+                os.chdir(directory)
+                with patch("scripts.archive_toobit_orderbook.collect_snapshots", return_value=([], failed)):
+                    with self.assertRaises(SystemExit):
+                        main()
+                report = json.loads(Path("orderbook_collection_run.json").read_text(encoding="utf-8"))
+                self.assertEqual(report["feeds_failed"], 1)
+                self.assertEqual(report["errors"], failed)
+                self.assertEqual(report["snapshots_archived"], 0)
+            finally:
+                os.chdir(original_cwd)
+
     def setUp(self):
         self.now = 2_000_000_000_000
         self.market = "BTC/USD"
