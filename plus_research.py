@@ -506,7 +506,6 @@ def apply_funding_to_trade(
         mark_prices[timestamp] = mark
 
     seen_ids = set()
-    seen_times = set()
     events = []
     total_cost = 0.0
     for record in records:
@@ -522,11 +521,13 @@ def apply_funding_to_trade(
             record_id <= 0 or settle_time <= 0 or not math.isfinite(rate)
             or record.get("symbol") != symbol
             or record.get("source") != "TOOBIT_HISTORY_FUNDING_RATE"
-            or record_id in seen_ids or settle_time in seen_times
+            or record_id in seen_ids
         ):
-            raise ValueError("invalid or duplicate funding settlement")
+            raise ValueError("invalid or duplicate funding record")
+        # Toobit documents that regular funding and a special dividend can
+        # share one settlement timestamp. IDs distinguish separate cashflows;
+        # reuse the same exact mark price for each event at that timestamp.
         seen_ids.add(record_id)
-        seen_times.add(settle_time)
         if not entry_time_ms < settle_time <= exit_time_ms:
             continue
         mark = _number(mark_prices.get(settle_time))
