@@ -261,5 +261,101 @@ class EncryptedStateRegressionTests(unittest.TestCase):
         self.assertEqual(list(self.root.iterdir()), [destination])
 
 
+    def test_encrypt_recovers_interrupted_encrypted_destination_before_rewriting(self):
+        encrypted_directory = self.root / "encrypted"
+        self.encrypt_valid_state(encrypted_directory)
+
+        # Leave a durable journal after the first encrypted target was replaced.
+        real_replace = os.replace
+        replacements = {"count": 0}
+
+        def interrupt_after_first_encrypted_replace(source, destination):
+            replacements["count"] += 1
+            if replacements["count"] == 3:
+                raise SystemExit("simulated crash in encrypted destination")
+            return real_replace(source, destination)
+
+        with patch("state_store.os.replace", side_effect=interrupt_after_first_encrypted_replace):
+            with self.assertRaisesRegex(SystemExit, "encrypted destination"):
+                state_store.transactional_write_files({
+                    encrypted_directory / "performance.json.enc": self.cipher.encrypt(b'[{"id": 999}]'),
+                    encrypted_directory / "report_state.json.enc": self.cipher.encrypt(b'{"partial": true}'),
+                })
+
+        self.assertTrue((encrypted_directory / ".fandogh-state-transaction.json").is_file())
+
+        # A normal encrypt operation must recover that output directory first.
+        Path("performance.json").write_text('[{"id": 222}]', encoding="utf-8")
+        Path("report_state.json").write_text('{"current": true}', encoding="utf-8")
+        Path("opportunities.json").write_text("[]", encoding="utf-8")
+        with patch.dict(os.environ, {state_store.KEY_ENV: self.key.decode("ascii")}):
+            state_store.encrypt_state(encrypted_directory)
+
+        self.assertFalse((encrypted_directory / ".fandogh-state-transaction.json").exists())
+        self.assertEqual(
+            json.loads(self.cipher.decrypt((encrypted_directory / "performance.json.enc").read_bytes())),
+            [{"id": 222}],
+        )
+        self.assertEqual(
+            json.loads(self.cipher.decrypt((encrypted_directory / "report_state.json.enc").read_bytes())),
+            {"current": True},
+        )
+        self.assertEqual(list(encrypted_directory.glob("*.backup")), [])
+
+    def test_recovery_rejects_corrupted_backup_checksum_without_overwriting_target(self):
+        target = self.root / "performance.json"
+        original = b'{"known_good": true}'
+        target.write_bytes(original)
+
+        real_replace = os.replace
+        replacements = {"count": 0}
+
+        def interrupt_after_target_publish(source, destination):
+            replacements["count"] += 1
+            if replacements["count"] == 3:
+                raise SystemExit("simulated interrupted commit")
+            return real_replace(source, destination)
+
+        with patch("state_store.os.replace", side_effect=interrupt_after_target_publish):
+            with self.assertRaises(SystemExit):
+                state_store.transactional_write_files({
+                    target: b'{"new": true}',
+                    self.root / "report_state.json": b'{"new": true}',
+                })
+
+        journal = self.root / ".fandogh-state-transaction.json"
+        manifest = json.loads(journal.read_text(encoding="utf-8"))
+        self.assertEqual(len(manifest["entries"][0]["backup_sha256"]), 64)
+
+        backup_name = manifest["entries"][0]["backup"]
+        backup = self.root / backup_name
+        backup.write_bytes(b"corrupted backup bytes")
+
+        with self.assertRaisesRegex(RuntimeError, "could not be safely recovered"):
+            state_store.recover_interrupted_transaction(self.root)
+
+        self.assertEqual(target.read_bytes(), b'{"new": true}')
+        self.assertTrue(journal.is_file())
+        self.assertTrue(backup.is_file())
+
+    def test_transaction_journal_rejects_windows_path_separator(self):
+        journal = self.root / ".fandogh-state-transaction.json"
+        journal.write_text(json.dumps({
+            "version": 1,
+            "entries": [{
+                "target": "performance.json",
+                "stage": r"performance.json.\\outside.stage",
+                "backup": None,
+                "backup_sha256": None,
+                "existed": False,
+            }],
+        }), encoding="utf-8")
+
+        with self.assertRaisesRegex(RuntimeError, "could not be safely recovered"):
+            state_store.recover_interrupted_transaction(self.root)
+
+        self.assertTrue(journal.is_file())
+        self.assertFalse((self.root.parent / "outside.stage").exists())
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
