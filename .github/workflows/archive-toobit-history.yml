@@ -31,43 +31,57 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: toobit-candle-mark-archive-main
   cancel-in-progress: false
 
 jobs:
-  archive:
-    name: Archive 1m/5m/15m contract candles and 1m/15m mark prices
+  validate:
+    name: Validate Toobit archive diagnostics
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
       - name: Checkout source revision
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.event.pull_request.head.sha || 'main' }}
-          persist-credentials: true
-
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: "3.11"
-
-      - name: Install read-only collector dependency
+      - name: Install test dependency
         run: python -m pip install "requests>=2.33,<3"
-
       - name: Run focused diagnostics tests
         run: python -m unittest discover -s tests -p "test_toobit_history_run_diagnostics.py"
 
+  archive:
+    name: Archive 1m/5m/15m contract candles and 1m/15m mark prices
+    if: github.event_name != 'pull_request'
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout main archive
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: main
+          persist-credentials: true
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.11"
+      - name: Install read-only collector dependency
+        run: python -m pip install "requests>=2.33,<3"
       - name: Collect Toobit feeds with strict per-feed diagnostics
         id: collect
-        if: github.event_name != 'pull_request'
         run: python scripts/run_toobit_history_archive.py
-
       - name: Commit successful feed rows with bounded non-force retry
         id: publish
-        if: github.event_name != 'pull_request' && always()
+        if: always()
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
@@ -94,15 +108,13 @@ jobs:
           done
           echo "Unable to publish archive snapshots after three safe attempts."
           exit 1
-
       - name: Finalize per-run collection and publication report
-        if: github.event_name != 'pull_request' && always()
+        if: always()
         env:
           ARCHIVE_PUBLISH_OUTCOME: ${{ steps.publish.outcome }}
         run: python scripts/finalize_toobit_history_report.py
-
       - name: Upload Toobit history collection diagnostics
-        if: github.event_name != 'pull_request' && always()
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: toobit-history-collection-run-${{ github.run_id }}
