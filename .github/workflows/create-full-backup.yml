@@ -6,6 +6,7 @@ on:
     - cron: "17 3 * * 1"
   push:
     branches:
+      - main
       - "backup/full-project-snapshot-*"
     paths:
       - ".github/workflows/create-full-backup.yml"
