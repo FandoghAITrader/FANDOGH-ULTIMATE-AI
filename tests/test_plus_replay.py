@@ -216,6 +216,42 @@ class PlusReplayReportTests(unittest.TestCase):
         self.assertEqual(report["trades"][0]["net_r_after_funding"], report["trades"][0]["net_r"])
         self.assertEqual(report["trades"][0]["funding"]["funding_event_count"], 0)
 
+    def test_mixed_zero_and_positive_duration_trades_adjust_only_eligible_trade(self):
+        zero = self._closed_trade()
+        zero["exit_index"] = zero["entry_index"]
+        positive = self._closed_trade()
+        positive["side"] = "SHORT"
+        with patch("plus_replay.shadow_sweep_fvg", return_value={
+            "trades": [zero, positive], "assumptions": {},
+        }):
+            report = build_replay_report(
+                self._snapshot(), 0.0006, 2.0,
+                funding_history=self._funding(),
+                mark_price_history=self._marks(),
+                quantity_contracts=1.0,
+            )
+        self.assertEqual(report["cost_model"]["funding_event_count"], 1)
+        self.assertEqual(report["trades"][0]["funding"]["status"],
+                         "NOT_REQUIRED_NO_SETTLEMENTS")
+        self.assertEqual(report["trades"][0]["net_r_after_funding"], 1.5)
+        self.assertEqual(report["trades"][1]["funding"]["status"], "OK")
+        self.assertAlmostEqual(report["trades"][1]["net_r_after_funding"], 1.51)
+
+    def test_historical_replay_requires_quantity_before_requesting_funding(self):
+        snapshot = self._snapshot()
+        with patch("plus_replay.fetch_historical_research_snapshot", return_value=snapshot), \
+             patch("plus_replay.shadow_sweep_fvg", return_value={
+                 "trades": [self._closed_trade()], "assumptions": {},
+             }), \
+             patch("market_data.fetch_historical_funding_rates") as funding_fetch, \
+             patch("market_data.fetch_historical_mark_prices") as mark_fetch:
+            with self.assertRaisesRegex(ValueError, "quantity-contracts"):
+                run_historical_replay(
+                    "BTC/USD", "1h", 1_000, 2_500_000, 0.0006, 2.0,
+                )
+        funding_fetch.assert_not_called()
+        mark_fetch.assert_not_called()
+
     def test_contract_quantity_must_match_exchange_lot_size(self):
         rules = self._snapshot()["trading_rules"]
         self.assertEqual(_validate_contract_quantity(1.0, rules), 1.0)
