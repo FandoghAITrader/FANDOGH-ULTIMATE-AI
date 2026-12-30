@@ -181,9 +181,9 @@ class PaperWatchdogTests(unittest.TestCase):
                 self.assertEqual(lookup.call_count, 2)
                 self.assertEqual(lookup.call_args_list[0].args[2], lookup.call_args_list[1].args[2])
                 output = Path(output_path).read_text(encoding="utf-8")
-                self.assertIn("alert=true\\n", output)
-                self.assertIn(f"artifact_name={marker_value}\\n", output)
-                self.assertTrue(output.endswith("alert=false\\n"))
+                self.assertIn("alert=true\n", output)
+                self.assertIn(f"artifact_name={marker_value}\n", output)
+                self.assertTrue(output.endswith("alert=false\n"))
             finally:
                 os.chdir(original_cwd)
 
