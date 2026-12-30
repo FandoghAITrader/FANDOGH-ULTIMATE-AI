@@ -34,6 +34,9 @@ class PerformanceLifecycleTests(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
+    def test_new_records_persist_lifecycle_policy_version(self):
+        self.assertEqual(self.record["lifecycle_policy_version"], 2)
+
     def test_tp1_is_detected_and_queued_durably(self):
         candle_time = (
             PerformanceEngine.timestamp_ms(
