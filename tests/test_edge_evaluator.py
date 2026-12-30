@@ -376,5 +376,52 @@ class EdgeEvaluatorTests(unittest.TestCase):
         )
         self.assertEqual(coverage["complete_round_trip_fee_estimate_signals"], 0)
 
+    def test_pullback_and_higher_timeframe_cohorts_are_reported_without_inference(self):
+        pullback_win = closed_trade(31, won=True)
+        pullback_win["market_context"].update({
+            "is_pullback": True,
+            "four_hour_trend": "BULLISH",
+            "one_hour_trend": "BULLISH",
+        })
+
+        no_pullback_conflict = closed_trade(32, won=False)
+        no_pullback_conflict["market_context"].update({
+            "is_pullback": False,
+            "four_hour_trend": "BULLISH",
+            "one_hour_trend": "BEARISH",
+        })
+
+        no_pullback_against = closed_trade(33, won=False)
+        no_pullback_against["market_context"].update({
+            "is_pullback": False,
+            "four_hour_trend": "BEARISH",
+            "one_hour_trend": "BEARISH",
+        })
+
+        missing = closed_trade(34, won=False)
+        report = evaluate_edge([
+            pullback_win, no_pullback_conflict, no_pullback_against, missing
+        ])
+
+        pullback = report["dimensions"]["pullback_status"]
+        alignment = report["dimensions"]["higher_timeframe_alignment"]
+        self.assertEqual(pullback["PULLBACK"]["closed_signals"], 1)
+        self.assertEqual(pullback["NO_PULLBACK"]["closed_signals"], 2)
+        self.assertEqual(pullback["UNKNOWN"]["closed_signals"], 1)
+        self.assertEqual(alignment["BOTH_ALIGNED"]["closed_signals"], 1)
+        self.assertEqual(
+            alignment["ONE_ALIGNED_ONE_CONFLICT"]["closed_signals"], 1
+        )
+        self.assertEqual(alignment["BOTH_CONFLICT"]["closed_signals"], 1)
+        self.assertEqual(alignment["INCOMPLETE"]["closed_signals"], 1)
+        self.assertTrue(all(
+            row["evidence_level"] == "INSUFFICIENT_SAMPLE"
+            for row in pullback.values()
+        ))
+        self.assertTrue(all(
+            row["evidence_level"] == "INSUFFICIENT_SAMPLE"
+            for row in alignment.values()
+        ))
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
