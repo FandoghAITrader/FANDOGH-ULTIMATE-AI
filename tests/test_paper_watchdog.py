@@ -131,12 +131,40 @@ class PaperWatchdogTests(unittest.TestCase):
                 "event": "schedule",
                 "status": "completed",
                 "conclusion": "success",
-                "created_at": (self.now - timedelta(minutes=28)).isoformat(),
+                "created_at": (self.now - timedelta(minutes=10)).isoformat(),
             },
         ]
         result = evaluate_schedule_health(runs, now=self.now)
         self.assertFalse(result["stale"])
         self.assertEqual(result["reason"], "scheduled run is currently in progress")
+
+    def test_recent_success_does_not_hide_a_missed_schedule_interval(self):
+        runs = [
+            {"id": 13, "event": "schedule", "status": "in_progress",
+             "conclusion": None, "created_at": (self.now - timedelta(minutes=4)).isoformat()},
+            {"id": 12, "event": "schedule", "status": "completed",
+             "conclusion": "success", "created_at": (self.now - timedelta(minutes=10)).isoformat()},
+            {"id": 11, "event": "schedule", "status": "completed",
+             "conclusion": "success", "created_at": (self.now - timedelta(minutes=40)).isoformat()},
+        ]
+        result = evaluate_schedule_health(runs, now=self.now)
+        self.assertTrue(result["stale"])
+        self.assertEqual(result["reason"], "missed scheduled-run interval")
+        self.assertEqual(result["cadence_gap_count"], 1)
+        self.assertEqual(result["max_cadence_gap_minutes"], 30.0)
+        self.assertIn("cadence", result["alert_key"])
+
+    def test_regular_recent_runs_with_active_run_do_not_trigger_cadence_alert(self):
+        runs = [
+            {"id": 13, "event": "schedule", "status": "in_progress",
+             "conclusion": None, "created_at": (self.now - timedelta(minutes=4)).isoformat()},
+            {"id": 12, "event": "schedule", "status": "completed",
+             "conclusion": "success", "created_at": (self.now - timedelta(minutes=10)).isoformat()},
+        ]
+        result = evaluate_schedule_health(runs, now=self.now)
+        self.assertFalse(result["stale"])
+        self.assertEqual(result["reason"], "scheduled run is currently in progress")
+        self.assertEqual(result["cadence_gap_count"], 0)
 
     def test_no_successful_run_is_stale(self):
         runs = [{
