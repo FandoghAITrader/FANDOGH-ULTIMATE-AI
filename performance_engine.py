@@ -1256,6 +1256,7 @@ class PerformanceEngine:
             "result": None,
             "exit_price": None,
             "created_at": self.now(),
+            "lifecycle_policy_version": 2,
             "closed_at": None,
             "mode": "PAPER_ONLY",
             "highest_target_hit": 0,
