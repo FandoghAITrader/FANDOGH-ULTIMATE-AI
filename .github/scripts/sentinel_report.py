@@ -356,10 +356,17 @@ def main():
         runs, repository, token, current_run_id=current_run_id
     )
     from sentinel_telegram import deliver_incidents
+    event_name = os.environ.get("GITHUB_EVENT_NAME", "")
+    event_ref = os.environ.get("GITHUB_REF", "")
+    notifications_enabled = (
+        event_name in {"schedule", "workflow_dispatch", "push"}
+        and event_ref == "refs/heads/main"
+    )
     notification = deliver_incidents(
         incidents,
         repository,
         already_sent=previous_fingerprints,
+        enabled=notifications_enabled,
     )
     notification["state_source_run_id"] = state_source_run_id
     report["notification"] = notification
