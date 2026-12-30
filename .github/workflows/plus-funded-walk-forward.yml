@@ -92,7 +92,7 @@ jobs:
           fee = float(os.environ["FEE_RATE"])
           if not math.isfinite(fee) or not 0 <= fee < 0.05:
               raise SystemExit("fee_rate must be finite and in [0, 0.05)")
-          match = re.fullmatch(r"([0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)\\s*(?:bps)?", os.environ["SLIPPAGE_INPUT"].strip().lower())
+          match = re.fullmatch(r"([0-9]+(?:\.[0-9]*)?|\.[0-9]+)\s*(?:bps)?", os.environ["SLIPPAGE_INPUT"].strip().lower())
           if not match:
               raise SystemExit("slippage_bps must be a number, optionally followed by 'bps'")
           slip = float(match.group(1))
@@ -115,7 +115,7 @@ jobs:
         env:
           SLIPPAGE_INPUT: ${{ inputs.slippage_bps }}
         run: |
-          VALUE="$(python -c 'import os,re; m=re.fullmatch(r"([0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)\\s*(?:bps)?", os.environ["SLIPPAGE_INPUT"].strip().lower()); print(float(m.group(1)))')"
+          VALUE="$(python -c 'import os,re; m=re.fullmatch(r"([0-9]+(?:\.[0-9]*)?|\.[0-9]+)\s*(?:bps)?", os.environ["SLIPPAGE_INPUT"].strip().lower()); print(float(m.group(1)))')"
           echo "slippage_bps=$VALUE" >> "$GITHUB_OUTPUT"
 
       - name: BTC/USD walk-forward with verified funding
@@ -130,15 +130,15 @@ jobs:
           WARMUP_ROWS: ${{ inputs.warmup_rows }}
           QUANTITY: ${{ inputs.btc_quantity_contracts }}
         run: |
-          python -u plus_walk_forward_runner.py \\
-            --market "BTC/USD" \\
-            --timeframe "$TIMEFRAME" \\
-            --days "$DAYS" \\
-            --fee-rate "$FEE_RATE" \\
-            --slippage-bps "$SLIPPAGE_BPS" \\
-            --folds "$FOLDS" \\
-            --warmup-rows "$WARMUP_ROWS" \\
-            --quantity-contracts "$QUANTITY" \\
+          python -u plus_walk_forward_runner.py \
+            --market "BTC/USD" \
+            --timeframe "$TIMEFRAME" \
+            --days "$DAYS" \
+            --fee-rate "$FEE_RATE" \
+            --slippage-bps "$SLIPPAGE_BPS" \
+            --folds "$FOLDS" \
+            --warmup-rows "$WARMUP_ROWS" \
+            --quantity-contracts "$QUANTITY" \
             --output artifacts/plus_walk_forward_btc.json
 
       - name: XAU/USD walk-forward with verified funding
@@ -154,15 +154,15 @@ jobs:
           WARMUP_ROWS: ${{ inputs.warmup_rows }}
           QUANTITY: ${{ inputs.xau_quantity_contracts }}
         run: |
-          python -u plus_walk_forward_runner.py \\
-            --market "XAU/USD" \\
-            --timeframe "$TIMEFRAME" \\
-            --days "$DAYS" \\
-            --fee-rate "$FEE_RATE" \\
-            --slippage-bps "$SLIPPAGE_BPS" \\
-            --folds "$FOLDS" \\
-            --warmup-rows "$WARMUP_ROWS" \\
-            --quantity-contracts "$QUANTITY" \\
+          python -u plus_walk_forward_runner.py \
+            --market "XAU/USD" \
+            --timeframe "$TIMEFRAME" \
+            --days "$DAYS" \
+            --fee-rate "$FEE_RATE" \
+            --slippage-bps "$SLIPPAGE_BPS" \
+            --folds "$FOLDS" \
+            --warmup-rows "$WARMUP_ROWS" \
+            --quantity-contracts "$QUANTITY" \
             --output artifacts/plus_walk_forward_xau.json
 
       - name: Require both market evaluations to succeed
