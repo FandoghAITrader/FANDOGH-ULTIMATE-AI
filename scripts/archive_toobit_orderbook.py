@@ -10,7 +10,8 @@ from pathlib import Path
 import requests
 
 BASE_URL = "https://api.toobit.com/quote/v1/depth"
-TIMEOUT_SECONDS = 20
+REQUEST_TIMEOUT = (3.05, 5.0)
+MAX_RETRY_DELAY_SECONDS = 3.0
 BOOK_LIMIT = 20
 MAX_AGE_SECONDS = 120.0
 ROOT = Path("data/order_book_history")
@@ -116,7 +117,7 @@ def fetch_snapshot(
             response = session.get(
                 BASE_URL,
                 params={"symbol": symbol, "limit": BOOK_LIMIT},
-                timeout=TIMEOUT_SECONDS,
+                timeout=REQUEST_TIMEOUT,
             )
             try:
                 response.raise_for_status()
@@ -130,13 +131,13 @@ def fetch_snapshot(
                 except (TypeError, ValueError):
                     pass
                 delay = retry_after if retry_after is not None else float(retry_delay_seconds) * (2 ** attempt)
-                sleep_fn(min(max(delay, 0.0), 8.0))
+                sleep_fn(min(max(delay, 0.0), MAX_RETRY_DELAY_SECONDS))
                 continue
             return normalize_snapshot(response.json(), market, symbol, now_ms)
         except (requests.Timeout, requests.ConnectionError):
             if attempt + 1 >= int(max_attempts):
                 raise
-            delay = min(float(retry_delay_seconds) * (2 ** attempt), 8.0)
+            delay = min(float(retry_delay_seconds) * (2 ** attempt), MAX_RETRY_DELAY_SECONDS)
             sleep_fn(delay)
     raise RuntimeError("Order-book fetch exhausted retry attempts")
 
