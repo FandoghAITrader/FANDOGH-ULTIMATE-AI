@@ -109,6 +109,29 @@ class WalkForwardRunnerTests(unittest.TestCase):
         self.assertEqual(report["cost_model"]["funding_status"], "APPLIED")
         self.assertEqual(report["orders_submitted"], 0)
 
+    def test_validates_supplied_contract_quantity_even_without_closed_trades(self):
+        snapshot = self._snapshot()
+        snapshot["trading_rules"] = {
+            "market": "BTC/USD", "symbol": "BTC-SWAP-USDT",
+            "instrument_type": "USDT_PERPETUAL", "contract_multiplier": "1",
+            "quantity_unit": "CONTRACTS", "lot_size_unit": "BASE_ASSET",
+            "step_size": "0.1", "min_qty": "0.1", "max_qty": "100",
+        }
+        expected = {
+            "market": "BTC/USD", "timeframe": "1h", "fold_count": 2,
+            "test_candles": 2, "closed_trade_count": 0,
+            "open_at_fold_boundaries": 0, "overall_oos": {"expectancy_net_r": None},
+            "mode": "PAPER_RESEARCH_ONLY", "decision_effect": "NONE",
+            "orders_submitted": 0,
+        }
+        with patch("plus_walk_forward_runner.fetch_historical_research_snapshot", return_value=snapshot), \\
+             patch("plus_walk_forward_runner.walk_forward_replay", return_value=expected):
+            with self.assertRaisesRegex(ValueError, "LOT_SIZE"):
+                run_historical_walk_forward(
+                    "BTC/USD", "1h", 1_000, 121_000, 0.0006, 2.0,
+                    folds=2, warmup_rows=30, quantity_contracts=1.05,
+                )
+
     def test_rejects_snapshot_with_wrong_market_or_mode(self):
         bad = self._snapshot()
         bad["mode"] = "LIVE"
