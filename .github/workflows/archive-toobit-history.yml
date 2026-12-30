@@ -12,6 +12,17 @@ on:
       - ".github/workflows/archive-toobit-history.yml"
       - "data/market_history/README.md"
       - "data/mark_price_history/README.md"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "scripts/archive_toobit_history.py"
+      - "scripts/archive_toobit_mark_prices.py"
+      - "scripts/archive_toobit_mark_prices_1m.py"
+      - "scripts/run_toobit_history_archive.py"
+      - "scripts/finalize_toobit_history_report.py"
+      - "tests/test_toobit_history_run_diagnostics.py"
+      - ".github/workflows/archive-toobit-history.yml"
   schedule:
     - cron: "*/5 * * * *"
   workflow_dispatch:
@@ -32,10 +43,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Checkout main archive
+      - name: Checkout source revision
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: main
+          ref: ${{ github.event.pull_request.head.sha || 'main' }}
           persist-credentials: true
 
       - name: Set up Python
