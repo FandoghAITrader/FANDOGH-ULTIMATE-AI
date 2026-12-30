@@ -1521,11 +1521,19 @@ class PerformanceEngine:
 
             high = float(high)
             low = float(low)
+            raw_open = candle.get("open")
+            open_price = (
+                float(raw_open)
+                if self.valid_number(raw_open) and float(raw_open) > 0
+                else None
+            )
 
             if low <= 0 or high < low:
                 continue
+            if open_price is not None and not low <= open_price <= high:
+                continue
 
-            parsed.append((stamp, high, low))
+            parsed.append((stamp, open_price, high, low))
 
         parsed.sort(key=lambda item: item[0])
         unique = {candle[0]: candle for candle in parsed}
@@ -1579,18 +1587,106 @@ class PerformanceEngine:
                 record["final_exit_quote_observation"] = copy.deepcopy(observation)
             return observation
 
+        def close_at_stop(record, candle_time, stop_price, highest, candle_open=None,
+                          evaluation_status="CONSERVATIVE_STOP_FIRST"):
+            nonlocal changed
+            direction = record.get("direction")
+            exit_price = float(stop_price)
+            # A gap through the stop is filled at the candle open, not at the
+            # unavailable stop level. For an entry-overlap candle, its open may
+            # predate the PAPER entry, so the caller deliberately passes None.
+            if self.valid_number(candle_open):
+                candle_open = float(candle_open)
+                if direction == "LONG" and candle_open < exit_price:
+                    exit_price = candle_open
+                elif direction == "SHORT" and candle_open > exit_price:
+                    exit_price = candle_open
+            result = "MIXED" if highest > 0 else "LOSS"
+            record.update({
+                "status": "CLOSED",
+                "result": result,
+                "exit_price": exit_price,
+                "closed_at": self.now(),
+                "evaluation_status": evaluation_status,
+                "last_evaluated_candle_time": int(candle_time),
+                "exit_candle_time": int(candle_time),
+                "exit_fill_model": "STOP_FIRST_GAP_AWARE_OHLC",
+                "review_resolved_at": self.now(),
+                "review_resolution": "CONSERVATIVE_STOP_FIRST",
+            })
+            events.append({
+                "id": record["id"],
+                "market": market,
+                "event": result,
+                "level": "STOP_LOSS",
+                "highest_target_hit": highest,
+                "price": exit_price,
+                "candle_time": int(candle_time),
+                "resolution": "CONSERVATIVE_STOP_FIRST",
+            })
+            position = record.get("position_size")
+            total_quantity = (
+                position.get("underlying_quantity")
+                if isinstance(position, dict) else None
+            )
+            remaining_quantity = (
+                float(total_quantity) * (3 - highest) / 3.0
+                if self.valid_number(total_quantity)
+                and float(total_quantity) > 0 else None
+            )
+            if remaining_quantity is not None and remaining_quantity > 0:
+                capture_exit_quote(
+                    record, "STOP_LOSS", candle_time, exit_price,
+                    remaining_quantity, final=True,
+                )
+            changed = True
 
         try:
             for record in self.records:
+                review_status = str(record.get("evaluation_status") or "").upper()
+                resolvable_review = (
+                    record.get("status") == "REVIEW_REQUIRED"
+                    and review_status in {
+                        "AMBIGUOUS_SAME_CANDLE",
+                        "ENTRY_CANDLE_OVERLAP_UNVERIFIABLE",
+                    }
+                )
                 if (
                     record.get("market") != market
-                    or record.get("status") != "OPEN"
+                    or (
+                        record.get("status") != "OPEN"
+                        and not resolvable_review
+                    )
                     or (
                         timeframe is not None
                         and str(record.get("timeframe") or "15m").lower()
                         != str(timeframe).lower()
                     )
                 ):
+                    continue
+
+                if resolvable_review:
+                    review_time = self.timestamp_ms(
+                        record.get("ambiguous_candle_time")
+                    )
+                    if review_time is None:
+                        review_time = self.timestamp_ms(record.get("created_at"))
+                    close_at_stop(
+                        record,
+                        review_time,
+                        float(record["stop_loss"]),
+                        int(record.get("highest_target_hit", 0) or 0),
+                        candle_open=(
+                            record.get("ambiguous_candle_open")
+                            if review_status == "AMBIGUOUS_SAME_CANDLE"
+                            else None
+                        ),
+                        evaluation_status=(
+                            "AMBIGUOUS_CANDLE_STOP_FIRST"
+                            if review_status == "AMBIGUOUS_SAME_CANDLE"
+                            else "ENTRY_CANDLE_OVERLAP_CONSERVATIVE_STOP"
+                        ),
+                    )
                     continue
 
                 if instrument_context is not None and market in expected_symbols:
@@ -1703,8 +1799,59 @@ class PerformanceEngine:
                     changed = True
                     continue
 
-                for candle_time, high, low in parsed:
-                    if candle_time < created_ms or candle_time <= last_seen:
+                for candle_time, candle_open, high, low in parsed:
+                    if candle_time <= last_seen:
+                        continue
+
+                    candle_end_time = candle_time + int(interval_ms)
+                    entry_overlap = candle_time < created_ms < candle_end_time
+                    if candle_time < created_ms and not entry_overlap:
+                        continue
+
+                    if entry_overlap:
+                        overlap_stop_hit = (
+                            low <= stop if direction == "LONG"
+                            else high >= stop
+                        )
+                        overlap_targets_hit = any(
+                            high >= target if direction == "LONG"
+                            else low <= target
+                            for target in targets
+                        )
+                        if overlap_stop_hit:
+                            record.update({
+                                "status": "REVIEW_REQUIRED",
+                                "evaluation_status": "ENTRY_CANDLE_OVERLAP_UNVERIFIABLE",
+                                "review_reason": (
+                                    "The entry candle includes pre-entry price action and "
+                                    "also crossed the stop. A conservative stop-first "
+                                    "resolution will be applied on the next lifecycle pass."
+                                ),
+                                "review_required_at": self.now(),
+                                "ambiguous_candle_time": candle_time,
+                                "ambiguous_candle_open": None,
+                                "last_evaluated_candle_time": candle_time,
+                            })
+                            events.append({
+                                "id": record["id"],
+                                "market": market,
+                                "event": "REVIEW_REQUIRED",
+                                "candle_time": candle_time,
+                                "reason": "ENTRY_CANDLE_STOP_CROSSED_WITH_PRE_ENTRY_OVERLAP",
+                            })
+                            changed = True
+                            break
+
+                        # Never credit a target touched in a candle that partly
+                        # predates entry. Consume the ambiguous candle and resume
+                        # with the next fully post-entry candle.
+                        record["last_evaluated_candle_time"] = candle_time
+                        record["evaluation_status"] = (
+                            "ENTRY_CANDLE_TARGET_IGNORED"
+                            if overlap_targets_hit
+                            else "ENTRY_CANDLE_OVERLAP_SKIPPED"
+                        )
+                        changed = True
                         continue
 
                     if record.get("entry_candle_time") is None:
@@ -1731,7 +1878,14 @@ class PerformanceEngine:
                             "status": "REVIEW_REQUIRED",
                             "evaluation_status": "AMBIGUOUS_SAME_CANDLE",
                             "ambiguous_candle_time": candle_time,
+                            "ambiguous_candle_open": candle_open,
                             "last_evaluated_candle_time": candle_time,
+                            "review_reason": (
+                                "Stop and target were both touched in one candle; "
+                                "the next lifecycle pass resolves this conservatively "
+                                "as stop-first."
+                            ),
+                            "review_required_at": self.now(),
                         })
                         events.append({
                             "id": record["id"],
@@ -1747,15 +1901,23 @@ class PerformanceEngine:
 
                     if stop_hit:
                         result = "MIXED" if highest > 0 else "LOSS"
+                        stop_fill = float(stop)
+                        if self.valid_number(candle_open):
+                            candle_open = float(candle_open)
+                            if direction == "LONG" and candle_open < stop_fill:
+                                stop_fill = candle_open
+                            elif direction == "SHORT" and candle_open > stop_fill:
+                                stop_fill = candle_open
                         record.update({
                             "status": "CLOSED",
                             "result": result,
-                            "exit_price": stop,
+                            "exit_price": stop_fill,
                             "closed_at": self.now(),
-                            "evaluation_status": "STOP_LOSS_TOUCHED",
+                            "evaluation_status": "STOP_LOSS_TOUCHED_GAP_AWARE",
                             "last_evaluated_candle_time": candle_time,
                             "exit_candle_time": candle_time,
                             "candle_interval_ms": int(interval_ms),
+                            "exit_fill_model": "STOP_FIRST_GAP_AWARE_OHLC",
                         })
                         events.append({
                             "id": record["id"],
@@ -1763,7 +1925,7 @@ class PerformanceEngine:
                             "event": result,
                             "level": "STOP_LOSS",
                             "highest_target_hit": highest,
-                            "price": stop,
+                            "price": stop_fill,
                             "candle_time": candle_time,
                         })
                         position = record.get("position_size")
@@ -1778,7 +1940,7 @@ class PerformanceEngine:
                         )
                         if remaining_quantity is not None and remaining_quantity > 0:
                             capture_exit_quote(
-                                record, "STOP_LOSS", candle_time, stop,
+                                record, "STOP_LOSS", candle_time, stop_fill,
                                 remaining_quantity, final=True,
                             )
                         changed = True
