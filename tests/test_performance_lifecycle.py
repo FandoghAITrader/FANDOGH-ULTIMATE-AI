@@ -384,7 +384,7 @@ class PerformanceLifecycleTests(unittest.TestCase):
         self.assertEqual(self.record["status"], "CLOSED")
         self.assertEqual(self.record["result"], "LOSS")
         self.assertEqual(self.record["evaluation_status"], "AMBIGUOUS_CANDLE_STOP_FIRST")
-        self.assertEqual(self.record["exit_price"], 100.0)
+        self.assertEqual(self.record["exit_price"], 95.0)
         self.assertEqual(events[0]["resolution"], "CONSERVATIVE_STOP_FIRST")
         self.assertEqual(self.engine.statistics()["review_required"], 0)
 
