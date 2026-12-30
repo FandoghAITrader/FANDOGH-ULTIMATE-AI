@@ -17,8 +17,9 @@ on:
 permissions:
   contents: write
 
+# Share one writer lock with the candle/mark-price collector.
 concurrency:
-  group: toobit-perpetual-orderbook-archive
+  group: toobit-perpetual-archive-main
   cancel-in-progress: false
 
 jobs:
