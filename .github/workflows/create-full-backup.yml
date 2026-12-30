@@ -68,8 +68,8 @@ jobs:
               f.write("Commit: " + os.environ["GITHUB_SHA"] + "\n")
               f.write("Tracked files included: " + str(len(kept)) + "\n")
               f.write("Sensitive-looking paths excluded by filename rule: " + str(len(excluded)) + "\n")
-              f.write("\nThis is a source snapshot, not a full Git mirror. Git history remains in the GitHub repository.\n")
-              f.write("Secrets and runtime credentials must be backed up separately in a password manager; they are intentionally not included.\n")
+              f.write("\nThe source archive contains tracked files selected by the filename exclusion rule. The Git bundle contains all refs and their reachable history fetched by this workflow; it does not include GitHub settings, Actions secrets, issues, releases, or external LFS objects.\n")
+              f.write("Secrets and runtime credentials are intentionally excluded. Store them separately in a password manager. The Git bundle is included only after the full-history Gitleaks scan succeeds.\n")
           subprocess.run(["tar", "--null", "-T", "/tmp/fandogh-files.list", "-czf", "backup/FANDOGH_ULTIMATE_AI_SOURCE.tar.gz"], check=True)
           subprocess.run(["git", "log", "-n", "500", "--date=iso-strict", "--pretty=format:%H %ad %s"], stdout=open("backup/RECENT_GIT_HISTORY.txt", "w"), check=True)
           PY
