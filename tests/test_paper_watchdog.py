@@ -33,6 +33,8 @@ class PaperWatchdogTests(unittest.TestCase):
         )
         self.assertIn("path: .paper-watchdog-alert", workflow)
         self.assertIn("include-hidden-files: true", workflow)
+        self.assertIn("push:", workflow)
+        self.assertIn('"paper_watchdog.py"', workflow)
 
     def test_artifact_lookup_scans_beyond_old_ten_page_limit(self):
         def fake_request(url, token):
