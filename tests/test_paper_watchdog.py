@@ -142,5 +142,51 @@ class PaperWatchdogTests(unittest.TestCase):
         self.assertIsNone(result["last_success_id"])
 
 
+    def test_main_sends_once_and_persists_marker_before_suppressing_repeat(self):
+        import os
+        import tempfile
+        from paper_watchdog import main
+
+        stale_runs = {
+            "workflow_runs": [{
+                "id": 1,
+                "event": "schedule",
+                "status": "completed",
+                "conclusion": "failure",
+                "created_at": "2020-01-01T00:00:00Z",
+            }]
+        }
+        original_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            try:
+                os.chdir(temp_dir)
+                output_path = os.path.join(temp_dir, "github-output.txt")
+                with patch.dict(os.environ, {
+                    "GITHUB_REPOSITORY": "owner/repo",
+                    "GH_TOKEN": "github-token",
+                    "BOT_TOKEN": "telegram-token",
+                    "CHAT_ID": "chat-id",
+                    "GITHUB_OUTPUT": output_path,
+                }), patch("paper_watchdog._request_json", return_value=stale_runs), \
+                     patch("paper_watchdog.artifact_exists", side_effect=[False, True]) as lookup, \
+                     patch("paper_watchdog.send_telegram_alert") as send:
+                    main()
+                    marker_path = Path(temp_dir) / ".paper-watchdog-alert"
+                    self.assertTrue(marker_path.is_file())
+                    marker_value = marker_path.read_text(encoding="utf-8").strip()
+                    self.assertTrue(marker_value.startswith("fandogh-watchdog-"))
+                    main()
+
+                self.assertEqual(send.call_count, 1)
+                self.assertEqual(lookup.call_count, 2)
+                self.assertEqual(lookup.call_args_list[0].args[2], lookup.call_args_list[1].args[2])
+                output = Path(output_path).read_text(encoding="utf-8")
+                self.assertIn("alert=true\\n", output)
+                self.assertIn(f"artifact_name={marker_value}\\n", output)
+                self.assertTrue(output.endswith("alert=false\\n"))
+            finally:
+                os.chdir(original_cwd)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
