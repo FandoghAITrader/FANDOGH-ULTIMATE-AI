@@ -199,7 +199,7 @@ def main():
             print(f"{label} healthy: {result.get('reason')}")
         if output_path:
             with open(output_path, "a", encoding="utf-8") as output:
-                output.write("alert=false\\n")
+                output.write("alert=false\n")
         return
 
     alert_key = health["alert_key"]
@@ -234,10 +234,10 @@ def main():
         last_success = result.get("last_success_at") or "no successful scheduled run found"
         overdue_lines.append(f"- {label}: last success {last_success}; elapsed {age_minutes}")
     message = (
-        "🚨 FANDOGH ULTIMATE AI — PAPER WATCHDOG\\n"
-        "Scheduled workflow overdue:\\n"
-        + "\\n".join(overdue_lines)
-        + "\\nNo trade was placed by this watchdog. Check GitHub Actions."
+        "🚨 FANDOGH ULTIMATE AI — PAPER WATCHDOG\n"
+        "Scheduled workflow overdue:\n"
+        + "\n".join(overdue_lines)
+        + "\nNo trade was placed by this watchdog. Check GitHub Actions."
     )
     send_telegram_alert(telegram_token, chat_id, message)
 
