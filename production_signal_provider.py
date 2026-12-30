@@ -163,6 +163,9 @@ class ProductionSignalProvider:
             "data_source": "TOOBIT_PERPETUAL",
             "source_symbol": self.trading_rules["symbol"],
             "historical_data_source": self.data_source,
+            # Explicitly marks this isolated historical simulation path. The
+            # production/live data pipeline never sets this flag.
+            "paper_backtest_mode": True,
         }
         payload = self.ai.analyze_market(
             self.market, item, timeframe=self.signal_timeframe

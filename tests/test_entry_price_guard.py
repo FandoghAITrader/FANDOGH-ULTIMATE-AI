@@ -12,6 +12,20 @@ class EntryPriceGuardTests(unittest.TestCase):
         )
         self.assertEqual(result, 100.4)
 
+    def test_historical_paper_reference_does_not_require_live_quote(self):
+        # Historical PAPER uses the completed entry-timeframe candle as a
+        # reference; the walk-forward engine supplies the next-candle-open fill.
+        result = resolve_entry_price(
+            main_timeframe_price=100.0,
+            entry_timeframe_result={"price": 100.4},
+            atr=1.0,
+            direction=None,
+            best_bid=None,
+            best_ask=None,
+            book_age_seconds=None,
+        )
+        self.assertEqual(result, 100.4)
+
     def test_long_uses_fresh_ask_instead_of_candle_close(self):
         result = resolve_entry_price(
             main_timeframe_price=100.0,
