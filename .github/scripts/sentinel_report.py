@@ -47,7 +47,6 @@ def github_get(path: str, token: str):
         return json.loads(response.read().decode("utf-8"))
 
 
-
 def fetch_orderbook_quality_report(repository: str, run_id: int, token: str):
     """Read the order-book quality artifact; workflow success alone is insufficient."""
     artifacts = github_get(
@@ -122,6 +121,7 @@ def apply_orderbook_quality(checks, report):
     )
     return checks
 
+
 def parse_time(value):
     if not value:
         return None
@@ -180,6 +180,30 @@ def build_checks(runs, now=None):
     return checks
 
 
+def build_incidents(checks):
+    """Create auditable incident records only for completed failed workflow checks.
+
+    Unknown and queued/in-progress checks remain health states, not incidents:
+    this avoids manufacturing failure incidents from missing or transient evidence.
+    """
+    incidents = []
+    for check in checks:
+        if not isinstance(check, dict) or check.get("status") != "failed":
+            continue
+        run_id = check.get("run_id")
+        if not isinstance(run_id, int) or isinstance(run_id, bool) or run_id <= 0:
+            continue
+        incidents.append({
+            "component": str(check.get("name") or "unknown")[:160],
+            "severity": str(check.get("severity") or "high")[:24],
+            "code": "workflow_failed",
+            "detail": str(check.get("detail") or "Completed workflow run failed")[:500],
+            "run_id": run_id,
+            "evidence_ref": str(check.get("evidence_ref") or "")[:1000],
+        })
+    return incidents
+
+
 def render_markdown(report):
     health = report["health"]
     lines = [
@@ -235,7 +259,8 @@ def main():
             quality = None
         apply_orderbook_quality(checks, quality)
     from watchdog_supervisor import build_supervisor_report
-    report = build_supervisor_report(checks, [])
+    incidents = build_incidents(checks)
+    report = build_supervisor_report(checks, incidents)
     markdown = render_markdown(report)
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary_path:
@@ -246,6 +271,7 @@ def main():
         json.dump(report, handle, ensure_ascii=False, indent=2)
     print(markdown)
     print(f"Sentinel overall status: {report['health']['overall']}")
+    print(f"Sentinel incident count: {report['incident_count']}")
 
 
 if __name__ == "__main__":
