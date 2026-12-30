@@ -434,7 +434,7 @@ def apply_funding_to_trade(
     if (
         isinstance(entry_time_ms, bool) or not isinstance(entry_time_ms, int)
         or isinstance(exit_time_ms, bool) or not isinstance(exit_time_ms, int)
-        or entry_time_ms <= 0 or exit_time_ms <= entry_time_ms
+        or entry_time_ms <= 0 or exit_time_ms < entry_time_ms
     ):
         raise ValueError("invalid trade holding timestamps")
 
