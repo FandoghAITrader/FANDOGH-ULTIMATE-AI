@@ -124,7 +124,7 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
         self.assertIn("pip install -r requirements.txt", self.analysis)
 
     def test_full_suite_runs_when_the_scheduled_scan_workflow_changes(self):
-        self.assertIn('"\.github/workflows/run.yml"', self.full_suite)
+        self.assertIn('".github/workflows/run.yml"', self.full_suite)
         self.assertIn('pull_request:', self.full_suite)
         self.assertIn('python -m unittest discover -s tests -v', self.full_suite)
 
