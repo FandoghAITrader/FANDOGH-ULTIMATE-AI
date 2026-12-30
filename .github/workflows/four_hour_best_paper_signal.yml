@@ -54,6 +54,10 @@ jobs:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           CHAT_ID: ${{ secrets.CHAT_ID }}
           FANDOGH_BEST_SIGNAL_ONLY: "1"
+          PAPER_BTC_FEE_RATE: ${{ vars.PAPER_BTC_FEE_RATE }}
+          PAPER_BTC_SLIPPAGE_BPS: ${{ vars.PAPER_BTC_SLIPPAGE_BPS }}
+          PAPER_XAU_FEE_RATE: ${{ vars.PAPER_XAU_FEE_RATE }}
+          PAPER_XAU_SLIPPAGE_BPS: ${{ vars.PAPER_XAU_SLIPPAGE_BPS }}
         run: python run_cycle.py
 
       - name: Encrypt updated PAPER state
