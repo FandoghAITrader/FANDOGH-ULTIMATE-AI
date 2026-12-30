@@ -82,5 +82,32 @@ class UltimateAIMarketIsolationTests(unittest.TestCase):
         self.bot.telegram.close.assert_called_once()
 
 
+    @patch("ultimate_ai.logger.warning")
+    @patch("ultimate_ai.MarketRegimeEngine.analyze", side_effect=ValueError("insufficient closed candles"))
+    @patch("ultimate_ai.TechnicalIndicators.calculate", return_value={})
+    @patch("ultimate_ai.fetch_market_data")
+    def test_regime_value_error_warns_and_signal_analysis_continues(
+        self, fetch_data, _calculate, regime_analyze, warning
+    ):
+        fetch_data.return_value = self.market_results()
+        self.bot.analyze_market = Mock(return_value=None)
+
+        self.bot.run()
+
+        # Each market attempts 4h, 1h, and 15m; expected warm-up errors
+        # must be downgraded to warnings without aborting either market.
+        self.assertEqual(regime_analyze.call_count, 6)
+        self.assertEqual(warning.call_count, 6)
+        warning.assert_any_call(
+            "%s %s regime snapshot unavailable: %s",
+            unittest.mock.ANY, unittest.mock.ANY,
+            "insufficient closed candles",
+        )
+        self.assertEqual(self.bot.analyze_market.call_count, 4)
+        self.assertEqual(self.bot.evaluate_market_performance.call_count, 6)
+        self.bot.performance.save.assert_called_once()
+        self.bot.telegram.close.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
