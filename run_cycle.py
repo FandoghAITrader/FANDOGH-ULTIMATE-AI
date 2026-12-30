@@ -1679,6 +1679,65 @@ def append_github_step_summary(summary):
         summary_file.write(summary + "\n")
 
 
+def capture_forward_opportunity_audit(
+    bot, market, timeframe, candles, item, trading_rules, now_ms
+):
+    """Run optional read-only opportunity replay without blocking PAPER analysis."""
+    audit = getattr(bot, "opportunity_audit", None)
+    capture = getattr(audit, "capture_forward_candles", None)
+    if not callable(capture):
+        return
+
+    try:
+        to_records = getattr(candles, "to_dict", None)
+        if callable(to_records):
+            candle_records = to_records("records")
+        elif isinstance(candles, (list, tuple)):
+            candle_records = list(candles)
+        else:
+            raise TypeError(
+                "Opportunity audit candles must be a DataFrame or a list/tuple"
+            )
+
+        result = capture(
+            market=market,
+            timeframe=timeframe,
+            candles=candle_records,
+            data_source=item.get("data_source"),
+            instrument_type=trading_rules.get("instrument_type"),
+            max_candles=96,
+            completed_before_ms=now_ms,
+        )
+    except Exception:
+        logger.exception(
+            "Optional opportunity audit failed; continuing PAPER analysis | "
+            "market=%s timeframe=%s",
+            market,
+            timeframe,
+        )
+        return
+
+    if not isinstance(result, dict):
+        logger.warning(
+            "Optional opportunity audit returned an invalid result; "
+            "continuing PAPER analysis | market=%s timeframe=%s type=%s",
+            market,
+            timeframe,
+            type(result).__name__,
+        )
+        return
+
+    if result.get("captured") or result.get("completed"):
+        logger.info(
+            "REJECTED OPPORTUNITY REPLAY | market=%s timeframe=%s captured=%s completed=%s pending=%s",
+            market,
+            timeframe,
+            result.get("captured", 0),
+            result.get("completed", 0),
+            result.get("pending", 0),
+        )
+
+
 def run_cycle():
     bot = UltimateAI()
     performance_saved_before_report = False
@@ -1849,28 +1908,17 @@ def run_cycle():
                             )
                             continue
 
-                        # Counterfactual replay is read-only and accepts only
-                        # the same verified Toobit USDT perpetual feed.
-                        audit = getattr(bot, "opportunity_audit", None)
-                        capture = getattr(audit, "capture_forward_candles", None)
-                        if callable(capture):
-                            capture_result = capture(
-                                market=market,
-                                timeframe=signal_timeframe,
-                                candles=candles.to_dict("records"),
-                                data_source=item.get("data_source"),
-                                instrument_type=trading_rules.get("instrument_type"),
-                                max_candles=96,
-                                completed_before_ms=now_ms,
-                            )
-                            if capture_result.get("captured") or capture_result.get("completed"):
-                                logger.info(
-                                    "REJECTED OPPORTUNITY REPLAY | market=%s timeframe=%s captured=%s completed=%s pending=%s",
-                                    market, signal_timeframe,
-                                    capture_result.get("captured", 0),
-                                    capture_result.get("completed", 0),
-                                    capture_result.get("pending", 0),
-                                )
+                        # Optional counterfactual replay must never block
+                        # the primary PAPER signal-analysis path.
+                        capture_forward_opportunity_audit(
+                            bot,
+                            market,
+                            signal_timeframe,
+                            candles,
+                            item,
+                            trading_rules,
+                            now_ms,
+                        )
 
                         signal_item = {
                             **item,
