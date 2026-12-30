@@ -204,6 +204,7 @@ def walk_forward_replay(
         "test_candles": total_test_candles,
         "folds": fold_reports,
         "overall_oos": _trade_metrics(all_trades),
+        "trades": all_trades,
         "closed_trade_count": len(closed_trades),
         "open_at_fold_boundaries": sum(fold["open_at_fold_end"] for fold in fold_reports),
         "training_mode": "HISTORICAL_CONTEXT_ONLY_NO_PARAMETER_FITTING",
