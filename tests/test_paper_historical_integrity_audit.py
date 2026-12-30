@@ -1,4 +1,5 @@
 import csv
+import csv
 import json
 import tempfile
 import unittest
@@ -93,6 +94,32 @@ class HistoricalPaperIntegrityAuditTests(unittest.TestCase):
             report["findings"][0]["evidence"]["entry_candle_archive"],
             "NO_1M_TRADED_CONTRACT_OHLC_ARCHIVE",
         )
+
+    def test_one_minute_traded_contract_archive_is_used_when_exact_candle_exists(self):
+        directory = self.root / "BTC_USDT_PERPETUAL" / "1m"
+        directory.mkdir(parents=True)
+        with (directory / "2026-12-29.csv").open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.DictWriter(
+                handle, fieldnames=["time", "open", "high", "low", "close", "volume"]
+            )
+            writer.writeheader()
+            writer.writerow({
+                "time": self.candle_time, "open": 100, "high": 106,
+                "low": 94, "close": 101, "volume": 10,
+            })
+        record = self.trade(
+            candle_interval_ms=60_000,
+            created_at="2026-12-29T00:00:30+00:00",
+        )
+        report = audit_historical_records([record], self.root)
+        finding = report["findings"][0]
+        self.assertEqual(
+            finding["evidence"]["entry_candle_archive"],
+            "MATCHED_TOOBIT_PERPETUAL_OHLC",
+        )
+        self.assertIn("STOP_LOSS", finding["evidence"]["entry_candle_level_touches"])
+        self.assertIn("TP1", finding["evidence"]["entry_candle_level_touches"])
+        self.assertIn("ENTRY_CANDLE_STOP_TARGET_AMBIGUITY", finding["reasons"])
 
     def test_current_policy_version_is_counted_separately(self):
         record = self.trade(
