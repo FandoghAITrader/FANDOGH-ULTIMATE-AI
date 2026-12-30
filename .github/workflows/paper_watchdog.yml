@@ -1,0 +1,42 @@
+name: FANDOGH PAPER Schedule Watchdog
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: fandogh-paper-watchdog
+  cancel-in-progress: false
+
+jobs:
+  watchdog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Check scheduled PAPER cadence and alert if overdue
+        id: watchdog
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.CHAT_ID }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: python paper_watchdog.py
+
+      - name: Persist alert deduplication marker
+        if: steps.watchdog.outputs.alert == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ steps.watchdog.outputs.artifact_name }}
+          path: .paper-watchdog-alert
+          retention-days: 7
+          if-no-files-found: error
