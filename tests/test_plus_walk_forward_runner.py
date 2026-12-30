@@ -70,6 +70,45 @@ class WalkForwardRunnerTests(unittest.TestCase):
         self.assertTrue(report["trading_rules_verified"])
         self.assertEqual(report["requested_coverage"]["start_time_ms"], 1_000)
 
+
+    def test_fetches_funding_and_exact_marks_when_closed_trades_cross_settlements(self):
+        snapshot = self._snapshot()
+        trade = {
+            "status": "CLOSED", "side": "LONG", "entry_index": 0,
+            "exit_index": 2, "entry": 100.0, "stop": 90.0, "net_r": 1.5,
+        }
+        preliminary = {"trades": [trade]}
+        final = {
+            "trades": [trade], "market": "BTC/USD", "timeframe": "1h",
+            "fold_count": 2, "test_candles": 2, "closed_trade_count": 1,
+            "open_at_fold_boundaries": 0, "overall_oos": {"expectancy_net_r": 1.49},
+            "cost_model": {"funding_status": "APPLIED", "funding_included": True},
+            "mode": "PAPER_RESEARCH_ONLY", "decision_effect": "NONE",
+            "orders_submitted": 0,
+        }
+        rules = {
+            "market": "BTC/USD", "symbol": "BTC-SWAP-USDT",
+            "instrument_type": "USDT_PERPETUAL", "contract_multiplier": "1",
+            "quantity_unit": "CONTRACTS", "lot_size_unit": "BASE_ASSET",
+            "step_size": "0.1", "min_qty": "0.1", "max_qty": "100",
+        }
+        snapshot["trading_rules"] = rules
+        funding = {"source": "TOOBIT_PUBLIC_HISTORICAL_FUNDING_RATE"}
+        marks = {"source": "TOOBIT_HISTORICAL_MARK_PRICE_KLINES"}
+        with patch("plus_walk_forward_runner.fetch_historical_research_snapshot", return_value=snapshot), \
+             patch("plus_walk_forward_runner.walk_forward_replay", side_effect=[preliminary, final]) as replay, \
+             patch("market_data.fetch_historical_funding_rates", return_value=funding) as funding_fetch, \
+             patch("market_data.fetch_historical_mark_prices", return_value=marks) as mark_fetch:
+            report = run_historical_walk_forward(
+                "BTC/USD", "1h", 1_000, 121_000, 0.0006, 2.0,
+                folds=2, warmup_rows=30, quantity_contracts=1.0,
+            )
+        funding_fetch.assert_called_once_with("BTC/USD", 1_000, 121_000)
+        mark_fetch.assert_called_once_with("BTC/USD", 1_000, 121_000, interval="1m")
+        self.assertEqual(replay.call_count, 2)
+        self.assertEqual(report["cost_model"]["funding_status"], "APPLIED")
+        self.assertEqual(report["orders_submitted"], 0)
+
     def test_rejects_snapshot_with_wrong_market_or_mode(self):
         bad = self._snapshot()
         bad["mode"] = "LIVE"
