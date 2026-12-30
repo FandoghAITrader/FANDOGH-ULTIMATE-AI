@@ -27,6 +27,13 @@ class PaperWatchdogTests(unittest.TestCase):
         self.assertFalse(any(value.startswith(r"🚨 FANDOGH ULTIMATE AI — PAPER WATCHDOG\n") for value in string_values))
 
 
+    def test_watchdog_workflow_uploads_hidden_dedup_marker(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "paper_watchdog.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("path: .paper-watchdog-alert", workflow)
+        self.assertIn("include-hidden-files: true", workflow)
+
     def test_artifact_lookup_scans_beyond_old_ten_page_limit(self):
         def fake_request(url, token):
             page = int(url.rsplit("page=", 1)[1])
