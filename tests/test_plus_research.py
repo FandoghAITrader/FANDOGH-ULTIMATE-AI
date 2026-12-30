@@ -266,6 +266,8 @@ class FundingAdjustmentTests(unittest.TestCase):
             "symbol": "BTC-SWAP-USDT",
             "source": "TOOBIT_PUBLIC_HISTORICAL_FUNDING_RATE",
             "pagination_complete": True,
+            "start_time": 1000,
+            "end_time": 3000,
             "records": [{
                 "id": 77,
                 "symbol": "BTC-SWAP-USDT",
@@ -273,6 +275,17 @@ class FundingAdjustmentTests(unittest.TestCase):
                 "settle_rate": rate,
                 "source": "TOOBIT_HISTORY_FUNDING_RATE",
             }],
+        }
+
+
+    def _marks(self):
+        return {
+            "market": "BTC/USD",
+            "symbol": "BTC-SWAP-USDT",
+            "interval": "1m",
+            "source": "TOOBIT_HISTORICAL_MARK_PRICE_KLINES",
+            "empty_page_ranges": [],
+            "candles": [{"time": 2000, "open": 100.0, "close": 100.1}],
         }
 
     def _trade(self, side="LONG"):
@@ -286,11 +299,11 @@ class FundingAdjustmentTests(unittest.TestCase):
 
     def test_positive_funding_charges_long_and_credits_short(self):
         long = apply_funding_to_trade(
-            self._trade("LONG"), self._history(0.001), {2000: 100.0},
+            self._trade("LONG"), self._history(0.001), self._marks(),
             1000, 3000, 1.0,
         )
         short = apply_funding_to_trade(
-            self._trade("SHORT"), self._history(0.001), {2000: 100.0},
+            self._trade("SHORT"), self._history(0.001), self._marks(),
             1000, 3000, 1.0,
         )
         self.assertAlmostEqual(long["funding_cost_quote"], 0.1)
@@ -300,7 +313,7 @@ class FundingAdjustmentTests(unittest.TestCase):
 
     def test_negative_funding_reverses_cashflow(self):
         result = apply_funding_to_trade(
-            self._trade("LONG"), self._history(-0.001), {2000: 100.0},
+            self._trade("LONG"), self._history(-0.001), self._marks(),
             1000, 3000, 1.0,
         )
         self.assertAlmostEqual(result["funding_cost_quote"], -0.1)
@@ -308,13 +321,17 @@ class FundingAdjustmentTests(unittest.TestCase):
     def test_missing_exact_mark_or_incomplete_funding_fails_closed(self):
         with self.assertRaises(ValueError):
             apply_funding_to_trade(
-                self._trade(), self._history(), {}, 1000, 3000, 1.0,
+                self._trade(), self._history(), {
+                    "market": "BTC/USD", "symbol": "BTC-SWAP-USDT",
+                    "interval": "1m", "source": "TOOBIT_HISTORICAL_MARK_PRICE_KLINES",
+                    "empty_page_ranges": [], "candles": [],
+                }, 1000, 3000, 1.0,
             )
         history = self._history()
         history["pagination_complete"] = False
         with self.assertRaises(ValueError):
             apply_funding_to_trade(
-                self._trade(), history, {2000: 100.0}, 1000, 3000, 1.0,
+                self._trade(), history, self._marks(), 1000, 3000, 1.0,
             )
 
 
