@@ -15,6 +15,8 @@ from urllib.request import Request, urlopen
 
 
 DEFAULT_STALE_AFTER_SECONDS = 20 * 60
+SCHEDULE_CADENCE_WINDOW_SECONDS = 6 * 60 * 60
+MAX_SCHEDULE_GAP_SECONDS = 15 * 60
 ALERT_BUCKET_SECONDS = 30 * 60
 GITHUB_API = "https://api.github.com"
 
@@ -38,20 +40,13 @@ def _request_json(url, token, method="GET", payload=None):
 
 
 def evaluate_schedule_health(runs, now=None, stale_after_seconds=DEFAULT_STALE_AFTER_SECONDS):
-    """Return stale status and stable alert key for the latest scheduled run."""
+    """Detect overdue successes and missed scheduled-run intervals."""
     now = now or datetime.now(timezone.utc)
     if now.tzinfo is None:
         now = now.replace(tzinfo=timezone.utc)
     now = now.astimezone(timezone.utc)
-
     if not isinstance(runs, list):
         raise ValueError("GitHub workflow runs response must be a list")
-
-    scheduled = [
-        item for item in runs
-        if isinstance(item, dict) and item.get("event") == "schedule"
-    ]
-    scheduled.sort(key=lambda item: str(item.get("created_at") or ""), reverse=True)
 
     def parse_time(value):
         if not isinstance(value, str) or not value:
@@ -64,48 +59,84 @@ def evaluate_schedule_health(runs, now=None, stale_after_seconds=DEFAULT_STALE_A
         except (TypeError, ValueError, OverflowError):
             return None
 
+    scheduled = [item for item in runs if isinstance(item, dict) and item.get("event") == "schedule"]
+    scheduled.sort(key=lambda item: str(item.get("created_at") or ""), reverse=True)
+    window_start = now.timestamp() - SCHEDULE_CADENCE_WINDOW_SECONDS
+    observed = []
+    predecessor = None
+    for item in scheduled:
+        timestamp = parse_time(item.get("created_at"))
+        if timestamp is None or timestamp.timestamp() > now.timestamp() + 60:
+            continue
+        if timestamp.timestamp() < window_start:
+            if predecessor is None or timestamp > predecessor[0]:
+                predecessor = (timestamp, item)
+            continue
+        observed.append((timestamp, item))
+    # Keep the immediately preceding scheduled run so a long gap crossing
+    # the six-hour window boundary is not silently discarded.
+    if predecessor is not None:
+        observed.append(predecessor)
+    observed.sort(key=lambda pair: pair[0])
+
+    cadence_gaps = []
+    for (left_time, _), (right_time, _) in zip(observed, observed[1:]):
+        gap_seconds = (right_time - left_time).total_seconds()
+        if gap_seconds > MAX_SCHEDULE_GAP_SECONDS:
+            cadence_gaps.append({
+                "from_at": left_time.isoformat(),
+                "to_at": right_time.isoformat(),
+                "gap_minutes": round(gap_seconds / 60.0, 2),
+                "from_epoch": int(left_time.timestamp()),
+            })
+
     latest = scheduled[0] if scheduled else None
     latest_created = parse_time(latest.get("created_at")) if latest else None
-    if (
-        latest
-        and latest.get("status") == "in_progress"
-        and latest_created is not None
-        and (now - latest_created).total_seconds() <= stale_after_seconds
-    ):
-        return {"stale": False, "reason": "scheduled run is currently in progress"}
-
-    successes = [
-        item for item in scheduled
-        if item.get("status") == "completed" and item.get("conclusion") == "success"
-    ]
+    successes = [item for item in scheduled if item.get("status") == "completed" and item.get("conclusion") == "success"]
     latest_success = successes[0] if successes else None
-    success_time = (
-        parse_time(latest_success.get("created_at")) if latest_success else None
-    )
-    age_seconds = (
-        (now - success_time).total_seconds()
-        if success_time is not None else math.inf
-    )
+    success_time = parse_time(latest_success.get("created_at")) if latest_success else None
+    age_seconds = (now - success_time).total_seconds() if success_time is not None else math.inf
+
+    if cadence_gaps:
+        import hashlib
+        first_gap = cadence_gaps[0]
+        bucket = int(now.timestamp() // ALERT_BUCKET_SECONDS)
+        digest = hashlib.sha256(f"{first_gap['from_epoch']}:{bucket}".encode("utf-8")).hexdigest()[:12]
+        return {
+            "stale": True,
+            "reason": "missed scheduled-run interval",
+            "last_success_id": latest_success.get("id") if latest_success else None,
+            "last_success_at": success_time.isoformat() if success_time else None,
+            "age_seconds": age_seconds,
+            "cadence_gap_count": len(cadence_gaps),
+            "cadence_gaps": cadence_gaps,
+            "max_cadence_gap_minutes": max(gap["gap_minutes"] for gap in cadence_gaps),
+            "alert_key": f"paper-watchdog-cadence-{digest}",
+        }
+
+    if latest and latest.get("status") == "in_progress" and latest_created is not None and (now - latest_created).total_seconds() <= stale_after_seconds:
+        return {"stale": False, "reason": "scheduled run is currently in progress", "cadence_gap_count": 0}
     if age_seconds <= stale_after_seconds:
         return {
             "stale": False,
             "reason": "recent successful scheduled cycle",
             "last_success_id": latest_success.get("id"),
             "age_seconds": age_seconds,
+            "cadence_gap_count": 0,
         }
 
     bucket = int(now.timestamp() // ALERT_BUCKET_SECONDS)
     success_id = str(latest_success.get("id")) if latest_success else "none"
     return {
         "stale": True,
+        "reason": "no recent successful scheduled cycle",
         "last_success_id": latest_success.get("id") if latest_success else None,
-        "last_success_at": (
-            success_time.isoformat() if success_time is not None else None
-        ),
+        "last_success_at": success_time.isoformat() if success_time is not None else None,
         "age_seconds": age_seconds,
+        "cadence_gap_count": 0,
+        "cadence_gaps": [],
         "alert_key": f"paper-watchdog-alert-{success_id}-{bucket}",
     }
-
 
 
 def evaluate_monitored_workflows(workflows, now=None, stale_after_seconds=DEFAULT_STALE_AFTER_SECONDS):
@@ -238,10 +269,17 @@ def main():
             else f"{result['age_seconds'] / 60:.0f} minutes"
         )
         last_success = result.get("last_success_at") or "no successful scheduled run found"
-        overdue_lines.append(f"- {label}: last success {last_success}; elapsed {age_minutes}")
+        if result.get("cadence_gap_count", 0):
+            overdue_lines.append(
+                f"- {label}: {result['cadence_gap_count']} schedule gap(s) over "
+                f"15 minutes; maximum {result['max_cadence_gap_minutes']:.1f} minutes; "
+                f"last success {last_success}; elapsed {age_minutes}"
+            )
+        else:
+            overdue_lines.append(f"- {label}: last success {last_success}; elapsed {age_minutes}")
     message = (
         "🚨 FANDOGH ULTIMATE AI — PAPER WATCHDOG\n"
-        "Scheduled workflow overdue:\n"
+        "Scheduled workflow health issue:\n"
         + "\n".join(overdue_lines)
         + "\nNo trade was placed by this watchdog. Check GitHub Actions."
     )
