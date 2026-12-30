@@ -37,6 +37,7 @@ class RunCycleDispatchTests(unittest.TestCase):
                 "data_source": "TOOBIT_PERPETUAL",
                 "source_symbol": "BTC-SWAP-USDT",
                 "trading_rules": {
+                    "symbol": "BTC-SWAP-USDT",
                     "instrument_type": "USDT_PERPETUAL",
                     "contract_multiplier": 0.001,
                 },
@@ -58,6 +59,7 @@ class RunCycleDispatchTests(unittest.TestCase):
                 "data_source": "TOOBIT_PERPETUAL",
                 "source_symbol": "XAU-SWAP-USDT",
                 "trading_rules": {
+                    "symbol": "XAU-SWAP-USDT",
                     "instrument_type": "USDT_PERPETUAL",
                     "contract_multiplier": 1.0,
                 },
