@@ -379,6 +379,21 @@ class FundingAdjustmentTests(unittest.TestCase):
         self.assertAlmostEqual(result["funding_r"], 0.01)
         self.assertEqual(result["contract_multiplier"], 10.0)
 
+
+    def test_accepts_distinct_funding_records_at_same_settlement_time(self):
+        history = self._history(0.001)
+        history["records"].append({
+            "id": 102, "symbol": "BTC-SWAP-USDT",
+            "settle_time": 2000, "settle_rate": 0.002,
+            "source": "TOOBIT_HISTORY_FUNDING_RATE",
+        })
+        result = apply_funding_to_trade(
+            self._trade("LONG"), history, self._marks(),
+            1000, 3000, 1.0, self._rules(),
+        )
+        self.assertEqual(result["funding_event_count"], 2)
+        self.assertAlmostEqual(result["funding_cost_quote"], 0.3)
+
     def test_rejects_mismatched_or_missing_contract_multiplier(self):
         bad_rules = self._rules()
         bad_rules["symbol"] = "BTCUSDT"
