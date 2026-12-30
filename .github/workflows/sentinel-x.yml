@@ -10,6 +10,7 @@ on:
       - ".github/scripts/sentinel_report.py"
       - ".github/workflows/sentinel-x.yml"
       - "tests/test_watchdog_supervisor.py"
+      - "tests/test_sentinel_incidents.py"
   push:
     branches: [main]
     paths:
@@ -17,6 +18,7 @@ on:
       - ".github/scripts/sentinel_report.py"
       - ".github/workflows/sentinel-x.yml"
       - "tests/test_watchdog_supervisor.py"
+      - "tests/test_sentinel_incidents.py"
 
 permissions:
   actions: read
@@ -40,7 +42,9 @@ jobs:
         with:
           python-version: "3.11"
       - name: Run Sentinel X unit tests
-        run: python -m unittest discover -s tests -p "test_watchdog_supervisor.py" -v
+        run: |
+          python -m unittest discover -s tests -p "test_watchdog_supervisor.py" -v
+          python -m unittest discover -s tests -p "test_sentinel_incidents.py" -v
       - name: Run Sentinel X health aggregation
         env:
           GITHUB_TOKEN: ${{ github.token }}
