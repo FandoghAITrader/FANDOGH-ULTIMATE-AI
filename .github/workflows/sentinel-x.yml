@@ -11,6 +11,7 @@ on:
       - ".github/workflows/sentinel-x.yml"
       - "tests/test_watchdog_supervisor.py"
       - "tests/test_sentinel_incidents.py"
+      - "tests/test_sentinel_telegram.py"
   push:
     branches: [main]
     paths:
@@ -19,6 +20,7 @@ on:
       - ".github/workflows/sentinel-x.yml"
       - "tests/test_watchdog_supervisor.py"
       - "tests/test_sentinel_incidents.py"
+      - "tests/test_sentinel_telegram.py"
 
 permissions:
   actions: read
@@ -51,8 +53,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_RUN_ID: ${{ github.run_id }}
-          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
-          CHAT_ID: ${{ secrets.CHAT_ID }}
+          BOT_TOKEN: ${{ github.event_name == 'pull_request' && '' || secrets.BOT_TOKEN }}
+          CHAT_ID: ${{ github.event_name == 'pull_request' && '' || secrets.CHAT_ID }}
         run: python .github/scripts/sentinel_report.py
       - name: Upload health report
         if: always()
