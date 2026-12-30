@@ -19,13 +19,13 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
         )
 
     def test_four_hour_workflow_scopes_write_permissions_to_state_jobs(self):
-        self.assertIn("permissions:\\n  contents: read", self.four_hour)
+        self.assertIn("permissions:\n  contents: read", self.four_hour)
         analysis, delivery = self.four_hour.split("  deliver-paper-notifications:", 1)
-        self.assertIn("best-paper-signal:\\n    permissions:\\n      contents: write", analysis)
-        self.assertIn("permissions:\\n      contents: write", delivery)
+        self.assertIn("best-paper-signal:\n    permissions:\n      contents: write", analysis)
+        self.assertIn("permissions:\n      contents: write", delivery)
 
     def test_schedule_watchdog_is_read_only_and_never_touches_paper_state(self):
-        self.assertIn("permissions:\\n  actions: read\\n  contents: read", self.watchdog)
+        self.assertIn("permissions:\n  actions: read\n  contents: read", self.watchdog)
         self.assertIn("python paper_watchdog.py", self.watchdog)
         self.assertNotIn("paper-state", self.watchdog)
         self.assertNotIn("contents: write", self.watchdog)
