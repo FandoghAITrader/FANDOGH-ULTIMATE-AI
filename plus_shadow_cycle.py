@@ -49,7 +49,8 @@ def _validate_costs(fee_rate, slippage_bps):
             number = float(value)
         except (TypeError, ValueError, OverflowError) as error:
             raise ValueError(f"{name} must be finite and within its allowed range") from error
-        if not math.isfinite(number) or number < 0 or number >= upper if name == "fee_rate" else not math.isfinite(number) or number < 0 or number > upper:
+        invalid_upper = number >= upper if name == "fee_rate" else number > upper
+        if not math.isfinite(number) or number < 0 or invalid_upper:
             raise ValueError(f"{name} must be finite and within its allowed range")
 
 
@@ -100,7 +101,6 @@ def run_plus_shadow_cycle(
                 or snapshot.get("timeframe") != interval
                 or snapshot.get("mode") != "PAPER_RESEARCH_ONLY"
                 or snapshot.get("decision_effect") != "NONE"
-                or not isinstance(snapshot.get("candles"), object)
                 or snapshot.get("candles") is None
             ):
                 raise ValueError("verified PAPER research snapshot is required")
