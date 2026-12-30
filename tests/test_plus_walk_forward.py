@@ -102,7 +102,8 @@ class WalkForwardTests(unittest.TestCase):
         self.assertEqual(report["slippage_bps_per_side"], 2.0)
         self.assertEqual(report["coverage_start_time"], 1_000)
         self.assertEqual(report["coverage_end_time"], 1_000 + 49 * 60_000)
-        self.assertIn("FUNDING_EXCLUDED", report["cost_model"])
+        self.assertFalse(report["cost_model"]["funding_included"])
+        self.assertEqual(report["cost_model"]["funding_status"], "NOT_APPLIED")
 
 
     def test_funding_adjustment_adds_fold_and_overall_net_metrics(self):
