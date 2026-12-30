@@ -95,19 +95,8 @@ class WalkForwardRunnerTests(unittest.TestCase):
         snapshot["trading_rules"] = rules
         funding = {"source": "TOOBIT_PUBLIC_HISTORICAL_FUNDING_RATE"}
         marks = {"source": "TOOBIT_HISTORICAL_MARK_PRICE_KLINES"}
-        with patch(
-            "plus_walk_forward_runner.fetch_historical_research_snapshot",
-            return_value=snapshot,
-        ):
-            with patch(
-                "plus_walk_forward_runner.walk_forward_replay",
-                return_value=expected,
-            ):
-                with self.assertRaisesRegex(ValueError, "LOT_SIZE"):
-                    run_historical_walk_forward(
-                        "BTC/USD", "1h", 1_000, 121_000, 0.0006, 2.0,
-                        folds=2, warmup_rows=30, quantity_contracts=1.05,
-                    )
+        with patch("plus_walk_forward_runner.fetch_historical_research_snapshot", return_value=snapshot), \
+             patch("plus_walk_forward_runner.walk_forward_replay", side_effect=[preliminary, final]) as replay, \
              patch("market_data.fetch_historical_funding_rates", return_value=funding) as funding_fetch, \
              patch("market_data.fetch_historical_mark_prices", return_value=marks) as mark_fetch:
             report = run_historical_walk_forward(
@@ -148,11 +137,6 @@ class WalkForwardRunnerTests(unittest.TestCase):
                         "BTC/USD", "1h", 1_000, 121_000, 0.0006, 2.0,
                         folds=2, warmup_rows=30, quantity_contracts=1.05,
                     )
-            with self.assertRaisesRegex(ValueError, "LOT_SIZE"):
-                run_historical_walk_forward(
-                    "BTC/USD", "1h", 1_000, 121_000, 0.0006, 2.0,
-                    folds=2, warmup_rows=30, quantity_contracts=1.05,
-                )
 
     def test_rejects_snapshot_with_wrong_market_or_mode(self):
         bad = self._snapshot()
