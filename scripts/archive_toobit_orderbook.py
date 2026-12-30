@@ -98,14 +98,47 @@ def normalize_snapshot(payload, market, symbol, now_ms, max_age_seconds=MAX_AGE_
     }
 
 
-def fetch_snapshot(session, market, symbol, now_ms):
-    response = session.get(
-        BASE_URL,
-        params={"symbol": symbol, "limit": BOOK_LIMIT},
-        timeout=TIMEOUT_SECONDS,
-    )
-    response.raise_for_status()
-    return normalize_snapshot(response.json(), market, symbol, now_ms)
+TRANSIENT_HTTP_STATUSES = {408, 425, 429, 500, 502, 503, 504}
+
+
+def fetch_snapshot(
+    session, market, symbol, now_ms, max_attempts=3,
+    retry_delay_seconds=1.0, sleep_fn=time.sleep,
+):
+    """Fetch a fresh perpetual book, retrying only transient transport/API failures."""
+    if isinstance(max_attempts, bool) or int(max_attempts) < 1:
+        raise ValueError("max_attempts must be a positive integer")
+    if isinstance(retry_delay_seconds, bool) or float(retry_delay_seconds) < 0:
+        raise ValueError("retry_delay_seconds must be non-negative")
+
+    for attempt in range(int(max_attempts)):
+        try:
+            response = session.get(
+                BASE_URL,
+                params={"symbol": symbol, "limit": BOOK_LIMIT},
+                timeout=TIMEOUT_SECONDS,
+            )
+            try:
+                response.raise_for_status()
+            except requests.HTTPError:
+                status = getattr(getattr(response, "status_code", None), "__int__", lambda: None)()
+                if status not in TRANSIENT_HTTP_STATUSES or attempt + 1 >= int(max_attempts):
+                    raise
+                retry_after = None
+                try:
+                    retry_after = float(response.headers.get("Retry-After", ""))
+                except (TypeError, ValueError):
+                    pass
+                delay = retry_after if retry_after is not None else float(retry_delay_seconds) * (2 ** attempt)
+                sleep_fn(min(max(delay, 0.0), 8.0))
+                continue
+            return normalize_snapshot(response.json(), market, symbol, now_ms)
+        except (requests.Timeout, requests.ConnectionError):
+            if attempt + 1 >= int(max_attempts):
+                raise
+            delay = min(float(retry_delay_seconds) * (2 ** attempt), 8.0)
+            sleep_fn(delay)
+    raise RuntimeError("Order-book fetch exhausted retry attempts")
 
 
 def append_snapshot(root, snapshot):

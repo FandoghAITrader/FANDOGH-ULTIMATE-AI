@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 
-from scripts.archive_toobit_orderbook import append_snapshot, normalize_snapshot, collect_snapshots
+from scripts.archive_toobit_orderbook import append_snapshot, normalize_snapshot, collect_snapshots, fetch_snapshot
 
 
 class ToobitOrderBookArchiveTests(unittest.TestCase):
@@ -37,6 +37,65 @@ class ToobitOrderBookArchiveTests(unittest.TestCase):
             normalize_snapshot(self.payload, self.market, "BTCUSDT", self.now)
         with self.assertRaisesRegex(ValueError, "does not match"):
             normalize_snapshot(self.payload, self.market, "XAU-SWAP-USDT", self.now)
+
+    def test_fetch_retries_transient_http_error_then_succeeds(self):
+        import requests
+        calls, sleeps = [], []
+        success = requests.Response()
+        success.status_code = 200
+        success._content = json.dumps(self.payload).encode("utf-8")
+        transient = requests.Response()
+        transient.status_code = 503
+        transient._content = b'{"error":"temporarily unavailable"}'
+        class FakeSession:
+            def get(self, *args, **kwargs):
+                calls.append((args, kwargs))
+                return transient if len(calls) == 1 else success
+        row = fetch_snapshot(
+            FakeSession(), self.market, self.symbol, self.now,
+            max_attempts=3, retry_delay_seconds=1, sleep_fn=sleeps.append,
+        )
+        self.assertEqual(row["symbol"], self.symbol)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(sleeps, [1.0])
+
+    def test_fetch_does_not_retry_permanent_http_error(self):
+        import requests
+        calls, sleeps = [], []
+        permanent = requests.Response()
+        permanent.status_code = 400
+        permanent._content = b'{"error":"bad request"}'
+        class FakeSession:
+            def get(self, *args, **kwargs):
+                calls.append(1)
+                return permanent
+        with self.assertRaises(requests.HTTPError):
+            fetch_snapshot(
+                FakeSession(), self.market, self.symbol, self.now,
+                max_attempts=3, sleep_fn=sleeps.append,
+            )
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(sleeps, [])
+
+    def test_fetch_retries_connection_timeout(self):
+        import requests
+        calls, sleeps = [], []
+        success = requests.Response()
+        success.status_code = 200
+        success._content = json.dumps(self.payload).encode("utf-8")
+        class FakeSession:
+            def get(self, *args, **kwargs):
+                calls.append(1)
+                if len(calls) == 1:
+                    raise requests.Timeout("temporary timeout")
+                return success
+        row = fetch_snapshot(
+            FakeSession(), self.market, self.symbol, self.now,
+            max_attempts=3, retry_delay_seconds=0.5, sleep_fn=sleeps.append,
+        )
+        self.assertEqual(row["market"], self.market)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(sleeps, [0.5])
 
     def test_reject_stale_future_crossed_and_unsorted_books(self):
         with self.assertRaisesRegex(ValueError, "Stale"):
