@@ -20,6 +20,10 @@ class MarketDataValidationTests(unittest.TestCase):
             "volume": [10.0] * count,
         })
 
+    def test_one_minute_lifecycle_interval_has_strict_freshness(self):
+        self.assertEqual(INTERVALS["1m"], 60_000)
+        self.assertEqual(TIMEFRAME_MIN_CANDLES["1m"], 120)
+
     def test_accepts_fresh_closed_5m_candles(self):
         now = 2_000_000_000_000
         frame = self.make_frame("5m", now)
