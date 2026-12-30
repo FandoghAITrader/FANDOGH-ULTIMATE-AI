@@ -71,7 +71,10 @@ class HistoricalPaperIntegrityAuditTests(unittest.TestCase):
         self.assertIn("RESULT_EVALUATION_CONTRADICTION", report["findings"][0]["reasons"])
 
     def test_missing_exact_archive_candle_is_not_filled_or_guessed(self):
-        record = self.trade(entry_candle_time=self.candle_time + 300_000)
+        record = self.trade(
+            entry_candle_time=self.candle_time + 300_000,
+            created_at="2026-12-29T00:06:00+00:00",
+        )
         report = audit_historical_records([record], self.root)
         self.assertIn("ENTRY_CANDLE_ARCHIVE_GAP", report["findings"][0]["reasons"])
         self.assertEqual(
