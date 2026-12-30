@@ -47,6 +47,15 @@ jobs:
       - name: Collect and validate order-book snapshots
         run: python scripts/archive_toobit_orderbook.py
 
+      - name: Upload per-run collection diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: toobit-orderbook-collection-run-${{ github.run_id }}-${{ github.run_attempt }}
+          path: orderbook_collection_run.json
+          if-no-files-found: warn
+          retention-days: 30
+
       - name: Audit archive freshness and sampling cadence
         if: always()
         run: python scripts/audit_orderbook_archive.py --output orderbook_archive_quality_report.json

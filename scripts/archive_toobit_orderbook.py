@@ -2,6 +2,7 @@
 import csv
 import json
 import math
+import os
 import sys
 import time
 from datetime import datetime, timezone
@@ -213,14 +214,43 @@ def collect_snapshots(
 
 
 def main():
-    session = requests.Session()
-    session.headers.update({"User-Agent": "FANDOGH-ULTIMATE-AI/2.1"})
-    results, errors = collect_snapshots(session, sample_count=3, interval_seconds=60)
+    collector_started_at = datetime.now(timezone.utc)
+    results, errors = [], []
+    try:
+        session = requests.Session()
+        session.headers.update({"User-Agent": "FANDOGH-ULTIMATE-AI/2.1"})
+        results, errors = collect_snapshots(session, sample_count=3, interval_seconds=60)
+    finally:
+        # Keep run-level timing and per-snapshot timestamps together so a
+        # missing interval can be attributed to scheduler delay vs fetch errors.
+        report = {
+            "archive": "TOOBIT_USDT_PERPETUAL_ORDER_BOOK",
+            "read_only": True,
+            "run_id": os.environ.get("GITHUB_RUN_ID"),
+            "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
+            "event_name": os.environ.get("GITHUB_EVENT_NAME"),
+            "workflow_ref": os.environ.get("GITHUB_WORKFLOW_REF"),
+            "head_sha": os.environ.get("GITHUB_SHA"),
+            "collector_started_at": collector_started_at.isoformat(),
+            "collector_finished_at": datetime.now(timezone.utc).isoformat(),
+            "samples_per_market_target": 3,
+            "sample_interval_seconds": 60,
+            "snapshots_archived": len(results),
+            "feeds_failed": len(errors),
+            "quantity_unit": QUANTITY_UNIT,
+            "results": results,
+            "errors": errors,
+        }
+        Path("orderbook_collection_run.json").write_text(
+            json.dumps(report, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
     print(json.dumps({
         "archive": "TOOBIT_USDT_PERPETUAL_ORDER_BOOK",
         "read_only": True, "samples_per_market_target": 3,
         "sample_interval_seconds": 60, "snapshots_archived": len(results),
         "feeds_failed": len(errors), "quantity_unit": QUANTITY_UNIT,
+        "run_report": "orderbook_collection_run.json",
     }, sort_keys=True))
     if errors:
         raise SystemExit(1)
