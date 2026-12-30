@@ -302,7 +302,7 @@ def shadow_sweep_fvg(
             "round_trip_fee_rate": 2.0 * fee,
             "round_trip_slippage_bps": 2.0 * slip,
             "funding_included": False,
-            "funding_note": "Funding is not modeled; results are incomplete for perpetual contracts.",
+            "funding_note": "Funding is excluded from raw replay; apply_funding_to_trade can adjust closed trades only when complete Toobit funding and exact 1m mark-price history are supplied.",
             "mode": "PAPER_RESEARCH_ONLY",
             "decision_effect": "NONE",
         },
