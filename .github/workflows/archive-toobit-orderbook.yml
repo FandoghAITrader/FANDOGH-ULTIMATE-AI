@@ -17,9 +17,11 @@ on:
 permissions:
   contents: write
 
-# Share one writer lock with the candle/mark-price collector.
+# Order-book snapshots are append-only in their own directory. Keep this
+# writer independent from the candle/mark-price collector; both writers use
+# bounded fetch/rebase/push retries to preserve concurrent main-branch data.
 concurrency:
-  group: toobit-perpetual-archive-main
+  group: toobit-orderbook-archive-main
   cancel-in-progress: false
 
 jobs:
