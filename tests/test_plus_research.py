@@ -2,7 +2,7 @@ import unittest
 
 import pandas as pd
 
-from plus_research import evaluate_filters, shadow_sweep_fvg
+from plus_research import build_verified_snapshot, evaluate_filters, shadow_sweep_fvg
 
 
 TOOBIT_CONTEXT = {
@@ -126,3 +126,71 @@ class PlusResearchTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class VerifiedSnapshotTests(unittest.TestCase):
+    def _feed(self, market="BTC/USD", interval="15m"):
+        from market_data import INTERVALS
+        step = INTERVALS[interval]
+        now_ms = 2_000_000_000_000
+        start = now_ms - 260 * step
+        close = [100.0 + index * 0.01 for index in range(260)]
+        candles = pd.DataFrame({
+            "time": [start + index * step for index in range(260)],
+            "open": close,
+            "high": [value + 0.5 for value in close],
+            "low": [value - 0.5 for value in close],
+            "close": close,
+            "volume": [100.0] * 260,
+        })
+        symbol = "BTC-SWAP-USDT" if market == "BTC/USD" else "XAU-SWAP-USDT"
+        result = {
+            "status": "OK",
+            "data_source": "TOOBIT_PERPETUAL",
+            "source_symbol": symbol,
+            "main_interval": interval,
+            "candles": candles,
+            "age_minutes": 0.0,
+            "trading_rules": {
+                "market": market,
+                "symbol": symbol,
+                "instrument_type": "USDT_PERPETUAL",
+            },
+        }
+        return result, now_ms
+
+    def test_builds_snapshot_through_canonical_validator_for_btc_and_xau(self):
+        for market in ("BTC/USD", "XAU/USD"):
+            feed, now_ms = self._feed(market)
+            snapshot = build_verified_snapshot(market, feed, now_ms=now_ms)
+            self.assertEqual(snapshot["market"], market)
+            self.assertEqual(snapshot["market_context"]["validation"], "MARKET_DATA_VALIDATE_DATA")
+            self.assertEqual(len(snapshot["candles"]), 260)
+            self.assertEqual(snapshot["decision_effect"], "NONE")
+
+    def test_rejects_caller_fabricated_context_without_exchange_rules(self):
+        feed, now_ms = self._feed()
+        feed["trading_rules"] = None
+        with self.assertRaises(ValueError):
+            build_verified_snapshot("BTC/USD", feed, now_ms=now_ms)
+
+    def test_rejects_spot_source_and_wrong_contract(self):
+        feed, now_ms = self._feed()
+        feed["data_source"] = "SPOT"
+        with self.assertRaises(ValueError):
+            build_verified_snapshot("BTC/USD", feed, now_ms=now_ms)
+        feed, now_ms = self._feed()
+        feed["trading_rules"]["symbol"] = "BTCUSDT"
+        with self.assertRaises(ValueError):
+            build_verified_snapshot("BTC/USD", feed, now_ms=now_ms)
+
+    def test_rejects_stale_and_gapped_candles_via_canonical_validator(self):
+        feed, now_ms = self._feed()
+        with self.assertRaises(ValueError):
+            build_verified_snapshot("BTC/USD", feed, now_ms=now_ms + 25 * 60_000)
+        feed, now_ms = self._feed()
+        feed["candles"].loc[250, "time"] += 3 * 15 * 60_000
+        with self.assertRaises(ValueError):
+            build_verified_snapshot("BTC/USD", feed, now_ms=now_ms)
+
+
