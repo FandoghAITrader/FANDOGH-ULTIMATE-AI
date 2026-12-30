@@ -4,7 +4,7 @@ from unittest.mock import patch
 import pandas as pd
 
 from plus_replay import (
-    _trade_metrics, _validate_contract_quantity, build_replay_report,
+    _trade_metrics, _validate_contract_quantity, build_replay_report, run_historical_replay,
 )
 
 
@@ -156,6 +156,65 @@ class PlusReplayReportTests(unittest.TestCase):
                     mark_price_history=marks,
                     quantity_contracts=1.0,
                 )
+
+    def test_run_historical_replay_fetches_funding_and_1m_marks_for_exact_trade_window(self):
+        snapshot = self._snapshot()
+        trade = self._closed_trade()
+        with patch("plus_replay.fetch_historical_research_snapshot", return_value=snapshot), \
+             patch("plus_replay.shadow_sweep_fvg", return_value={
+                 "trades": [trade], "assumptions": {"funding_included": False},
+             }), \
+             patch("market_data.fetch_historical_funding_rates", return_value=self._funding()) as funding_fetch, \
+             patch("market_data.fetch_historical_mark_prices", return_value=self._marks()) as mark_fetch:
+            report = run_historical_replay(
+                "BTC/USD", "1h", 1_000, 2_500_000, 0.0006, 2.0, 1.0,
+            )
+        funding_fetch.assert_called_once_with("BTC/USD", 61_000, 181_000)
+        mark_fetch.assert_called_once_with("BTC/USD", 61_000, 181_000, interval="1m")
+        self.assertEqual(report["cost_model"]["funding_status"], "APPLIED")
+        self.assertEqual(report["cost_model"]["funding_event_count"], 1)
+        self.assertEqual(report["trades"][0]["funding"]["status"], "OK")
+        self.assertEqual(report["assumptions"]["raw_shadow_replay_funding_included"], False)
+        self.assertEqual(report["assumptions"]["funding_adjustment_applied"], True)
+        self.assertEqual(report["assumptions"]["funding_adjustment_scope"],
+                         "CLOSED_TRADES_WITH_POSITIVE_HOLDING_DURATION")
+        self.assertEqual(report["orders_submitted"], 0)
+
+    def test_no_closed_trades_skips_funding_and_mark_price_downloads(self):
+        snapshot = self._snapshot()
+        with patch("plus_replay.fetch_historical_research_snapshot", return_value=snapshot), \
+             patch("plus_replay.shadow_sweep_fvg", return_value={
+                 "trades": [{"status": "OPEN_AT_END", "side": "LONG"}],
+                 "assumptions": {},
+             }), \
+             patch("market_data.fetch_historical_funding_rates") as funding_fetch, \
+             patch("market_data.fetch_historical_mark_prices") as mark_fetch:
+            report = run_historical_replay(
+                "BTC/USD", "1h", 1_000, 2_500_000, 0.0006, 2.0,
+            )
+        funding_fetch.assert_not_called()
+        mark_fetch.assert_not_called()
+        self.assertEqual(report["cost_model"]["funding_status"], "NOT_APPLIED")
+        self.assertEqual(report["orders_submitted"], 0)
+
+    def test_zero_duration_closed_trade_requires_no_funding_download(self):
+        snapshot = self._snapshot()
+        trade = self._closed_trade()
+        trade["exit_index"] = trade["entry_index"]
+        with patch("plus_replay.fetch_historical_research_snapshot", return_value=snapshot), \
+             patch("plus_replay.shadow_sweep_fvg", return_value={
+                 "trades": [trade], "assumptions": {},
+             }), \
+             patch("market_data.fetch_historical_funding_rates") as funding_fetch, \
+             patch("market_data.fetch_historical_mark_prices") as mark_fetch:
+            report = run_historical_replay(
+                "BTC/USD", "1h", 1_000, 2_500_000, 0.0006, 2.0,
+            )
+        funding_fetch.assert_not_called()
+        mark_fetch.assert_not_called()
+        self.assertEqual(report["cost_model"]["funding_status"], "NOT_REQUIRED_NO_SETTLEMENTS")
+        self.assertEqual(report["trades"][0]["net_r_after_funding"], report["trades"][0]["net_r"])
+        self.assertEqual(report["trades"][0]["funding"]["funding_event_count"], 0)
 
     def test_contract_quantity_must_match_exchange_lot_size(self):
         rules = self._snapshot()["trading_rules"]
