@@ -90,21 +90,54 @@ def build_replay_report(
     )
     trades = result["trades"]
     closed = [trade for trade in trades if trade["status"] == "CLOSED"]
+    funding_requested = (
+        funding_history is not None
+        or mark_price_history is not None
+        or quantity_contracts is not None
+    )
+    funding_windows = []
+    for trade in closed:
+        try:
+            entry_index = int(trade["entry_index"])
+            exit_index = int(trade["exit_index"])
+            entry_time = int(candles["time"].iloc[entry_index])
+            exit_time = int(candles["time"].iloc[exit_index])
+        except (KeyError, IndexError, TypeError, ValueError, OverflowError) as error:
+            raise ValueError("closed trade has invalid candle indices/timestamps") from error
+        if entry_index < 0 or exit_index < entry_index:
+            raise ValueError("closed trade has invalid holding indices")
+        trade["entry_time_ms"] = entry_time
+        trade["exit_time_ms"] = exit_time
+        if exit_time < entry_time:
+            raise ValueError("closed trade exit timestamp precedes entry")
+        if exit_time == entry_time:
+            # Funding settles only after entry; a zero-duration trade cannot
+            # cross a settlement and must not trigger a pointless API request.
+            trade["funding"] = {
+                "status": "NOT_REQUIRED_NO_SETTLEMENTS",
+                "funding_event_count": 0,
+                "funding_cost_quote": 0.0,
+                "funding_r": 0.0,
+                "decision_effect": "NONE",
+                "mode": "PAPER_RESEARCH_ONLY",
+            }
+            trade["net_r_after_funding"] = float(trade["net_r"])
+        else:
+            funding_windows.append((trade, entry_time, exit_time))
+
+    if funding_requested and not funding_windows:
+        raise ValueError("funding adjustment is not applicable: no positive-duration closed trades")
     funding_applied = False
     funding_events = 0
-    if funding_history is not None or mark_price_history is not None or quantity_contracts is not None:
+    if funding_requested:
         if not closed or not isinstance(funding_history, dict) or not isinstance(mark_price_history, dict):
             raise ValueError("complete funding and mark-price histories are required for funding adjustment")
         quantity = _validate_contract_quantity(quantity_contracts, rules)
-        for trade in closed:
-            entry_time = int(candles["time"].iloc[trade["entry_index"]])
-            exit_time = int(candles["time"].iloc[trade["exit_index"]])
+        for trade, entry_time, exit_time in funding_windows:
             adjusted = apply_funding_to_trade(
                 trade, funding_history, mark_price_history,
                 entry_time, exit_time, quantity, rules,
             )
-            trade["entry_time_ms"] = entry_time
-            trade["exit_time_ms"] = exit_time
             trade["funding"] = adjusted
             trade["net_r_after_funding"] = adjusted["net_r_after_funding"]
             funding_events += adjusted["funding_event_count"]
@@ -123,6 +156,13 @@ def build_replay_report(
     serialized = candles[["time", "open", "high", "low", "close", "volume"]].to_json(
         orient="records", double_precision=15
     ).encode("utf-8")
+    assumptions = dict(result.get("assumptions") or {})
+    assumptions["raw_shadow_replay_funding_included"] = False
+    assumptions["funding_adjustment_applied"] = funding_applied
+    assumptions["funding_adjustment_scope"] = (
+        "CLOSED_TRADES_WITH_POSITIVE_HOLDING_DURATION" if funding_applied else "NONE"
+    )
+
     report = {
         "schema_version": 2,
         "project": "FANDOGH ULTIMATE AI",
@@ -143,7 +183,11 @@ def build_replay_report(
             "fee_rate_per_side": float(fee_rate),
             "slippage_bps_per_side": float(slippage_bps),
             "funding_included": funding_applied,
-            "funding_status": "APPLIED" if funding_applied else "NOT_APPLIED",
+            "funding_status": (
+                "APPLIED" if funding_applied
+                else "NOT_REQUIRED_NO_SETTLEMENTS" if closed and not funding_windows
+                else "NOT_APPLIED"
+            ),
             "funding_event_count": funding_events,
             "quantity_contracts": quantity,
         },
@@ -151,7 +195,7 @@ def build_replay_report(
         "by_side": sides,
         "open_at_end": sum(t["status"] == "OPEN_AT_END" for t in trades),
         "trades": trades,
-        "assumptions": result["assumptions"],
+        "assumptions": assumptions,
         "mode": "PAPER_RESEARCH_ONLY",
         "decision_effect": "NONE",
         "orders_submitted": 0,
@@ -177,18 +221,25 @@ def run_historical_replay(
         fee_rate=fee_rate, slippage_bps=slippage_bps,
     )
     closed = [trade for trade in preliminary["trades"] if trade["status"] == "CLOSED"]
-    if not closed:
+    funding_windows = []
+    for trade in closed:
+        entry_time = int(snapshot["candles"]["time"].iloc[trade["entry_index"]])
+        exit_time = int(snapshot["candles"]["time"].iloc[trade["exit_index"]])
+        if exit_time < entry_time:
+            raise ValueError("closed trade exit timestamp precedes entry")
+        if exit_time > entry_time:
+            funding_windows.append((entry_time, exit_time))
+    if not funding_windows:
+        # No positive holding duration means no funding settlement can apply.
         return build_replay_report(snapshot, fee_rate, slippage_bps)
     if quantity_contracts is None:
-        raise ValueError("--quantity-contracts is required when the replay contains closed trades")
+        raise ValueError("--quantity-contracts is required when the replay contains funding-eligible closed trades")
     _validate_contract_quantity(quantity_contracts, snapshot["trading_rules"])
 
     from market_data import fetch_historical_funding_rates, fetch_historical_mark_prices
 
-    entry_times = [int(snapshot["candles"]["time"].iloc[t["entry_index"]]) for t in closed]
-    exit_times = [int(snapshot["candles"]["time"].iloc[t["exit_index"]]) for t in closed]
-    funding_start = min(entry_times)
-    history_end = max(exit_times)
+    funding_start = min(window[0] for window in funding_windows)
+    history_end = max(window[1] for window in funding_windows)
     # Exact settlement marks are required; the downloader records empty pages,
     # and the adjustment layer rejects any such incomplete range.
     funding = fetch_historical_funding_rates(market, funding_start, history_end)
