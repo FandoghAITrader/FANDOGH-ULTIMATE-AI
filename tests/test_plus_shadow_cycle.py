@@ -2,7 +2,7 @@ import json
 import os
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pandas as pd
 
@@ -36,7 +36,7 @@ class PlusShadowCycleTests(unittest.TestCase):
         replay = {"trades": [], "mode": "PAPER_RESEARCH_ONLY", "decision_effect": "NONE"}
         with tempfile.TemporaryDirectory() as directory:
             output = os.path.join(directory, "plus.json")
-            with unittest.mock.patch("plus_shadow_cycle.shadow_sweep_fvg", return_value=replay):
+            with patch("plus_shadow_cycle.shadow_sweep_fvg", return_value=replay):
                 result = run_plus_shadow_cycle(
                     fee_rate=0.0005,
                     slippage_bps=2,
