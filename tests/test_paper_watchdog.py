@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 
-from paper_watchdog import artifact_exists, evaluate_schedule_health, evaluate_monitored_workflows
+from paper_watchdog import artifact_exists, evaluate_schedule_health, evaluate_monitored_workflows, should_send_alert
 
 
 class PaperWatchdogTests(unittest.TestCase):
@@ -44,10 +44,17 @@ class PaperWatchdogTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 artifact_exists("owner/repo", "token", "target-alert")
 
-    def test_artifact_lookup_error_is_a_delivery_risk_not_a_healthy_result(self):
-        with patch("paper_watchdog._request_json", side_effect=RuntimeError("API unavailable")):
-            with self.assertRaises(RuntimeError):
-                artifact_exists("owner/repo", "token", "alert-key")
+    def test_dedup_lookup_failure_sends_alert_instead_of_suppressing(self):
+        with patch("paper_watchdog.artifact_exists", side_effect=RuntimeError("API unavailable")):
+            self.assertTrue(should_send_alert("owner/repo", "token", "alert-key"))
+
+    def test_existing_dedup_marker_suppresses_duplicate_alert(self):
+        with patch("paper_watchdog.artifact_exists", return_value=True):
+            self.assertFalse(should_send_alert("owner/repo", "token", "alert-key"))
+
+    def test_missing_dedup_marker_allows_alert(self):
+        with patch("paper_watchdog.artifact_exists", return_value=False):
+            self.assertTrue(should_send_alert("owner/repo", "token", "alert-key"))
 
     def test_orderbook_stale_is_not_masked_by_healthy_candle_archive(self):
         healthy = [{"id": 101, "event": "schedule", "status": "completed",
