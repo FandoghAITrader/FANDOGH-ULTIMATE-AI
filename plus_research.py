@@ -380,3 +380,21 @@ def build_verified_snapshot(market, market_result, interval="15m", now_ms=None):
         "mode": "PAPER_RESEARCH_ONLY",
         "decision_effect": "NONE",
     }
+
+
+def fetch_verified_snapshot(market, interval="15m", now_ms=None):
+    """Fetch a fresh exchange snapshot internally, then validate it for research.
+
+    This is the preferred entry point for scheduled/manual PLUS research runs;
+    callers do not supply provenance or exchange-rule dictionaries.
+    """
+    from market_data import fetch_market_data
+
+    if market not in ("BTC/USD", "XAU/USD"):
+        raise ValueError("unsupported PLUS perpetual market")
+    market_results = fetch_market_data()
+    if not isinstance(market_results, dict):
+        raise ValueError("market data provider returned an invalid result")
+    return build_verified_snapshot(
+        market, market_results.get(market), interval=interval, now_ms=now_ms
+    )
