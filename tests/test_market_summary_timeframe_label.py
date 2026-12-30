@@ -36,8 +36,13 @@ class MarketSummaryTimeframeLabelTests(unittest.TestCase):
             "status": "OK",
             "candles": candles,
             "age_minutes": 2.0,
-            "data_source": "TOOBIT_SPOT",
-            "source_symbol": "BTCUSDT",
+            "data_source": "TOOBIT_PERPETUAL",
+            "source_symbol": "BTC-SWAP-USDT",
+            "trading_rules": {
+                "symbol": "BTC-SWAP-USDT",
+                "instrument_type": "USDT_PERPETUAL",
+                "contract_multiplier": 1.0,
+            },
         }
 
         with patch.object(
