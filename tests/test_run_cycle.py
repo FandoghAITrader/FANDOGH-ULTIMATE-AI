@@ -4,10 +4,51 @@ from unittest.mock import Mock
 
 from run_cycle import (
     build_cycle_health_summary,
+    has_valid_perpetual_market_data,
     log_portfolio_risk_snapshot,
     register_approved_candidates,
     save_performance_state_or_fail,
 )
+
+
+class PerpetualMarketInputGateTests(unittest.TestCase):
+    @staticmethod
+    def valid_item(market="BTC/USD", **overrides):
+        symbol = {"BTC/USD": "BTC-SWAP-USDT", "XAU/USD": "XAU-SWAP-USDT"}[market]
+        item = {
+            "status": "OK",
+            "data_source": "TOOBIT_PERPETUAL",
+            "source_symbol": symbol,
+            "trading_rules": {
+                "symbol": symbol,
+                "instrument_type": "USDT_PERPETUAL",
+                "contract_multiplier": 1.0,
+            },
+        }
+        item.update(overrides)
+        return item
+
+    def test_accepts_exact_approved_btc_and_xau_perpetuals(self):
+        self.assertTrue(has_valid_perpetual_market_data("BTC/USD", self.valid_item()))
+        self.assertTrue(has_valid_perpetual_market_data("XAU/USD", self.valid_item("XAU/USD")))
+
+    def test_rejects_spot_wrong_symbol_wrong_type_and_unknown_market(self):
+        cases = [
+            self.valid_item(data_source="TOOBIT_SPOT"),
+            self.valid_item(source_symbol="BTCUSDT"),
+            self.valid_item(trading_rules={"symbol": "BTC-SWAP-USDT", "instrument_type": "SPOT", "contract_multiplier": 1}),
+        ]
+        for item in cases:
+            with self.subTest(item=item):
+                self.assertFalse(has_valid_perpetual_market_data("BTC/USD", item))
+        self.assertFalse(has_valid_perpetual_market_data("ETH/USD", self.valid_item()))
+
+    def test_rejects_missing_nonfinite_nonpositive_or_boolean_multiplier(self):
+        for multiplier in (None, 0, -1, float("nan"), float("inf"), True, "bad"):
+            item = self.valid_item()
+            item["trading_rules"]["contract_multiplier"] = multiplier
+            with self.subTest(multiplier=multiplier):
+                self.assertFalse(has_valid_perpetual_market_data("BTC/USD", item))
 
 
 class PerformancePersistenceSafetyTests(unittest.TestCase):
