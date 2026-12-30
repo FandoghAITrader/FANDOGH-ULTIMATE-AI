@@ -1,4 +1,4 @@
-import json, os, re, subprocess, sys, time
+import csv, json, os, re, subprocess, sys, time
 from datetime import datetime, timezone
 from pathlib import Path
 SYMBOLS=("BTC-SWAP-USDT","XAU-SWAP-USDT")
@@ -14,6 +14,24 @@ def parse(r):
  if not r.get("symbol") or not r.get("interval"): return None
  if status=="NO_NEW_DATA": status="NO_NEW_CLOSED_CANDLES"
  return {"symbol":r["symbol"],"interval":r["interval"],"status":status or "ERROR","rows_fetched":int(r.get("downloaded",0) or 0),"rows_appended":int(r.get("added",0) or 0),"latest_timestamp_utc":r.get("last_candle_utc") or r.get("latest_candle_utc"),"error":r.get("error")}
+def latest_archived_timestamp(feed):
+    key = "BTC_USDT_PERPETUAL" if feed["symbol"].startswith("BTC") else "XAU_USDT_PERPETUAL"
+    if feed["feed"] == "candle":
+        root = Path(os.getenv("FANDOGH_HISTORY_DIR", "data/market_history"))
+    else:
+        root = Path(os.getenv("FANDOGH_MARK_PRICE_HISTORY_DIR", "data/mark_price_history"))
+    paths = sorted((root / key / feed["interval"]).glob("*.csv"))
+    for path in reversed(paths):
+        try:
+            with path.open("r", newline="", encoding="utf-8") as handle:
+                rows = list(csv.DictReader(handle))
+            if rows:
+                timestamp = int(rows[-1]["time"])
+                return datetime.fromtimestamp(timestamp / 1000, timezone.utc).isoformat()
+        except (OSError, KeyError, TypeError, ValueError):
+            continue
+    return None
+
 def main():
  started,epoch=now(),time.time(); feeds,collectors,errors=matrix(),[],[]
  try:
