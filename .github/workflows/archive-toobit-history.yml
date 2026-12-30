@@ -34,7 +34,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: toobit-candle-mark-archive-main
+  group: toobit-perpetual-archive-main
   cancel-in-progress: false
 
 jobs:
