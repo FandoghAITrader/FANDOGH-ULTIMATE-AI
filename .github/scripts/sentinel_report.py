@@ -77,6 +77,67 @@ def fetch_orderbook_quality_report(repository: str, run_id: int, token: str):
         return json.loads(archive.read(candidates[0]).decode("utf-8"))
 
 
+def fetch_previous_notification_state(runs, repository, token, current_run_id=None):
+    """Load dedupe state from the newest completed Sentinel report artifact."""
+    candidates = sorted(
+        (
+            run for run in runs
+            if run.get("name") == "FANDOGH SENTINEL X"
+            and run.get("status") == "completed"
+            and run.get("id") != current_run_id
+        ),
+        key=lambda run: parse_time(run.get("created_at")) or datetime.min.replace(tzinfo=timezone.utc),
+        reverse=True,
+    )
+    for run in candidates[:20]:
+        try:
+            artifacts = github_get(
+                f"/repos/{repository}/actions/runs/{run['id']}/artifacts?per_page=100",
+                token,
+            ).get("artifacts", [])
+            artifact = next(
+                (
+                    item for item in artifacts
+                    if item.get("name") == "fandogh-sentinel-x-health"
+                    and not item.get("expired")
+                    and item.get("archive_download_url")
+                ),
+                None,
+            )
+            if artifact is None:
+                continue
+            request = urllib.request.Request(
+                artifact["archive_download_url"],
+                headers={"Authorization": f"Bearer {token}", "User-Agent": USER_AGENT},
+            )
+            with urllib.request.urlopen(request, timeout=20) as response:
+                payload = response.read()
+            with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+                names = [
+                    name for name in archive.namelist()
+                    if name.rsplit("/", 1)[-1] == "sentinel_health_report.json"
+                ]
+                if len(names) != 1:
+                    continue
+                previous_report = json.loads(archive.read(names[0]).decode("utf-8"))
+            notification = previous_report.get("notification")
+            if not isinstance(notification, dict):
+                continue
+            delivered = notification.get("delivered_fingerprints", [])
+            if isinstance(delivered, list):
+                safe_ids = [
+                    value for value in delivered
+                    if isinstance(value, str) and len(value) == 20
+                ]
+                return safe_ids[-1000:], run.get("id")
+        except (
+            urllib.error.URLError, OSError, ValueError, zipfile.BadZipFile,
+            KeyError, TypeError,
+        ):
+            continue
+    return [], None
+
+
 def apply_orderbook_quality(checks, report):
     """Downgrade a green archive workflow when its actual coverage artifact is weak."""
     item = next(
@@ -250,6 +311,12 @@ def render_markdown(report):
         "",
         f"**Incidents deduplicated:** {report['incident_count']}",
         "",
+        "",
+        f"**Telegram alert delivery:** {report.get('notification', {}).get('status', 'not_run')} | "
+        f"sent: {report.get('notification', {}).get('sent_count', 0)} | "
+        f"duplicates suppressed: {report.get('notification', {}).get('duplicate_count', 0)} | "
+        f"failed: {report.get('notification', {}).get('failed_count', 0)}",
+        "",
         "> Read-only supervisor. This report does not dispatch workflows, modify PAPER state, "
         "access exchange order endpoints, ingest Spot data, or merge code.",
     ])
@@ -280,6 +347,22 @@ def main():
     from watchdog_supervisor import build_supervisor_report
     incidents = build_incidents(checks)
     report = build_supervisor_report(checks, incidents)
+    current_run_id = os.environ.get("GITHUB_RUN_ID")
+    try:
+        current_run_id = int(current_run_id) if current_run_id else None
+    except (TypeError, ValueError):
+        current_run_id = None
+    previous_fingerprints, state_source_run_id = fetch_previous_notification_state(
+        runs, repository, token, current_run_id=current_run_id
+    )
+    from sentinel_telegram import deliver_incidents
+    notification = deliver_incidents(
+        incidents,
+        repository,
+        already_sent=previous_fingerprints,
+    )
+    notification["state_source_run_id"] = state_source_run_id
+    report["notification"] = notification
     markdown = render_markdown(report)
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary_path:
