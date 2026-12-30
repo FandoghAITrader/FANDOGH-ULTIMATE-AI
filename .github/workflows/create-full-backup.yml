@@ -76,8 +76,12 @@ jobs:
           git bundle create backup/FANDOGH_ULTIMATE_AI_FULL_HISTORY.bundle --all
           git bundle verify backup/FANDOGH_ULTIMATE_AI_FULL_HISTORY.bundle
           git bundle list-heads backup/FANDOGH_ULTIMATE_AI_FULL_HISTORY.bundle > backup/GIT_BUNDLE_REFS.txt
+          test -s backup/GIT_BUNDLE_REFS.txt
+          git clone --mirror backup/FANDOGH_ULTIMATE_AI_FULL_HISTORY.bundle /tmp/fandogh-restore-check
+          git -C /tmp/fandogh-restore-check fsck --full
           cd backup
-          sha256sum FANDOGH_ULTIMATE_AI_SOURCE.tar.gz > SHA256SUMS.txt
+          sha256sum FANDOGH_ULTIMATE_AI_SOURCE.tar.gz FANDOGH_ULTIMATE_AI_FULL_HISTORY.bundle RECENT_GIT_HISTORY.txt GIT_BUNDLE_REFS.txt BACKUP_MANIFEST.txt > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
           cd ..
 
       - name: Upload backup artifact
