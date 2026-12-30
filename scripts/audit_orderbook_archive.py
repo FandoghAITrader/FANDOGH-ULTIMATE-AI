@@ -21,6 +21,7 @@ MAX_FRESH_AGE_MS = 15 * 60 * 1000
 MAX_MEDIAN_GAP_MS = 10 * 60 * 1000
 MAX_SINGLE_GAP_MS = 15 * 60 * 1000
 RECENT_WINDOW_MS = 6 * 60 * 60 * 1000
+SHORT_WINDOW_MS = 30 * 60 * 1000
 
 
 def _gap_metrics(timestamps):
@@ -99,6 +100,31 @@ def audit_market(root, market, now_ms=None):
         and recent_max_gap <= MAX_SINGLE_GAP_MS
     )
 
+    # A shorter diagnostic window makes recovery visible before the six-hour
+    # operational window has fully rolled over. It is intentionally diagnostic
+    # only and does not relax or replace the six-hour status gate.
+    short_window_start_ms = now_ms - SHORT_WINDOW_MS
+    short_timestamps = [
+        timestamp for timestamp in timestamps if timestamp >= short_window_start_ms
+    ]
+    short_gaps, short_median_gap, short_max_gap = _gap_metrics(short_timestamps)
+    short_coverage_minutes = (
+        (short_timestamps[-1] - short_timestamps[0]) / 60000.0
+        if len(short_timestamps) >= 2 else 0.0
+    )
+    short_window_complete = (
+        len(short_timestamps) >= 3
+        and short_timestamps[0] <= short_window_start_ms + MAX_SINGLE_GAP_MS
+        and short_timestamps[-1] >= now_ms - MAX_FRESH_AGE_MS
+    )
+    short_cadence_ok = (
+        short_window_complete
+        and short_median_gap is not None
+        and short_max_gap is not None
+        and short_median_gap <= MAX_MEDIAN_GAP_MS
+        and short_max_gap <= MAX_SINGLE_GAP_MS
+    )
+
     if errors:
         status = "INTEGRITY_ERROR"
     elif not timestamps:
@@ -137,6 +163,15 @@ def audit_market(root, market, now_ms=None):
         "recent_max_gap_minutes": round(recent_max_gap / 60000, 3) if recent_max_gap is not None else None,
         "recent_gaps_over_15m": sum(gap > MAX_SINGLE_GAP_MS for gap in recent_gaps),
         "cadence_ok": recent_cadence_ok,
+        # Short-window recovery diagnostics; never used to override status.
+        "short_window_minutes": SHORT_WINDOW_MS / 60000,
+        "short_snapshot_count": len(short_timestamps),
+        "short_window_coverage_minutes": round(short_coverage_minutes, 3),
+        "short_window_complete": short_window_complete,
+        "short_median_gap_minutes": round(short_median_gap / 60000, 3) if short_median_gap is not None else None,
+        "short_max_gap_minutes": round(short_max_gap / 60000, 3) if short_max_gap is not None else None,
+        "short_gaps_over_15m": sum(gap > MAX_SINGLE_GAP_MS for gap in short_gaps),
+        "short_cadence_ok": short_cadence_ok,
         "freshness_ok": freshness_ok,
         "integrity_errors": errors,
         "depth_quantity_unit": "UNVERIFIED_BY_PUBLIC_SPEC",
@@ -161,6 +196,7 @@ def audit_archive(root=ARCHIVE_ROOT, now_ms=None):
         "median_gap_limit_minutes": 10,
         "maximum_gap_limit_minutes": 15,
         "recent_cadence_window_hours": RECENT_WINDOW_MS / 3600000,
+        "short_cadence_window_minutes": SHORT_WINDOW_MS / 60000,
         "markets": markets,
         "interpretation": "Rolling operational cadence and lifetime historical coverage are reported separately. Coverage and archive integrity only; not continuous order-book data, fills, market impact, or profitability.",
     }
@@ -173,8 +209,8 @@ def render_quality_summary(report):
         "",
         f'**Coverage status:** {report["overall_status"]}',
         "",
-        "| Market | Status | Recent samples | Recent median gap (min) | Recent max gap (min) | Latest age (min) | Lifetime samples | Lifetime max gap (min) |",
-        "|---|---:|---:|---:|---:|---:|---:|---:|",
+        "| Market | Status | 30m samples | 30m max gap (min) | 6h samples | 6h median gap (min) | 6h max gap (min) | Latest age (min) | Lifetime samples | Lifetime max gap (min) |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for item in report["markets"]:
         recent_median = item["recent_median_gap_minutes"]
@@ -182,7 +218,9 @@ def render_quality_summary(report):
         age = item["latest_age_minutes"]
         lifetime_max = item["max_observed_gap_minutes"]
         lines.append(
-            f'| {item["market"]} | {item["status"]} | {item["recent_snapshot_count"]} '
+            f'| {item["market"]} | {item["status"]} | {item["short_snapshot_count"]} '
+            f'| {item["short_max_gap_minutes"] if item["short_max_gap_minutes"] is not None else "n/a"} '
+            f'| {item["recent_snapshot_count"]} '
             f'| {recent_median if recent_median is not None else "n/a"} '
             f'| {recent_max if recent_max is not None else "n/a"} '
             f'| {age if age is not None else "n/a"} '
@@ -193,6 +231,7 @@ def render_quality_summary(report):
         "",
         "A successful workflow means collection and audit commands executed. It does **not** mean sampling coverage is complete.",
         "Recent cadence is evaluated over a rolling six-hour window; lifetime gap statistics remain visible and are never erased.",
+        "The rolling 30-minute diagnostic window shows short-term recovery but never overrides the six-hour health status.",
         "Order-book depth impact and execution-fill claims remain disabled while quantity units are unverified.",
     ])
     if report["overall_status"] == "INCOMPLETE_OR_STALE_COVERAGE":
