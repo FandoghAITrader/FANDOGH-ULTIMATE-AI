@@ -206,17 +206,16 @@ def main():
     try:
         already_alerted = artifact_exists(repository, github_token, alert_key)
     except (HTTPError, URLError, TimeoutError, OSError, ValueError, RuntimeError) as exc:
-        # Fail closed: never send an alert when deduplication cannot be verified.
+        # Prefer delivering a critical watchdog alert over suppressing it.
+        # The artifact is still persisted after Telegram confirms delivery.
+        # If GitHub's deduplication API is unavailable, a duplicate is possible.
         warning = (
-            "Watchdog deduplication lookup failed; alert suppressed to prevent "
-            f"duplicate Telegram notifications ({type(exc).__name__})."
+            "Watchdog deduplication lookup failed; sending alert anyway "
+            f"to avoid losing the notification ({type(exc).__name__})."
         )
         print(f"::warning::{warning}")
         print(warning)
-        if output_path:
-            with open(output_path, "a", encoding="utf-8") as output:
-                output.write("alert=false\n")
-        return
+        already_alerted = False
 
     if already_alerted:
         print(f"Watchdog alert already sent for this stale window: {alert_key}")
