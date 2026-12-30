@@ -1727,8 +1727,16 @@ def run_cycle():
             item = market_results.get(market)
 
             if not isinstance(item, dict) or item.get("status") != "OK":
+                # Resolve already-quarantined ambiguous records conservatively
+                # even when this cycle has no fresh market feed. Open positions
+                # are otherwise left untouched until valid 1m candles arrive.
+                for lifecycle_timeframe in ("15m", "1h", "4h"):
+                    bot.evaluate_market_performance(
+                        market, [], timeframe=lifecycle_timeframe,
+                        interval_ms=INTERVALS["1m"],
+                    )
                 market_status.append(
-                    f"❌ {market}: داده معتبر در دسترس نیست."
+                    f"❌ {market}: داده معتبر در دسترس نیست؛ ارزیابی خروج معاملات باز متوقف شد."
                 )
                 continue
 
@@ -1762,14 +1770,13 @@ def run_cycle():
 
                 timeframe_data = item.get("timeframes")
                 if not isinstance(timeframe_data, dict):
-                    # Preserve legacy 15m lifecycle evaluation when the
-                    # multi-timeframe payload itself is unavailable.
-                    bot.evaluate_market_performance(
-                        market, main_candles, timeframe="15m",
-                        instrument_context=instrument_context,
-                    )
+                    for lifecycle_timeframe in ("15m", "1h", "4h"):
+                        bot.evaluate_market_performance(
+                            market, [], timeframe=lifecycle_timeframe,
+                            interval_ms=INTERVALS["1m"],
+                        )
                     market_status.append(
-                        f"⚠️ {market}: داده تایم‌فریم‌های سیگنال موجود نیست."
+                        f"⚠️ {market}: داده تایم‌فریم‌ها موجود نیست؛ خروج معاملات باز تا دریافت کندل ۱ دقیقه‌ای متوقف شد."
                     )
                     continue
 
@@ -1794,14 +1801,21 @@ def run_cycle():
                     except Exception:
                         logger.exception(
                             "%s: one-minute PAPER lifecycle feed invalid; "
-                            "falling back to timeframe candles conservatively",
+                            "open-position settlement is suspended until fresh 1m candles return",
                             market,
                         )
 
                 if not lifecycle_1m_available:
-                    bot.evaluate_market_performance(
-                        market, main_candles, timeframe="15m",
-                        instrument_context=instrument_context,
+                    # Do not settle OPEN records from 15m/1h/4h OHLC when
+                    # the 1m lifecycle feed is unavailable. Only previously
+                    # quarantined ambiguities may be resolved stop-first.
+                    for lifecycle_timeframe in ("15m", "1h", "4h"):
+                        bot.evaluate_market_performance(
+                            market, [], timeframe=lifecycle_timeframe,
+                            interval_ms=INTERVALS["1m"],
+                        )
+                    market_status.append(
+                        f"⚠️ {market}: کندل ۱ دقیقه‌ای معتبر نیست؛ ارزیابی خروج معاملات باز موقتاً متوقف شد."
                     )
 
                 for signal_timeframe in ("4h", "1h"):
@@ -1857,12 +1871,6 @@ def run_cycle():
                                     capture_result.get("completed", 0),
                                     capture_result.get("pending", 0),
                                 )
-
-                        if not lifecycle_1m_available:
-                            bot.evaluate_market_performance(
-                                market, candles, timeframe=signal_timeframe,
-                                instrument_context=instrument_context,
-                            )
 
                         signal_item = {
                             **item,
