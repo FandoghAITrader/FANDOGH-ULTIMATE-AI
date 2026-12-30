@@ -7,6 +7,8 @@ from pathlib import Path
 
 from cryptography.fernet import Fernet, InvalidToken
 
+from durable_io import fsync_directory
+
 
 STATE_FILES = {
     "performance.json": "performance.json.enc",
@@ -68,6 +70,7 @@ def atomic_write(path, content):
             os.fsync(file.fileno())
 
         os.replace(temporary_path, path)
+        fsync_directory(path.parent)
 
     finally:
         if temporary_path and temporary_path.exists():
@@ -119,9 +122,15 @@ def transactional_write_files(payloads):
             else:
                 backups[destination] = None
 
+        # Persist staged and recovery-backup directory entries before any
+        # destination is replaced, so rollback material survives a crash.
+        for directory in {path.parent for path in staged}:
+            fsync_directory(directory)
+
         for destination, staged_path in staged.items():
             os.replace(staged_path, destination)
             replaced.append(destination)
+            fsync_directory(destination.parent)
 
     except Exception as exc:
         rollback_errors = []
@@ -133,6 +142,7 @@ def transactional_write_files(payloads):
                 else:
                     os.replace(backup, destination)
                     backups[destination] = None
+                fsync_directory(destination.parent)
             except OSError as rollback_exc:
                 rollback_errors.append(
                     f"{destination}: {rollback_exc.__class__.__name__}"
