@@ -63,10 +63,20 @@ def evaluate_schedule_health(runs, now=None, stale_after_seconds=DEFAULT_STALE_A
     scheduled.sort(key=lambda item: str(item.get("created_at") or ""), reverse=True)
     window_start = now.timestamp() - SCHEDULE_CADENCE_WINDOW_SECONDS
     observed = []
+    predecessor = None
     for item in scheduled:
         timestamp = parse_time(item.get("created_at"))
-        if timestamp is not None and window_start <= timestamp.timestamp() <= now.timestamp() + 60:
-            observed.append((timestamp, item))
+        if timestamp is None or timestamp.timestamp() > now.timestamp() + 60:
+            continue
+        if timestamp.timestamp() < window_start:
+            if predecessor is None or timestamp > predecessor[0]:
+                predecessor = (timestamp, item)
+            continue
+        observed.append((timestamp, item))
+    # Keep the immediately preceding scheduled run so a long gap crossing
+    # the six-hour window boundary is not silently discarded.
+    if predecessor is not None:
+        observed.append(predecessor)
     observed.sort(key=lambda pair: pair[0])
 
     cadence_gaps = []
