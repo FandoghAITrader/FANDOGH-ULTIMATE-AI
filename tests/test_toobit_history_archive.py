@@ -188,5 +188,22 @@ class ToobitHistoryArchiveTests(unittest.TestCase):
                 self.assertEqual(len(list(csv.DictReader(handle))), 2)
 
 
+    def test_archive_rejects_timestamp_conflicts_and_invalid_headers(self):
+        base = 1_800_000_000_000
+        candle = {"time": base, "open": "10", "high": "12", "low": "9",
+                  "close": "11", "volume": "5"}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            append_archive(root, "BTC_USDT_PERPETUAL", "5m", [candle])
+            conflict = dict(candle, close="10.5")
+            with self.assertRaisesRegex(ValueError, "Conflicting archived candle"):
+                append_archive(root, "BTC_USDT_PERPETUAL", "5m", [conflict])
+            path = next(root.rglob("*.csv"))
+            path.write_text("timestamp,open,high,low,close,volume\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Invalid archive header"):
+                append_archive(root, "BTC_USDT_PERPETUAL", "5m", [candle])
+
+
+
 if __name__ == "__main__":
     unittest.main()
