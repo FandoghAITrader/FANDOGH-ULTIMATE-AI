@@ -1,8 +1,9 @@
 name: FANDOGH Four-Hour Best PAPER Signal
 
 on:
-  schedule:
-    - cron: "17 */4 * * *"
+  # The five-minute PAPER scan already evaluates 4h and 1h candidates and
+  # applies the same global timeframe-slot selector. Keep this workflow as
+  # a manual recovery/diagnostic path so it cannot queue ahead of live scans.
   workflow_dispatch:
 
 permissions:
