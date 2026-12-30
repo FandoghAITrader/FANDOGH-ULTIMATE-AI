@@ -968,5 +968,112 @@ class PerformanceEngineTests(unittest.TestCase):
         self.assertEqual(record["market_context"]["one_hour_trend"], "BULLISH")
 
 
+    def test_entry_overlap_never_credits_targets_for_long_or_short(self):
+        cases = (
+            ("LONG", "register_long", 106.0, 99.0, [105.0, 110.0, 115.0]),
+            ("SHORT", "register_short", 101.0, 94.0, [95.0, 90.0, 85.0]),
+        )
+        for direction, register_name, high, low, targets in cases:
+            with self.subTest(direction=direction):
+                signal_id = getattr(self, register_name)()
+                record = next(
+                    item for item in self.engine.records if item["id"] == signal_id
+                )
+                candle_time = self.engine.timestamp_ms(self.engine.now()) - 90_000
+                created_ms = candle_time + 15_000
+                record["created_at"] = datetime.fromtimestamp(
+                    created_ms / 1000, tz=timezone.utc
+                ).isoformat()
+                self.engine.save()
+
+                self.engine.evaluate_open_signals(
+                    "BTC/USD",
+                    [{"time": candle_time, "high": high, "low": low}],
+                    interval_ms=60_000,
+                )
+
+                updated = next(
+                    item for item in self.engine.records if item["id"] == signal_id
+                )
+                self.assertEqual(updated["status"], "OPEN")
+                self.assertEqual(updated["highest_target_hit"], 0)
+                self.assertEqual(
+                    updated["evaluation_status"],
+                    "ENTRY_CANDLE_TARGET_IGNORED",
+                )
+
+                # The next candle starts after signal creation and is eligible.
+                self.engine.evaluate_open_signals(
+                    "BTC/USD",
+                    [{
+                        "time": candle_time + 60_000,
+                        "high": high,
+                        "low": low,
+                    }],
+                    interval_ms=60_000,
+                )
+                updated = next(
+                    item for item in self.engine.records if item["id"] == signal_id
+                )
+                self.assertEqual(updated["highest_target_hit"], 1)
+
+    def test_entry_overlap_stop_requires_review_then_resolves_stop_first(self):
+        cases = (
+            ("LONG", "register_long", 94.0, 106.0, 95.0),
+            ("SHORT", "register_short", 94.0, 106.0, 105.0),
+        )
+        for direction, register_name, low, high, stop in cases:
+            with self.subTest(direction=direction):
+                signal_id = getattr(self, register_name)()
+                record = next(
+                    item for item in self.engine.records if item["id"] == signal_id
+                )
+                candle_time = self.engine.timestamp_ms(self.engine.now()) - 90_000
+                created_ms = candle_time + 15_000
+                record["created_at"] = datetime.fromtimestamp(
+                    created_ms / 1000, tz=timezone.utc
+                ).isoformat()
+                self.engine.save()
+
+                events = self.engine.evaluate_open_signals(
+                    "BTC/USD",
+                    [{"time": candle_time, "high": high, "low": low}],
+                    interval_ms=60_000,
+                )
+                updated = next(
+                    item for item in self.engine.records if item["id"] == signal_id
+                )
+                self.assertEqual(updated["status"], "REVIEW_REQUIRED")
+                self.assertEqual(
+                    updated["evaluation_status"],
+                    "ENTRY_CANDLE_OVERLAP_UNVERIFIABLE",
+                )
+                self.assertTrue(
+                    any(
+                        event.get("id") == signal_id
+                        and event.get("event") == "REVIEW_REQUIRED"
+                        for event in events
+                    )
+                )
+
+                # The next lifecycle pass applies the documented conservative
+                # stop-first resolution without reusing pre-entry candle prices.
+                self.engine.evaluate_open_signals("BTC/USD", [], interval_ms=60_000)
+                updated = next(
+                    item for item in self.engine.records if item["id"] == signal_id
+                )
+                self.assertEqual(updated["status"], "CLOSED")
+                self.assertEqual(updated["result"], "LOSS")
+                self.assertEqual(updated["exit_price"], stop)
+                self.assertEqual(
+                    updated["evaluation_status"],
+                    "ENTRY_CANDLE_OVERLAP_CONSERVATIVE_STOP",
+                )
+                self.assertEqual(
+                    updated["review_resolution"],
+                    "CONSERVATIVE_STOP_FIRST",
+                )
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
