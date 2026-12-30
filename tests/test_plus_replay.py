@@ -2,7 +2,7 @@ import unittest
 
 import pandas as pd
 
-from plus_replay import build_replay_report
+from plus_replay import _trade_metrics, build_replay_report
 
 
 class PlusReplayReportTests(unittest.TestCase):
@@ -43,6 +43,18 @@ class PlusReplayReportTests(unittest.TestCase):
         self.assertEqual(first["cost_model"]["funding_status"], "NOT_APPLIED")
         self.assertIn("LONG", first["by_side"])
         self.assertIn("SHORT", first["by_side"])
+
+    def test_trade_metrics_calculate_profit_factor_and_drawdown_in_r(self):
+        metrics = _trade_metrics([
+            {"status": "CLOSED", "net_r": 2.0},
+            {"status": "CLOSED", "net_r": -1.0},
+            {"status": "CLOSED", "net_r": -1.0},
+            {"status": "OPEN_AT_END", "net_r": None},
+        ])
+        self.assertEqual(metrics["closed_trades"], 3)
+        self.assertEqual(metrics["profit_factor"], 1.0)
+        self.assertEqual(metrics["max_drawdown_r"], 2.0)
+        self.assertEqual(metrics["total_net_r"], 0.0)
 
     def test_rejects_snapshot_that_can_affect_production_decisions(self):
         snapshot = self._snapshot()
