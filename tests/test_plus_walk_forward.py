@@ -47,6 +47,21 @@ class WalkForwardTests(unittest.TestCase):
         self.assertEqual(report["orders_submitted"], 0)
         self.assertFalse(report["profitability_claim"])
 
+    def test_real_sweep_fvg_signal_is_counted_only_in_its_oos_fold(self):
+        data = frame(40)
+        data.loc[26, ["open", "high", "low", "close"]] = [99.5, 100.0, 98.0, 99.8]
+        data.loc[30, ["open", "high", "low", "close"]] = [102.5, 103.0, 102.0, 102.8]
+        data.loc[31, ["open", "high", "low", "close"]] = [103.0, 104.0, 102.5, 103.5]
+        data.loc[32, ["open", "high", "low", "close"]] = [103.5, 114.0, 103.0, 113.0]
+        report = walk_forward_replay(
+            data, "BTC/USD", CONTEXT, 0.0, 0.0,
+            folds=2, warmup_rows=30,
+        )
+        self.assertEqual(report["folds"][0]["closed_trades"], 1)
+        self.assertEqual(report["folds"][1]["closed_trades"], 0)
+        self.assertEqual(report["closed_trade_count"], 1)
+        self.assertEqual(report["overall_oos"]["total_net_r"], 2.0)
+
     def test_rejects_trades_from_warmup_or_outside_fold(self):
         def fake_strategy(data, **kwargs):
             return {"trades": [{
