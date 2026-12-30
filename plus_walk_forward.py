@@ -6,6 +6,8 @@ scan signals only from the fold's test start. Positions are closed at fold
 boundaries for accounting purposes: unresolved positions remain OPEN_AT_END
 and are excluded from closed-trade metrics.
 """
+import hashlib
+import json
 import math
 
 import pandas as pd
@@ -36,11 +38,26 @@ def walk_forward_replay(
     if "time" not in candles.columns:
         raise ValueError("timestamped candles are required for walk-forward replay")
     times = pd.to_numeric(candles["time"], errors="coerce")
-    if times.isna().any() or times.duplicated().any() or not times.is_monotonic_increasing:
-        raise ValueError("walk-forward timestamps must be valid, unique, and ascending")
+    if (
+        times.isna().any()
+        or not times.map(math.isfinite).all()
+        or (times % 1 != 0).any()
+        or times.duplicated().any()
+        or not times.is_monotonic_increasing
+    ):
+        raise ValueError("walk-forward timestamps must be finite integer milliseconds, unique, and ascending")
     available = len(candles) - warmup_rows
     if available < folds:
         raise ValueError("not enough out-of-sample candles for the requested fold count")
+
+    required_ohlcv = ["time", "open", "high", "low", "close", "volume"]
+    if any(column not in candles.columns for column in required_ohlcv):
+        raise ValueError("walk-forward replay requires complete OHLCV columns")
+    fingerprint_frame = candles[required_ohlcv].copy()
+    fingerprint_payload = fingerprint_frame.to_json(
+        orient="split", date_format="iso", double_precision=15,
+    )
+    data_sha256 = hashlib.sha256(fingerprint_payload.encode("utf-8")).hexdigest()
 
     fold_reports = []
     all_trades = []
@@ -92,6 +109,14 @@ def walk_forward_replay(
         "market": market,
         "symbol": market_context["source_symbol"],
         "instrument_type": market_context["instrument_type"],
+        "data_source": market_context["data_source"],
+        "timeframe": market_context.get("timeframe"),
+        "data_sha256": data_sha256,
+        "coverage_start_time": int(times.iloc[0]),
+        "coverage_end_time": int(times.iloc[-1]),
+        "fee_rate_per_side": float(fee_rate),
+        "slippage_bps_per_side": float(slippage_bps),
+        "cost_model": "ROUND_TRIP_FEE_AND_SLIPPAGE_ESTIMATE; FUNDING_EXCLUDED",
         "fold_count": folds,
         "warmup_rows": warmup_rows,
         "test_candles": total_test_candles,
