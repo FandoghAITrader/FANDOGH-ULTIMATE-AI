@@ -326,6 +326,15 @@ class FundingAdjustmentTests(unittest.TestCase):
         self.assertAlmostEqual(long["net_r_after_funding"], 1.49)
         self.assertAlmostEqual(short["net_r_after_funding"], 1.51)
 
+    def test_zero_duration_trade_has_no_funding_settlement(self):
+        result = apply_funding_to_trade(
+            self._trade("LONG"), self._history(0.001), self._marks(),
+            2000, 2000, 1.0, self._rules(),
+        )
+        self.assertEqual(result["funding_event_count"], 0)
+        self.assertEqual(result["funding_cost_quote"], 0.0)
+        self.assertEqual(result["net_r_after_funding"], 1.5)
+
     def test_negative_funding_reverses_cashflow(self):
         result = apply_funding_to_trade(
             self._trade("LONG"), self._history(-0.001), self._marks(),
