@@ -101,6 +101,21 @@ class RunCycleDispatchTests(unittest.TestCase):
             self.assertEqual(call.kwargs["interval_ms"], run_cycle.INTERVALS["1m"])
             self.assertIsNone(call.kwargs.get("instrument_context"))
 
+    def test_spot_or_mismatched_contract_is_blocked_before_lifecycle_and_analysis(self):
+        self.market_results["BTC/USD"]["data_source"] = "TOOBIT_SPOT"
+
+        run_cycle.run_cycle()
+
+        btc_calls = [
+            call for call in self.bot.evaluate_market_performance.call_args_list
+            if call.args[0] == "BTC/USD"
+        ]
+        self.assertEqual(len(btc_calls), 3)
+        for call in btc_calls:
+            self.assertEqual(call.args[1], [])
+            self.assertIsNone(call.kwargs.get("instrument_context"))
+        self.assertEqual(self.bot.analyze_market.call_count, 2)
+
     def test_registers_approved_candidates_for_both_markets_and_timeframes(self):
         btc_candidate = {
             "market": "BTC/USD", "signal": "LONG",
