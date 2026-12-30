@@ -1,8 +1,11 @@
 import unittest
+from unittest.mock import patch
 
 import pandas as pd
 
-from plus_replay import _trade_metrics, build_replay_report
+from plus_replay import (
+    _trade_metrics, _validate_contract_quantity, build_replay_report,
+)
 
 
 class PlusReplayReportTests(unittest.TestCase):
@@ -10,7 +13,7 @@ class PlusReplayReportTests(unittest.TestCase):
         rows = 40
         close = [100.0] * rows
         candles = pd.DataFrame({
-            "time": list(range(1, rows + 1)),
+            "time": [1_000 + index * 60_000 for index in range(rows)],
             "open": close,
             "high": [value + 0.5 for value in close],
             "low": [value - 0.5 for value in close],
@@ -27,8 +30,62 @@ class PlusReplayReportTests(unittest.TestCase):
                 "source_symbol": "BTC-SWAP-USDT",
                 "instrument_type": "USDT_PERPETUAL",
             },
+            "trading_rules": {
+                "market": "BTC/USD",
+                "symbol": "BTC-SWAP-USDT",
+                "instrument_type": "USDT_PERPETUAL",
+                "contract_multiplier": "1",
+                "quantity_unit": "CONTRACTS",
+                "lot_size_unit": "BASE_ASSET",
+                "step_size": "0.1",
+                "min_qty": "0.1",
+                "max_qty": "100",
+            },
             "mode": "PAPER_RESEARCH_ONLY",
             "decision_effect": "NONE",
+        }
+
+    def _closed_trade(self):
+        return {
+            "side": "LONG",
+            "signal_index": 0,
+            "entry_index": 1,
+            "exit_index": 3,
+            "entry": 110.0,
+            "stop": 100.0,
+            "target": 130.0,
+            "exit_reason": "TARGET",
+            "gross_r": 2.0,
+            "estimated_cost_r": 0.5,
+            "net_r": 1.5,
+            "status": "CLOSED",
+        }
+
+    def _funding(self):
+        return {
+            "market": "BTC/USD",
+            "symbol": "BTC-SWAP-USDT",
+            "source": "TOOBIT_PUBLIC_HISTORICAL_FUNDING_RATE",
+            "pagination_complete": True,
+            "start_time": 61_000,
+            "end_time": 181_000,
+            "records": [{
+                "id": 77,
+                "symbol": "BTC-SWAP-USDT",
+                "settle_time": 121_000,
+                "settle_rate": 0.001,
+                "source": "TOOBIT_HISTORY_FUNDING_RATE",
+            }],
+        }
+
+    def _marks(self):
+        return {
+            "market": "BTC/USD",
+            "symbol": "BTC-SWAP-USDT",
+            "interval": "1m",
+            "source": "TOOBIT_HISTORICAL_MARK_PRICE_KLINES",
+            "empty_page_ranges": [],
+            "candles": [{"time": 121_000, "open": 100.0, "close": 100.1}],
         }
 
     def test_report_is_reproducible_paper_only_and_funding_explicitly_excluded(self):
@@ -67,6 +124,46 @@ class PlusReplayReportTests(unittest.TestCase):
             build_replay_report(self._snapshot(), -0.1, 2.0)
         with self.assertRaises(ValueError):
             build_replay_report(self._snapshot(), 0.0006, float("nan"))
+
+    def test_funding_adjustment_uses_exact_settlement_mark_and_reports_adjusted_metrics(self):
+        with patch("plus_replay.shadow_sweep_fvg", return_value={
+            "trades": [self._closed_trade()],
+            "assumptions": {"funding_included": False},
+        }):
+            report = build_replay_report(
+                self._snapshot(), 0.0006, 2.0,
+                funding_history=self._funding(),
+                mark_price_history=self._marks(),
+                quantity_contracts=1.0,
+            )
+        self.assertTrue(report["cost_model"]["funding_included"])
+        self.assertEqual(report["cost_model"]["funding_status"], "APPLIED")
+        self.assertEqual(report["cost_model"]["funding_event_count"], 1)
+        self.assertAlmostEqual(report["trades"][0]["net_r_after_funding"], 1.49)
+        self.assertAlmostEqual(report["overall_after_funding"]["expectancy_net_r"], 1.49)
+        self.assertEqual(report["orders_submitted"], 0)
+
+    def test_missing_exact_settlement_mark_fails_closed(self):
+        marks = self._marks()
+        marks["candles"] = []
+        with patch("plus_replay.shadow_sweep_fvg", return_value={
+            "trades": [self._closed_trade()], "assumptions": {},
+        }):
+            with self.assertRaises(ValueError):
+                build_replay_report(
+                    self._snapshot(), 0.0006, 2.0,
+                    funding_history=self._funding(),
+                    mark_price_history=marks,
+                    quantity_contracts=1.0,
+                )
+
+    def test_contract_quantity_must_match_exchange_lot_size(self):
+        rules = self._snapshot()["trading_rules"]
+        self.assertEqual(_validate_contract_quantity(1.0, rules), 1.0)
+        with self.assertRaises(ValueError):
+            _validate_contract_quantity(1.05, rules)
+        with self.assertRaises(ValueError):
+            _validate_contract_quantity(0.01, rules)
 
 
 if __name__ == "__main__":
