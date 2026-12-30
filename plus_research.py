@@ -535,3 +535,92 @@ def apply_funding_to_trade(
         "decision_effect": "NONE",
         "mode": "PAPER_RESEARCH_ONLY",
     }
+
+
+def fetch_historical_research_snapshot(
+    market,
+    interval,
+    start_time_ms,
+    end_time_ms,
+    limit=1000,
+    max_pages=1000,
+):
+    """Fetch a fully covered historical Toobit perpetual OHLCV window for research.
+
+    The canonical historical downloader enforces bounded pagination, completed
+    candles, requested-range coverage, and gap rejection. Current exchange
+    contract rules are fetched independently before a research context is
+    issued. This helper never writes state or places orders.
+    """
+    from market_data import (
+        INTERVALS,
+        MARKET_SYMBOLS,
+        EXPECTED_PERPETUAL_SYMBOLS,
+        fetch_historical_toobit,
+        fetch_market_rules,
+    )
+
+    expected = {
+        "BTC/USD": "BTC-SWAP-USDT",
+        "XAU/USD": "XAU-SWAP-USDT",
+    }
+    if market not in expected or market not in MARKET_SYMBOLS:
+        raise ValueError("unsupported historical research market")
+    if interval not in INTERVALS:
+        raise ValueError("unsupported historical research timeframe")
+    for name, value in (
+        ("start_time_ms", start_time_ms),
+        ("end_time_ms", end_time_ms),
+    ):
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            raise ValueError(f"{name} must be a positive integer")
+    if end_time_ms <= start_time_ms:
+        raise ValueError("historical research end must be after start")
+    if EXPECTED_PERPETUAL_SYMBOLS.get(market) != expected[market]:
+        raise ValueError("configured market symbol is not the approved perpetual")
+
+    rules = fetch_market_rules(market)
+    if (
+        not isinstance(rules, dict)
+        or rules.get("market") != market
+        or rules.get("symbol") != expected[market]
+        or rules.get("instrument_type") != "USDT_PERPETUAL"
+    ):
+        raise ValueError("verified Toobit USDT perpetual rules are required")
+
+    candles = fetch_historical_toobit(
+        market,
+        interval,
+        start_time_ms,
+        end_time_ms,
+        limit=limit,
+        max_pages=max_pages,
+    )
+    if (
+        not isinstance(candles, pd.DataFrame)
+        or candles.empty
+        or "time" not in candles.columns
+    ):
+        raise ValueError("historical Toobit downloader returned invalid candles")
+
+    context = {
+        "status": "OK",
+        "data_source": "TOOBIT_PERPETUAL",
+        "source_symbol": expected[market],
+        "instrument_type": "USDT_PERPETUAL",
+        "timeframe": interval,
+        "validation": "FETCH_HISTORICAL_TOOBIT",
+        "coverage_start_time": int(candles["time"].iloc[0]),
+        "coverage_end_time": int(candles["time"].iloc[-1]),
+    }
+    return {
+        "market": market,
+        "timeframe": interval,
+        "candles": candles.copy(),
+        "market_context": context,
+        "trading_rules": dict(rules),
+        "requested_start_time": start_time_ms,
+        "requested_end_time": end_time_ms,
+        "mode": "PAPER_RESEARCH_ONLY",
+        "decision_effect": "NONE",
+    }
