@@ -2,7 +2,12 @@ import unittest
 
 import pandas as pd
 
-from unittest.mock import patch\n\nfrom plus_research import (\n    apply_funding_to_trade, build_verified_snapshot, evaluate_filters,\n    fetch_historical_research_snapshot, shadow_sweep_fvg,\n)
+from unittest.mock import patch
+
+from plus_research import (
+    apply_funding_to_trade, build_verified_snapshot, evaluate_filters,
+    fetch_historical_research_snapshot, shadow_sweep_fvg,
+)
 
 
 TOOBIT_CONTEXT = {
@@ -380,5 +385,7 @@ class HistoricalResearchSnapshotTests(unittest.TestCase):
             fetch_historical_research_snapshot(
                 "BTC/USD", "15m", 1000, 1000
             )
-\n\nif __name__ == "__main__":
+
+
+if __name__ == "__main__":
     unittest.main(verbosity=2)
