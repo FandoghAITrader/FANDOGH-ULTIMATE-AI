@@ -403,18 +403,18 @@ def fetch_verified_snapshot(market, interval="15m", now_ms=None):
 def apply_funding_to_trade(
     trade,
     funding_history,
-    mark_price_by_settlement,
+    mark_price_history,
     entry_time_ms,
     exit_time_ms,
     quantity_units,
 ):
     """Apply settled Toobit funding to a closed shadow trade.
 
-    mark_price_by_settlement must contain an exact, validated Toobit mark price
-    for every settlement timestamp included in the holding interval. Missing
-    settlements or incomplete pagination fail closed; no funding is guessed.
-    Positive returned funding_cost_quote means a cost to the strategy, negative
-    means a credit. The caller must source marks from Toobit mark-price history.
+    mark_price_history must be the project's Toobit 1m mark-price history result.
+    Every settlement timestamp in the holding interval must match an exact
+    candle timestamp; missing marks, empty pages, or incomplete coverage fail
+    closed. The candle open is used as the mark at its timestamp. Positive
+    funding_cost_quote means a cost to the strategy; negative means a credit.
     """
     if not isinstance(trade, dict) or trade.get("status") != "CLOSED":
         raise ValueError("a closed shadow trade is required")
@@ -451,8 +451,34 @@ def apply_funding_to_trade(
     ):
         raise ValueError("complete Toobit historical funding coverage is required")
     records = funding_history.get("records")
-    if not isinstance(records, list) or not isinstance(mark_price_by_settlement, dict):
-        raise ValueError("funding records and exact settlement mark prices are required")
+    if (
+        not isinstance(records, list)
+        or funding_history.get("start_time", 0) > entry_time_ms
+        or funding_history.get("end_time", 0) < exit_time_ms
+    ):
+        raise ValueError("funding history must cover the complete trade holding interval")
+    if (
+        not isinstance(mark_price_history, dict)
+        or mark_price_history.get("market") != market
+        or mark_price_history.get("symbol") != symbol
+        or mark_price_history.get("source") != "TOOBIT_HISTORICAL_MARK_PRICE_KLINES"
+        or mark_price_history.get("interval") != "1m"
+        or mark_price_history.get("empty_page_ranges") != []
+        or not isinstance(mark_price_history.get("candles"), list)
+    ):
+        raise ValueError("complete Toobit 1m mark-price history is required")
+    mark_prices = {}
+    for candle in mark_price_history["candles"]:
+        if not isinstance(candle, dict):
+            raise ValueError("invalid historical mark-price candle")
+        try:
+            timestamp = int(candle["time"])
+            mark = float(candle["open"])
+        except (KeyError, TypeError, ValueError, OverflowError) as error:
+            raise ValueError("malformed historical mark-price candle") from error
+        if timestamp <= 0 or not math.isfinite(mark) or mark <= 0 or timestamp in mark_prices:
+            raise ValueError("invalid or duplicate historical mark-price candle")
+        mark_prices[timestamp] = mark
 
     seen_ids = set()
     seen_times = set()
@@ -478,9 +504,7 @@ def apply_funding_to_trade(
         seen_times.add(settle_time)
         if not entry_time_ms < settle_time <= exit_time_ms:
             continue
-        mark = _number(mark_price_by_settlement.get(settle_time))
-        if mark is None:
-            mark = _number(mark_price_by_settlement.get(str(settle_time)))
+        mark = _number(mark_prices.get(settle_time))
         if mark is None or mark <= 0:
             raise ValueError(
                 f"exact Toobit mark price missing for funding settlement {settle_time}"
