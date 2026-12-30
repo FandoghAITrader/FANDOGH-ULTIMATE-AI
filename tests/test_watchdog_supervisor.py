@@ -127,6 +127,37 @@ class SentinelSupervisorTests(unittest.TestCase):
         self.assertEqual(paper["status"], "healthy")
         self.assertIn("run_id=11", paper["detail"])
 
+
+    def test_collector_monitors_paper_schedule_watchdog_and_detects_staleness(self):
+        runs = [{
+            "name": "FANDOGH PAPER Schedule Watchdog", "event": "schedule",
+            "head_branch": "main", "status": "completed", "conclusion": "success",
+            "created_at": (self.now - timedelta(minutes=13)).isoformat(), "id": 47,
+            "html_url": "https://github.com/example/run/47",
+        }]
+        checks = build_checks(runs, self.now)
+        watchdog = next(
+            item for item in checks
+            if item["name"] == "FANDOGH PAPER Schedule Watchdog"
+        )
+        self.assertEqual(watchdog["status"], "healthy")
+        self.assertIn("run_id=47", watchdog["detail"])
+        health = aggregate_health(checks, self.now)
+        monitored = next(
+            item for item in health["components"]
+            if item["name"] == "FANDOGH PAPER Schedule Watchdog"
+        )
+        self.assertEqual(monitored["status"], "degraded")
+        self.assertTrue(monitored["stale"])
+
+    def test_missing_paper_schedule_watchdog_is_unknown_not_healthy(self):
+        checks = build_checks([], self.now)
+        watchdog = next(
+            item for item in checks
+            if item["name"] == "FANDOGH PAPER Schedule Watchdog"
+        )
+        self.assertEqual(watchdog["status"], "unknown")
+
     def test_collector_reports_missing_workflow_as_unknown(self):
         checks = build_checks([], self.now)
         self.assertTrue(checks)
