@@ -32,7 +32,7 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
         self.assertNotIn("contents: write", self.watchdog)
 
     def test_historical_paper_audit_is_read_only_and_publishes_its_report(self):
-        self.assertIn("permissions:\\n  contents: read", self.historical_audit)
+        self.assertIn("permissions:\n  contents: read", self.historical_audit)
         self.assertNotIn("contents: write", self.historical_audit)
         self.assertIn("python paper_historical_integrity_audit.py", self.historical_audit)
         self.assertIn("data/market_history", self.historical_audit)
