@@ -57,7 +57,7 @@ def walk_forward_replay(
     prices = numeric[["open", "high", "low", "close"]]
     if (
         numeric.isna().any().any()
-        or not prices.map(lambda column: column.map(math.isfinite)).all().all()
+        or not prices.apply(lambda column: column.map(math.isfinite)).all().all()
         or not numeric["volume"].map(math.isfinite).all()
         or (prices <= 0).any().any()
         or (numeric["volume"] < 0).any()
