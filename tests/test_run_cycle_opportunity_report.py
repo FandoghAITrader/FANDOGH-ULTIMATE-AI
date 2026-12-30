@@ -101,8 +101,13 @@ class RunCycleOpportunityReportTests(unittest.TestCase):
             "status": "OK",
             "candles": candles,
             "age_minutes": 1.0,
-            "data_source": "TEST",
-            "source_symbol": "BTC/USD",
+            "data_source": "TOOBIT_PERPETUAL",
+            "source_symbol": "BTC-SWAP-USDT",
+            "trading_rules": {
+                "symbol": "BTC-SWAP-USDT",
+                "instrument_type": "USDT_PERPETUAL",
+                "contract_multiplier": 1.0,
+            },
         }
 
         with patch.object(
@@ -128,6 +133,18 @@ class RunCycleOpportunityReportTests(unittest.TestCase):
             "BTC/USD",
             candles,
         )
+
+    def test_market_summary_rejects_unverified_instrument_before_analysis(self):
+        bot = Mock()
+        item = {
+            "status": "OK",
+            "data_source": "TOOBIT_SPOT",
+            "source_symbol": "BTCUSDT",
+            "candles": self.candles(),
+        }
+        summary = run_cycle.market_summary("BTC/USD", item, bot)
+        self.assertIn("قرارداد دائمی مجاز Toobit تأیید نشد", summary)
+        bot.normalize_candles.assert_not_called()
 
     def test_market_summary_reports_unavailable_market(self):
         bot = Mock()
