@@ -4,6 +4,13 @@ on:
   schedule:
     - cron: "*/5 * * * *"
   workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/paper_watchdog.yml"
+      - "paper_watchdog.py"
+      - "tests/test_paper_watchdog.py"
 
 permissions:
   actions: read
