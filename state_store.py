@@ -51,9 +51,11 @@ def validate_state_file(path, expected_type):
 
 
 def fsync_directory(directory):
-    """Persist directory-entry changes where the platform supports it."""
+    """Durably sync directory entries or fail closed when unsupported."""
     if os.name == "nt":
-        return False
+        raise OSError(
+            "Directory fsync is unavailable on Windows; refusing to claim durable state"
+        )
 
     directory = Path(directory)
     flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
@@ -70,7 +72,10 @@ def fsync_directory(directory):
             getattr(errno, "EOPNOTSUPP", errno.EINVAL),
         }
         if exc.errno in unsupported:
-            return False
+            raise OSError(
+                f"Directory fsync is unsupported for {directory}; "
+                "refusing to claim durable state"
+            ) from exc
         raise
     finally:
         if descriptor is not None:
