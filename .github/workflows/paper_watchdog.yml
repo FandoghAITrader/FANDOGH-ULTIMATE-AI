@@ -38,5 +38,6 @@ jobs:
         with:
           name: ${{ steps.watchdog.outputs.artifact_name }}
           path: .paper-watchdog-alert
+          include-hidden-files: true
           retention-days: 7
           if-no-files-found: error
