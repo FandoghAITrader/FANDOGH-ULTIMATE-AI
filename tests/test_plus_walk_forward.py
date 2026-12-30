@@ -115,6 +115,36 @@ class WalkForwardTests(unittest.TestCase):
                         folds=2, warmup_rows=30,
                     )
 
+    def test_rejects_wrong_perpetual_provenance(self):
+        bad_context = dict(CONTEXT, data_source="SPOT")
+        with self.assertRaisesRegex(ValueError, "Toobit USDT perpetual"):
+            walk_forward_replay(
+                frame(50), "BTC/USD", bad_context, 0.0006, 2.0,
+                folds=2, warmup_rows=30,
+            )
+
+    def test_rejects_non_finite_or_negative_execution_costs(self):
+        for fee, slippage in ((float("nan"), 2.0), (-0.001, 2.0), (0.0006, float("inf")), (0.0006, -1.0)):
+            with self.subTest(fee=fee, slippage=slippage):
+                with self.assertRaises(ValueError):
+                    walk_forward_replay(
+                        frame(50), "BTC/USD", CONTEXT, fee, slippage,
+                        folds=2, warmup_rows=30,
+                    )
+
+    def test_rejects_inconsistent_or_non_finite_ohlcv(self):
+        bad_high = frame(50)
+        bad_high.loc[5, "high"] = 90.0
+        bad_nan = frame(50)
+        bad_nan.loc[7, "volume"] = float("nan")
+        for bad in (bad_high, bad_nan):
+            with self.subTest(bad=bad):
+                with self.assertRaisesRegex(ValueError, "OHLCV"):
+                    walk_forward_replay(
+                        bad, "BTC/USD", CONTEXT, 0.0006, 2.0,
+                        folds=2, warmup_rows=30,
+                    )
+
     def test_rejects_invalid_timestamp_or_fold_configuration(self):
         bad = frame(50)
         bad.loc[10, "time"] = bad.loc[9, "time"]
