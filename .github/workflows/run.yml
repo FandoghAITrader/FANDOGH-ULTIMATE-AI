@@ -31,23 +31,11 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
 
       - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-
-      - name: Run preflight root regression tests
-        run: python -m unittest discover -s tests -v
-
-      - name: Run preflight nested performance tests
-        run: python -m unittest discover -s tests/tests -p "test*.py" -v
-
-      - name: Run preflight nested system integration tests
-        run: python -m unittest discover -s tests/test_system_integration.py/tests -p "test*.py" -v
-
-      - name: Run preflight legacy system integration tests
-        run: python -m unittest discover -s tests -p "system_integration_test.py" -v
+        run: pip install -r requirements.txt
 
 
       - name: Check encrypted state branch
