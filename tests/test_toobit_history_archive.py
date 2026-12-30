@@ -6,6 +6,8 @@ from unittest.mock import patch
 
 from scripts.archive_toobit_history import (
     append_archive,
+    BOOTSTRAP_DAYS,
+    INTERVALS_MS,
     collect_feed,
     fetch_history,
     latest_archived_timestamp,
@@ -46,6 +48,44 @@ class ToobitHistoryArchiveTests(unittest.TestCase):
         ]
         result = normalize_rows(rows, "5m", base + interval)
         self.assertEqual([row["time"] for row in result], [base - interval, base])
+
+    def test_one_minute_perpetual_ohlcv_is_supported_and_open_candle_is_discarded(self):
+        interval = 60_000
+        base = 1_800_000_000_000
+        rows = [
+            [base, "10", "12", "9", "11", "5"],
+            [base + interval, "11", "13", "10", "12", "6"],
+            [base + 2 * interval, "12", "14", "11", "13", "7"],
+        ]
+        result = normalize_rows(rows, "1m", base + 2 * interval)
+        self.assertEqual([row["time"] for row in result], [base, base + interval])
+        self.assertEqual(BOOTSTRAP_DAYS["1m"], 0.5)
+        self.assertEqual(INTERVALS_MS["1m"], interval)
+
+    def test_one_minute_incremental_archive_is_durable_and_gap_checked(self):
+        interval = 60_000
+        base = 1_800_000_000_000
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            append_archive(root, "BTC_USDT_PERPETUAL", "1m", [{
+                "time": base, "open": "10", "high": "12", "low": "9",
+                "close": "11", "volume": "5",
+            }])
+            next_candle = {
+                "time": base + interval, "open": "11", "high": "13",
+                "low": "10", "close": "12", "volume": "6",
+            }
+            with patch("scripts.archive_toobit_history.fetch_history", return_value=[next_candle]):
+                result = collect_feed(
+                    FakeSession([]), root, "BTC_USDT_PERPETUAL",
+                    "BTC-SWAP-USDT", "1m", base + 3 * interval,
+                )
+            self.assertEqual(result["status"], "ARCHIVED")
+            self.assertEqual(result["downloaded"], 1)
+            self.assertEqual(
+                latest_archived_timestamp(root, "BTC_USDT_PERPETUAL", "1m"),
+                base + interval,
+            )
 
     def test_normalize_rejects_invalid_ohlc(self):
         base = 1_800_000_000_000
