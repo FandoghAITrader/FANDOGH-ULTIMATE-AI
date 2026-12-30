@@ -2576,15 +2576,21 @@ class UltimateAI:
         candles,
         timeframe=None,
         instrument_context=None,
+        interval_ms=None,
     ):
         try:
+            resolved_interval_ms = (
+                int(interval_ms)
+                if self.valid_number(interval_ms) and int(interval_ms) > 0
+                else (
+                    INTERVALS.get(timeframe, self.PAPER_INTERVAL_MS)
+                    if timeframe else self.PAPER_INTERVAL_MS
+                )
+            )
             evaluation_args = {
                 "market": market,
                 "candles": candles,
-                "interval_ms": (
-                    INTERVALS.get(timeframe, self.PAPER_INTERVAL_MS)
-                    if timeframe else self.PAPER_INTERVAL_MS
-                ),
+                "interval_ms": resolved_interval_ms,
             }
             if timeframe is not None:
                 evaluation_args["timeframe"] = timeframe
