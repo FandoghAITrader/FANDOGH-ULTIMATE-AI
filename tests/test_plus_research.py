@@ -5,6 +5,14 @@ import pandas as pd
 from plus_research import evaluate_filters, shadow_sweep_fvg
 
 
+TOOBIT_CONTEXT = {
+    "status": "OK",
+    "data_source": "TOOBIT_PERPETUAL",
+    "source_symbol": "BTC-SWAP-USDT",
+    "instrument_type": "USDT_PERPETUAL",
+}
+
+
 def base_frame(rows=260):
     close = [100.0] * rows
     return pd.DataFrame({
@@ -19,7 +27,7 @@ def base_frame(rows=260):
 
 class PlusResearchTests(unittest.TestCase):
     def test_four_filters_are_diagnostic_only(self):
-        result = evaluate_filters(base_frame(), "LONG")
+        result = evaluate_filters(base_frame(), "LONG", "BTC/USD", TOOBIT_CONTEXT)
         self.assertEqual(result["status"], "OK")
         self.assertEqual(set(result["flags"]), {
             "ema_trend", "volume", "calm_volatility", "not_stretched"
@@ -29,18 +37,18 @@ class PlusResearchTests(unittest.TestCase):
 
     def test_short_side_ema_direction_is_reversed(self):
         data = base_frame()
-        result = evaluate_filters(data, "SHORT")
+        result = evaluate_filters(data, "SHORT", "BTC/USD", TOOBIT_CONTEXT)
         self.assertFalse(result["flags"]["ema_trend"])
 
     def test_rejects_insufficient_history(self):
         with self.assertRaises(ValueError):
-            evaluate_filters(base_frame(249), "LONG")
+            evaluate_filters(base_frame(249), "LONG", "BTC/USD", TOOBIT_CONTEXT)
 
     def test_rejects_invalid_ohlcv_and_timestamps(self):
         data = base_frame()
         data.loc[10, "volume"] = -1
         with self.assertRaises(ValueError):
-            evaluate_filters(data, "LONG")
+            evaluate_filters(data, "LONG", "BTC/USD", TOOBIT_CONTEXT)
         data = base_frame()
         data.loc[10, "time"] = data.loc[9, "time"]
         with self.assertRaises(ValueError):
@@ -48,7 +56,7 @@ class PlusResearchTests(unittest.TestCase):
 
     def test_rejects_invalid_side(self):
         with self.assertRaises(ValueError):
-            evaluate_filters(base_frame(), "BUY")
+            evaluate_filters(base_frame(), "BUY", "BTC/USD", TOOBIT_CONTEXT)
 
     def test_shadow_enters_next_open_and_closes_at_target(self):
         data = base_frame(40)
@@ -58,7 +66,7 @@ class PlusResearchTests(unittest.TestCase):
         data.loc[30, ["open", "high", "low", "close"]] = [102.5, 103.0, 102.0, 102.8]
         data.loc[31, ["open", "high", "low", "close"]] = [103.0, 104.0, 102.5, 103.5]
         data.loc[32, ["open", "high", "low", "close"]] = [103.5, 114.0, 103.0, 113.0]
-        result = shadow_sweep_fvg(data, fee_rate=0.0, slippage_bps=0.0)
+        result = shadow_sweep_fvg(data, market="BTC/USD", market_context=TOOBIT_CONTEXT, fee_rate=0.0, slippage_bps=0.0)
         self.assertEqual(result["summary"]["closed_trades"], 1)
         trade = result["trades"][0]
         self.assertEqual(trade["side"], "LONG")
@@ -95,9 +103,25 @@ class PlusResearchTests(unittest.TestCase):
         result = shadow_sweep_fvg(data, fee_rate=0.0, slippage_bps=0.0)
         self.assertEqual(result["summary"]["total_signals_traded"], 0)
 
+    def test_rejects_non_toobit_or_spot_market_context(self):
+        bad_context = dict(TOOBIT_CONTEXT, data_source="SPOT")
+        with self.assertRaises(ValueError):
+            evaluate_filters(base_frame(), "LONG", "BTC/USD", bad_context)
+        with self.assertRaises(ValueError):
+            shadow_sweep_fvg(
+                base_frame(40), market="BTC/USD", market_context=bad_context,
+                fee_rate=0.0, slippage_bps=0.0,
+            )
+
+    def test_shadow_requires_explicit_cost_assumptions(self):
+        with self.assertRaises(ValueError):
+            shadow_sweep_fvg(
+                base_frame(40), market="BTC/USD", market_context=TOOBIT_CONTEXT,
+            )
+
     def test_shadow_rejects_bad_costs(self):
         with self.assertRaises(ValueError):
-            shadow_sweep_fvg(base_frame(40), fee_rate=-0.1)
+            shadow_sweep_fvg(base_frame(40), market="BTC/USD", market_context=TOOBIT_CONTEXT, fee_rate=-0.1, slippage_bps=0.0)
 
 
 if __name__ == "__main__":
