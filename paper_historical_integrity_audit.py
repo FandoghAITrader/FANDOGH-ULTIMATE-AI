@@ -33,6 +33,14 @@ def timestamp_ms(value):
         return None
     text = value.strip()
     try:
+        numeric = float(text)
+        if not math.isfinite(numeric) or numeric <= 0:
+            return None
+        number = int(numeric)
+        return number if number >= 100_000_000_000 else number * 1000
+    except (ValueError, OverflowError):
+        pass
+    try:
         parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
     except ValueError:
         return None
