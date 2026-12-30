@@ -32,13 +32,21 @@ class DirectoryFsyncTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             real_open = durable_io.os.open
             real_close = durable_io.os.close
-            with patch("durable_io.os.open", wraps=real_open) as open_mock:
+            opened_descriptors = []
+
+            def tracked_open(*args):
+                descriptor = real_open(*args)
+                opened_descriptors.append(descriptor)
+                return descriptor
+
+            with patch("durable_io.os.open", side_effect=tracked_open):
                 with patch("durable_io.os.close", wraps=real_close) as close_mock:
                     durable_io.fsync_directory(directory)
 
             if durable_io.os.name != "nt":
+                self.assertEqual(len(opened_descriptors), 1)
                 self.assertEqual(close_mock.call_count, 1)
-                self.assertEqual(close_mock.call_args.args[0], open_mock.return_value)
+                self.assertEqual(close_mock.call_args.args[0], opened_descriptors[0])
 
 
 if __name__ == "__main__":
