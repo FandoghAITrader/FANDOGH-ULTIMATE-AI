@@ -94,6 +94,31 @@ class ToobitHistoryArchiveTests(unittest.TestCase):
                 base + 2 * interval,
             )
 
+
+    def test_bootstrap_request_timestamps_are_integers_for_fractional_and_whole_days(self):
+        now_ms = 1_800_000_000_000 + 123_456
+        for interval in ("1m", "5m", "15m"):
+            with self.subTest(interval=interval), tempfile.TemporaryDirectory() as directory:
+                captured = {}
+
+                def capture_fetch(session, symbol, requested_interval, start_ms, end_ms, request_now_ms):
+                    captured.update(start_ms=start_ms, end_ms=end_ms, now_ms=request_now_ms)
+                    return []
+
+                with patch("scripts.archive_toobit_history.fetch_history", side_effect=capture_fetch):
+                    with self.assertRaisesRegex(RuntimeError, "BOOTSTRAP_EMPTY"):
+                        collect_feed(
+                            FakeSession([]), Path(directory), "BTC_USDT_PERPETUAL",
+                            "BTC-SWAP-USDT", interval, now_ms,
+                        )
+
+                self.assertIs(type(captured["start_ms"]), int)
+                self.assertIs(type(captured["end_ms"]), int)
+                self.assertIs(type(captured["now_ms"]), int)
+                self.assertEqual(
+                    captured["start_ms"] % INTERVALS_MS[interval], 0
+                )
+
     def test_normalize_rejects_invalid_ohlc(self):
         base = 1_800_000_000_000
         with self.assertRaises(ValueError):

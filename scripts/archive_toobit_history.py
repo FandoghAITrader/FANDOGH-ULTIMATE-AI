@@ -202,12 +202,13 @@ def append_archive(root, symbol_key, interval, candles):
 def collect_feed(session, root, symbol_key, symbol, interval, now_ms):
     interval_ms = INTERVALS_MS[interval]
     latest = latest_archived_timestamp(root, symbol_key, interval)
-    end_ms = (now_ms // interval_ms) * interval_ms - interval_ms
+    end_ms = int((int(now_ms) // interval_ms) * interval_ms - interval_ms)
     if latest is None:
-        start_ms = (
-            (now_ms - BOOTSTRAP_DAYS[interval] * 86_400_000)
-            // interval_ms
-        ) * interval_ms
+        # BOOTSTRAP_DAYS intentionally includes fractional days (1m = 12h).
+        # Keep all API timestamps integral: Toobit rejects values serialized
+        # as floating-point strings such as "179...0000.0".
+        bootstrap_ms = int(BOOTSTRAP_DAYS[interval] * 86_400_000)
+        start_ms = int(((int(now_ms) - bootstrap_ms) // interval_ms) * interval_ms)
         mode = "bootstrap"
     else:
         start_ms = latest + interval_ms
