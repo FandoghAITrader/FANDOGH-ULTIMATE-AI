@@ -123,6 +123,10 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
             self.assertNotIn(command, self.analysis)
         self.assertIn("cache: pip", self.analysis)
         self.assertIn("pip install -r requirements.txt", self.analysis)
+        self.assertNotIn("upgrade pip", self.analysis)
+        self.assertIn("cache: pip", self.delivery)
+        self.assertIn("pip install -r requirements.txt", self.delivery)
+        self.assertNotIn("upgrade pip", self.delivery)
 
     def test_full_suite_runs_when_the_scheduled_scan_workflow_changes(self):
         self.assertIn('".github/workflows/run.yml"', self.full_suite)
