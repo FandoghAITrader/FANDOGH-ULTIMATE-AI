@@ -80,7 +80,7 @@ class CycleHealthSummaryTests(unittest.TestCase):
 
     def test_partial_market_availability_is_degraded(self):
         summary = build_cycle_health_summary(
-            {"BTC/USD": {"status": "OK"},
+            {"BTC/USD": PerpetualMarketInputGateTests.valid_item(),
              "XAU/USD": {"status": "ERROR", "error": "market closed"}},
             ["BTC/USD", "XAU/USD"],
             analyzed_timeframes=2,
@@ -88,9 +88,19 @@ class CycleHealthSummaryTests(unittest.TestCase):
         self.assertIn("Overall status: **DEGRADED**", summary)
         self.assertIn("1/2", summary)
 
+    def test_status_ok_with_spot_identity_is_reported_as_unavailable(self):
+        invalid = PerpetualMarketInputGateTests.valid_item(data_source="TOOBIT_SPOT")
+        summary = build_cycle_health_summary(
+            {"BTC/USD": invalid, "XAU/USD": {"status": "ERROR", "error": "closed"}},
+            ["BTC/USD", "XAU/USD"],
+            analyzed_timeframes=2,
+        )
+        self.assertIn("BTC/USD | ERROR | Unverified or mismatched", summary)
+        self.assertIn("1/2", summary)
+
     def test_incomplete_timeframe_analysis_is_degraded(self):
         summary = build_cycle_health_summary(
-            {"BTC/USD": {"status": "OK"}, "XAU/USD": {"status": "OK"}},
+            {"BTC/USD": PerpetualMarketInputGateTests.valid_item(), "XAU/USD": PerpetualMarketInputGateTests.valid_item("XAU/USD")},
             ["BTC/USD", "XAU/USD"],
             analyzed_timeframes=1,
         )
