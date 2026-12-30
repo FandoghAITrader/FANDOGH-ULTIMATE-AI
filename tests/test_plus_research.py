@@ -250,7 +250,7 @@ class StrategyCoverageTests(unittest.TestCase):
         data = base_frame(40)
         data.loc[26, ["open", "high", "low", "close"]] = [99.5, 100.0, 98.0, 99.8]
         data.loc[30, ["open", "high", "low", "close"]] = [102.5, 103.0, 102.0, 102.8]
-        data.loc[31, ["open", "high", "low", "close"]] = [103.0, 104.0, 102.5, 103.5]
+        data.loc[31, ["open", "high", "low", "close"]] = [103.0, 104.0, 100.0, 103.5]
         data.loc[32, ["open", "high", "low", "close"]] = [103.5, 114.0, 103.0, 113.0]
         warm = shadow_sweep_fvg(
             data, market="BTC/USD", market_context=TOOBIT_CONTEXT,
