@@ -1,0 +1,94 @@
+name: FANDOGH Full Project Backup
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 1"
+  push:
+    branches:
+      - main
+      - "backup/full-project-snapshot-*"
+    paths:
+      - ".github/workflows/create-full-backup.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fandogh-full-backup-snapshot
+  cancel-in-progress: false
+
+jobs:
+  create-backup:
+    name: Create sanitized source snapshot
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Scan tracked files and full Git history for secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.24.2 detect \
+            --source=/repo \
+            --log-opts="--all" \
+            --redact \
+            --exit-code=1
+
+      - name: Build backup archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p backup
+          python - <<'PY'
+          import os, re, subprocess, time
+          paths = subprocess.check_output(["git", "ls-files", "-z"]).split(b"\0")
+          excluded = []
+          kept = []
+          pattern = re.compile(r"(^|/)(\.env($|\.)|secrets?($|/)|credentials?($|/)|id_rsa($|\.))|\.(pem|key|p12|pfx)$", re.I)
+          for raw in paths:
+              if not raw:
+                  continue
+              path = raw.decode("utf-8", "surrogateescape")
+              if pattern.search(path):
+                  excluded.append(path)
+              else:
+                  kept.append(raw)
+          with open("/tmp/fandogh-files.list", "wb") as f:
+              for p in kept:
+                  f.write(p + b"\0")
+          with open("backup/BACKUP_MANIFEST.txt", "w", encoding="utf-8") as f:
+              f.write("FANDOGH ULTIMATE AI - SOURCE SNAPSHOT\n")
+              f.write("Created UTC: " + time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()) + "\n")
+              f.write("Repository: " + os.environ["GITHUB_REPOSITORY"] + "\n")
+              f.write("Branch: " + os.environ["GITHUB_REF_NAME"] + "\n")
+              f.write("Commit: " + os.environ["GITHUB_SHA"] + "\n")
+              f.write("Tracked files included: " + str(len(kept)) + "\n")
+              f.write("Sensitive-looking paths excluded by filename rule: " + str(len(excluded)) + "\n")
+              f.write("\nThe source archive contains tracked files selected by the filename exclusion rule. The Git bundle contains all refs and their reachable history fetched by this workflow; it does not include GitHub settings, Actions secrets, issues, releases, or external LFS objects.\n")
+              f.write("Secrets and runtime credentials are intentionally excluded. Store them separately in a password manager. The Git bundle is included only after the full-history Gitleaks scan succeeds.\n")
+          subprocess.run(["tar", "--null", "-T", "/tmp/fandogh-files.list", "-czf", "backup/FANDOGH_ULTIMATE_AI_SOURCE.tar.gz"], check=True)
+          subprocess.run(["git", "log", "-n", "500", "--date=iso-strict", "--pretty=format:%H %ad %s"], stdout=open("backup/RECENT_GIT_HISTORY.txt", "w"), check=True)
+          PY
+          git bundle create backup/FANDOGH_ULTIMATE_AI_FULL_HISTORY.bundle --all
+          git bundle verify backup/FANDOGH_ULTIMATE_AI_FULL_HISTORY.bundle
+          git bundle list-heads backup/FANDOGH_ULTIMATE_AI_FULL_HISTORY.bundle > backup/GIT_BUNDLE_REFS.txt
+          test -s backup/GIT_BUNDLE_REFS.txt
+          git clone --mirror backup/FANDOGH_ULTIMATE_AI_FULL_HISTORY.bundle /tmp/fandogh-restore-check
+          git -C /tmp/fandogh-restore-check fsck --full
+          cd backup
+          sha256sum FANDOGH_ULTIMATE_AI_SOURCE.tar.gz FANDOGH_ULTIMATE_AI_FULL_HISTORY.bundle RECENT_GIT_HISTORY.txt GIT_BUNDLE_REFS.txt BACKUP_MANIFEST.txt > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+          cd ..
+
+      - name: Upload backup artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FANDOGH_ULTIMATE_AI_BACKUP_2026-12-30
+          path: backup/
+          if-no-files-found: error
+          retention-days: 90
