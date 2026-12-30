@@ -1612,19 +1612,51 @@ def run_cycle():
                         "book_source": item.get("book_source"),
                     }
 
-                # Continue evaluating legacy 15m PAPER positions separately.
                 main_candles = bot.normalize_candles(item.get("candles"))
-                bot.evaluate_market_performance(
-                    market, main_candles, timeframe="15m",
-                    instrument_context=instrument_context,
-                )
 
                 timeframe_data = item.get("timeframes")
                 if not isinstance(timeframe_data, dict):
+                    # Preserve legacy 15m lifecycle evaluation when the
+                    # multi-timeframe payload itself is unavailable.
+                    bot.evaluate_market_performance(
+                        market, main_candles, timeframe="15m",
+                        instrument_context=instrument_context,
+                    )
                     market_status.append(
                         f"⚠️ {market}: داده تایم‌فریم‌های سیگنال موجود نیست."
                     )
                     continue
+
+                # Evaluate every active PAPER horizon against the same fresh
+                # 1m Toobit perpetual candles. This narrows the ambiguous
+                # entry/exit window and prevents 1h/4h records from waiting for
+                # their full candle to close before lifecycle evaluation.
+                lifecycle_1m_available = False
+                raw_lifecycle_candles = timeframe_data.get("1m")
+                if isinstance(raw_lifecycle_candles, (list, tuple)) and raw_lifecycle_candles:
+                    try:
+                        lifecycle_candles = bot.normalize_candles(raw_lifecycle_candles)
+                        for lifecycle_timeframe in ("15m", "1h", "4h"):
+                            bot.evaluate_market_performance(
+                                market,
+                                lifecycle_candles,
+                                timeframe=lifecycle_timeframe,
+                                instrument_context=instrument_context,
+                                interval_ms=INTERVALS["1m"],
+                            )
+                        lifecycle_1m_available = True
+                    except Exception:
+                        logger.exception(
+                            "%s: one-minute PAPER lifecycle feed invalid; "
+                            "falling back to timeframe candles conservatively",
+                            market,
+                        )
+
+                if not lifecycle_1m_available:
+                    bot.evaluate_market_performance(
+                        market, main_candles, timeframe="15m",
+                        instrument_context=instrument_context,
+                    )
 
                 for signal_timeframe in ("4h", "1h"):
                     raw_candles = timeframe_data.get(signal_timeframe)
@@ -1680,10 +1712,11 @@ def run_cycle():
                                     capture_result.get("pending", 0),
                                 )
 
-                        bot.evaluate_market_performance(
-                            market, candles, timeframe=signal_timeframe,
-                            instrument_context=instrument_context,
-                        )
+                        if not lifecycle_1m_available:
+                            bot.evaluate_market_performance(
+                                market, candles, timeframe=signal_timeframe,
+                                instrument_context=instrument_context,
+                            )
 
                         signal_item = {
                             **item,
