@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from scripts.run_available_history_research import (
-    FEEDS, adx_regimes, evaluate, load_feed, resolve_bar_exit, summarize_trades,
+    FEEDS, adx_regimes, build_console_summary, evaluate, load_feed, resolve_bar_exit, summarize_trades,
 )
 
 
@@ -19,6 +19,42 @@ class AvailableHistoryResearchTests(unittest.TestCase):
                 "low": price - 0.5, "close": price, "volume": 10.0,
             })
         return rows
+
+    def test_console_summary_exposes_oos_and_directional_diagnostics(self):
+        report = {
+            "status": "RESEARCH_ONLY",
+            "candles": 200,
+            "closed_trade_metrics": {"trades": 12},
+            "direction_breakdown": {"LONG": {"trades": 7}},
+            "regime_direction_breakdown": {"TREND:LONG": {"trades": 5}},
+            "cost_sensitivity_only_not_actual_costs": [{"is_actual_fee_estimate": False}],
+            "chronological_validation": {
+                "method": "70/30 chronological split",
+                "split_time_utc": "2026-01-01T00:00:00+00:00",
+                "in_sample": {
+                    "status": "RESEARCH_ONLY",
+                    "closed_trade_metrics": {"trades": 8},
+                    "regime_direction_breakdown": {"TREND:LONG": {"trades": 4}},
+                },
+                "out_of_sample": {
+                    "status": "RESEARCH_ONLY",
+                    "closed_trade_metrics": {"trades": 4},
+                    "regime_direction_breakdown": {"TREND:SHORT": {"trades": 2}},
+                },
+            },
+        }
+        result = build_console_summary({"BTC:5m": report})
+        feed = result["feeds"]["BTC:5m"]
+        self.assertFalse(result["production_signal_engine_used"])
+        self.assertFalse(result["actual_exchange_costs_applied"])
+        self.assertEqual(feed["direction_breakdown"]["LONG"]["trades"], 7)
+        self.assertEqual(
+            feed["chronological_validation"]["out_of_sample"]["closed_trade_metrics"]["trades"],
+            4,
+        )
+        self.assertIn("TREND:SHORT",
+                      feed["chronological_validation"]["out_of_sample"]["regime_direction_breakdown"])
+
 
     def test_short_history_is_not_misreported_as_backtest(self):
         result = evaluate(self.make_rows(50))
