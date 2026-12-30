@@ -311,6 +311,46 @@ def evaluate(rows, start_index=None, end_index=None):
     }
 
 
+
+def build_console_summary(reports):
+    """Expose directional, regime and chronological holdout diagnostics in CI logs."""
+    summary = {}
+    for key, report in reports.items():
+        validation = report.get("chronological_validation") or {}
+        in_sample = validation.get("in_sample") or {}
+        out_of_sample = validation.get("out_of_sample") or {}
+        summary[key] = {
+            "status": report.get("status"),
+            "candles": report.get("candles"),
+            "closed_trade_metrics": report.get("closed_trade_metrics"),
+            "direction_breakdown": report.get("direction_breakdown"),
+            "regime_direction_breakdown": report.get("regime_direction_breakdown"),
+            "chronological_validation": {
+                "method": validation.get("method"),
+                "split_time_utc": validation.get("split_time_utc"),
+                "in_sample": {
+                    "status": in_sample.get("status"),
+                    "closed_trade_metrics": in_sample.get("closed_trade_metrics"),
+                    "regime_direction_breakdown": in_sample.get("regime_direction_breakdown"),
+                },
+                "out_of_sample": {
+                    "status": out_of_sample.get("status"),
+                    "closed_trade_metrics": out_of_sample.get("closed_trade_metrics"),
+                    "regime_direction_breakdown": out_of_sample.get("regime_direction_breakdown"),
+                },
+            },
+            "cost_sensitivity_only_not_actual_costs": report.get(
+                "cost_sensitivity_only_not_actual_costs"
+            ),
+        }
+    return {
+        "mode": "PAPER_RESEARCH_ONLY",
+        "production_signal_engine_used": False,
+        "actual_exchange_costs_applied": False,
+        "feeds": summary,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", default="data/market_history")
@@ -359,13 +399,10 @@ def main():
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(payload, ensure_ascii=False, indent=2)+"\n", encoding="utf-8")
-    print(json.dumps({
-        "output": str(output), "overall_status": payload["overall_status"],
-        "feeds": {key: {k: value.get(k) for k in
-            ("status","candles","closed_trade_metrics","direction_breakdown",
-             "cost_sensitivity_only_not_actual_costs")}
-            for key, value in reports.items()},
-    }, ensure_ascii=False, indent=2))
+    console_report = build_console_summary(reports)
+    console_report["output"] = str(output)
+    console_report["overall_status"] = payload["overall_status"]
+    print(json.dumps(console_report, ensure_ascii=False, indent=2))
     if payload["overall_status"] == "NO_USABLE_DATA":
         raise SystemExit(1)
 
