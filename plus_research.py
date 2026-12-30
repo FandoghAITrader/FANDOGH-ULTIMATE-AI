@@ -407,6 +407,7 @@ def apply_funding_to_trade(
     entry_time_ms,
     exit_time_ms,
     quantity_units,
+    trading_rules,
 ):
     """Apply settled Toobit funding to a closed shadow trade.
 
@@ -443,6 +444,16 @@ def apply_funding_to_trade(
     }
     market = funding_history.get("market") if isinstance(funding_history, dict) else None
     symbol = expected_symbols.get(market)
+    if not isinstance(trading_rules, dict):
+        raise ValueError("verified Toobit contract trading rules are required")
+    multiplier = _number(trading_rules.get("contract_multiplier"))
+    if (
+        multiplier is None or multiplier <= 0
+        or trading_rules.get("market") != market
+        or trading_rules.get("symbol") != symbol
+        or trading_rules.get("instrument_type") != "USDT_PERPETUAL"
+    ):
+        raise ValueError("valid contract multiplier from matching Toobit perpetual rules is required")
     if (
         symbol is None
         or funding_history.get("symbol") != symbol
@@ -510,7 +521,7 @@ def apply_funding_to_trade(
                 f"exact Toobit mark price missing for funding settlement {settle_time}"
             )
         # Positive rates charge longs and credit shorts; negative rates reverse.
-        signed_cost = mark * quantity * rate * (1.0 if side == "LONG" else -1.0)
+        signed_cost = mark * quantity * multiplier * rate * (1.0 if side == "LONG" else -1.0)
         total_cost += signed_cost
         events.append({
             "settle_time": settle_time,
@@ -528,6 +539,7 @@ def apply_funding_to_trade(
         "funding_source": funding_history["source"],
         "funding_events": events,
         "funding_event_count": len(events),
+        "contract_multiplier": multiplier,
         "funding_cost_quote": total_cost,
         "funding_r": funding_r,
         "net_r_after_funding": net_r - funding_r,
