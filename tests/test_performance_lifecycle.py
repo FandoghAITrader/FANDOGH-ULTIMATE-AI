@@ -391,7 +391,6 @@ class PerformanceLifecycleTests(unittest.TestCase):
     def test_entry_candle_stop_overlap_is_not_silently_skipped(self):
         created_ms = PerformanceEngine.timestamp_ms(self.record["created_at"])
         candle_time = created_ms - 30_000
-        self.record["created_at"] = PerformanceEngine.now.__func__(self.engine) if False else self.record["created_at"]
         self.engine.save()
         events = self.engine.evaluate_open_signals(
             market="BTC/USD",
