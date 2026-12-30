@@ -2,7 +2,7 @@ import unittest
 
 import pandas as pd
 
-from plus_research import apply_funding_to_trade, build_verified_snapshot, evaluate_filters, shadow_sweep_fvg
+from unittest.mock import patch\n\nfrom plus_research import (\n    apply_funding_to_trade, build_verified_snapshot, evaluate_filters,\n    fetch_historical_research_snapshot, shadow_sweep_fvg,\n)
 
 
 TOOBIT_CONTEXT = {
@@ -336,5 +336,49 @@ class FundingAdjustmentTests(unittest.TestCase):
 
 
 
-if __name__ == "__main__":
+
+
+class HistoricalResearchSnapshotTests(unittest.TestCase):
+    def test_builds_snapshot_from_complete_historical_perpetual_data(self):
+        candles = base_frame(260)
+        candles["time"] = [1_800_000_000_000 + i * 900_000 for i in range(260)]
+        rules = {
+            "market": "BTC/USD",
+            "symbol": "BTC-SWAP-USDT",
+            "instrument_type": "USDT_PERPETUAL",
+            "contract_multiplier": 1.0,
+        }
+        with patch("market_data.fetch_market_rules", return_value=rules), patch(
+            "market_data.fetch_historical_toobit", return_value=candles
+        ) as fetch:
+            result = fetch_historical_research_snapshot(
+                "BTC/USD", "15m", 1_800_000_000_000,
+                1_800_000_000_000 + 260 * 900_000,
+            )
+        fetch.assert_called_once()
+        self.assertEqual(result["market_context"]["data_source"], "TOOBIT_PERPETUAL")
+        self.assertEqual(result["market_context"]["source_symbol"], "BTC-SWAP-USDT")
+        self.assertEqual(result["mode"], "PAPER_RESEARCH_ONLY")
+        self.assertEqual(result["decision_effect"], "NONE")
+        self.assertEqual(len(result["candles"]), 260)
+
+    def test_rejects_spot_or_mismatched_contract_rules(self):
+        rules = {
+            "market": "BTC/USD",
+            "symbol": "BTCUSDT",
+            "instrument_type": "SPOT",
+        }
+        with patch("market_data.fetch_market_rules", return_value=rules):
+            with self.assertRaises(ValueError):
+                fetch_historical_research_snapshot(
+                    "BTC/USD", "15m", 1_800_000_000_000,
+                    1_800_000_900_000,
+                )
+
+    def test_rejects_invalid_historical_range_before_network(self):
+        with self.assertRaises(ValueError):
+            fetch_historical_research_snapshot(
+                "BTC/USD", "15m", 1000, 1000
+            )
+\n\nif __name__ == "__main__":
     unittest.main(verbosity=2)
