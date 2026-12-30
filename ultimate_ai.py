@@ -2947,6 +2947,15 @@ class UltimateAI:
                                         regime_candles, regime_indicators
                                     )
                                 )
+                            except ValueError as exc:
+                                # Insufficient closed candles are a normal
+                                # warm-up/data-coverage condition, not an
+                                # unexpected application crash. Keep the
+                                # timeframe unavailable and surface it clearly.
+                                logger.warning(
+                                    "%s %s regime snapshot unavailable: %s",
+                                    market, regime_timeframe, exc,
+                                )
                             except Exception:
                                 logger.exception(
                                     "%s %s regime snapshot failed",
