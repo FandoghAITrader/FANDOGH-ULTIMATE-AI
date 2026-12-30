@@ -177,6 +177,29 @@ class EncryptedStateRegressionTests(unittest.TestCase):
             ["encrypted", "opportunities.json", "performance.json", "report_state.json"],
         )
 
+    def test_restore_preserves_backup_when_directory_fsync_fails_during_rollback(self):
+        encrypted_directory = self.root / "encrypted"
+        self.encrypt_valid_state(encrypted_directory)
+
+        original_performance = b'[{"id": 31}]'
+        original_report_state = b'{"previous": "durable"}'
+        Path("performance.json").write_bytes(original_performance)
+        Path("report_state.json").write_bytes(original_report_state)
+
+        with patch(
+            "state_store.fsync_directory",
+            side_effect=[None, OSError(5, "simulated post-replace fsync failure"),
+                         OSError(5, "simulated rollback fsync failure")],
+        ):
+            with patch.dict(os.environ, {state_store.KEY_ENV: self.key.decode("ascii")}):
+                with self.assertRaisesRegex(RuntimeError, "recovery backups were preserved"):
+                    state_store.restore_state(encrypted_directory)
+
+        self.assertEqual(Path("performance.json").read_bytes(), original_performance)
+        backups = list(self.root.glob("performance.json.*.backup"))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(backups[0].read_bytes(), original_performance)
+
     def test_restore_preserves_backup_when_rollback_fails(self):
         encrypted_directory = self.root / "encrypted"
         self.encrypt_valid_state(encrypted_directory)
