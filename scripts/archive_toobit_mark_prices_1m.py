@@ -79,13 +79,19 @@ def normalize_rows(rows, symbol, now_ms):
         # Never persist an unfinished mark-price candle.
         if timestamp + INTERVAL_MS > now_ms:
             continue
-        normalized[timestamp] = {
+        candle = {
             "time": timestamp,
             "open": format(open_price, ".15g"),
             "high": format(high, ".15g"),
             "low": format(low, ".15g"),
             "close": format(close, ".15g"),
         }
+        previous = normalized.get(timestamp)
+        if previous is not None and previous != candle:
+            raise ValueError(
+                f"Conflicting Toobit mark-price rows at identical timestamp: {timestamp}"
+            )
+        normalized[timestamp] = candle
     return [normalized[key] for key in sorted(normalized)]
 
 
