@@ -143,7 +143,7 @@ jobs:
 
       - name: XAU/USD walk-forward with verified funding
         id: xau
-        if: always()
+        if: \${{ always() && steps.assumptions.outcome == 'success' }}
         continue-on-error: true
         env:
           FEE_RATE: ${{ inputs.fee_rate }}
