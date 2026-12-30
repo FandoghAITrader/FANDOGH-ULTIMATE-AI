@@ -59,6 +59,39 @@ class ToobitOrderBookArchiveTests(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertEqual(sleeps, [1.0])
 
+
+    def test_fetch_uses_bounded_connect_and_read_timeouts(self):
+        calls = []
+        success = __import__("requests").Response()
+        success.status_code = 200
+        success._content = json.dumps(self.payload).encode("utf-8")
+        class FakeSession:
+            def get(self, *args, **kwargs):
+                calls.append(kwargs)
+                return success
+        fetch_snapshot(FakeSession(), self.market, self.symbol, self.now)
+        self.assertEqual(calls[0]["timeout"], (3.05, 5.0))
+
+    def test_retry_after_is_capped_to_fit_collector_runtime_budget(self):
+        import requests
+        calls, sleeps = [], []
+        transient = requests.Response()
+        transient.status_code = 429
+        transient.headers["Retry-After"] = "120"
+        transient._content = b'{"error":"rate limited"}'
+        success = requests.Response()
+        success.status_code = 200
+        success._content = json.dumps(self.payload).encode("utf-8")
+        class FakeSession:
+            def get(self, *args, **kwargs):
+                calls.append(kwargs)
+                return transient if len(calls) == 1 else success
+        fetch_snapshot(
+            FakeSession(), self.market, self.symbol, self.now,
+            max_attempts=3, sleep_fn=sleeps.append,
+        )
+        self.assertEqual(sleeps, [3.0])
+
     def test_fetch_does_not_retry_permanent_http_error(self):
         import requests
         calls, sleeps = [], []
