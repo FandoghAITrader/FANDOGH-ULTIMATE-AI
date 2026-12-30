@@ -34,8 +34,37 @@ def walk_forward_replay(
         or warmup_rows < 30
     ):
         raise ValueError("warmup_rows must be an integer of at least 30")
-    if "time" not in candles.columns:
-        raise ValueError("timestamped candles are required for walk-forward replay")
+    if market not in ("BTC/USD", "XAU/USD"):
+        raise ValueError("unsupported research market")
+    if not isinstance(market_context, dict):
+        raise ValueError("verified perpetual market context is required")
+    expected_symbol = {"BTC/USD": "BTC-SWAP-USDT", "XAU/USD": "XAU-SWAP-USDT"}[market]
+    if (
+        market_context.get("status") != "OK"
+        or market_context.get("data_source") != "TOOBIT_PERPETUAL"
+        or market_context.get("source_symbol") != expected_symbol
+        or market_context.get("instrument_type") != "USDT_PERPETUAL"
+    ):
+        raise ValueError("walk-forward requires the matching Toobit USDT perpetual context")
+    if isinstance(fee_rate, bool) or not isinstance(fee_rate, (int, float)) or not math.isfinite(fee_rate) or not 0 <= fee_rate < 0.05:
+        raise ValueError("fee_rate must be finite and in [0, 0.05)")
+    if isinstance(slippage_bps, bool) or not isinstance(slippage_bps, (int, float)) or not math.isfinite(slippage_bps) or not 0 <= slippage_bps <= 500:
+        raise ValueError("slippage_bps must be finite and in [0, 500]")
+    required_ohlcv = ["time", "open", "high", "low", "close", "volume"]
+    if any(column not in candles.columns for column in required_ohlcv):
+        raise ValueError("walk-forward replay requires complete OHLCV columns")
+    numeric = candles[required_ohlcv].apply(pd.to_numeric, errors="coerce")
+    prices = numeric[["open", "high", "low", "close"]]
+    if (
+        numeric.isna().any().any()
+        or not prices.map(lambda column: column.map(math.isfinite)).all().all()
+        or not numeric["volume"].map(math.isfinite).all()
+        or (prices <= 0).any().any()
+        or (numeric["volume"] < 0).any()
+        or (numeric["high"] < numeric[["open", "close", "low"]].max(axis=1)).any()
+        or (numeric["low"] > numeric[["open", "close", "high"]].min(axis=1)).any()
+    ):
+        raise ValueError("OHLCV values must be finite and internally consistent")
     times = pd.to_numeric(candles["time"], errors="coerce")
     if (
         times.isna().any()
@@ -49,9 +78,6 @@ def walk_forward_replay(
     if available < folds:
         raise ValueError("not enough out-of-sample candles for the requested fold count")
 
-    required_ohlcv = ["time", "open", "high", "low", "close", "volume"]
-    if any(column not in candles.columns for column in required_ohlcv):
-        raise ValueError("walk-forward replay requires complete OHLCV columns")
     fingerprint_frame = candles[required_ohlcv].copy()
     fingerprint_payload = fingerprint_frame.to_json(
         orient="split", date_format="iso", double_precision=15,
