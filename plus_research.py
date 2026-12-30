@@ -406,7 +406,7 @@ def apply_funding_to_trade(
     mark_price_history,
     entry_time_ms,
     exit_time_ms,
-    quantity_units,
+    quantity_contracts,
     trading_rules,
 ):
     """Apply settled Toobit funding to a closed shadow trade.
@@ -425,7 +425,7 @@ def apply_funding_to_trade(
     entry = _number(trade.get("entry"))
     stop = _number(trade.get("stop"))
     net_r = _number(trade.get("net_r"))
-    quantity = _number(quantity_units)
+    quantity = _number(quantity_contracts)
     if (
         entry is None or stop is None or net_r is None or quantity is None
         or entry <= 0 or stop <= 0 or quantity <= 0 or entry == stop
@@ -452,6 +452,8 @@ def apply_funding_to_trade(
         or trading_rules.get("market") != market
         or trading_rules.get("symbol") != symbol
         or trading_rules.get("instrument_type") != "USDT_PERPETUAL"
+        or trading_rules.get("quantity_unit") != "CONTRACTS"
+        or trading_rules.get("lot_size_unit") != "BASE_ASSET"
     ):
         raise ValueError("valid contract multiplier from matching Toobit perpetual rules is required")
     if (
@@ -530,7 +532,7 @@ def apply_funding_to_trade(
             "signed_cost_quote": signed_cost,
         })
 
-    initial_risk_quote = abs(entry - stop) * quantity
+    initial_risk_quote = abs(entry - stop) * quantity * multiplier
     if initial_risk_quote <= 0 or not math.isfinite(total_cost):
         raise ValueError("invalid funding-adjusted risk calculation")
     funding_r = total_cost / initial_risk_quote
