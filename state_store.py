@@ -143,6 +143,7 @@ def transactional_write_files(payloads):
                     # Restore from a copy so the recovery backup remains
                     # available if the replacement or directory fsync fails.
                     atomic_write(destination, backup.read_bytes())
+                    backup.unlink(missing_ok=True)
                     backups[destination] = None
             except OSError as rollback_exc:
                 rollback_errors.append(
