@@ -54,6 +54,7 @@ jobs:
         run: python scripts/run_toobit_history_archive.py
 
       - name: Commit successful feed rows with bounded non-force retry
+        id: publish
         if: always()
         run: |
           set -euo pipefail
