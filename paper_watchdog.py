@@ -166,7 +166,7 @@ def main():
         print(f"PAPER schedule healthy: {health.get('reason')}")
         if output_path:
             with open(output_path, "a", encoding="utf-8") as output:
-                output.write("alert=false\\n")
+                output.write("alert=false\n")
         return
 
     alert_key = health["alert_key"]
@@ -174,7 +174,7 @@ def main():
         print(f"Watchdog alert already sent for this stale window: {alert_key}")
         if output_path:
             with open(output_path, "a", encoding="utf-8") as output:
-                output.write("alert=false\\n")
+                output.write("alert=false\n")
         return
 
     age_minutes = (
@@ -183,21 +183,21 @@ def main():
     )
     last_success = health.get("last_success_at") or "no successful scheduled run found"
     message = (
-        "🚨 FANDOGH ULTIMATE AI — PAPER WATCHDOG\\n"
-        "The scheduled analysis cycle is overdue.\\n"
-        f"Last successful scheduled run: {last_success}\\n"
-        f"Elapsed: {age_minutes}\\n"
+        "🚨 FANDOGH ULTIMATE AI — PAPER WATCHDOG\n"
+        "The scheduled analysis cycle is overdue.\n"
+        f"Last successful scheduled run: {last_success}\n"
+        f"Elapsed: {age_minutes}\n"
         "No trade was placed by this watchdog. Check GitHub Actions."
     )
     send_telegram_alert(telegram_token, chat_id, message)
 
     marker_path = ".paper-watchdog-alert"
     with open(marker_path, "w", encoding="utf-8") as marker:
-        marker.write(alert_key + "\\n")
+        marker.write(alert_key + "\n")
     if output_path:
         with open(output_path, "a", encoding="utf-8") as output:
-            output.write("alert=true\\n")
-            output.write(f"artifact_name={alert_key}\\n")
+            output.write("alert=true\n")
+            output.write(f"artifact_name={alert_key}\n")
     print(f"Sent one watchdog alert for stale scheduled cycle: {alert_key}")
 
 
