@@ -4,11 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       fee_rate:
-        description: "Toobit taker/maker fee rate per side as decimal (for example, 0.0006)"
+        description: "Toobit taker/maker fee rate per side as decimal (for example, 0.0008)"
         required: true
         type: string
       slippage_bps:
-        description: "Assumed slippage per side in basis points (must be explicitly chosen)"
+        description: "Assumed slippage per side in basis points (enter 1 or 1 bps)"
         required: true
         type: string
       timeframe:
@@ -58,6 +58,19 @@ jobs:
           SLIPPAGE_BPS: ${{ inputs.slippage_bps }}
           TIMEFRAME: ${{ inputs.timeframe }}
         run: |
+          # Accept either a plain number (1) or an explicit unit suffix (1 bps).
+          SLIPPAGE_BPS="$(python -c '
+          import math, re, sys
+          value = sys.argv[1].strip().lower()
+          match = re.fullmatch(r"([0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)\\s*(?:bps)?", value)
+          if not match:
+              raise SystemExit("slippage-bps must be a number optionally followed by bps, e.g. 1 or 1 bps")
+          number = float(match.group(1))
+          if not math.isfinite(number) or not 0 <= number <= 500:
+              raise SystemExit("slippage-bps must be finite and between 0 and 500")
+          print(number)
+          ' "$SLIPPAGE_BPS")"
+
           python -u plus_shadow_cycle.py \
             --fee-rate "$FEE_RATE" \
             --slippage-bps "$SLIPPAGE_BPS" \
