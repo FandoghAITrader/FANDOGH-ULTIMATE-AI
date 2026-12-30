@@ -37,6 +37,27 @@ class LatestMarketPriceFreshnessTests(unittest.TestCase):
         self.assertEqual(price, 100.0)
         self.assertEqual(candle_time, self.NOW_MS - 1_500_000)
 
+    def test_market_aware_price_reporting_requires_exact_perpetual_identity(self):
+        item = self.item(age_minutes=10)
+        item.update({
+            "data_source": "TOOBIT_PERPETUAL",
+            "source_symbol": "BTC-SWAP-USDT",
+            "trading_rules": {
+                "symbol": "BTC-SWAP-USDT",
+                "instrument_type": "USDT_PERPETUAL",
+                "contract_multiplier": 0.001,
+            },
+        })
+        self.assertEqual(
+            latest_market_price(item, self.Bot(), now_ms=self.NOW_MS, market="BTC/USD")[0],
+            100.0,
+        )
+        item["data_source"] = "TOOBIT_SPOT"
+        self.assertEqual(
+            latest_market_price(item, self.Bot(), now_ms=self.NOW_MS, market="BTC/USD"),
+            (None, None),
+        )
+
     def test_stale_candle_is_not_reportable_even_if_status_says_ok(self):
         item = self.item(age_minutes=21)
         self.assertEqual(
