@@ -1,10 +1,11 @@
 import json
+import os
 import tempfile
 import unittest
 from unittest.mock import patch
 from pathlib import Path
 
-from scripts.archive_toobit_orderbook import append_snapshot, normalize_snapshot, collect_snapshots, fetch_snapshot
+from scripts.archive_toobit_orderbook import append_snapshot, normalize_snapshot, collect_snapshots, fetch_snapshot, main
 
 
 class ToobitOrderBookArchiveTests(unittest.TestCase):
@@ -13,6 +14,45 @@ class ToobitOrderBookArchiveTests(unittest.TestCase):
         content = workflow.read_text(encoding="utf-8")
         self.assertIn('cron: "1-59/5 * * * *"', content)
         self.assertNotIn('cron: "*/5 * * * *"', content)
+
+    def test_workflow_uploads_run_diagnostics_even_after_collection_step(self):
+        workflow = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "archive-toobit-orderbook.yml"
+        content = workflow.read_text(encoding="utf-8")
+        self.assertIn("Upload per-run collection diagnostics", content)
+        self.assertIn("if: always()", content)
+        self.assertIn("path: orderbook_collection_run.json", content)
+
+    def test_main_writes_run_metadata_and_snapshot_timestamps(self):
+        sample = {
+            "market": "BTC/USD",
+            "symbol": "BTC-SWAP-USDT",
+            "timestamp_utc": "2026-12-30T16:20:00+00:00",
+            "sample_index": 1,
+            "status": "ARCHIVED",
+        }
+        original_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as directory:
+            try:
+                os.chdir(directory)
+                with patch.dict(os.environ, {
+                    "GITHUB_RUN_ID": "12345",
+                    "GITHUB_RUN_ATTEMPT": "2",
+                    "GITHUB_EVENT_NAME": "schedule",
+                    "GITHUB_WORKFLOW_REF": "owner/repo/.github/workflows/archive.yml@refs/heads/main",
+                    "GITHUB_SHA": "abc123",
+                }), patch("scripts.archive_toobit_orderbook.collect_snapshots", return_value=([sample], [])):
+                    main()
+                report = json.loads(Path("orderbook_collection_run.json").read_text(encoding="utf-8"))
+                self.assertEqual(report["run_id"], "12345")
+                self.assertEqual(report["run_attempt"], "2")
+                self.assertEqual(report["event_name"], "schedule")
+                self.assertEqual(report["head_sha"], "abc123")
+                self.assertLessEqual(report["collector_started_at"], report["collector_finished_at"])
+                self.assertEqual(report["results"], [sample])
+                self.assertEqual(report["errors"], [])
+                self.assertTrue(report["read_only"])
+            finally:
+                os.chdir(original_cwd)
 
     def setUp(self):
         self.now = 2_000_000_000_000
