@@ -308,6 +308,8 @@ class FundingAdjustmentTests(unittest.TestCase):
             "symbol": "BTC-SWAP-USDT",
             "instrument_type": "USDT_PERPETUAL",
             "contract_multiplier": multiplier,
+            "quantity_unit": "CONTRACTS",
+            "lot_size_unit": "BASE_ASSET",
         }
 
     def test_positive_funding_charges_long_and_credits_short(self):
@@ -337,7 +339,7 @@ class FundingAdjustmentTests(unittest.TestCase):
             1000, 3000, 1.0, self._rules(multiplier=10.0),
         )
         self.assertAlmostEqual(result["funding_cost_quote"], 1.0)
-        self.assertAlmostEqual(result["funding_r"], 0.1)
+        self.assertAlmostEqual(result["funding_r"], 0.01)
         self.assertEqual(result["contract_multiplier"], 10.0)
 
     def test_rejects_mismatched_or_missing_contract_multiplier(self):
