@@ -2,7 +2,7 @@ import unittest
 
 import pandas as pd
 
-from plus_research import build_verified_snapshot, evaluate_filters, shadow_sweep_fvg
+from plus_research import apply_funding_to_trade, build_verified_snapshot, evaluate_filters, shadow_sweep_fvg
 
 
 TOOBIT_CONTEXT = {
@@ -189,6 +189,133 @@ class VerifiedSnapshotTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_verified_snapshot("BTC/USD", feed, now_ms=now_ms)
 
+
+
+
+class StrategyCoverageTests(unittest.TestCase):
+    def test_real_downtrend_confirms_short_ema_filter(self):
+        data = base_frame()
+        close = [200.0 - index * 0.3 for index in range(len(data))]
+        data["close"] = close
+        data["open"] = close
+        data["high"] = [value + 0.5 for value in close]
+        data["low"] = [value - 0.5 for value in close]
+        short = evaluate_filters(data, "SHORT", "BTC/USD", TOOBIT_CONTEXT)
+        long = evaluate_filters(data, "LONG", "BTC/USD", TOOBIT_CONTEXT)
+        self.assertTrue(short["flags"]["ema_trend"])
+        self.assertFalse(long["flags"]["ema_trend"])
+        self.assertLess(short["metrics"]["ema50"], short["metrics"]["ema200"])
+
+    def test_xau_perpetual_context_is_accepted(self):
+        context = dict(
+            TOOBIT_CONTEXT,
+            source_symbol="XAU-SWAP-USDT",
+        )
+        result = evaluate_filters(base_frame(), "LONG", "XAU/USD", context)
+        self.assertEqual(result["status"], "OK")
+
+    def test_short_sweep_fvg_enters_next_open_and_hits_target(self):
+        data = base_frame(40)
+        # Sweep above the previous 20-bar high and reclaim below it.
+        data.loc[26, ["open", "high", "low", "close"]] = [100.2, 103.0, 100.0, 100.3]
+        # Bearish FVG on signal bar 30: high < low two candles earlier.
+        data.loc[28, ["open", "high", "low", "close"]] = [100.0, 100.5, 99.5, 100.0]
+        data.loc[30, ["open", "high", "low", "close"]] = [98.3, 98.5, 98.0, 98.2]
+        data.loc[31, ["open", "high", "low", "close"]] = [98.0, 98.2, 97.8, 98.0]
+        data.loc[32, ["open", "high", "low", "close"]] = [97.5, 98.0, 87.0, 88.0]
+        result = shadow_sweep_fvg(
+            data, market="BTC/USD", market_context=TOOBIT_CONTEXT,
+            fee_rate=0.0, slippage_bps=0.0,
+        )
+        self.assertEqual(result["summary"]["closed_trades"], 1)
+        trade = result["trades"][0]
+        self.assertEqual(trade["side"], "SHORT")
+        self.assertEqual(trade["entry_index"], 31)
+        self.assertEqual(trade["exit_reason"], "TARGET")
+        self.assertEqual(trade["net_r"], 2.0)
+
+    def test_no_sweep_means_no_shadow_trade(self):
+        result = shadow_sweep_fvg(
+            base_frame(40), market="BTC/USD", market_context=TOOBIT_CONTEXT,
+            fee_rate=0.0, slippage_bps=0.0,
+        )
+        self.assertEqual(result["summary"]["total_signals_traded"], 0)
+
+    def test_fee_and_slippage_reduce_net_r(self):
+        data = base_frame(40)
+        data.loc[26, ["open", "high", "low", "close"]] = [99.5, 100.0, 98.0, 99.8]
+        data.loc[30, ["open", "high", "low", "close"]] = [102.5, 103.0, 102.0, 102.8]
+        data.loc[31, ["open", "high", "low", "close"]] = [103.0, 104.0, 102.5, 103.5]
+        data.loc[32, ["open", "high", "low", "close"]] = [103.5, 114.0, 103.0, 113.0]
+        free = shadow_sweep_fvg(
+            data, market="BTC/USD", market_context=TOOBIT_CONTEXT,
+            fee_rate=0.0, slippage_bps=0.0,
+        )
+        charged = shadow_sweep_fvg(
+            data, market="BTC/USD", market_context=TOOBIT_CONTEXT,
+            fee_rate=0.001, slippage_bps=10.0,
+        )
+        self.assertLess(charged["trades"][0]["net_r"], free["trades"][0]["net_r"])
+        self.assertGreater(charged["trades"][0]["estimated_cost_r"], 0)
+
+
+class FundingAdjustmentTests(unittest.TestCase):
+    def _history(self, rate=0.001):
+        return {
+            "market": "BTC/USD",
+            "symbol": "BTC-SWAP-USDT",
+            "source": "TOOBIT_PUBLIC_HISTORICAL_FUNDING_RATE",
+            "pagination_complete": True,
+            "records": [{
+                "id": 77,
+                "symbol": "BTC-SWAP-USDT",
+                "settle_time": 2000,
+                "settle_rate": rate,
+                "source": "TOOBIT_HISTORY_FUNDING_RATE",
+            }],
+        }
+
+    def _trade(self, side="LONG"):
+        return {
+            "status": "CLOSED",
+            "side": side,
+            "entry": 110.0,
+            "stop": 100.0,
+            "net_r": 1.5,
+        }
+
+    def test_positive_funding_charges_long_and_credits_short(self):
+        long = apply_funding_to_trade(
+            self._trade("LONG"), self._history(0.001), {2000: 100.0},
+            1000, 3000, 1.0,
+        )
+        short = apply_funding_to_trade(
+            self._trade("SHORT"), self._history(0.001), {2000: 100.0},
+            1000, 3000, 1.0,
+        )
+        self.assertAlmostEqual(long["funding_cost_quote"], 0.1)
+        self.assertAlmostEqual(short["funding_cost_quote"], -0.1)
+        self.assertAlmostEqual(long["net_r_after_funding"], 1.49)
+        self.assertAlmostEqual(short["net_r_after_funding"], 1.51)
+
+    def test_negative_funding_reverses_cashflow(self):
+        result = apply_funding_to_trade(
+            self._trade("LONG"), self._history(-0.001), {2000: 100.0},
+            1000, 3000, 1.0,
+        )
+        self.assertAlmostEqual(result["funding_cost_quote"], -0.1)
+
+    def test_missing_exact_mark_or_incomplete_funding_fails_closed(self):
+        with self.assertRaises(ValueError):
+            apply_funding_to_trade(
+                self._trade(), self._history(), {}, 1000, 3000, 1.0,
+            )
+        history = self._history()
+        history["pagination_complete"] = False
+        with self.assertRaises(ValueError):
+            apply_funding_to_trade(
+                self._trade(), history, {2000: 100.0}, 1000, 3000, 1.0,
+            )
 
 
 
