@@ -306,6 +306,48 @@ class RunCycleDispatchTests(unittest.TestCase):
         self.assertIn("RANKED_DUPLICATE_BLOCKED_WATCH_ONLY", statuses)
         self.assertNotIn("WATCH_ONLY_SENT", statuses)
 
+    def test_opportunity_audit_exception_does_not_block_paper_signal_analysis(self):
+        capture = Mock(side_effect=RuntimeError("simulated audit failure"))
+        self.bot.opportunity_audit = SimpleNamespace(
+            capture_forward_candles=capture
+        )
+        candidate = {
+            "market": "BTC/USD",
+            "signal": "LONG",
+            "quality_score": 90.0,
+            "timeframe": "4h",
+        }
+        self.bot.analyze_market.side_effect = [candidate, None, None, None]
+
+        run_cycle.run_cycle()
+
+        self.assertEqual(self.bot.analyze_market.call_count, 4)
+        self.bot.register_and_send.assert_called_once_with(candidate)
+        self.assertEqual(capture.call_count, 4)
+        self.bot.performance.save.assert_called_once()
+        self.bot.telegram.close.assert_called_once()
+
+    def test_invalid_opportunity_audit_result_does_not_block_paper_analysis(self):
+        capture = Mock(return_value=None)
+        self.bot.opportunity_audit = SimpleNamespace(
+            capture_forward_candles=capture
+        )
+        candidate = {
+            "market": "XAU/USD",
+            "signal": "SHORT",
+            "quality_score": 92.0,
+            "timeframe": "4h",
+        }
+        self.bot.analyze_market.side_effect = [None, None, candidate, None]
+
+        run_cycle.run_cycle()
+
+        self.assertEqual(self.bot.analyze_market.call_count, 4)
+        self.bot.register_and_send.assert_called_once_with(candidate)
+        self.assertEqual(capture.call_count, 4)
+        self.bot.performance.save.assert_called_once()
+        self.bot.telegram.close.assert_called_once()
+
     def test_verified_perpetual_quote_context_is_forwarded_to_all_lifecycle_checks(self):
         run_cycle.run_cycle()
         calls = self.bot.evaluate_market_performance.call_args_list
