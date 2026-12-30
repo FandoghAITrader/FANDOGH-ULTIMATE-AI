@@ -75,16 +75,23 @@ class ToobitHistoryArchiveTests(unittest.TestCase):
                 "time": base + interval, "open": "11", "high": "13",
                 "low": "10", "close": "12", "volume": "6",
             }
-            with patch("scripts.archive_toobit_history.fetch_history", return_value=[next_candle]):
+            following_candle = {
+                "time": base + 2 * interval, "open": "12", "high": "14",
+                "low": "11", "close": "13", "volume": "7",
+            }
+            with patch(
+                "scripts.archive_toobit_history.fetch_history",
+                return_value=[next_candle, following_candle],
+            ):
                 result = collect_feed(
                     FakeSession([]), root, "BTC_USDT_PERPETUAL",
                     "BTC-SWAP-USDT", "1m", base + 3 * interval,
                 )
             self.assertEqual(result["status"], "ARCHIVED")
-            self.assertEqual(result["downloaded"], 1)
+            self.assertEqual(result["downloaded"], 2)
             self.assertEqual(
                 latest_archived_timestamp(root, "BTC_USDT_PERPETUAL", "1m"),
-                base + interval,
+                base + 2 * interval,
             )
 
     def test_normalize_rejects_invalid_ohlc(self):
