@@ -11,6 +11,19 @@ class UltimateAIMarketIsolationTests(unittest.TestCase):
         self.bot = UltimateAI.__new__(UltimateAI)
         self.bot.telegram = Mock()
         self.bot.performance = Mock()
+        self.bot.performance.records_snapshot.return_value = []
+        self.bot.global_macro_monitor = Mock()
+        self.bot.global_macro_monitor.assess.return_value = {
+            "status": "NORMAL", "risk_multiplier": 1.0,
+            "events": [], "successful_sources": ["TEST"],
+            "failed_sources": [], "mode": "PAPER_ONLY",
+        }
+        self.bot.global_crisis_monitor = Mock()
+        self.bot.global_crisis_monitor.assess.return_value = {
+            "status": "NORMAL", "risk_multiplier": 1.0,
+            "events": [], "successful_sources": ["TEST"],
+            "failed_sources": [], "mode": "PAPER_ONLY",
+        }
         self.bot.deliver_pending_notifications = Mock()
         self.bot.normalize_candles = Mock(side_effect=lambda candles: candles)
         self.bot.evaluate_market_performance = Mock()
