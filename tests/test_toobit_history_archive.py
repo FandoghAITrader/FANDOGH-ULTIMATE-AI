@@ -49,6 +49,15 @@ class ToobitHistoryArchiveTests(unittest.TestCase):
         result = normalize_rows(rows, "5m", base + interval)
         self.assertEqual([row["time"] for row in result], [base - interval, base])
 
+    def test_normalize_rejects_conflicting_duplicate_timestamp_rows(self):
+        base = 1_800_000_000_000
+        rows = [
+            [base, "10", "12", "9", "11", "5"],
+            [base, "10", "12", "9", "10.5", "5"],
+        ]
+        with self.assertRaisesRegex(ValueError, "Conflicting Toobit OHLCV rows"):
+            normalize_rows(rows, "5m", base + 300_000)
+
     def test_one_minute_perpetual_ohlcv_is_supported_and_open_candle_is_discarded(self):
         interval = 60_000
         base = 1_800_000_000_000
