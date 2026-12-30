@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 
-from paper_watchdog import artifact_exists, evaluate_schedule_health
+from paper_watchdog import artifact_exists, evaluate_schedule_health, evaluate_monitored_workflows
 
 
 class PaperWatchdogTests(unittest.TestCase):
@@ -43,6 +43,32 @@ class PaperWatchdogTests(unittest.TestCase):
         with patch("paper_watchdog._request_json", return_value={"unexpected": []}):
             with self.assertRaises(RuntimeError):
                 artifact_exists("owner/repo", "token", "target-alert")
+
+    def test_orderbook_stale_is_not_masked_by_healthy_candle_archive(self):
+        healthy = [{"id": 101, "event": "schedule", "status": "completed",
+                    "conclusion": "success",
+                    "created_at": (self.now - timedelta(minutes=5)).isoformat()}]
+        stale = [{"id": 99, "event": "schedule", "status": "completed",
+                  "conclusion": "success",
+                  "created_at": (self.now - timedelta(minutes=40)).isoformat()}]
+        result = evaluate_monitored_workflows({
+            "Toobit Order Book archive": stale,
+            "Toobit candle/mark archive": healthy,
+        }, now=self.now)
+        self.assertTrue(result["stale"])
+        self.assertIn("Toobit Order Book archive", result["stale_workflows"])
+        self.assertNotIn("Toobit candle/mark archive", result["stale_workflows"])
+
+    def test_all_monitored_workflows_healthy(self):
+        recent = [{"id": 102, "event": "schedule", "status": "completed",
+                   "conclusion": "success",
+                   "created_at": (self.now - timedelta(minutes=3)).isoformat()}]
+        result = evaluate_monitored_workflows({
+            "PAPER analysis": recent,
+            "Toobit Order Book archive": recent,
+            "Toobit candle/mark archive": recent,
+        }, now=self.now)
+        self.assertFalse(result["stale"])
 
     def test_recent_success_is_healthy(self):
         runs = [{
