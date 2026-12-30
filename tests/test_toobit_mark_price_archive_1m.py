@@ -65,6 +65,14 @@ class ToobitMarkPriceArchiveTests(unittest.TestCase):
             [self.base, self.base + INTERVAL_MS],
         )
 
+    def test_normalize_rejects_conflicting_duplicate_timestamp_rows(self):
+        rows = [
+            self.row(self.base),
+            self.row(self.base, close="100.5"),
+        ]
+        with self.assertRaisesRegex(ValueError, "Conflicting Toobit mark-price rows"):
+            normalize_rows(rows, self.symbol, self.base + INTERVAL_MS)
+
     def test_normalize_rejects_wrong_contract_symbol(self):
         row = self.row(self.base)
         row["symbol"] = "BTCUSDT"
