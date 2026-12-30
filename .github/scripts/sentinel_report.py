@@ -9,6 +9,7 @@ import urllib.error
 import urllib.request
 import zipfile
 from datetime import datetime, timezone
+from urllib.parse import urlparse
 
 ROOT = "https://api.github.com"
 WATCHED = {
@@ -45,7 +46,6 @@ def github_get(path: str, token: str):
     )
     with urllib.request.urlopen(request, timeout=20) as response:
         return json.loads(response.read().decode("utf-8"))
-
 
 
 def fetch_orderbook_quality_report(repository: str, run_id: int, token: str):
@@ -122,6 +122,7 @@ def apply_orderbook_quality(checks, report):
     )
     return checks
 
+
 def parse_time(value):
     if not value:
         return None
@@ -159,7 +160,13 @@ def build_checks(runs, now=None):
         status = "unknown"
         conclusion = latest.get("conclusion")
         if latest.get("status") == "completed":
-            status = "healthy" if conclusion == "success" else "failed"
+            if conclusion == "success":
+                status = "healthy"
+            elif conclusion in {"failure", "timed_out", "action_required", "startup_failure"}:
+                status = "failed"
+            elif conclusion in {"cancelled", "skipped", "neutral", "stale"}:
+                # A cancelled/skipped run is not proof of a component failure.
+                status = "degraded"
         elif latest.get("status") in {"queued", "in_progress"}:
             status = "degraded"
         checks.append({
@@ -178,6 +185,42 @@ def build_checks(runs, now=None):
             "run_id": latest.get("id"),
         })
     return checks
+
+
+def build_incidents(checks):
+    """Create auditable incident records only for completed failed workflow checks.
+
+    Unknown and queued/in-progress checks remain health states, not incidents:
+    this avoids manufacturing failure incidents from missing or transient evidence.
+    """
+    incidents = []
+    for check in checks:
+        if not isinstance(check, dict) or check.get("status") != "failed":
+            continue
+        run_id = check.get("run_id")
+        if not isinstance(run_id, int) or isinstance(run_id, bool) or run_id <= 0:
+            continue
+        evidence_ref = check.get("evidence_ref")
+        parsed_evidence = urlparse(evidence_ref) if isinstance(evidence_ref, str) else None
+        expected_path = (
+            f"/{os.environ.get('GITHUB_REPOSITORY', '').strip('/')}/actions/runs/{run_id}"
+        )
+        if (
+            parsed_evidence is None
+            or parsed_evidence.scheme != "https"
+            or parsed_evidence.hostname != "github.com"
+            or parsed_evidence.path.rstrip("/") != expected_path
+        ):
+            continue
+        incidents.append({
+            "component": str(check.get("name") or "unknown")[:160],
+            "severity": str(check.get("severity") or "high")[:24],
+            "code": "workflow_failed",
+            "detail": str(check.get("detail") or "Completed workflow run failed")[:500],
+            "run_id": run_id,
+            "evidence_ref": evidence_ref[:1000],
+        })
+    return incidents
 
 
 def render_markdown(report):
@@ -235,7 +278,8 @@ def main():
             quality = None
         apply_orderbook_quality(checks, quality)
     from watchdog_supervisor import build_supervisor_report
-    report = build_supervisor_report(checks, [])
+    incidents = build_incidents(checks)
+    report = build_supervisor_report(checks, incidents)
     markdown = render_markdown(report)
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary_path:
@@ -246,6 +290,7 @@ def main():
         json.dump(report, handle, ensure_ascii=False, indent=2)
     print(markdown)
     print(f"Sentinel overall status: {report['health']['overall']}")
+    print(f"Sentinel incident count: {report['incident_count']}")
 
 
 if __name__ == "__main__":
