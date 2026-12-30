@@ -1,3 +1,4 @@
+import ast
 import unittest
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
@@ -13,10 +14,16 @@ class PaperWatchdogTests(unittest.TestCase):
         source = (Path(__file__).resolve().parents[1] / "paper_watchdog.py").read_text(
             encoding="utf-8"
         )
-        self.assertIn(String := 'output.write("alert=false\\n")', source)
-        self.assertNotIn('output.write("alert=false\\\\n")', source)
-        self.assertIn('"🚨 FANDOGH ULTIMATE AI — PAPER WATCHDOG\\n"', source)
-        self.assertNotIn('"🚨 FANDOGH ULTIMATE AI — PAPER WATCHDOG\\\\n"', source)
+        tree = ast.parse(source)
+        string_values = {
+            node.value
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Constant) and isinstance(node.value, str)
+        }
+        self.assertIn("alert=false\n", string_values)
+        self.assertNotIn(r"alert=false\n", string_values)
+        self.assertIn("🚨 FANDOGH ULTIMATE AI — PAPER WATCHDOG\n", string_values)
+        self.assertNotIn(r"🚨 FANDOGH ULTIMATE AI — PAPER WATCHDOG\n", string_values)
 
     def test_recent_success_is_healthy(self):
         runs = [{
