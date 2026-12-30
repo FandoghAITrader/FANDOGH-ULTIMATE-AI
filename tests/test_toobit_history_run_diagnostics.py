@@ -63,6 +63,13 @@ class ToobitHistoryDiagnosticsTests(unittest.TestCase):
             with patch.dict(os.environ, {"FANDOGH_MARK_PRICE_HISTORY_DIR": tmp}):
                 self.assertTrue(latest_archived_timestamp(self.feed("mark", "15m")).startswith("2026-12-30T"))
 
+
+    def test_empty_archive_cannot_report_successful_no_new_data(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.dict(os.environ, {"FANDOGH_HISTORY_DIR": tmp}):
+                with self.assertRaisesRegex(ValueError, "no timestamp rows"):
+                    latest_archived_timestamp(self.feed())
+
     def test_corrupt_candle_header_is_not_silently_skipped(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = self.write_archive(tmp, "candle", "1m", ("time", "open"),
