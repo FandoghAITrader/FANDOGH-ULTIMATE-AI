@@ -1,6 +1,9 @@
 name: FANDOGH Full Project Backup
 
 on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 1"
   push:
     branches:
       - "backup/full-project-snapshot-*"
@@ -24,6 +27,16 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - name: Scan tracked files and full Git history for secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.24.2 detect \
+            --source=/repo \
+            --log-opts="--all" \
+            --redact \
+            --exit-code=1
 
       - name: Build backup archive
         shell: bash
