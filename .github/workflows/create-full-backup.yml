@@ -73,6 +73,9 @@ jobs:
           subprocess.run(["tar", "--null", "-T", "/tmp/fandogh-files.list", "-czf", "backup/FANDOGH_ULTIMATE_AI_SOURCE.tar.gz"], check=True)
           subprocess.run(["git", "log", "-n", "500", "--date=iso-strict", "--pretty=format:%H %ad %s"], stdout=open("backup/RECENT_GIT_HISTORY.txt", "w"), check=True)
           PY
+          git bundle create backup/FANDOGH_ULTIMATE_AI_FULL_HISTORY.bundle --all
+          git bundle verify backup/FANDOGH_ULTIMATE_AI_FULL_HISTORY.bundle
+          git bundle list-heads backup/FANDOGH_ULTIMATE_AI_FULL_HISTORY.bundle > backup/GIT_BUNDLE_REFS.txt
           cd backup
           sha256sum FANDOGH_ULTIMATE_AI_SOURCE.tar.gz > SHA256SUMS.txt
           cd ..
