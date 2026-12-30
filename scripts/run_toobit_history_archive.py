@@ -52,7 +52,7 @@ def parse(record, kind):
     if status == "ERROR":
         message = str(record.get("error", "unspecified collector error"))
         symbol = next((item for item in SYMBOLS if item in message), None)
-        match = re.search(r"\\b(1m|5m|15m)\\b", message)
+        match = re.search(r"\b(1m|5m|15m)\\b", message)
         return {
             "feed": kind, "symbol": symbol,
             "interval": match.group(1) if match else None,
