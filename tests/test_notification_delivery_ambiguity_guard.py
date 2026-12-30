@@ -2,7 +2,7 @@ import json
 import os
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from performance_engine import PerformanceEngine
 from ultimate_ai import UltimateAI
@@ -32,6 +32,26 @@ class DeliveryAmbiguityGuardTests(unittest.TestCase):
         bot.performance = engine
         bot.telegram = Mock()
         return bot
+
+    def test_deferred_mode_does_not_send_pending_notifications(self):
+        bot = self.make_bot(self.engine)
+        with patch.dict(os.environ, {"PAPER_DEFER_TELEGRAM_DELIVERY": "1"}):
+            bot.deliver_pending_notifications()
+        bot.telegram.send_signal.assert_not_called()
+        self.assertEqual(self.engine.records[0]["notification_status"], "PENDING")
+
+    def test_claimed_notifications_can_be_delivered_after_checkpoint(self):
+        bot = self.make_bot(self.engine)
+        claimed = bot.claim_pending_notifications()
+        self.assertEqual(claimed["signals"], 1)
+        with open(self.path, "r", encoding="utf-8") as handle:
+            persisted = json.load(handle)
+        self.assertEqual(persisted[0]["notification_status"], "IN_FLIGHT")
+
+        delivered = bot.deliver_claimed_notifications()
+        self.assertEqual(delivered["signals"], 1)
+        bot.telegram.send_signal.assert_called_once()
+        self.assertEqual(self.engine.records[0]["notification_status"], "SENT")
 
     def test_claim_is_durable_before_signal_network_send(self):
         bot = self.make_bot(self.engine)

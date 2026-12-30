@@ -118,6 +118,9 @@ class ComponentPipelineIntegrationTests(unittest.TestCase):
             },
             "data_source": "TOOBIT_PERPETUAL",
             "source_symbol": "BTC-SWAP-USDT",
+            "best_bid": 100.1,
+            "best_ask": 100.2,
+            "book_age_seconds": 1.0,
             "tick_size": 0.1,
             "trading_rules": {
                 "market": "BTC/USD",

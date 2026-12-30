@@ -1,4 +1,4 @@
-"""Incrementally archive completed Toobit 5m/15m candles for PAPER research.
+"""Incrementally archive completed Toobit 1m/5m/15m candles for PAPER research.
 
 This collector is read-only: it uses public market-data endpoints and never
 loads account credentials or submits orders. CSV files are partitioned by UTC
@@ -21,10 +21,11 @@ SYMBOLS = {
     "BTC_USDT_PERPETUAL": "BTC-SWAP-USDT",
     "XAU_USDT_PERPETUAL": "XAU-SWAP-USDT",
 }
-INTERVALS_MS = {"5m": 300_000, "15m": 900_000}
-# Observed Toobit availability was approximately 7 days for 5m and 30 days
-# for 15m. Bootstrap inside a safety margin; never assume older rows exist.
-BOOTSTRAP_DAYS = {"5m": 6, "15m": 28}
+INTERVALS_MS = {"1m": 60_000, "5m": 300_000, "15m": 900_000}
+# 1m uses a deliberately short 12-hour bootstrap horizon; Toobit does not
+# publish a guaranteed 1m retention window. 5m/15m use conservative observed
+# availability windows. Every missing interval fails closed; none are filled.
+BOOTSTRAP_DAYS = {"1m": 0.5, "5m": 6, "15m": 28}
 PAGE_LIMIT = 1000
 MAX_PAGES_PER_FEED = 100
 FIELDS = ("time", "open", "high", "low", "close", "volume")

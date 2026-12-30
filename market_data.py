@@ -19,15 +19,17 @@ MAIN_INTERVAL = "15m"
 EXCHANGE_INFO_CACHE_SECONDS = 300.0
 
 INTERVALS = {
+    "1m": 60_000,
     "5m": 300_000,
     "15m": 900_000,
     "1h": 3_600_000,
     "4h": 14_400_000,
     "1d": 86_400_000,
 }
-TIMEFRAME_MIN_CANDLES = {"5m": 60, "15m": 250, "1h": 60, "4h": 60, "1d": 60}
+TIMEFRAME_MIN_CANDLES = {"1m": 120, "5m": 60, "15m": 250, "1h": 60, "4h": 60, "1d": 60}
 
 TIMEFRAME_MAX_AGE_MINUTES = {
+    "1m": 3.0,
     "5m": 10.0,
     "15m": 20.0,
     "1h": 80.0,
@@ -1341,7 +1343,10 @@ def fetch_timeframes(market, main_candles):
         MAIN_INTERVAL: main_candles.to_dict("records")
     }
 
-    for interval in ("5m", "1h", "4h", "1d"):
+    # One-minute Toobit perpetual candles are the primary lifecycle feed.
+    # They reduce OHLC ambiguity for entries and exits; the lifecycle engine
+    # still fails conservatively when a signal begins inside a 1m candle.
+    for interval in ("1m", "5m", "1h", "4h", "1d"):
         try:
             candles = fetch_interval(market, interval, limit=500)
             result[interval] = candles.to_dict("records")

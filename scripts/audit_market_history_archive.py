@@ -12,6 +12,7 @@ FEEDS = {
 }
 FIELDS = ("time", "open", "high", "low", "close", "volume")
 REQUIRED_BACKTEST_DAYS = 90
+LIFECYCLE_INTERVALS = {"1m": 60_000}
 MILLISECONDS_PER_DAY = 86_400_000
 SIGNAL_INTERVALS = {"1h": 3_600_000, "4h": 14_400_000}
 WARMUP_CANDLES = 250
@@ -262,6 +263,14 @@ def audit_archive(root="data/market_history", now_ms=None):
     ]
     feed_lookup = {(item["market"], item["interval"]): item for item in reports}
     clean = all(report["status"] == "INTEGRITY_OK" for report in reports)
+    lifecycle_reports = [
+        audit_feed(root, market_key, interval, interval_ms, now_ms)
+        for market_key in FEEDS
+        for interval, interval_ms in LIFECYCLE_INTERVALS.items()
+    ]
+    lifecycle_clean = all(
+        report["status"] == "INTEGRITY_OK" for report in lifecycle_reports
+    )
     targets = _target_readiness(feed_lookup)
     ready_targets = [name for name, result in targets.items() if result["auxiliary_archive_ready"]]
     all_targets_ready = len(ready_targets) == len(targets)
@@ -281,6 +290,13 @@ def audit_archive(root="data/market_history", now_ms=None):
         "reference_full_history_days": REQUIRED_BACKTEST_DAYS,
         "max_staleness_intervals": MAX_STALENESS_INTERVALS,
         "feeds": reports,
+        "lifecycle_archive_status": (
+            "INTEGRITY_OK" if lifecycle_clean
+            else "COLLECTING_LIFECYCLE_HISTORY"
+            if all(item["status"] == "EMPTY" for item in lifecycle_reports)
+            else "ISSUES_FOUND"
+        ),
+        "lifecycle_feeds": lifecycle_reports,
     }
 
 

@@ -13,7 +13,7 @@ on:
       - "data/market_history/README.md"
       - "data/mark_price_history/README.md"
   schedule:
-    - cron: "4,19,34,49 * * * *"
+    - cron: "*/5 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -25,7 +25,7 @@ concurrency:
 
 jobs:
   archive:
-    name: Archive 5m/15m contract candles and 1m/15m mark prices
+    name: Archive 1m/5m/15m contract candles and 1m/15m mark prices
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

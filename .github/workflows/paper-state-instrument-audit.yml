@@ -14,6 +14,9 @@ on:
       - "market_data.py"
       - "position_sizing.py"
       - "state_store.py"
+      - "performance_engine.py"
+      - "paper_historical_integrity_audit.py"
+      - "tests/test_paper_historical_integrity_audit.py"
 
 permissions:
   contents: read
@@ -69,3 +72,22 @@ jobs:
 
       - name: Run audit regression tests
         run: python -m unittest discover -s tests -p 'test_paper_state_instrument_audit.py' -v
+
+      - name: Audit historical PAPER lifecycle records without mutation
+        run: |
+          python paper_historical_integrity_audit.py \
+            --state performance.json \
+            --archive-root data/market_history \
+            --output paper_historical_integrity_audit.json
+
+      - name: Run historical integrity audit regression tests
+        run: python -m unittest discover -s tests -p 'test_paper_historical_integrity_audit.py' -v
+
+      - name: Upload read-only historical integrity report
+        if: always() && hashFiles('paper_historical_integrity_audit.json') != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: fandogh-historical-paper-integrity
+          path: paper_historical_integrity_audit.json
+          if-no-files-found: error
+          retention-days: 30

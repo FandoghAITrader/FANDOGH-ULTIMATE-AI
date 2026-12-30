@@ -12,6 +12,54 @@ class EntryPriceGuardTests(unittest.TestCase):
         )
         self.assertEqual(result, 100.4)
 
+    def test_long_uses_fresh_ask_instead_of_candle_close(self):
+        result = resolve_entry_price(
+            main_timeframe_price=100.0,
+            entry_timeframe_result={"price": 100.1},
+            atr=1.0,
+            direction="LONG",
+            best_bid=100.2,
+            best_ask=100.3,
+            book_age_seconds=2.0,
+        )
+        self.assertEqual(result, 100.3)
+
+    def test_short_uses_fresh_bid_instead_of_candle_close(self):
+        result = resolve_entry_price(
+            main_timeframe_price=100.0,
+            entry_timeframe_result={"price": 99.9},
+            atr=1.0,
+            direction="SHORT",
+            best_bid=99.7,
+            best_ask=99.8,
+            book_age_seconds=2.0,
+        )
+        self.assertEqual(result, 99.7)
+
+    def test_executable_quote_is_required_when_direction_is_supplied(self):
+        with self.assertRaisesRegex(ValueError, "Fresh executable"):
+            resolve_entry_price(
+                main_timeframe_price=100.0,
+                entry_timeframe_result={"price": 100.1},
+                atr=1.0,
+                direction="LONG",
+                best_bid=None,
+                best_ask=None,
+                book_age_seconds=None,
+            )
+
+    def test_rejects_stale_executable_quote(self):
+        with self.assertRaisesRegex(ValueError, "stale or invalid"):
+            resolve_entry_price(
+                main_timeframe_price=100.0,
+                entry_timeframe_result={"price": 100.1},
+                atr=1.0,
+                direction="LONG",
+                best_bid=100.0,
+                best_ask=100.1,
+                book_age_seconds=31.0,
+            )
+
     def test_rejects_price_divergence_over_one_atr(self):
         with self.assertRaisesRegex(ValueError, "diverges too far"):
             resolve_entry_price(

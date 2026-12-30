@@ -474,7 +474,14 @@ class WalkForwardBacktester:
         else:
             return []
 
-        interval_ms = INTERVALS.get(timeframe)
+        # Archived top-of-book observations are currently retained only
+        # for the validated archive cadence. The live PAPER lifecycle may use
+        # 1m candles, but that does not imply a matching 1m order-book archive.
+        supported_archive_timeframes = {"5m", "15m", "1h", "4h"}
+        interval_ms = (
+            INTERVALS.get(timeframe)
+            if timeframe in supported_archive_timeframes else None
+        )
         if interval_ms is None:
             return [{
                 "level": level,

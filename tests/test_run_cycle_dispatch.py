@@ -48,6 +48,7 @@ class RunCycleDispatchTests(unittest.TestCase):
                 "book_source": "TOOBIT_PERPETUAL_BEST_BID_ASK",
                 "candles": [candle(now_ms - 960_000, 100)],
                 "timeframes": {
+                    "1m": [candle(now_ms - 120_000, 100)],
                     "1h": [candle(now_ms - 3_660_000, 100)],
                     "4h": [candle(now_ms - 14_460_000, 100)],
                 },
@@ -68,6 +69,7 @@ class RunCycleDispatchTests(unittest.TestCase):
                 "book_source": "TOOBIT_PERPETUAL_BEST_BID_ASK",
                 "candles": [candle(now_ms - 960_000, 200)],
                 "timeframes": {
+                    "1m": [candle(now_ms - 120_000, 200)],
                     "1h": [candle(now_ms - 3_660_000, 200)],
                     "4h": [candle(now_ms - 14_460_000, 200)],
                 },
@@ -84,6 +86,18 @@ class RunCycleDispatchTests(unittest.TestCase):
         for item in patches:
             item.start()
             self.addCleanup(item.stop)
+
+    def test_missing_1m_feed_never_settles_open_positions_from_coarse_candles(self):
+        for item in self.market_results.values():
+            item["timeframes"].pop("1m", None)
+
+        run_cycle.run_cycle()
+
+        self.assertEqual(self.bot.evaluate_market_performance.call_count, 6)
+        for call in self.bot.evaluate_market_performance.call_args_list:
+            self.assertEqual(call.args[1], [])
+            self.assertEqual(call.kwargs["interval_ms"], run_cycle.INTERVALS["1m"])
+            self.assertIsNone(call.kwargs.get("instrument_context"))
 
     def test_registers_approved_candidates_for_both_markets_and_timeframes(self):
         btc_candidate = {

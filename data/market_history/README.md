@@ -3,6 +3,8 @@
 The archive_toobit_history.py collector stores completed public Toobit candles
 for BTC-SWAP-USDT and XAU-SWAP-USDT perpetual contracts in UTC-day CSV partitions:
 
+- data/market_history/BTC_USDT_PERPETUAL/1m/
+- data/market_history/XAU_USDT_PERPETUAL/1m/
 - data/market_history/BTC_USDT_PERPETUAL/5m/
 - data/market_history/BTC_USDT_PERPETUAL/15m/
 - data/market_history/XAU_USDT_PERPETUAL/5m/
@@ -20,12 +22,11 @@ appends only completed 15-minute candles. It is the settlement-time fallback
 for historical PAPER funding, not a Spot feed and not a substitute for
 contract OHLCV.
 
-The scheduled GitHub Actions workflow runs every 15 minutes and can also be
-started manually. This cadence is intentionally more frequent than the 5m and
-15m candle intervals to reduce the chance that a temporary Actions delay or
-collector outage approaches Toobit's observed historical-data retention
-window. GitHub scheduled runs are best-effort and may be delayed; this is not
-a real-time process.
+The scheduled GitHub Actions workflow runs every 5 minutes and can also be
+started manually. It collects 1m, 5m, and 15m traded-contract OHLCV plus the
+separate mark-price feeds. GitHub scheduled runs are best-effort and may be
+delayed; this is not a real-time process or a guarantee of uninterrupted 1m
+coverage.
 
 The collector incrementally requests candles after the latest archived
 timestamp, deduplicates by candle open time, validates OHLCV, and commits only
@@ -35,11 +36,13 @@ shifted, or internally discontinuous API responses fail closed with
 `ARCHIVE_COVERAGE_INCOMPLETE` and are not written. It uses public market-data
 endpoints only: no API keys, account access, or order permissions are involved.
 
-The initial bootstrap intentionally stays within conservative observed
-availability windows (6 days for 5m, 28 days for 15m). These are not claims
-about guaranteed Toobit retention. If collection is interrupted beyond the
-available API window, the collector reports an unrecoverable gap rather than
-fabricating or silently filling candles.
+The initial bootstrap horizons are deliberately conservative: 12 hours for
+1m, 6 days for 5m, and 28 days for 15m. The 1m horizon is a collection safety
+window, not a claim about Toobit's guaranteed 1m retention. The API documents
+1m contract klines, but does not guarantee historical retention duration. If
+collection is interrupted beyond the configured horizon, the collector fails
+closed with an unrecoverable-gap report rather than fabricating or silently
+filling candles.
 
 ## Target-specific backtest coverage
 
