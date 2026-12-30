@@ -8,8 +8,6 @@ on:
     branches:
       - main
       - "backup/full-project-snapshot-*"
-    paths:
-      - ".github/workflows/create-full-backup.yml"
 
 permissions:
   contents: read
