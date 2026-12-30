@@ -19,10 +19,11 @@ on:
 permissions:
   contents: write
 
-# Share one writer lock with the order-book collector. Both workflows append
-# to the same main branch and must never publish concurrently.
+# Candle and mark-price snapshots are append-only in their own directories.
+# Keep this writer independent from the order-book collector; both writers
+# use bounded fetch/rebase/push retries to preserve concurrent main data.
 concurrency:
-  group: toobit-perpetual-archive-main
+  group: toobit-candle-mark-archive-main
   cancel-in-progress: false
 
 jobs:
