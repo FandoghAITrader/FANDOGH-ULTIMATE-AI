@@ -6,7 +6,7 @@ from plus_research import evaluate_filters, shadow_sweep_fvg
 
 
 def base_frame(rows=260):
-    close = [100.0 + index * 0.02 for index in range(rows)]
+    close = [100.0] * rows
     return pd.DataFrame({
         "open": close,
         "high": [value + 0.5 for value in close],
