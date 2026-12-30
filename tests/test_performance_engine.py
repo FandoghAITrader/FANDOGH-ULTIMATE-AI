@@ -2,6 +2,7 @@ import os
 import tempfile
 import unittest
 from datetime import datetime, timezone
+from unittest.mock import patch
 
 from performance_engine import PerformanceEngine
 from paper_metrics import PaperMetrics
@@ -56,6 +57,12 @@ class PerformanceEngineTests(unittest.TestCase):
             "high": high,
             "low": low,
         }]
+
+    def test_save_fsyncs_parent_directory_after_atomic_replace(self):
+        with patch("performance_engine.fsync_directory") as sync_directory:
+            self.engine.save()
+
+        sync_directory.assert_called_once_with(os.path.dirname(os.path.abspath(self.filename)))
 
     def test_nested_strategy_votes_are_persisted_and_reloaded(self):
         strategy_votes = [
