@@ -91,6 +91,30 @@ class WalkForwardTests(unittest.TestCase):
         self.assertEqual(report["overall_oos"]["closed_trades"], 0)
         self.assertEqual(report["open_at_fold_boundaries"], 2)
 
+    def test_report_contains_reproducible_data_and_cost_metadata(self):
+        report = walk_forward_replay(
+            frame(50), "BTC/USD", CONTEXT, 0.0006, 2.0,
+            folds=2, warmup_rows=30,
+        )
+        self.assertEqual(len(report["data_sha256"]), 64)
+        self.assertEqual(report["data_source"], "TOOBIT_PERPETUAL")
+        self.assertEqual(report["fee_rate_per_side"], 0.0006)
+        self.assertEqual(report["slippage_bps_per_side"], 2.0)
+        self.assertEqual(report["coverage_start_time"], 1_000)
+        self.assertEqual(report["coverage_end_time"], 1_000 + 49 * 60_000)
+        self.assertIn("FUNDING_EXCLUDED", report["cost_model"])
+
+    def test_rejects_non_integer_or_infinite_timestamps(self):
+        for value in (float("inf"), 1_000.5):
+            bad = frame(50)
+            bad.loc[0, "time"] = value
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    walk_forward_replay(
+                        bad, "BTC/USD", CONTEXT, 0.0006, 2.0,
+                        folds=2, warmup_rows=30,
+                    )
+
     def test_rejects_invalid_timestamp_or_fold_configuration(self):
         bad = frame(50)
         bad.loc[10, "time"] = bad.loc[9, "time"]
