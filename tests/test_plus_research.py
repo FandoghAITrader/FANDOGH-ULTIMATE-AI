@@ -246,6 +246,34 @@ class StrategyCoverageTests(unittest.TestCase):
         )
         self.assertEqual(result["summary"]["total_signals_traded"], 0)
 
+    def test_start_index_excludes_warmup_signals(self):
+        data = base_frame(40)
+        data.loc[26, ["open", "high", "low", "close"]] = [99.5, 100.0, 98.0, 99.8]
+        data.loc[30, ["open", "high", "low", "close"]] = [102.5, 103.0, 102.0, 102.8]
+        data.loc[31, ["open", "high", "low", "close"]] = [103.0, 104.0, 102.5, 103.5]
+        data.loc[32, ["open", "high", "low", "close"]] = [103.5, 114.0, 103.0, 113.0]
+        warm = shadow_sweep_fvg(
+            data, market="BTC/USD", market_context=TOOBIT_CONTEXT,
+            fee_rate=0.0, slippage_bps=0.0, start_index=31,
+        )
+        self.assertEqual(warm["summary"]["total_signals_traded"], 0)
+        live = shadow_sweep_fvg(
+            data, market="BTC/USD", market_context=TOOBIT_CONTEXT,
+            fee_rate=0.0, slippage_bps=0.0, start_index=30,
+        )
+        self.assertEqual(live["summary"]["closed_trades"], 1)
+        self.assertEqual(live["trades"][0]["signal_index"], 30)
+
+    def test_rejects_invalid_start_index(self):
+        data = base_frame(40)
+        for start in (True, 0, 24, 39, 40, 1.5):
+            with self.subTest(start=start):
+                with self.assertRaises(ValueError):
+                    shadow_sweep_fvg(
+                        data, market="BTC/USD", market_context=TOOBIT_CONTEXT,
+                        fee_rate=0.0, slippage_bps=0.0, start_index=start,
+                    )
+
     def test_fee_and_slippage_reduce_net_r(self):
         data = base_frame(40)
         data.loc[26, ["open", "high", "low", "close"]] = [99.5, 100.0, 98.0, 99.8]
