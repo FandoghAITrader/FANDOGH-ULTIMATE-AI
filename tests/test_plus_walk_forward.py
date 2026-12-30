@@ -104,6 +104,63 @@ class WalkForwardTests(unittest.TestCase):
         self.assertEqual(report["coverage_end_time"], 1_000 + 49 * 60_000)
         self.assertIn("FUNDING_EXCLUDED", report["cost_model"])
 
+
+    def test_funding_adjustment_adds_fold_and_overall_net_metrics(self):
+        from plus_walk_forward import walk_forward_replay
+        from plus_research import apply_funding_to_trade
+        trade = {
+            "status": "CLOSED", "side": "LONG", "signal_index": 30,
+            "entry_index": 30, "exit_index": 32, "entry": 100.0,
+            "stop": 90.0, "net_r": 1.5,
+        }
+        funding = {
+            "market": "BTC/USD", "symbol": "BTC-SWAP-USDT",
+            "source": "TOOBIT_PUBLIC_HISTORICAL_FUNDING_RATE",
+            "pagination_complete": True, "start_time": 1_000,
+            "end_time": 3_000_000,
+            "records": [{
+                "id": 1, "symbol": "BTC-SWAP-USDT", "settle_time": 1_000 + 31 * 60_000,
+                "settle_rate": 0.001, "source": "TOOBIT_HISTORY_FUNDING_RATE",
+            }],
+        }
+        marks = {
+            "market": "BTC/USD", "symbol": "BTC-SWAP-USDT", "interval": "1m",
+            "source": "TOOBIT_HISTORICAL_MARK_PRICE_KLINES",
+            "empty_page_ranges": [],
+            "candles": [{"time": 1_000 + 31 * 60_000, "open": 100.0}],
+        }
+        rules = {
+            "market": "BTC/USD", "symbol": "BTC-SWAP-USDT",
+            "instrument_type": "USDT_PERPETUAL", "contract_multiplier": "1",
+            "quantity_unit": "CONTRACTS", "lot_size_unit": "BASE_ASSET",
+            "step_size": "0.1", "min_qty": "0.1", "max_qty": "100",
+        }
+        def fake_strategy(data, **kwargs):
+            if kwargs["start_index"] == 30:
+                return {"trades": [dict(trade)]}
+            return {"trades": []}
+        with patch("plus_walk_forward.shadow_sweep_fvg", side_effect=fake_strategy):
+            report = walk_forward_replay(
+                frame(50), "BTC/USD", CONTEXT, 0.0, 0.0,
+                folds=2, warmup_rows=30,
+                funding_history=funding, mark_price_history=marks,
+                quantity_contracts=1.0, trading_rules=rules,
+            )
+        self.assertTrue(report["cost_model"]["funding_included"])
+        self.assertEqual(report["cost_model"]["funding_status"], "APPLIED")
+        self.assertEqual(report["cost_model"]["funding_event_count"], 1)
+        self.assertAlmostEqual(report["overall_after_funding"]["expectancy_net_r"], 1.49)
+        self.assertAlmostEqual(report["folds"][0]["metrics_after_funding"]["total_net_r"], 1.49)
+        self.assertEqual(report["orders_submitted"], 0)
+        self.assertEqual(report["decision_effect"], "NONE")
+
+    def test_funding_inputs_must_be_supplied_together(self):
+        with self.assertRaisesRegex(ValueError, "required together"):
+            walk_forward_replay(
+                frame(50), "BTC/USD", CONTEXT, 0.0, 0.0,
+                folds=2, warmup_rows=30, funding_history={},
+            )
+
     def test_rejects_non_integer_or_infinite_timestamps(self):
         for value in (float("inf"), 1_000.5):
             bad = frame(50)
