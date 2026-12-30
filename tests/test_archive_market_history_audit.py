@@ -108,10 +108,27 @@ class ArchiveIntegrityAuditTests(unittest.TestCase):
         self.assertEqual(report["overall_status"], "ISSUES_FOUND")
         self.assertEqual(len(report["feeds"]), 4)
         self.assertTrue(all(feed["status"] == "EMPTY" for feed in report["feeds"]))
+        self.assertEqual(len(report["lifecycle_feeds"]), 2)
+        self.assertTrue(all(feed["status"] == "EMPTY" for feed in report["lifecycle_feeds"]))
+        self.assertEqual(report["lifecycle_archive_status"], "COLLECTING_LIFECYCLE_HISTORY")
         self.assertFalse(report["backtest_ready"])
         self.assertEqual(report["backtest_readiness"], "COLLECTING_HISTORY")
         self.assertEqual(report["ready_targets"], [])
 
+
+    def test_one_minute_lifecycle_archive_is_audited_separately_from_backtest_feeds(self):
+        interval = 60_000
+        for market in ("BTC_USDT_PERPETUAL", "XAU_USDT_PERPETUAL"):
+            self.write_feed(market, "1m", [
+                self.candle(self.now_ms - 2 * interval),
+                self.candle(self.now_ms - interval),
+            ])
+        report = audit_archive(self.root, now_ms=self.now_ms)
+        self.assertEqual(report["lifecycle_archive_status"], "INTEGRITY_OK")
+        self.assertEqual(len(report["lifecycle_feeds"]), 2)
+        self.assertTrue(all(feed["status"] == "INTEGRITY_OK" for feed in report["lifecycle_feeds"]))
+        # The 1m lifecycle archive does not falsely satisfy 5m/15m backtest coverage.
+        self.assertFalse(report["backtest_ready"])
 
     def test_stale_feed_is_not_marked_healthy(self):
         interval = 300_000
