@@ -145,5 +145,21 @@ class ToobitMarkPriceArchiveTests(unittest.TestCase):
                 self.assertEqual(len(list(csv.DictReader(handle))), 2)
 
 
+    def test_archive_rejects_timestamp_conflicts_and_invalid_headers(self):
+        candle = {"time": self.base, "open": "100", "high": "102",
+                  "low": "99", "close": "101"}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            append_archive(root, "BTC_USDT_PERPETUAL", [candle])
+            conflict = dict(candle, close="100.5")
+            with self.assertRaisesRegex(ValueError, "Conflicting archived mark candle"):
+                append_archive(root, "BTC_USDT_PERPETUAL", [conflict])
+            path = next(root.rglob("*.csv"))
+            path.write_text("timestamp,open,high,low,close\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Invalid archive header"):
+                append_archive(root, "BTC_USDT_PERPETUAL", [candle])
+
+
+
 if __name__ == "__main__":
     unittest.main()
