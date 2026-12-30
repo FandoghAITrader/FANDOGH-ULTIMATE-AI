@@ -56,13 +56,15 @@ class SentinelTelegramDeliveryTests(unittest.TestCase):
     def test_unverified_or_mismatched_evidence_is_never_sent(self):
         bad = incident()
         bad["evidence_ref"] = "https://evil.example/actions/runs/123"
+        query_tampered = incident(124)
+        query_tampered["evidence_ref"] += "?redirect=https://evil.example"
         sender = Mock(return_value=True)
         result = deliver_incidents(
-            [bad], REPOSITORY, token="test-token", chat_id="test-chat",
+            [bad, query_tampered], REPOSITORY, token="test-token", chat_id="test-chat",
             sender=sender,
         )
         self.assertEqual(result["status"], "rejected_unverified_incidents")
-        self.assertEqual(result["rejected_count"], 1)
+        self.assertEqual(result["rejected_count"], 2)
         sender.assert_not_called()
 
     def test_missing_credentials_disables_notifications_without_attempt(self):
