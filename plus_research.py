@@ -1,0 +1,286 @@
+"""FANDOGH PLUS research layer.
+
+Read-only diagnostics for PAPER research. This module never creates production
+signals, changes risk budgets, writes performance records, or submits orders.
+Callers must pass only verified, completed Toobit USDT-perpetual candles.
+"""
+import math
+
+import pandas as pd
+
+
+OHLCV = ("open", "high", "low", "close", "volume")
+
+
+def _number(value):
+    if isinstance(value, bool):
+        return None
+    try:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return result if math.isfinite(result) else None
+
+
+def _validated_frame(candles, minimum_rows):
+    if not isinstance(candles, pd.DataFrame):
+        raise ValueError("candles must be a pandas DataFrame")
+    missing = [column for column in OHLCV if column not in candles.columns]
+    if missing:
+        raise ValueError("missing OHLCV columns: " + ", ".join(missing))
+    if len(candles) < minimum_rows:
+        raise ValueError(
+            f"insufficient history: {len(candles)} rows; need {minimum_rows}"
+        )
+
+    data = candles.loc[:, list(OHLCV)].copy()
+    for column in OHLCV:
+        data[column] = pd.to_numeric(data[column], errors="coerce")
+    if data.isna().any().any():
+        raise ValueError("OHLCV contains missing or non-numeric values")
+    if not all(math.isfinite(float(value)) for value in data.to_numpy().ravel()):
+        raise ValueError("OHLCV contains non-finite values")
+    if (
+        (data[["open", "high", "low", "close"]] <= 0).any().any()
+        or (data["volume"] < 0).any()
+        or (data["high"] < data["low"]).any()
+        or (data["open"] < data["low"]).any()
+        or (data["open"] > data["high"]).any()
+        or (data["close"] < data["low"]).any()
+        or (data["close"] > data["high"]).any()
+    ):
+        raise ValueError("OHLCV candle structure is invalid")
+
+    if "time" in candles.columns:
+        times = pd.to_numeric(candles["time"], errors="coerce")
+        if times.isna().any() or times.duplicated().any():
+            raise ValueError("candle timestamps are invalid or duplicated")
+        if not times.is_monotonic_increasing:
+            raise ValueError("candles must be ordered oldest to newest")
+    return data.reset_index(drop=True)
+
+
+def evaluate_filters(candles, side, minimum_history=250):
+    """Return four independent, descriptive filter flags for the latest closed bar.
+
+    The caller is responsible for ensuring the final row is a completed candle.
+    Flags are diagnostics only: none of them vetoes or modifies a production
+    FANDOGH signal.
+    """
+    if side not in ("LONG", "SHORT"):
+        raise ValueError("side must be LONG or SHORT")
+    if isinstance(minimum_history, bool) or not isinstance(minimum_history, int):
+        raise ValueError("minimum_history must be an integer")
+    if minimum_history < 250:
+        raise ValueError("minimum_history cannot be below 250")
+
+    data = _validated_frame(candles, minimum_history)
+    close = data["close"]
+    volume = data["volume"]
+    candle_range = data["high"] - data["low"]
+
+    ema50 = float(close.ewm(span=50, adjust=False).mean().iloc[-1])
+    ema200 = float(close.ewm(span=200, adjust=False).mean().iloc[-1])
+    average_recent_range = float(candle_range.iloc[-14:].mean())
+    prior_range_median = float(candle_range.iloc[-114:-14].median())
+    prior_volume_mean = float(volume.iloc[-21:-1].mean())
+    last_close = float(close.iloc[-1])
+    last_volume = float(volume.iloc[-1])
+
+    if (
+        not all(math.isfinite(value) for value in (
+            ema50, ema200, average_recent_range, prior_range_median,
+            prior_volume_mean, last_close, last_volume,
+        ))
+        or average_recent_range <= 0
+        or prior_range_median <= 0
+    ):
+        raise ValueError("filter inputs have an invalid baseline")
+
+    flags = {
+        "ema_trend": bool(
+            (ema50 > ema200) if side == "LONG" else (ema50 < ema200)
+        ),
+        "volume": bool(last_volume > prior_volume_mean),
+        "calm_volatility": bool(
+            average_recent_range < 2.0 * prior_range_median
+        ),
+        "not_stretched": bool(
+            abs(last_close - ema50) < 3.0 * average_recent_range
+        ),
+    }
+    return {
+        "status": "OK",
+        "side": side,
+        "flags": flags,
+        "passed_count": sum(flags.values()),
+        "filter_count": len(flags),
+        "metrics": {
+            "ema50": ema50,
+            "ema200": ema200,
+            "last_volume": last_volume,
+            "prior_20_volume_mean": prior_volume_mean,
+            "recent_14_range_mean": average_recent_range,
+            "prior_100_range_median": prior_range_median,
+            "last_close": last_close,
+        },
+        "mode": "PAPER_RESEARCH_ONLY",
+        "decision_effect": "NONE",
+    }
+
+
+def shadow_sweep_fvg(
+    candles,
+    fee_rate=0.0008,
+    slippage_bps=2.0,
+    swing_lookback=5,
+    sweep_lookback=20,
+):
+    """Conservative, non-overlapping Sweep+FVG shadow replay.
+
+    A sweep must reclaim the previous 20-bar extreme. A three-candle FVG is
+    confirmed on the signal candle; entry is the next candle open. Stop is
+    based only on the five candles before the signal. If stop and target are
+    both touched in one candle, stop wins. Round-trip fees and slippage are
+    estimated on entry notional. End-of-sample positions remain OPEN and are
+    excluded from closed-trade statistics.
+    """
+    fee = _number(fee_rate)
+    slip = _number(slippage_bps)
+    if fee is None or fee < 0 or fee >= 0.05:
+        raise ValueError("fee_rate must be finite and in [0, 0.05)")
+    if slip is None or slip < 0 or slip > 500:
+        raise ValueError("slippage_bps must be finite and in [0, 500]")
+    if (
+        isinstance(swing_lookback, bool)
+        or not isinstance(swing_lookback, int)
+        or swing_lookback < 2
+        or isinstance(sweep_lookback, bool)
+        or not isinstance(sweep_lookback, int)
+        or sweep_lookback < 5
+    ):
+        raise ValueError("invalid shadow lookback")
+
+    minimum_rows = max(30, sweep_lookback + swing_lookback + 3)
+    data = _validated_frame(candles, minimum_rows)
+    o = data["open"].tolist()
+    h = data["high"].tolist()
+    l = data["low"].tolist()
+    c = data["close"].tolist()
+    trades = []
+    i = sweep_lookback + swing_lookback
+
+    while i < len(data) - 1:
+        swept_sides = set()
+        for j in range(max(sweep_lookback, i - 5), i):
+            prior_low = min(l[j - sweep_lookback:j])
+            prior_high = max(h[j - sweep_lookback:j])
+            if l[j] < prior_low and c[j] > prior_low:
+                swept_sides.add("LONG")
+            if h[j] > prior_high and c[j] < prior_high:
+                swept_sides.add("SHORT")
+
+        bullish_gap = l[i] > h[i - 2]
+        bearish_gap = h[i] < l[i - 2]
+        candidates = []
+        if "LONG" in swept_sides and bullish_gap:
+            candidates.append("LONG")
+        if "SHORT" in swept_sides and bearish_gap:
+            candidates.append("SHORT")
+        # Ambiguous opposing sweeps or simultaneous gap directions are ignored.
+        if len(candidates) != 1:
+            i += 1
+            continue
+
+        side = candidates[0]
+        entry = float(o[i + 1])
+        stop = (
+            min(l[i - swing_lookback:i])
+            if side == "LONG"
+            else max(h[i - swing_lookback:i])
+        )
+        distance = (entry - stop) if side == "LONG" else (stop - entry)
+        estimated_round_trip_cost = entry * 2.0 * (
+            fee + slip / 10000.0
+        )
+        if distance <= 0 or distance <= estimated_round_trip_cost:
+            i += 1
+            continue
+
+        target = entry + 2.0 * distance if side == "LONG" else entry - 2.0 * distance
+        if target <= 0:
+            i += 1
+            continue
+
+        closed = False
+        for k in range(i + 1, len(data)):
+            stop_hit = l[k] <= stop if side == "LONG" else h[k] >= stop
+            target_hit = h[k] >= target if side == "LONG" else l[k] <= target
+            if stop_hit or target_hit:
+                # Conservative stop-first treatment when both are touched.
+                exit_reason = "STOP" if stop_hit else "TARGET"
+                gross_r = -1.0 if stop_hit else 2.0
+                cost_r = estimated_round_trip_cost / distance
+                trades.append({
+                    "side": side,
+                    "signal_index": i,
+                    "entry_index": i + 1,
+                    "exit_index": k,
+                    "entry": entry,
+                    "stop": float(stop),
+                    "target": float(target),
+                    "exit_reason": exit_reason,
+                    "gross_r": gross_r,
+                    "estimated_cost_r": cost_r,
+                    "net_r": gross_r - cost_r,
+                    "status": "CLOSED",
+                })
+                i = k
+                closed = True
+                break
+
+        if not closed:
+            trades.append({
+                "side": side,
+                "signal_index": i,
+                "entry_index": i + 1,
+                "exit_index": None,
+                "entry": entry,
+                "stop": float(stop),
+                "target": float(target),
+                "exit_reason": None,
+                "gross_r": None,
+                "estimated_cost_r": None,
+                "net_r": None,
+                "status": "OPEN_AT_END",
+            })
+            break
+        i += 1
+
+    closed_trades = [trade for trade in trades if trade["status"] == "CLOSED"]
+    values = [trade["net_r"] for trade in closed_trades]
+    wins = sum(value > 0 for value in values)
+    total = sum(values)
+    return {
+        "status": "OK",
+        "trades": trades,
+        "summary": {
+            "total_signals_traded": len(trades),
+            "closed_trades": len(closed_trades),
+            "open_at_end": sum(t["status"] == "OPEN_AT_END" for t in trades),
+            "win_percent": round(100.0 * wins / len(values), 2) if values else None,
+            "expectancy_net_r": round(total / len(values), 4) if values else None,
+            "total_net_r": round(total, 4) if values else None,
+        },
+        "assumptions": {
+            "entry": "next_candle_open",
+            "target": "2R",
+            "stop_first_if_both_touched": True,
+            "round_trip_fee_rate": 2.0 * fee,
+            "round_trip_slippage_bps": 2.0 * slip,
+            "funding_included": False,
+            "funding_note": "Funding is not modeled; results are incomplete for perpetual contracts.",
+            "mode": "PAPER_RESEARCH_ONLY",
+            "decision_effect": "NONE",
+        },
+    }
