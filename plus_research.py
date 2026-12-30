@@ -154,6 +154,7 @@ def shadow_sweep_fvg(
     slippage_bps=None,
     swing_lookback=5,
     sweep_lookback=20,
+    start_index=None,
 ):
     """Conservative, non-overlapping Sweep+FVG shadow replay.
 
@@ -188,7 +189,18 @@ def shadow_sweep_fvg(
     l = data["low"].tolist()
     c = data["close"].tolist()
     trades = []
-    i = sweep_lookback + swing_lookback
+    minimum_signal_index = sweep_lookback + swing_lookback
+    if start_index is None:
+        i = minimum_signal_index
+    else:
+        if (
+            isinstance(start_index, bool)
+            or not isinstance(start_index, int)
+            or start_index < minimum_signal_index
+            or start_index >= len(data) - 1
+        ):
+            raise ValueError("start_index must identify an eligible candle with a following entry candle")
+        i = start_index
 
     while i < len(data) - 1:
         swept_sides = set()
