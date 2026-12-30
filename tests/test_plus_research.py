@@ -302,14 +302,22 @@ class FundingAdjustmentTests(unittest.TestCase):
             "net_r": 1.5,
         }
 
+    def _rules(self, multiplier=1.0):
+        return {
+            "market": "BTC/USD",
+            "symbol": "BTC-SWAP-USDT",
+            "instrument_type": "USDT_PERPETUAL",
+            "contract_multiplier": multiplier,
+        }
+
     def test_positive_funding_charges_long_and_credits_short(self):
         long = apply_funding_to_trade(
             self._trade("LONG"), self._history(0.001), self._marks(),
-            1000, 3000, 1.0,
+            1000, 3000, 1.0, self._rules(),
         )
         short = apply_funding_to_trade(
             self._trade("SHORT"), self._history(0.001), self._marks(),
-            1000, 3000, 1.0,
+            1000, 3000, 1.0, self._rules(),
         )
         self.assertAlmostEqual(long["funding_cost_quote"], 0.1)
         self.assertAlmostEqual(short["funding_cost_quote"], -0.1)
@@ -323,6 +331,29 @@ class FundingAdjustmentTests(unittest.TestCase):
         )
         self.assertAlmostEqual(result["funding_cost_quote"], -0.1)
 
+    def test_contract_multiplier_scales_funding_cashflow(self):
+        result = apply_funding_to_trade(
+            self._trade("LONG"), self._history(0.001), self._marks(),
+            1000, 3000, 1.0, self._rules(multiplier=10.0),
+        )
+        self.assertAlmostEqual(result["funding_cost_quote"], 1.0)
+        self.assertAlmostEqual(result["funding_r"], 0.1)
+        self.assertEqual(result["contract_multiplier"], 10.0)
+
+    def test_rejects_mismatched_or_missing_contract_multiplier(self):
+        bad_rules = self._rules()
+        bad_rules["symbol"] = "BTCUSDT"
+        with self.assertRaises(ValueError):
+            apply_funding_to_trade(
+                self._trade(), self._history(), self._marks(),
+                1000, 3000, 1.0, bad_rules,
+            )
+        with self.assertRaises(ValueError):
+            apply_funding_to_trade(
+                self._trade(), self._history(), self._marks(),
+                1000, 3000, 1.0, {},
+            )
+
     def test_missing_exact_mark_or_incomplete_funding_fails_closed(self):
         with self.assertRaises(ValueError):
             apply_funding_to_trade(
@@ -330,7 +361,7 @@ class FundingAdjustmentTests(unittest.TestCase):
                     "market": "BTC/USD", "symbol": "BTC-SWAP-USDT",
                     "interval": "1m", "source": "TOOBIT_HISTORICAL_MARK_PRICE_KLINES",
                     "empty_page_ranges": [], "candles": [],
-                }, 1000, 3000, 1.0,
+                }, 1000, 3000, 1.0, self._rules(),
             )
         history = self._history()
         history["pagination_complete"] = False
