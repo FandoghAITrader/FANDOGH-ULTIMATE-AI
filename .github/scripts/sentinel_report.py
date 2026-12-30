@@ -15,6 +15,9 @@ WATCHED = {
     "FANDOGH ULTIMATE AI": 15 * 60,
     "FANDOGH SENTINEL X": 20 * 60,
     "FANDOGH Execution Watchdog": 30 * 60,
+    # The five-minute PAPER cadence watchdog is itself a critical dependency.
+    # Allow 12 minutes for normal queue jitter, then mark the supervisor degraded.
+    "FANDOGH PAPER Schedule Watchdog": 12 * 60,
     "FANDOGH Failure Triage": 30 * 60,
     "Toobit Perpetual Order Book Archive": 15 * 60,
     "Toobit Low-Timeframe Candle Archive": 30 * 60,
