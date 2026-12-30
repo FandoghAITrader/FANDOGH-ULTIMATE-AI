@@ -220,6 +220,16 @@ def main():
         session = requests.Session()
         session.headers.update({"User-Agent": "FANDOGH-ULTIMATE-AI/2.1"})
         results, errors = collect_snapshots(session, sample_count=3, interval_seconds=60)
+    except Exception as error:
+        # Distinguish collector-wide failures (session setup, orchestration,
+        # filesystem, or unexpected exceptions) from per-market fetch errors.
+        errors.append({
+            "scope": "collector",
+            "status": "ERROR",
+            "error_type": type(error).__name__,
+            "error": str(error),
+        })
+        raise
     finally:
         # Keep run-level timing and per-snapshot timestamps together so a
         # missing interval can be attributed to scheduler delay vs fetch errors.

@@ -76,6 +76,25 @@ class ToobitOrderBookArchiveTests(unittest.TestCase):
             finally:
                 os.chdir(original_cwd)
 
+    def test_main_records_unexpected_collector_failure_before_reraising(self):
+        original_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as directory:
+            try:
+                os.chdir(directory)
+                with patch("scripts.archive_toobit_orderbook.collect_snapshots", side_effect=RuntimeError("collector orchestration failed")):
+                    with self.assertRaisesRegex(RuntimeError, "collector orchestration failed"):
+                        main()
+                report = json.loads(Path("orderbook_collection_run.json").read_text(encoding="utf-8"))
+                self.assertEqual(report["feeds_failed"], 1)
+                self.assertEqual(report["errors"], [{
+                    "scope": "collector",
+                    "status": "ERROR",
+                    "error_type": "RuntimeError",
+                    "error": "collector orchestration failed",
+                }])
+            finally:
+                os.chdir(original_cwd)
+
     def setUp(self):
         self.now = 2_000_000_000_000
         self.market = "BTC/USD"
