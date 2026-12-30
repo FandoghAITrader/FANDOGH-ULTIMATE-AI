@@ -88,7 +88,7 @@ def normalize_rows(rows, interval, now_ms):
             # Never persist a candle that has not fully closed.
             if timestamp + interval_ms > now_ms:
                 continue
-            normalized[timestamp] = {
+            candle = {
                 "time": timestamp,
                 "open": format(open_value, ".15g"),
                 "high": format(high_value, ".15g"),
@@ -96,6 +96,12 @@ def normalize_rows(rows, interval, now_ms):
                 "close": format(close_value, ".15g"),
                 "volume": format(volume_value, ".15g"),
             }
+            previous = normalized.get(timestamp)
+            if previous is not None and previous != candle:
+                raise ValueError(
+                    f"Conflicting Toobit OHLCV rows at identical timestamp: {timestamp}"
+                )
+            normalized[timestamp] = candle
         except (TypeError, ValueError, OverflowError) as error:
             raise ValueError(f"Malformed Toobit kline row: {row!r}") from error
     return [normalized[key] for key in sorted(normalized)]
