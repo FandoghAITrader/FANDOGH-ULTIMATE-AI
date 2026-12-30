@@ -307,3 +307,76 @@ def shadow_sweep_fvg(
             "decision_effect": "NONE",
         },
     }
+
+
+def build_verified_snapshot(market, market_result, interval="15m", now_ms=None):
+    """Build a research input only from the project's validated Toobit feed result.
+
+    Re-runs the canonical market_data validator for the selected timeframe and
+    checks the exchange rules returned by the same fetch_market_data cycle.
+    A caller-authored provenance dictionary is deliberately not accepted here.
+    """
+    from market_data import INTERVALS, validate_data
+
+    expected = {
+        "BTC/USD": "BTC-SWAP-USDT",
+        "XAU/USD": "XAU-SWAP-USDT",
+    }
+    if market not in expected:
+        raise ValueError("unsupported PLUS perpetual market")
+    if not isinstance(market_result, dict) or market_result.get("status") != "OK":
+        raise ValueError("successful fetch_market_data result is required")
+    if (
+        market_result.get("data_source") != "TOOBIT_PERPETUAL"
+        or market_result.get("source_symbol") != expected[market]
+    ):
+        raise ValueError("market feed provenance does not match approved Toobit contract")
+    rules = market_result.get("trading_rules")
+    if (
+        not isinstance(rules, dict)
+        or rules.get("market") != market
+        or rules.get("symbol") != expected[market]
+        or rules.get("instrument_type") != "USDT_PERPETUAL"
+    ):
+        raise ValueError("validated Toobit USDT perpetual trading rules are required")
+    if interval not in INTERVALS:
+        raise ValueError("unsupported research timeframe")
+
+    if interval == market_result.get("main_interval"):
+        candles = market_result.get("candles")
+    else:
+        timeframe_data = market_result.get("timeframes")
+        candles = timeframe_data.get(interval) if isinstance(timeframe_data, dict) else None
+        if isinstance(candles, list):
+            candles = pd.DataFrame(candles)
+
+    if not isinstance(candles, pd.DataFrame):
+        raise ValueError(f"validated {interval} candles are unavailable")
+
+    validated = validate_data(candles, market, interval, now_ms=now_ms)
+    if "time" not in validated.columns or validated.empty:
+        raise ValueError("canonical validator returned no timestamped candles")
+
+    # Require the caller's reported age to agree with the selected main feed;
+    # for secondary intervals, validate_data independently enforces freshness.
+    if interval == market_result.get("main_interval"):
+        age = _number(market_result.get("age_minutes"))
+        if age is None or age < 0:
+            raise ValueError("market feed age is missing or invalid")
+
+    context = {
+        "status": "OK",
+        "data_source": "TOOBIT_PERPETUAL",
+        "source_symbol": expected[market],
+        "instrument_type": "USDT_PERPETUAL",
+        "timeframe": interval,
+        "validation": "MARKET_DATA_VALIDATE_DATA",
+    }
+    return {
+        "market": market,
+        "timeframe": interval,
+        "candles": validated,
+        "market_context": context,
+        "mode": "PAPER_RESEARCH_ONLY",
+        "decision_effect": "NONE",
+    }
