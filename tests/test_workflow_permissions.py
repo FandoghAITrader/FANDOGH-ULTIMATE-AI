@@ -10,12 +10,25 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
         self.regression = (workflows / "regression.yml").read_text(encoding="utf-8")
         self.full_suite = (workflows / "full_project_tests.yml").read_text(encoding="utf-8")
         self.four_hour = (workflows / "four_hour_best_paper_signal.yml").read_text(encoding="utf-8")
+        self.watchdog = (workflows / "paper_watchdog.yml").read_text(encoding="utf-8")
         self.analysis, remainder = self.workflow.split(
             "  publish-paper-state:", 1
         )
         self.publisher, self.delivery = remainder.split(
             "  deliver-paper-notifications:", 1
         )
+
+    def test_four_hour_workflow_scopes_write_permissions_to_state_jobs(self):
+        self.assertIn("permissions:\\n  contents: read", self.four_hour)
+        analysis, delivery = self.four_hour.split("  deliver-paper-notifications:", 1)
+        self.assertIn("best-paper-signal:\\n    permissions:\\n      contents: write", analysis)
+        self.assertIn("permissions:\\n      contents: write", delivery)
+
+    def test_schedule_watchdog_is_read_only_and_never_touches_paper_state(self):
+        self.assertIn("permissions:\\n  actions: read\\n  contents: read", self.watchdog)
+        self.assertIn("python paper_watchdog.py", self.watchdog)
+        self.assertNotIn("paper-state", self.watchdog)
+        self.assertNotIn("contents: write", self.watchdog)
 
     def test_analysis_job_has_read_only_repository_permissions(self):
         self.assertIn("permissions:\n      contents: read", self.analysis)
