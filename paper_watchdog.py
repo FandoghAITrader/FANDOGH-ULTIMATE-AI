@@ -107,6 +107,25 @@ def evaluate_schedule_health(runs, now=None, stale_after_seconds=DEFAULT_STALE_A
     }
 
 
+
+def evaluate_monitored_workflows(workflows, now=None, stale_after_seconds=DEFAULT_STALE_AFTER_SECONDS):
+    """Evaluate independently scheduled workflows; healthy feeds cannot mask stale ones."""
+    if not isinstance(workflows, dict) or not workflows:
+        raise ValueError("At least one named workflow is required")
+    results = {
+        name: evaluate_schedule_health(runs, now=now, stale_after_seconds=stale_after_seconds)
+        for name, runs in workflows.items()
+    }
+    stale = {name: result for name, result in results.items() if result["stale"]}
+    if not stale:
+        return {"stale": False, "results": results}
+    import hashlib
+    keys = sorted(f"{name}:{result['alert_key']}" for name, result in stale.items())
+    digest = hashlib.sha256("|".join(keys).encode("utf-8")).hexdigest()[:16]
+    return {"stale": True, "results": results, "stale_workflows": stale,
+            "alert_key": f"fandogh-watchdog-{digest}"}
+
+
 def artifact_exists(repository, token, artifact_name):
     # Seven-day retention can exceed 1,000 artifacts (the old ten-page cap).
     # Continue until GitHub returns a short page; bound the loop defensively.
@@ -149,6 +168,26 @@ def send_telegram_alert(token, chat_id, message):
         raise RuntimeError("Telegram did not confirm watchdog alert delivery")
 
 
+
+def should_send_alert(repository, token, alert_key):
+    """Return whether to send; fail open if deduplication cannot be verified.
+
+    Watchdog alerts are operationally important. When GitHub's artifact API is
+    unavailable, send rather than silently suppress; this trades possible
+    duplicates for avoiding a lost alert.
+    """
+    try:
+        return not artifact_exists(repository, token, alert_key)
+    except (HTTPError, URLError, TimeoutError, OSError, ValueError, RuntimeError) as exc:
+        warning = (
+            "Watchdog deduplication lookup failed; sending alert anyway "
+            f"to avoid losing the notification ({type(exc).__name__})."
+        )
+        print(f"::warning::{warning}")
+        print(warning)
+        return True
+
+
 def main():
     repository = os.environ.get("GITHUB_REPOSITORY", "").strip()
     github_token = os.environ.get("GH_TOKEN", "").strip()
@@ -158,37 +197,33 @@ def main():
         raise RuntimeError("Watchdog requires repository, GitHub token, BOT_TOKEN, and CHAT_ID")
 
     query = urlencode({"event": "schedule", "per_page": 100})
-    payload = _request_json(
-        f"{GITHUB_API}/repos/{repository}/actions/workflows/run.yml/runs?{query}",
-        github_token,
-    )
-    runs = payload.get("workflow_runs", [])
-    health = evaluate_schedule_health(runs)
+    monitored_workflows = {
+        "PAPER analysis": "run.yml",
+        "Toobit Order Book archive": "archive-toobit-orderbook.yml",
+        "Toobit candle/mark archive": "archive-toobit-history.yml",
+    }
+    workflow_runs = {}
+    for label, workflow_file in monitored_workflows.items():
+        payload = _request_json(
+            f"{GITHUB_API}/repos/{repository}/actions/workflows/{workflow_file}/runs?{query}",
+            github_token,
+        )
+        if not isinstance(payload, dict) or not isinstance(payload.get("workflow_runs"), list):
+            raise RuntimeError(f"GitHub returned invalid workflow runs for {label}")
+        workflow_runs[label] = payload["workflow_runs"]
+    health = evaluate_monitored_workflows(workflow_runs)
 
     output_path = os.environ.get("GITHUB_OUTPUT")
     if not health["stale"]:
-        print(f"PAPER schedule healthy: {health.get('reason')}")
+        for label, result in health["results"].items():
+            print(f"{label} healthy: {result.get('reason')}")
         if output_path:
             with open(output_path, "a", encoding="utf-8") as output:
                 output.write("alert=false\n")
         return
 
     alert_key = health["alert_key"]
-    try:
-        already_alerted = artifact_exists(repository, github_token, alert_key)
-    except (HTTPError, URLError, TimeoutError, OSError, ValueError, RuntimeError) as exc:
-        # Fail closed: never send an alert when deduplication cannot be verified.
-        warning = (
-            "Watchdog deduplication lookup failed; alert suppressed to prevent "
-            f"duplicate Telegram notifications ({type(exc).__name__})."
-        )
-        print(f"::warning::{warning}")
-        print(warning)
-        if output_path:
-            with open(output_path, "a", encoding="utf-8") as output:
-                output.write("alert=false\n")
-        return
-
+    already_alerted = not should_send_alert(repository, github_token, alert_key)
     if already_alerted:
         print(f"Watchdog alert already sent for this stale window: {alert_key}")
         if output_path:
@@ -196,17 +231,19 @@ def main():
                 output.write("alert=false\n")
         return
 
-    age_minutes = (
-        "never" if not math.isfinite(health["age_seconds"])
-        else f"{health['age_seconds'] / 60:.0f} minutes"
-    )
-    last_success = health.get("last_success_at") or "no successful scheduled run found"
+    overdue_lines = []
+    for label, result in health["stale_workflows"].items():
+        age_minutes = (
+            "never" if not math.isfinite(result["age_seconds"])
+            else f"{result['age_seconds'] / 60:.0f} minutes"
+        )
+        last_success = result.get("last_success_at") or "no successful scheduled run found"
+        overdue_lines.append(f"- {label}: last success {last_success}; elapsed {age_minutes}")
     message = (
         "🚨 FANDOGH ULTIMATE AI — PAPER WATCHDOG\n"
-        "The scheduled analysis cycle is overdue.\n"
-        f"Last successful scheduled run: {last_success}\n"
-        f"Elapsed: {age_minutes}\n"
-        "No trade was placed by this watchdog. Check GitHub Actions."
+        "Scheduled workflow overdue:\n"
+        + "\n".join(overdue_lines)
+        + "\nNo trade was placed by this watchdog. Check GitHub Actions."
     )
     send_telegram_alert(telegram_token, chat_id, message)
 

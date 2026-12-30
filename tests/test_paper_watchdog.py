@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 
-from paper_watchdog import artifact_exists, evaluate_schedule_health
+from paper_watchdog import artifact_exists, evaluate_schedule_health, evaluate_monitored_workflows, should_send_alert
 
 
 class PaperWatchdogTests(unittest.TestCase):
@@ -43,6 +43,44 @@ class PaperWatchdogTests(unittest.TestCase):
         with patch("paper_watchdog._request_json", return_value={"unexpected": []}):
             with self.assertRaises(RuntimeError):
                 artifact_exists("owner/repo", "token", "target-alert")
+
+    def test_dedup_lookup_failure_sends_alert_instead_of_suppressing(self):
+        with patch("paper_watchdog.artifact_exists", side_effect=RuntimeError("API unavailable")):
+            self.assertTrue(should_send_alert("owner/repo", "token", "alert-key"))
+
+    def test_existing_dedup_marker_suppresses_duplicate_alert(self):
+        with patch("paper_watchdog.artifact_exists", return_value=True):
+            self.assertFalse(should_send_alert("owner/repo", "token", "alert-key"))
+
+    def test_missing_dedup_marker_allows_alert(self):
+        with patch("paper_watchdog.artifact_exists", return_value=False):
+            self.assertTrue(should_send_alert("owner/repo", "token", "alert-key"))
+
+    def test_orderbook_stale_is_not_masked_by_healthy_candle_archive(self):
+        healthy = [{"id": 101, "event": "schedule", "status": "completed",
+                    "conclusion": "success",
+                    "created_at": (self.now - timedelta(minutes=5)).isoformat()}]
+        stale = [{"id": 99, "event": "schedule", "status": "completed",
+                  "conclusion": "success",
+                  "created_at": (self.now - timedelta(minutes=40)).isoformat()}]
+        result = evaluate_monitored_workflows({
+            "Toobit Order Book archive": stale,
+            "Toobit candle/mark archive": healthy,
+        }, now=self.now)
+        self.assertTrue(result["stale"])
+        self.assertIn("Toobit Order Book archive", result["stale_workflows"])
+        self.assertNotIn("Toobit candle/mark archive", result["stale_workflows"])
+
+    def test_all_monitored_workflows_healthy(self):
+        recent = [{"id": 102, "event": "schedule", "status": "completed",
+                   "conclusion": "success",
+                   "created_at": (self.now - timedelta(minutes=3)).isoformat()}]
+        result = evaluate_monitored_workflows({
+            "PAPER analysis": recent,
+            "Toobit Order Book archive": recent,
+            "Toobit candle/mark archive": recent,
+        }, now=self.now)
+        self.assertFalse(result["stale"])
 
     def test_recent_success_is_healthy(self):
         runs = [{
@@ -102,6 +140,52 @@ class PaperWatchdogTests(unittest.TestCase):
         result = evaluate_schedule_health(runs, now=self.now)
         self.assertTrue(result["stale"])
         self.assertIsNone(result["last_success_id"])
+
+
+    def test_main_sends_once_and_persists_marker_before_suppressing_repeat(self):
+        import os
+        import tempfile
+        from paper_watchdog import main
+
+        stale_runs = {
+            "workflow_runs": [{
+                "id": 1,
+                "event": "schedule",
+                "status": "completed",
+                "conclusion": "failure",
+                "created_at": "2020-01-01T00:00:00Z",
+            }]
+        }
+        original_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            try:
+                os.chdir(temp_dir)
+                output_path = os.path.join(temp_dir, "github-output.txt")
+                with patch.dict(os.environ, {
+                    "GITHUB_REPOSITORY": "owner/repo",
+                    "GH_TOKEN": "github-token",
+                    "BOT_TOKEN": "telegram-token",
+                    "CHAT_ID": "chat-id",
+                    "GITHUB_OUTPUT": output_path,
+                }), patch("paper_watchdog._request_json", return_value=stale_runs), \
+                     patch("paper_watchdog.artifact_exists", side_effect=[False, True]) as lookup, \
+                     patch("paper_watchdog.send_telegram_alert") as send:
+                    main()
+                    marker_path = Path(temp_dir) / ".paper-watchdog-alert"
+                    self.assertTrue(marker_path.is_file())
+                    marker_value = marker_path.read_text(encoding="utf-8").strip()
+                    self.assertTrue(marker_value.startswith("fandogh-watchdog-"))
+                    main()
+
+                self.assertEqual(send.call_count, 1)
+                self.assertEqual(lookup.call_count, 2)
+                self.assertEqual(lookup.call_args_list[0].args[2], lookup.call_args_list[1].args[2])
+                output = Path(output_path).read_text(encoding="utf-8")
+                self.assertIn("alert=true\n", output)
+                self.assertIn(f"artifact_name={marker_value}\n", output)
+                self.assertTrue(output.endswith("alert=false\n"))
+            finally:
+                os.chdir(original_cwd)
 
 
 if __name__ == "__main__":
