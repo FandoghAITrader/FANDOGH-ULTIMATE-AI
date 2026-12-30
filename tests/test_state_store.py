@@ -1,3 +1,4 @@
+import errno
 import json
 import os
 import tempfile
@@ -248,6 +249,16 @@ class EncryptedStateRegressionTests(unittest.TestCase):
             sorted(path.name for path in encrypted_directory.iterdir()),
             ["performance.json.enc", "report_state.json.enc"],
         )
+
+    def test_directory_fsync_fails_closed_on_windows(self):
+        with patch("state_store.os.name", "nt"):
+            with self.assertRaisesRegex(OSError, "unavailable on Windows"):
+                state_store.fsync_directory(self.root)
+
+    def test_directory_fsync_fails_closed_when_filesystem_rejects_it(self):
+        with patch("state_store.os.open", side_effect=OSError(errno.EINVAL, "unsupported")):
+            with self.assertRaisesRegex(OSError, "Directory fsync is unsupported"):
+                state_store.fsync_directory(self.root)
 
     def test_atomic_write_failure_preserves_existing_file_and_cleans_temp(self):
         destination = self.root / "state.json"
