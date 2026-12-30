@@ -9,8 +9,12 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
         self.workflow = (workflows / "run.yml").read_text(encoding="utf-8")
         self.regression = (workflows / "regression.yml").read_text(encoding="utf-8")
         self.full_suite = (workflows / "full_project_tests.yml").read_text(encoding="utf-8")
-        self.analysis, self.publisher = self.workflow.split(
+        self.four_hour = (workflows / "four_hour_best_paper_signal.yml").read_text(encoding="utf-8")
+        self.analysis, remainder = self.workflow.split(
             "  publish-paper-state:", 1
+        )
+        self.publisher, self.delivery = remainder.split(
+            "  deliver-paper-notifications:", 1
         )
 
     def test_analysis_job_has_read_only_repository_permissions(self):
@@ -18,10 +22,27 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
         self.assertNotIn("contents: write", self.analysis)
         self.assertIn("persist-credentials: false", self.analysis)
 
-    def test_only_publisher_job_has_repository_write_permission(self):
+    def test_only_state_publisher_and_delivery_jobs_have_repository_write_permission(self):
         self.assertIn("needs: paper-analysis", self.publisher)
         self.assertIn("actions: read", self.publisher)
         self.assertIn("contents: write", self.publisher)
+        self.assertIn("needs: [paper-analysis, publish-paper-state]", self.delivery)
+        self.assertIn("contents: write", self.delivery)
+        self.assertNotIn("contents: write", self.analysis)
+
+    def test_analysis_defers_telegram_until_the_encrypted_state_is_published(self):
+        self.assertIn('PAPER_DEFER_TELEGRAM_DELIVERY: "1"', self.analysis)
+        self.assertIn("python durable_notification_dispatch.py", self.delivery)
+        self.assertLess(
+            self.workflow.index("name: Publish encrypted state"),
+            self.workflow.index("name: Claim, publish, deliver, and publish notification outcomes"),
+        )
+
+    def test_four_hour_writer_uses_the_same_state_lock_and_durable_dispatch(self):
+        self.assertIn("group: fandogh-paper-state", self.four_hour)
+        self.assertIn('PAPER_DEFER_TELEGRAM_DELIVERY: "1"', self.four_hour)
+        self.assertIn("python durable_notification_dispatch.py", self.four_hour)
+        self.assertIn("git worktree remove --force /tmp/fandogh-paper-state", self.four_hour)
 
     def test_only_encrypted_state_is_passed_between_jobs(self):
         self.assertIn("name: encrypted-paper-state", self.analysis)
