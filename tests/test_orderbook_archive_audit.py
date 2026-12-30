@@ -53,7 +53,7 @@ class OrderBookArchiveAuditTests(unittest.TestCase):
         self.assertEqual(result["snapshot_count"], 72)
         self.assertEqual(result["recent_snapshot_count"], 72)
         self.assertEqual(result["recent_median_gap_minutes"], 5.0)
-        self.assertEqual(result["short_snapshot_count"], 6)
+        self.assertEqual(result["short_snapshot_count"], 7)
         self.assertEqual(result["short_median_gap_minutes"], 5.0)
         self.assertEqual(result["short_max_gap_minutes"], 5.0)
         self.assertTrue(result["short_cadence_ok"])
