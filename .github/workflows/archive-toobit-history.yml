@@ -19,8 +19,10 @@ on:
 permissions:
   contents: write
 
+# Share one writer lock with the order-book collector. Both workflows append
+# to the same main branch and must never publish concurrently.
 concurrency:
-  group: toobit-low-timeframe-archive-main
+  group: toobit-perpetual-archive-main
   cancel-in-progress: false
 
 jobs:
@@ -56,15 +58,35 @@ jobs:
         id: collect-mark-1m
         run: python scripts/archive_toobit_mark_prices_1m.py
 
-      - name: Commit successful feed rows, even if another feed failed
+      - name: Commit successful feed rows with bounded non-force retry
         if: always()
         run: |
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/market_history data/mark_price_history
           if git diff --cached --quiet; then
             echo "No new closed candles to commit."
-          else
-            git commit -m "Archive Toobit low-timeframe candles [skip ci]"
-            git push origin HEAD:main
+            exit 0
           fi
+          git commit -m "Archive Toobit low-timeframe candles [skip ci]"
+
+          # Never force-push archive data. Rebase the append-only commit onto
+          # the latest main and retry a bounded number of times.
+          for attempt in 1 2 3; do
+            git fetch origin main
+            if ! git rebase origin/main; then
+              git rebase --abort || true
+              echo "Archive commit conflicts with main; refusing unsafe overwrite."
+              exit 1
+            fi
+            if git push origin HEAD:main; then
+              echo "Archive snapshots pushed successfully on attempt ${attempt}."
+              exit 0
+            fi
+            echo "Push rejected on attempt ${attempt}; refreshing main before retry."
+            sleep $((attempt * 2))
+          done
+
+          echo "Unable to publish archive snapshots after three safe attempts."
+          exit 1
