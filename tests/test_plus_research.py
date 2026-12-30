@@ -124,10 +124,6 @@ class PlusResearchTests(unittest.TestCase):
             shadow_sweep_fvg(base_frame(40), market="BTC/USD", market_context=TOOBIT_CONTEXT, fee_rate=-0.1, slippage_bps=0.0)
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
-
-
 class VerifiedSnapshotTests(unittest.TestCase):
     def _feed(self, market="BTC/USD", interval="15m"):
         from market_data import INTERVALS
@@ -194,3 +190,7 @@ class VerifiedSnapshotTests(unittest.TestCase):
             build_verified_snapshot("BTC/USD", feed, now_ms=now_ms)
 
 
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
