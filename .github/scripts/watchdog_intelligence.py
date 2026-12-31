@@ -78,18 +78,40 @@ def is_expected_security_review_block(run, log_excerpt):
         if not isinstance(report, dict):
             continue
         reasons = report.get("reasons")
-        if (
-            report.get("status") == "blocked"
-            and isinstance(reasons, list)
-            and reasons
+        changed_files = report.get("changed_files")
+        valid_changed_files = (
+            isinstance(changed_files, list)
+            and bool(changed_files)
+            and all(
+                isinstance(path, str) and path and path == path.strip()
+                and not path.startswith("/")
+                and "\\\\" not in path
+                and ".." not in path.split("/")
+                for path in changed_files
+            )
+        )
+        valid_reasons = (
+            isinstance(reasons, list)
+            and bool(reasons)
+            and valid_changed_files
             and all(
                 isinstance(reason, str)
                 and reason.startswith("manual_security_review_required:")
+                and reason.partition(":")[2] in changed_files
                 for reason in reasons
             )
-            and isinstance(report.get("diff_sha256"), str)
-            and len(report["diff_sha256"]) == 64
-            and all(char in "0123456789abcdef" for char in report["diff_sha256"].lower())
+        )
+        digest = report.get("diff_sha256")
+        if (
+            report.get("status") == "blocked"
+            and report.get("base_ref") == "main"
+            and valid_reasons
+            and report.get("automatic_merge") is False
+            and report.get("paper_only") is True
+            and report.get("exchange_orders") is False
+            and isinstance(digest, str)
+            and len(digest) == 64
+            and all(char in "0123456789abcdef" for char in digest.lower())
         ):
             return report
     return None
