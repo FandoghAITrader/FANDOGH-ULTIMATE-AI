@@ -1,4 +1,5 @@
 import unittest
+from decimal import Decimal
 
 from risk_engine import RiskEngine
 
@@ -199,6 +200,44 @@ class RiskEngineTests(unittest.TestCase):
         self.assertGreater(result["entry"], result["take_profits"][0])
         self.assertGreater(result["take_profits"][0], result["take_profits"][1])
         self.assertGreater(result["take_profits"][1], result["take_profits"][2])
+
+
+    def test_fractional_cent_balance_never_rounds_risk_budget_above_cap(self):
+        balance = 999.99
+        result = self.engine.calculate(
+            "LONG", 100, 2, account_balance=balance
+        )
+        exact_cap = balance * 1.0 / 100
+        self.assertEqual(result["account_balance"], balance)
+        self.assertLessEqual(result["risk_amount"], exact_cap)
+        self.assertAlmostEqual(result["risk_amount"], 9.9999)
+        self.assertLessEqual(
+            result["risk_amount"] / result["account_balance"] * 100,
+            1.0,
+        )
+
+    def test_risk_override_cannot_exceed_cap_within_float_epsilon(self):
+        balance = 999.99
+        exact_cap = Decimal(str(balance)) * Decimal("1.0") / Decimal("100")
+        slightly_over = float(exact_cap + Decimal("0.0000000005"))
+        with self.assertRaisesRegex(ValueError, "exceeds per-trade limit"):
+            self.engine.calculate(
+                "LONG", 100, 2,
+                account_balance=balance,
+                risk_amount=slightly_over,
+            )
+
+    def test_fractional_cent_risk_override_is_not_rounded_up(self):
+        balance = 999.99
+        requested = 9.9998
+        result = self.engine.calculate(
+            "LONG", 100, 2,
+            account_balance=balance,
+            risk_amount=requested,
+        )
+        self.assertEqual(result["risk_amount"], requested)
+        self.assertLessEqual(result["risk_amount"], balance * 1.0 / 100)
+
 
 
 if __name__ == "__main__":

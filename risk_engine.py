@@ -208,19 +208,33 @@ class RiskEngine:
             ):
                 raise ValueError("Invalid SHORT targets")
 
-        maximum_risk_amount = (
-            account_balance * self.max_risk_percent / 100
-        )
-        if risk_amount is None:
-            risk_amount = maximum_risk_amount
-        else:
-            if not self.valid_number(risk_amount):
-                raise ValueError("Invalid risk amount override")
-            risk_amount = float(risk_amount)
-            if risk_amount <= 0 or risk_amount > maximum_risk_amount + 1e-9:
-                raise ValueError("Risk amount override exceeds per-trade limit")
+        # Compare monetary limits in decimal space. A floating-point epsilon
+        # here would permit a caller to exceed the configured cap by a tiny amount.
+        try:
+            account_balance_decimal = Decimal(str(account_balance))
+            maximum_risk_amount_decimal = (
+                account_balance_decimal * Decimal(str(self.max_risk_percent))
+                / Decimal("100")
+            )
+            if risk_amount is None:
+                risk_amount_decimal = maximum_risk_amount_decimal
+            else:
+                if not self.valid_number(risk_amount):
+                    raise ValueError("Invalid risk amount override")
+                risk_amount_decimal = Decimal(str(risk_amount))
+                if (
+                    not risk_amount_decimal.is_finite()
+                    or risk_amount_decimal <= 0
+                    or risk_amount_decimal > maximum_risk_amount_decimal
+                ):
+                    raise ValueError("Risk amount override exceeds per-trade limit")
+        except (InvalidOperation, TypeError) as error:
+            raise ValueError("Risk amount calculation failed") from error
 
-        risk_percent = risk_amount / account_balance * 100
+        risk_amount = float(risk_amount_decimal)
+        risk_percent = float(
+            risk_amount_decimal / account_balance_decimal * Decimal("100")
+        )
 
         return {
             "direction": direction,
@@ -231,8 +245,10 @@ class RiskEngine:
                 risk_distance, self.price_precision
             ),
             "risk_reward_ratios": list(self.ratios),
-            "account_balance": round(account_balance, 2),
-            "risk_amount": round(risk_amount, 2),
+            "account_balance": account_balance,
+            # Preserve the exact validated budget: rounding upward can exceed
+            # the configured percentage cap when downstream sizing consumes it.
+            "risk_amount": risk_amount,
             "risk_percent": round(risk_percent, 6),
             "price_precision": self.price_precision,
             "tick_size": tick_size,
