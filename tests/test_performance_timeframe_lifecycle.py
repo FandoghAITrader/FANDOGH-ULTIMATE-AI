@@ -158,6 +158,31 @@ class PerformanceTimeframeLifecycleTests(unittest.TestCase):
         self.assertEqual(position["entry_candle_time"], candle_start)
         self.assertEqual(position["candle_interval_ms"], 14_400_000)
 
+    def test_legacy_seconds_checkpoint_is_normalized_before_gap_detection(self):
+        position = self.register_position("1m")
+        created_ms = PerformanceEngine.timestamp_ms(position["created_at"])
+        checkpoint_ms = ((created_ms // 60_000) + 1) * 60_000
+        position["last_evaluated_candle_time"] = checkpoint_ms // 1000
+        self.engine.save()
+
+        candles = [
+            {"time": checkpoint_ms + 60_000, "open": 100.0,
+             "high": 101.0, "low": 99.0},
+            {"time": checkpoint_ms + 120_000, "open": 100.0,
+             "high": 101.0, "low": 99.0},
+        ]
+        events = self.engine.evaluate_open_signals(
+            "BTC/USD", candles, interval_ms=60_000, timeframe="1m"
+        )
+
+        self.assertEqual(events, [])
+        self.assertEqual(position["status"], "OPEN")
+        self.assertEqual(
+            position["last_evaluated_candle_time"],
+            checkpoint_ms + 120_000,
+        )
+        self.assertEqual(position["evaluation_status"], "NO_LEVEL_TOUCHED")
+
     def test_missing_initial_checkpoint_uses_entry_candle_and_does_not_advance(self):
         position = self.register_position("1m")
         created_ms = PerformanceEngine.timestamp_ms(position["created_at"])
