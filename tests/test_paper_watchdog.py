@@ -236,7 +236,7 @@ class PaperWatchdogTests(unittest.TestCase):
         runs = [run(50, 340), run(51, 310)]
         runs.extend(
             run(52 + index, minutes_ago)
-            for index, minutes_ago in enumerate(range(305, 119, -5))
+            for index, minutes_ago in enumerate(range(305, 124, -5))
         )
         runs.extend([run(90, 120), run(91, 90)])
 
