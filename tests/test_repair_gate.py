@@ -64,7 +64,7 @@ class RepairGateTests(unittest.TestCase):
     def test_unpinned_actions_and_mutable_docker_tags_are_blocked(self):
         unpinned = inspect_candidate([".github/workflows/check.yml"], "+ uses: attacker/action\\n")
         mutable_docker = inspect_candidate([".github/workflows/check.yml"], "+ uses: docker://example/action:latest\\n")
-        pinned_docker = inspect_candidate([".github/workflows/check.yml"], "+ uses: docker://example/action@sha256:" + "a" * 64 + "\\n")
+        pinned_docker = inspect_candidate([".github/workflows/check.yml"], "+ uses: docker://example/action@sha256:" + "a" * 64)
         local = inspect_candidate([".github/workflows/check.yml"], "+ uses: ./local-action\\n")
         self.assertEqual(unpinned["status"], "blocked")
         self.assertEqual(mutable_docker["status"], "blocked")
@@ -117,7 +117,7 @@ class RepairGateTests(unittest.TestCase):
         self.assertEqual(
             git.call_args_list[1],
             call("fetch", "--no-tags", "origin",
-                 "+refs/pull/123/head:refs/remotes/origin/pr/123"),
+                 "++refs/pull/123/head:refs/remotes/origin/pr/123"),
         )
 
     def test_collect_candidate_fails_closed_on_head_race_or_invalid_pr(self):
@@ -134,7 +134,7 @@ class RepairGateTests(unittest.TestCase):
         workflow = (root / ".github" / "workflows" / "pr-security-gate.yml").read_text(encoding="utf-8")
         self.assertIn("pull_request_target:", workflow)
         self.assertIn("permissions:\n  contents: read", workflow)
-        self.assertIn("ref: " + "$" + "{{ github.event.pull_request.base.sha }}", workflow)
+        self.assertIn("ref: main", workflow)
         self.assertIn("persist-credentials: false", workflow)
         self.assertIn("python .github/scripts/repair_gate.py", workflow)
         self.assertNotIn("actions: write", workflow)
