@@ -220,6 +220,20 @@ def should_send_alert(repository, token, alert_key):
         return True
 
 
+def should_dispatch_recovery(repository, token, recovery_key):
+    """Fail closed if recovery deduplication state cannot be verified."""
+    try:
+        return not artifact_exists(repository, token, recovery_key)
+    except (HTTPError, URLError, TimeoutError, OSError, ValueError, RuntimeError) as exc:
+        warning = (
+            "Recovery deduplication lookup failed; skipping dispatch until "
+            f"GitHub state can be verified ({type(exc).__name__})."
+        )
+        print(f"::warning::{warning}")
+        print(warning)
+        return False
+
+
 def dispatch_execution_watchdog(repository, token):
     """Request the guarded execution watchdog to inspect and recover stale jobs."""
     _request_json(
@@ -264,29 +278,37 @@ def main():
                 output.write("alert=false\n")
         return
 
-    # The dedicated execution watchdog owns all recovery guards. This
-    # scheduled monitor only asks it to inspect and recover stale jobs; it never
-    # dispatches market collectors or touches PAPER state directly.
-    try:
-        dispatch_execution_watchdog(repository, github_token)
-        print("Requested guarded execution-watchdog recovery check.")
-    except (HTTPError, URLError, TimeoutError, OSError, ValueError, RuntimeError) as exc:
-        warning = (
-            "Could not dispatch guarded execution-watchdog recovery check "
-            f"({type(exc).__name__}); alerting remains enabled."
-        )
-        print(f"::warning::{warning}")
-        print(warning)
-
     alert_key = health["alert_key"]
+    recovery_key = "paper-watchdog-recovery-" + alert_key
+
+    # Recovery and notification use independent durable deduplication state.
+    if should_dispatch_recovery(repository, github_token, recovery_key):
+        try:
+            dispatch_execution_watchdog(repository, github_token)
+            with open(".paper-watchdog-recovery", "w", encoding="utf-8") as marker:
+                marker.write(recovery_key + "\n")
+            if output_path:
+                with open(output_path, "a", encoding="utf-8") as output:
+                    output.write("recovery=true\n")
+                    output.write("recovery_artifact_name=" + recovery_key + "\n")
+            print("Requested guarded execution-watchdog recovery check.")
+        except (HTTPError, URLError, TimeoutError, OSError, ValueError, RuntimeError) as exc:
+            warning = (
+                "Could not dispatch guarded execution-watchdog recovery check "
+                f"({type(exc).__name__}); recovery remains eligible for retry."
+            )
+            print(f"::warning::{warning}")
+            print(warning)
+    else:
+        print("Recovery already dispatched or deduplication unavailable: " + recovery_key)
+
     already_alerted = not should_send_alert(repository, github_token, alert_key)
     if already_alerted:
         print(f"Watchdog alert already sent for this stale window: {alert_key}")
         if output_path:
             with open(output_path, "a", encoding="utf-8") as output:
                 output.write("alert=false\n")
-        return
-
+    else:
     overdue_lines = []
     for label, result in health["stale_workflows"].items():
         age_minutes = (
