@@ -228,9 +228,7 @@ class RiskEngine:
                     or risk_amount_decimal > maximum_risk_amount_decimal
                 ):
                     raise ValueError("Risk amount override exceeds per-trade limit")
-        except (InvalidOperation, TypeError, ValueError) as error:
-            if isinstance(error, ValueError) and str(error).startswith("Risk amount override"):
-                raise
+        except (InvalidOperation, TypeError) as error:
             raise ValueError("Risk amount calculation failed") from error
 
         risk_amount = float(risk_amount_decimal)
