@@ -322,5 +322,14 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
         self.assertNotIn("continue-on-error: true", workflow)
 
 
+    def test_full_history_backup_scan_is_not_repeated_on_every_push(self):
+        root = Path(__file__).resolve().parents[1]
+        workflow = (
+            root / ".github" / "workflows" / "create-full-backup.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn("if: github.event_name != 'push'", workflow)
+        self.assertIn('cron: "17 3 * * 1"', workflow)
+        self.assertIn("workflow_dispatch:", workflow)
+
 if __name__ == "__main__":
     unittest.main()
