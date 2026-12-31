@@ -282,6 +282,13 @@ EXPECTED_CYCLE_PERPETUAL_SYMBOLS = {
 
 def perpetual_market_result_error(market, item):
     """Return a fail-closed error unless cycle data proves the exact approved contract."""
+    if market is None and isinstance(item, dict):
+        source_symbol = item.get("source_symbol")
+        market = next(
+            (name for name, symbol in EXPECTED_CYCLE_PERPETUAL_SYMBOLS.items()
+             if symbol == source_symbol),
+            None,
+        )
     expected_symbol = EXPECTED_CYCLE_PERPETUAL_SYMBOLS.get(market)
     if expected_symbol is None:
         return f"Unsupported PAPER market: {market}"
@@ -327,7 +334,7 @@ def latest_market_price(item, bot, now_ms=None):
     """Return a price only when its source candle is demonstrably fresh and closed."""
     if not isinstance(item, dict) or item.get("status") != "OK":
         return None, None
-    if perpetual_market_result_error(item.get("market"), item) is not None:
+    if perpetual_market_result_error(None, item) is not None:
         return None, None
 
     try:
