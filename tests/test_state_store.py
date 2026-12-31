@@ -253,7 +253,7 @@ class EncryptedStateRegressionTests(unittest.TestCase):
     def test_directory_fsync_fails_closed_on_windows(self):
         with patch("state_store.os.name", "nt"):
             with self.assertRaisesRegex(OSError, "unavailable on Windows"):
-                state_store.fsync_directory(self.root)
+                state_store.fsync_directory(self.root, required=True)
 
     def test_directory_fsync_fails_closed_when_filesystem_rejects_it(self):
         with patch("state_store.os.open", side_effect=OSError(errno.EINVAL, "unsupported")):
