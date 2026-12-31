@@ -267,7 +267,7 @@ class FailureTriageTests(unittest.TestCase):
             "-----BEGIN RSA " + "PRIVATE KEY-----\nprivate-material\n-----END RSA " + "PRIVATE KEY-----",
         ]
         complex_secrets = failure_triage.redact_log_excerpt(" ".join(complex_values))
-        for secret in ("two words secret", "abc.def.ghi", "AKIAABCDEFGHIJKLMNOP",
+        for secret in ("two words secret", "abc.def.ghi", "AKIA" + "ABCDEFGHIJKLMNOP",
                        "eyJabcdefghijk.abcdefghijk.abcdefghijk", "private-material"):
             self.assertNotIn(secret, complex_secrets)
         self.assertNotIn("xox" + "b-" + "123456789012" + "-" + "abcdefghijklmnop", complex_secrets)
