@@ -253,5 +253,17 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
         self.assertLess(checkout, download)
 
 
+    def test_paper_state_workflow_uses_shallow_checkouts_and_state_fetches(self):
+        self.assertNotIn("fetch-depth: 0", self.workflow)
+        self.assertEqual(self.workflow.count("fetch-depth: 1"), 3)
+        self.assertEqual(
+            self.workflow.count("fetch --depth=1 origin paper-state"),
+            3,
+        )
+        self.assertNotIn("fetch origin paper-state", self.workflow)
+        self.assertIn("git worktree add --detach ../paper-state origin/paper-state", self.workflow)
+        self.assertIn("git -C ../paper-state push origin paper-state", self.workflow)
+
+
 if __name__ == "__main__":
     unittest.main()
