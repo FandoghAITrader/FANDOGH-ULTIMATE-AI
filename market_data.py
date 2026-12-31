@@ -27,9 +27,9 @@ INTERVALS = {
     "1d": 86_400_000,
 }
 TIMEFRAME_MIN_CANDLES = {"1m": 120, "5m": 60, "15m": 250, "1h": 60, "4h": 60, "1d": 60}
-# Daily context uses EMA20/EMA50 only. 150 closed candles provide a stable
-# warm-up while avoiding a 500-day request for newer contracts such as XAU.
-TIMEFRAME_FETCH_LIMITS = {"1d": 150}
+# Daily context uses EMA20/EMA50 only. Request exactly the validated minimum;
+# if a newer contract has fewer closed daily candles, keep the timeframe empty.
+TIMEFRAME_FETCH_LIMITS = {"1d": 60}
 
 TIMEFRAME_MAX_AGE_MINUTES = {
     "1m": 3.0,
