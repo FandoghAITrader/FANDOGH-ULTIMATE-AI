@@ -14,7 +14,7 @@ def workflow_text(path):
 
 def concurrency_group(text):
     match = re.search(
-        r"(?m)^( *)concurrency:\\s*\\n\\1  group:\\s*([^\\s#]+)\\s*\\n\\1  queue:\\s*(max)\\s*\\n\\1  cancel-in-progress:\\s*(true|false)\\s*$",
+        r"(?m)^( *)concurrency:\s*\n\1  group:\s*([^\s#]+)\s*\n\1  queue:\s*(max)\s*\n\1  cancel-in-progress:\s*(true|false)\s*$",
         text,
     )
     if not match:
