@@ -1903,7 +1903,9 @@ class PerformanceEngine:
 
                 gap_interval_ms = effective_interval_ms
                 expected_next_candle_time = (
-                    last_seen + gap_interval_ms if last_seen >= 0 else None
+                    last_seen + gap_interval_ms
+                    if last_seen >= 0
+                    else (created_ms // gap_interval_ms) * gap_interval_ms
                 )
                 for candle_time, candle_open, high, low in parsed:
                     if candle_time <= last_seen:

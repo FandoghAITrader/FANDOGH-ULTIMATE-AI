@@ -38,8 +38,10 @@ class PerformanceTimeframeLifecycleTests(unittest.TestCase):
         created_ms = PerformanceEngine.timestamp_ms(
             record["created_at"]
         )
+        entry_candle_time = (created_ms // 60_000) * 60_000
+        record["last_evaluated_candle_time"] = entry_candle_time
         return {
-            "time": created_ms + offset_ms,
+            "time": entry_candle_time + offset_ms,
             "high": high,
             "low": low,
         }
@@ -157,6 +159,37 @@ class PerformanceTimeframeLifecycleTests(unittest.TestCase):
         )
         self.assertEqual(position["entry_candle_time"], candle_start)
         self.assertEqual(position["candle_interval_ms"], 14_400_000)
+
+    def test_missing_initial_checkpoint_uses_entry_candle_and_does_not_advance(self):
+        position = self.register_position("1m")
+        created_ms = PerformanceEngine.timestamp_ms(position["created_at"])
+        entry_candle_time = (created_ms // 60_000) * 60_000
+        position["created_at"] = datetime.fromtimestamp(
+            (entry_candle_time + 20_000) / 1000, tz=timezone.utc
+        ).isoformat()
+        position["last_evaluated_candle_time"] = None
+        self.engine.save()
+
+        events = self.engine.evaluate_open_signals(
+            "BTC/USD",
+            [{
+                "time": entry_candle_time + 120_000,
+                "open": 100.0,
+                "high": 106.0,
+                "low": 99.0,
+            }],
+            interval_ms=60_000,
+            timeframe="1m",
+        )
+
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["event"], "REVIEW_REQUIRED")
+        self.assertEqual(position["status"], "REVIEW_REQUIRED")
+        self.assertEqual(position["evaluation_status"], "DATA_GAP_UNVERIFIED")
+        self.assertIsNone(position["last_evaluated_candle_time"])
+        self.assertEqual(
+            position["first_missing_candle_time"], entry_candle_time
+        )
 
     def test_multiple_contiguous_new_candles_do_not_create_false_gap(self):
         position = self.register_position("1m")

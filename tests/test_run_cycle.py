@@ -10,7 +10,116 @@ from run_cycle import (
     perpetual_market_result_error,
     assess_global_crisis_context,
     assess_and_attach_environment_contexts,
+    recover_lifecycle_candle_history,
 )
+
+
+class LifecycleCandleBackfillTests(unittest.TestCase):
+    def setUp(self):
+        self.performance = Mock()
+
+    @staticmethod
+    def candle(stamp):
+        return {
+            "time": stamp,
+            "open": 100.0,
+            "high": 101.0,
+            "low": 99.0,
+            "close": 100.5,
+            "volume": 1.0,
+        }
+
+    def test_backfills_exact_contiguous_gap_before_live_candles(self):
+        start = (1_700_000_000_000 // 60_000) * 60_000
+        first_current = start + 3 * 60_000
+        self.performance.records_snapshot.return_value = [{
+            "id": 7,
+            "market": "BTC/USD",
+            "status": "OPEN",
+            "last_evaluated_candle_time": start - 60_000,
+        }]
+        fetcher = Mock(return_value=[
+            self.candle(start),
+            self.candle(start + 60_000),
+            self.candle(start + 120_000),
+        ])
+        current = [self.candle(first_current), self.candle(first_current + 60_000)]
+
+        recovered = recover_lifecycle_candle_history(
+            "BTC/USD", current, self.performance, fetcher=fetcher
+        )
+
+        self.assertEqual(
+            [item["time"] for item in recovered],
+            [start, start + 60_000, start + 120_000,
+             first_current, first_current + 60_000],
+        )
+        fetcher.assert_called_once_with(
+            "BTC/USD", "1m", start, first_current,
+            limit=1000, max_pages=1,
+        )
+
+    def test_missing_checkpoint_backfills_from_entry_candle(self):
+        start = (1_700_000_000_000 // 60_000) * 60_000
+        first_current = start + 2 * 60_000
+        self.performance.records_snapshot.return_value = [{
+            "id": 8,
+            "market": "BTC/USD",
+            "status": "OPEN",
+            "last_evaluated_candle_time": None,
+            "created_at": datetime.fromtimestamp(
+                (start + 30_000) / 1000, tz=timezone.utc
+            ).isoformat(),
+        }]
+        fetcher = Mock(return_value=[self.candle(start), self.candle(start + 60_000)])
+
+        recovered = recover_lifecycle_candle_history(
+            "BTC/USD", [self.candle(first_current)], self.performance,
+            fetcher=fetcher,
+        )
+
+        self.assertEqual(
+            [item["time"] for item in recovered],
+            [start, start + 60_000, first_current],
+        )
+        fetcher.assert_called_once()
+
+    def test_incomplete_backfill_is_discarded_instead_of_partially_used(self):
+        start = (1_700_000_000_000 // 60_000) * 60_000
+        first_current = start + 3 * 60_000
+        self.performance.records_snapshot.return_value = [{
+            "id": 9,
+            "market": "BTC/USD",
+            "status": "OPEN",
+            "last_evaluated_candle_time": start - 60_000,
+        }]
+        fetcher = Mock(return_value=[self.candle(start), self.candle(start + 120_000)])
+        current = [self.candle(first_current)]
+
+        recovered = recover_lifecycle_candle_history(
+            "BTC/USD", current, self.performance, fetcher=fetcher
+        )
+
+        self.assertEqual(recovered, current)
+
+    def test_backfill_window_is_bounded(self):
+        start = (1_700_000_000_000 // 60_000) * 60_000
+        first_current = start + 10_001 * 60_000
+        self.performance.records_snapshot.return_value = [{
+            "id": 10,
+            "market": "BTC/USD",
+            "status": "OPEN",
+            "last_evaluated_candle_time": start - 60_000,
+        }]
+        fetcher = Mock()
+        current = [self.candle(first_current)]
+
+        recovered = recover_lifecycle_candle_history(
+            "BTC/USD", current, self.performance, fetcher=fetcher
+        )
+
+        self.assertEqual(recovered, current)
+        fetcher.assert_not_called()
 
 
 class PerformancePersistenceSafetyTests(unittest.TestCase):
