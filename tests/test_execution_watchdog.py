@@ -23,6 +23,7 @@ from execution_watchdog import (
     scheduled_runs_with_event,
     telegram_alert_delivered,
     should_dispatch_orderbook_recovery,
+    should_dispatch_paper_recovery,
     should_dispatch_archive_recovery,
     TELEGRAM_DELIVERY_MARKER,
     eligible_archive_retry,
@@ -249,6 +250,61 @@ class ExecutionWatchdogTests(unittest.TestCase):
     def test_telegram_delivery_marker_handles_non_string_body(self):
         self.assertFalse(telegram_alert_delivered(42))
         self.assertFalse(telegram_alert_delivered({"body": "marker"}))
+
+    def test_paper_recovery_dispatches_only_for_confirmed_stale_schedule(self):
+        old = (self.now - timedelta(minutes=26)).isoformat()
+        incident = {"kind": "stale_schedule", "run_id": 301}
+        runs = [{
+            "name": "FANDOGH ULTIMATE AI", "event": "schedule",
+            "head_branch": "main", "status": "completed", "conclusion": "success",
+            "created_at": old, "id": 301,
+        }]
+        self.assertTrue(should_dispatch_paper_recovery(incident, runs, self.now))
+
+    def test_paper_recovery_never_dispatches_for_failures_or_non_stale_incidents(self):
+        incident = {"kind": "failed_run", "run_id": 302}
+        runs = [{"name": "FANDOGH ULTIMATE AI", "event": "schedule",
+                 "head_branch": "main", "status": "completed", "conclusion": "failure",
+                 "created_at": (self.now - timedelta(minutes=30)).isoformat(), "id": 302}]
+        self.assertFalse(should_dispatch_paper_recovery(incident, runs, self.now))
+        self.assertFalse(should_dispatch_paper_recovery(
+            {"kind": "stalled_run", "run_id": 302}, runs, self.now
+        ))
+
+    def test_paper_recovery_suppresses_when_any_run_is_active(self):
+        incident = {"kind": "stale_schedule", "run_id": 303}
+        old = (self.now - timedelta(minutes=30)).isoformat()
+        runs = [
+            {"name": "FANDOGH ULTIMATE AI", "event": "schedule", "head_branch": "main",
+             "status": "completed", "conclusion": "success", "created_at": old, "id": 303},
+            {"name": "FANDOGH ULTIMATE AI", "event": "workflow_dispatch", "head_branch": "main",
+             "status": "in_progress", "created_at": (self.now - timedelta(minutes=1)).isoformat(), "id": 304},
+        ]
+        self.assertFalse(should_dispatch_paper_recovery(incident, runs, self.now))
+
+    def test_paper_recovery_cooldown_prevents_duplicate_dispatches(self):
+        incident = {"kind": "stale_schedule", "run_id": 305}
+        old = (self.now - timedelta(minutes=45)).isoformat()
+        runs = [
+            {"name": "FANDOGH ULTIMATE AI", "event": "schedule", "head_branch": "main",
+             "status": "completed", "conclusion": "success", "created_at": old, "id": 305},
+            {"name": "FANDOGH ULTIMATE AI", "event": "workflow_dispatch", "head_branch": "main",
+             "status": "completed", "conclusion": "success",
+             "created_at": (self.now - timedelta(minutes=5)).isoformat(), "id": 306},
+        ]
+        self.assertFalse(should_dispatch_paper_recovery(incident, runs, self.now))
+
+    def test_paper_recovery_requires_incident_to_match_latest_scheduled_run(self):
+        incident = {"kind": "stale_schedule", "run_id": 307}
+        runs = [
+            {"name": "FANDOGH ULTIMATE AI", "event": "schedule", "head_branch": "main",
+             "status": "completed", "conclusion": "success",
+             "created_at": (self.now - timedelta(minutes=30)).isoformat(), "id": 307},
+            {"name": "FANDOGH ULTIMATE AI", "event": "schedule", "head_branch": "main",
+             "status": "completed", "conclusion": "success",
+             "created_at": (self.now - timedelta(minutes=2)).isoformat(), "id": 308},
+        ]
+        self.assertFalse(should_dispatch_paper_recovery(incident, runs, self.now))
 
     def test_recent_successful_scheduled_run_is_healthy(self):
         runs = [{
