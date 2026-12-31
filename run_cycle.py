@@ -151,8 +151,22 @@ def recover_lifecycle_candle_history(
     if not required_starts:
         return current
 
-    start_time_ms = min(required_starts)
     end_time_ms = current_times[-1] + interval_ms
+    max_recoverable_start = (
+        end_time_ms - MAX_LIFECYCLE_BACKFILL_CANDLES * interval_ms
+    )
+    recoverable_starts = [
+        stamp for stamp in required_starts
+        if stamp >= max_recoverable_start
+    ]
+    if not recoverable_starts:
+        logger.warning(
+            "%s: every active PAPER checkpoint exceeds the bounded "
+            "lifecycle backfill window; positions remain subject to gap review",
+            market,
+        )
+        return current
+    start_time_ms = min(recoverable_starts)
     if (
         start_time_ms <= 0
         or end_time_ms <= start_time_ms
