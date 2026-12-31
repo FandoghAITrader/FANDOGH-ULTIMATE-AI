@@ -89,6 +89,7 @@ def is_expected_security_review_block(run, log_excerpt):
             )
             and isinstance(report.get("diff_sha256"), str)
             and len(report["diff_sha256"]) == 64
+            and all(char in "0123456789abcdef" for char in report["diff_sha256"].lower())
         ):
             return report
     return None
@@ -100,7 +101,7 @@ def select_recent_security_review_runs(runs, now=None, limit=2):
     if not isinstance(runs, (list, tuple)) or not isinstance(limit, int) or limit <= 0:
         return []
     now = now or datetime.now(timezone.utc)
-    if not isinstance(now, datetime) or now.tzinfo is None:
+    if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
         return []
     candidates = []
     for run in runs:
@@ -116,6 +117,8 @@ def select_recent_security_review_runs(runs, now=None, limit=2):
         try:
             created = datetime.fromisoformat(str(run.get("created_at", "")).replace("Z", "+00:00"))
         except (TypeError, ValueError):
+            continue
+        if created.tzinfo is None or created.utcoffset() is None:
             continue
         age = now - created
         if timedelta(0) <= age <= timedelta(hours=6):
