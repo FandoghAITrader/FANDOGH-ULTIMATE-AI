@@ -1902,16 +1902,31 @@ class PerformanceEngine:
                     continue
 
                 gap_interval_ms = effective_interval_ms
-                expected_next_candle_time = (
-                    last_seen + gap_interval_ms if last_seen >= 0 else None
+                stored_entry_candle_time = self.timestamp_ms(
+                    record.get("entry_candle_time")
                 )
+                if last_seen >= 0:
+                    expected_next_candle_time = last_seen + gap_interval_ms
+                elif stored_entry_candle_time is not None:
+                    expected_next_candle_time = stored_entry_candle_time
+                else:
+                    # A new PAPER position has no lifecycle checkpoint yet.
+                    # Its entry candle is still mandatory evidence: without it,
+                    # a later candle could hide an unobserved stop/target event.
+                    expected_next_candle_time = (
+                        created_ms // gap_interval_ms
+                    ) * gap_interval_ms
                 for candle_time, candle_open, high, low in parsed:
                     if candle_time <= last_seen:
                         continue
                     if (
-                        expected_next_candle_time is not None
-                        and candle_time > expected_next_candle_time
+                        last_seen < 0
+                        and candle_time < expected_next_candle_time
                     ):
+                        # Ignore candles that are wholly before this position's
+                        # entry candle; they cannot satisfy its first checkpoint.
+                        continue
+                    if candle_time > expected_next_candle_time:
                         missing_delta_ms = (
                             candle_time - expected_next_candle_time
                         )
