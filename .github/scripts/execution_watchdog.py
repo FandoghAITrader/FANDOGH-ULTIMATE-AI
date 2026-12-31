@@ -134,9 +134,9 @@ def evaluate_event(event_name, event_payload, scheduled_runs, now=None):
     scheduled_runs = scheduled_runs_with_event(scheduled_runs, event_name, event_payload)
 
     candidates = [
-        item for item in (archive_runs if isinstance(archive_runs, list) else [])
+        item for item in (scheduled_runs if isinstance(scheduled_runs, list) else [])
         if isinstance(item, dict) and item.get("name") == WORKFLOW_NAME
-        and item.get("event") in {"schedule", "workflow_dispatch"}
+        and item.get("event") == "schedule"
         and item.get("head_branch", "main") == "main"
         and item.get("conclusion") != "cancelled"
     ]
@@ -289,9 +289,9 @@ def evaluate_orderbook_archive_health(archive_runs, now=None):
     """Detect missing, failed, or stale valid Toobit perpetual depth collection."""
     now = now or datetime.now(timezone.utc)
     candidates = [
-        item for item in (scheduled_runs if isinstance(scheduled_runs, list) else [])
+        item for item in (archive_runs if isinstance(archive_runs, list) else [])
         if isinstance(item, dict) and item.get("name") == ORDERBOOK_WORKFLOW_NAME
-        and item.get("event") == "schedule"
+        and item.get("event") in {"schedule", "workflow_dispatch"}
         and item.get("head_branch", "main") == "main"
         and item.get("conclusion") != "cancelled"
     ]
