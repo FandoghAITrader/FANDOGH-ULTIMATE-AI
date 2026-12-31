@@ -1890,8 +1890,18 @@ class PerformanceEngine:
                     changed = True
                     continue
 
+                gap_interval_ms = int(interval_ms)
+                if timeframe is not None and gap_interval_ms == 300_000:
+                    timeframe_intervals = {
+                        "1m": 60_000, "5m": 300_000, "15m": 900_000,
+                        "1h": 3_600_000, "4h": 14_400_000,
+                        "1d": 86_400_000,
+                    }
+                    gap_interval_ms = timeframe_intervals.get(
+                        str(timeframe).lower(), gap_interval_ms
+                    )
                 expected_next_candle_time = (
-                    last_seen + int(interval_ms) if last_seen >= 0 else None
+                    last_seen + gap_interval_ms if last_seen >= 0 else None
                 )
                 for candle_time, candle_open, high, low in parsed:
                     if candle_time <= last_seen:
