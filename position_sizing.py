@@ -105,9 +105,10 @@ def parse_market_rules(exchange_info, market, config):
     step_size = _decimal(lot_filter.get("stepSize"), "stepSize")
     max_qty = _decimal(lot_filter.get("maxQty"), "maxQty")
     multiplier = _decimal(instrument.get("contractMultiplier"), "contractMultiplier")
-    precision = _decimal(instrument.get("minTradePrecision"), "minTradePrecision")
-    if precision > 1 or precision.as_tuple().exponent > 0:
-        raise ValueError("Invalid minTradePrecision")
+    precision_places = _parse_base_asset_precision(instrument.get("minTradePrecision"))
+    precision = Decimal(1).scaleb(-precision_places)
+    if min_qty > max_qty:
+        raise ValueError("Invalid LOT_SIZE minimum/maximum quantity range")
 
     return {
         "market": market,
@@ -122,7 +123,7 @@ def parse_market_rules(exchange_info, market, config):
         "underlying_step_size": str(step_size),
         "contract_multiplier": str(multiplier),
         "min_trade_precision": str(precision),
-        "quantity_precision": max(0, -precision.as_tuple().exponent),
+        "quantity_precision": precision_places,
         "min_notional": "0",
     }
 
@@ -139,8 +140,15 @@ def calculate_position_size(risk, rules, cost_model=None):
             or rules.get("quantity_unit") != "CONTRACTS"
             or rules.get("lot_size_unit") != "BASE_ASSET"):
         raise ValueError("Only exact Toobit USDT_PERPETUAL contract sizing is supported")
+    direction = risk.get("direction")
+    if direction not in ("LONG", "SHORT"):
+        raise ValueError("Invalid position direction")
     entry = _decimal(risk.get("entry"), "entry")
     stop = _decimal(risk.get("stop_loss"), "stop_loss")
+    if direction == "LONG" and stop >= entry:
+        raise ValueError("LONG stop loss must be below entry")
+    if direction == "SHORT" and stop <= entry:
+        raise ValueError("SHORT stop loss must be above entry")
     risk_amount = _decimal(risk.get("risk_amount"), "risk_amount")
     if not isinstance(cost_model, dict):
         raise ValueError("Explicit PAPER fee and slippage cost model is required")
