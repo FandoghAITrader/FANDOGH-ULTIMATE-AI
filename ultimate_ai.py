@@ -2669,8 +2669,9 @@ class UltimateAI:
                 "market": market,
                 "candles": candles,
                 "interval_ms": resolved_interval_ms,
-                "require_entry_candle": require_entry_candle,
             }
+            if require_entry_candle:
+                evaluation_args["require_entry_candle"] = True
             if timeframe is not None:
                 evaluation_args["timeframe"] = timeframe
             if instrument_context is not None:
