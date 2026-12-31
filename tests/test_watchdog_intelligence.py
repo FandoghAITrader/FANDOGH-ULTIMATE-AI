@@ -48,6 +48,7 @@ class WatchdogIntelligenceTests(unittest.TestCase):
             dict(base, id=4, created_at="2026-12-31T10:00:00Z"),
             dict(base, id=5, created_at="invalid"),
             dict(base, id=6, event="schedule", created_at="2026-12-31T21:59:30Z"),
+            dict(base, id=7, created_at="2026-12-31T21:59:30"),
         ]
         selected = select_recent_security_review_runs(runs, now=now, limit=2)
         self.assertEqual([run["id"] for run in selected], [1, 2])
@@ -90,6 +91,9 @@ class WatchdogIntelligenceTests(unittest.TestCase):
             {"status": "blocked",
              "reasons": ["manual_security_review_required:paper_watchdog.py", "unsafe_execution_marker:eval"],
              "diff_sha256": "c" * 64},
+            {"status": "blocked",
+             "reasons": ["manual_security_review_required:paper_watchdog.py"],
+             "diff_sha256": "g" * 64},
         ]
         for report in reports:
             with self.subTest(report=report):
