@@ -1930,6 +1930,25 @@ def assess_cross_market_stress_context(bot, market_results):
         }
 
 
+def assess_and_attach_environment_contexts(bot, market_results):
+    """Assess shared environment context once and attach it only to healthy markets."""
+    global_crisis = assess_global_crisis_context(bot)
+    global_macro = assess_global_macro_context(bot)
+    cross_market = assess_cross_market_stress_context(bot, market_results)
+    markets = getattr(bot, "MARKETS", ("BTC/USD", "XAU/USD"))
+    for market in markets:
+        item = market_results.get(market) if isinstance(market_results, dict) else None
+        if isinstance(item, dict) and item.get("status") == "OK":
+            item["global_crisis"] = global_crisis
+            item["global_macro"] = global_macro
+            item["cross_market_stress"] = cross_market
+    return {
+        "global_crisis": global_crisis,
+        "global_macro": global_macro,
+        "cross_market_stress": cross_market,
+    }
+
+
 def run_cycle():
     bot = UltimateAI()
     performance_saved_before_report = False
@@ -1970,7 +1989,12 @@ def run_cycle():
 
         # The live run_cycle path is independent of UltimateAI.run(); assess
         # the crisis radar here and attach one shared result to every market.
-        global_crisis_context = assess_global_crisis_context(bot)
+        environment_contexts = assess_and_attach_environment_contexts(
+            bot, market_results
+        )
+        global_crisis_context = environment_contexts["global_crisis"]
+        global_macro_context = environment_contexts["global_macro"]
+        cross_market_context = environment_contexts["cross_market_stress"]
         logger.info(
             "GLOBAL CRISIS RADAR | status=%s risk_multiplier=%s "
             "corroborated=%s single_source=%s successful=%s failed=%s",
@@ -1981,13 +2005,6 @@ def run_cycle():
             global_crisis_context.get("successful_sources"),
             global_crisis_context.get("failed_sources"),
         )
-        for crisis_market in bot.MARKETS:
-            crisis_item = market_results.get(crisis_market)
-            if isinstance(crisis_item, dict) and crisis_item.get("status") == "OK":
-                crisis_item["global_crisis"] = global_crisis_context
-
-        global_macro_context = assess_global_macro_context(bot)
-        cross_market_context = assess_cross_market_stress_context(bot, market_results)
         logger.info(
             "GLOBAL MACRO RADAR | status=%s risk_multiplier=%s high=%s medium=%s",
             global_macro_context.get("status"),
@@ -2001,11 +2018,6 @@ def run_cycle():
             cross_market_context.get("risk_multiplier"),
             cross_market_context.get("reasons"),
         )
-        for environment_market in bot.MARKETS:
-            environment_item = market_results.get(environment_market)
-            if isinstance(environment_item, dict) and environment_item.get("status") == "OK":
-                environment_item["global_macro"] = global_macro_context
-                environment_item["cross_market_stress"] = cross_market_context
 
         # Revalidate feed identity at the cycle boundary. Never trust an upstream
         # status flag without exact Toobit USDT perpetual metadata.
