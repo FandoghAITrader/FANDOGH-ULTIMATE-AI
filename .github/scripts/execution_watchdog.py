@@ -3,6 +3,7 @@ import json
 import os
 import re
 import sys
+import time
 import zipfile
 import zlib
 from io import BytesIO
@@ -619,6 +620,7 @@ def api_request(method, path, token, payload=None):
 
 
 def telegram_send(message, token, chat_id):
+    """Send a Telegram alert with bounded retries for transient transport/API failures."""
     if not token or not chat_id:
         raise RuntimeError("Telegram watchdog credentials are not configured")
     body = urlencode({"chat_id": chat_id, "text": message}).encode("utf-8")
@@ -627,10 +629,27 @@ def telegram_send(message, token, chat_id):
         data=body, method="POST",
         headers={"Content-Type": "application/x-www-form-urlencoded"},
     )
-    with urlopen(request, timeout=15) as response:
-        result = json.loads(response.read().decode("utf-8"))
-    if result.get("ok") is not True:
-        raise RuntimeError("Telegram rejected watchdog notification")
+    retryable_http_statuses = {429, 500, 502, 503, 504}
+    for attempt in range(3):
+        try:
+            with urlopen(request, timeout=15) as response:
+                result = json.loads(response.read().decode("utf-8"))
+            if result.get("ok") is not True:
+                raise RuntimeError("Telegram rejected watchdog notification")
+            return
+        except HTTPError as error:
+            if error.code not in retryable_http_statuses or attempt == 2:
+                raise
+            retry_after = error.headers.get("Retry-After") if error.headers else None
+            try:
+                delay = min(max(float(retry_after), 0.0), 5.0) if retry_after else 0.5 * (attempt + 1)
+            except (TypeError, ValueError):
+                delay = 0.5 * (attempt + 1)
+            time.sleep(delay)
+        except (URLError, TimeoutError, ConnectionError) as error:
+            if attempt == 2:
+                raise
+            time.sleep(0.5 * (attempt + 1))
 
 
 
