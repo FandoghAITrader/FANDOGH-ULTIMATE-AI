@@ -100,9 +100,11 @@ def evaluate_schedule_health(runs, now=None, stale_after_seconds=DEFAULT_STALE_A
 
     if cadence_gaps:
         import hashlib
-        first_gap = cadence_gaps[0]
-        bucket = int(now.timestamp() // ALERT_BUCKET_SECONDS)
-        digest = hashlib.sha256(f"{first_gap['from_epoch']}:{bucket}".encode("utf-8")).hexdigest()[:12]
+        # The newest gap identifies the active incident. Older gaps aging
+        # out of the rolling observation window must not reissue the alert.
+        latest_gap = cadence_gaps[-1]
+        gap_identity = f"{latest_gap['from_epoch']}:{latest_gap['to_epoch']}"
+        digest = hashlib.sha256(gap_identity.encode("utf-8")).hexdigest()[:12]
         return {
             "stale": True,
             "reason": "missed scheduled-run interval",
@@ -264,9 +266,17 @@ def main():
                 output.write("alert=false\n")
         return
 
-    # The dedicated execution watchdog owns all recovery guards. This
-    # scheduled monitor only asks it to inspect and recover stale jobs; it never
-    # dispatches market collectors or touches PAPER state directly.
+    alert_key = health["alert_key"]
+    already_alerted = not should_send_alert(repository, github_token, alert_key)
+    if already_alerted:
+        print(f"Watchdog alert already sent for this stale window: {alert_key}")
+        if output_path:
+            with open(output_path, "a", encoding="utf-8") as output:
+                output.write("alert=false\n")
+        return
+
+    # Dispatch guarded recovery once for each newly observed incident, not on
+    # every five-minute poll while the same schedule gap remains unresolved.
     try:
         dispatch_execution_watchdog(repository, github_token)
         print("Requested guarded execution-watchdog recovery check.")
@@ -277,15 +287,6 @@ def main():
         )
         print(f"::warning::{warning}")
         print(warning)
-
-    alert_key = health["alert_key"]
-    already_alerted = not should_send_alert(repository, github_token, alert_key)
-    if already_alerted:
-        print(f"Watchdog alert already sent for this stale window: {alert_key}")
-        if output_path:
-            with open(output_path, "a", encoding="utf-8") as output:
-                output.write("alert=false\n")
-        return
 
     overdue_lines = []
     for label, result in health["stale_workflows"].items():
