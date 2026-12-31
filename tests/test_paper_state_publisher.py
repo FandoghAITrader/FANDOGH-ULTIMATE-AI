@@ -1,6 +1,8 @@
+import os
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from paper_state_publisher import STATE_FILES, publish_encrypted_state
@@ -38,7 +40,7 @@ class PaperStatePublisherTests(unittest.TestCase):
     def remote_count(self):
         return self.git(self.remote, "rev-list", "--count", "refs/heads/paper-state")
 
-    def test_each_publish_replaces_history_with_one_recoverable_snapshot(self):
+    def test_history_is_preserved_until_backup_approval_then_compacted(self):
         first = publish_encrypted_state(self.state, "snapshot one", self.repo)
         self.assertEqual(self.remote_count(), "1")
         self.assertEqual(
@@ -51,10 +53,22 @@ class PaperStatePublisherTests(unittest.TestCase):
         second = publish_encrypted_state(self.state, "snapshot two", self.repo)
 
         self.assertNotEqual(first, second)
-        self.assertEqual(self.remote_count(), "1")
+        self.assertEqual(self.remote_count(), "2")
         self.assertEqual(
             self.git(self.remote, "show", "refs/heads/paper-state:performance.json.enc"),
             "performance.json.enc-v2",
+        )
+
+        for name in STATE_FILES:
+            (self.state / name).write_bytes((name + "-v3").encode())
+        with patch.dict(os.environ, {"PAPER_STATE_HISTORY_COMPACTION_APPROVED": "true"}):
+            third = publish_encrypted_state(self.state, "verified compacted snapshot", self.repo)
+
+        self.assertNotEqual(second, third)
+        self.assertEqual(self.remote_count(), "1")
+        self.assertEqual(
+            self.git(self.remote, "show", "refs/heads/paper-state:performance.json.enc"),
+            "performance.json.enc-v3",
         )
         self.assertEqual(
             self.git(self.repo, "show", "HEAD:source.txt"),
