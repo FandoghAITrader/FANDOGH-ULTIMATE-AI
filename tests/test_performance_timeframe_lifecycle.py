@@ -38,10 +38,8 @@ class PerformanceTimeframeLifecycleTests(unittest.TestCase):
         created_ms = PerformanceEngine.timestamp_ms(
             record["created_at"]
         )
-        entry_candle_time = (created_ms // 60_000) * 60_000
-        record["last_evaluated_candle_time"] = entry_candle_time
         return {
-            "time": entry_candle_time + offset_ms,
+            "time": created_ms + offset_ms,
             "high": high,
             "low": low,
         }
@@ -180,6 +178,7 @@ class PerformanceTimeframeLifecycleTests(unittest.TestCase):
             }],
             interval_ms=60_000,
             timeframe="1m",
+            strict_initial_checkpoint=True,
         )
 
         self.assertEqual(len(events), 1)
