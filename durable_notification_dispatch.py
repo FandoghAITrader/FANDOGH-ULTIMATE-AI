@@ -48,7 +48,7 @@ def publish_encrypted_state(message):
     ).stdout.strip()
 
     if remote:
-        run_git(["fetch", "origin", "paper-state"])
+        run_git(["fetch", "--depth=1", "origin", "paper-state"])
         run_git(["worktree", "add", "--detach", str(worktree), "origin/paper-state"])
         run_git(["-C", str(worktree), "switch", "-C", "paper-state", "--track", "origin/paper-state"])
     else:
