@@ -3,30 +3,39 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ARCHIVE_WORKFLOWS = (
-    ROOT / ".github" / "workflows" / "archive-toobit-history.yml",
-    ROOT / ".github" / "workflows" / "archive-toobit-orderbook.yml",
-)
+HISTORY_WORKFLOW = ROOT / ".github" / "workflows" / "archive-toobit-history.yml"
+ORDERBOOK_WORKFLOW = ROOT / ".github" / "workflows" / "archive-toobit-orderbook.yml"
+
+
+def text(path):
+    return path.read_text(encoding="utf-8")
 
 
 class ToobitArchiveConcurrencyTests(unittest.TestCase):
-    def test_append_only_collectors_share_a_bounded_non_cancelling_queue(self):
-        configurations = []
-        for path in ARCHIVE_WORKFLOWS:
-            lines = path.read_text(encoding="utf-8").splitlines()
-            index = lines.index("concurrency:")
-            body = lines[index + 1:index + 5]
-            group_lines = [line for line in body if line.startswith("  group: ")]
-            self.assertEqual(len(group_lines), 1, path.name)
-            self.assertIn("  queue: max", body, path.name)
-            self.assertIn("  cancel-in-progress: false", body, path.name)
-            configurations.append(group_lines[0].split(":", 1)[1].strip())
+    def test_append_only_collectors_share_one_writer_queue_without_blocking_pr_validation(self):
+        history = text(HISTORY_WORKFLOW)
+        orderbook = text(ORDERBOOK_WORKFLOW)
 
-        self.assertEqual(configurations, ["toobit-perpetual-archive-main"] * 2)
+        history_header = history.split("\njobs:\n", 1)[0]
+        history_validate = history.split("\n  validate:\n", 1)[1].split("\n  archive:\n", 1)[0]
+        history_writer = history.split("\n  archive:\n", 1)[1]
+        orderbook_header = orderbook.split("\njobs:\n", 1)[0]
+
+        self.assertNotIn("concurrency:", history_header)
+        self.assertNotIn("concurrency:", history_validate)
+        self.assertIn("concurrency:", history_writer)
+        self.assertIn("group: toobit-perpetual-archive-main", history_writer)
+        self.assertIn("queue: max", history_writer)
+        self.assertIn("cancel-in-progress: false", history_writer)
+
+        self.assertIn("concurrency:", orderbook_header)
+        self.assertIn("group: toobit-perpetual-archive-main", orderbook_header)
+        self.assertIn("queue: max", orderbook_header)
+        self.assertIn("cancel-in-progress: false", orderbook_header)
 
     def test_serialized_collectors_keep_bounded_non_force_publish_retries(self):
-        for path in ARCHIVE_WORKFLOWS:
-            workflow = path.read_text(encoding="utf-8")
+        for path in (HISTORY_WORKFLOW, ORDERBOOK_WORKFLOW):
+            workflow = text(path)
             self.assertIn("git rebase origin/main", workflow, path.name)
             self.assertIn("git push origin HEAD:main", workflow, path.name)
             self.assertNotIn("--force", workflow, path.name)
