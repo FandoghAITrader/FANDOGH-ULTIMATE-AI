@@ -778,6 +778,8 @@ def all_requested_backtests_succeeded(reports, requested_markets, required_timef
                 not isinstance(result, dict)
                 or result.get("mode") != "PAPER_BACKTEST_ONLY"
                 or not isinstance(result.get("summary"), dict)
+                or result.get("test_window_complete") is not True
+                or result.get("test_window_status") != "COMPLETE"
             ):
                 return False
     return True
