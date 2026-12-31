@@ -109,6 +109,16 @@ class PositionSizingTests(unittest.TestCase):
         }
         self.assertIsNone(split_position_into_thirds(invalid))
 
+    def test_position_sizing_rejects_when_three_exit_legs_cannot_meet_minimum(self):
+        rules = parse_market_rules(self.info, "XAU/USD", self.xau_config)
+        with self.assertRaisesRegex(
+            ValueError, "three individually lot-valid PAPER exits"
+        ):
+            calculate_position_size(
+                {"entry": 2000, "stop_loss": 1990, "risk_amount": 0.2},
+                rules, self.cost_model,
+            )
+
     def test_perpetual_minimum_quantity_is_checked_in_underlying_units(self):
         rules = parse_market_rules(self.info, "XAU/USD", self.xau_config)
         rules["min_qty"] = "0.001"
