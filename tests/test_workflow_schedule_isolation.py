@@ -20,7 +20,7 @@ class WorkflowScheduleIsolationTests(unittest.TestCase):
         self.assertNotIn("concurrency:", validate)
         self.assertIn("group: toobit-perpetual-candle-archive-main", archive)
         self.assertIn("queue: max", archive)
-        self.assertIn("needs: validate", archive)
+        self.assertIn("needs: [validate, require-main]", archive)
         self.assertIn("if: github.event_name != 'pull_request'", archive)
 
     def test_critical_five_minute_schedules_are_offset_from_minute_zero(self):
