@@ -309,37 +309,37 @@ def main():
             with open(output_path, "a", encoding="utf-8") as output:
                 output.write("alert=false\n")
     else:
-    overdue_lines = []
-    for label, result in health["stale_workflows"].items():
-        age_minutes = (
-            "never" if not math.isfinite(result["age_seconds"])
-            else f"{result['age_seconds'] / 60:.0f} minutes"
-        )
-        last_success = result.get("last_success_at") or "no successful scheduled run found"
-        if result.get("cadence_gap_count", 0):
-            overdue_lines.append(
-                f"- {label}: {result['cadence_gap_count']} schedule gap(s) over "
-                f"15 minutes; maximum {result['max_cadence_gap_minutes']:.1f} minutes; "
-                f"last success {last_success}; elapsed {age_minutes}"
+        overdue_lines = []
+        for label, result in health["stale_workflows"].items():
+            age_minutes = (
+                "never" if not math.isfinite(result["age_seconds"])
+                else f"{result['age_seconds'] / 60:.0f} minutes"
             )
-        else:
-            overdue_lines.append(f"- {label}: last success {last_success}; elapsed {age_minutes}")
-    message = (
-        "🚨 FANDOGH ULTIMATE AI — PAPER WATCHDOG\n"
-        "Scheduled workflow health issue:\n"
-        + "\n".join(overdue_lines)
-        + "\nNo trade was placed by this watchdog. Check GitHub Actions."
-    )
-    send_telegram_alert(telegram_token, chat_id, message)
+            last_success = result.get("last_success_at") or "no successful scheduled run found"
+            if result.get("cadence_gap_count", 0):
+                overdue_lines.append(
+                    f"- {label}: {result['cadence_gap_count']} schedule gap(s) over "
+                    f"15 minutes; maximum {result['max_cadence_gap_minutes']:.1f} minutes; "
+                    f"last success {last_success}; elapsed {age_minutes}"
+                )
+            else:
+                overdue_lines.append(f"- {label}: last success {last_success}; elapsed {age_minutes}")
+        message = (
+            "🚨 FANDOGH ULTIMATE AI — PAPER WATCHDOG\n"
+            "Scheduled workflow health issue:\n"
+            + "\n".join(overdue_lines)
+            + "\nNo trade was placed by this watchdog. Check GitHub Actions."
+        )
+        send_telegram_alert(telegram_token, chat_id, message)
 
-    marker_path = ".paper-watchdog-alert"
-    with open(marker_path, "w", encoding="utf-8") as marker:
-        marker.write(alert_key + "\n")
-    if output_path:
-        with open(output_path, "a", encoding="utf-8") as output:
-            output.write("alert=true\n")
-            output.write(f"artifact_name={alert_key}\n")
-    print(f"Sent one watchdog alert for stale scheduled cycle: {alert_key}")
+        marker_path = ".paper-watchdog-alert"
+        with open(marker_path, "w", encoding="utf-8") as marker:
+            marker.write(alert_key + "\n")
+        if output_path:
+            with open(output_path, "a", encoding="utf-8") as output:
+                output.write("alert=true\n")
+                output.write(f"artifact_name={alert_key}\n")
+        print(f"Sent one watchdog alert for stale scheduled cycle: {alert_key}")
 
 
 if __name__ == "__main__":
