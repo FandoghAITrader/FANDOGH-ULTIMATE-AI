@@ -1939,6 +1939,11 @@ class PerformanceEngine:
                         changed = True
                         break
 
+                    # Advance the expected timestamp for each successfully
+                    # traversed candle in this batch. Without this update, the
+                    # second contiguous new candle would be mistaken for a gap.
+                    expected_next_candle_time = candle_time + gap_interval_ms
+
                     candle_end_time = candle_time + int(interval_ms)
                     entry_overlap = candle_time < created_ms < candle_end_time
                     if candle_time < created_ms and not entry_overlap:
