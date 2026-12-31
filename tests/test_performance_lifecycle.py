@@ -387,10 +387,29 @@ class PerformanceLifecycleTests(unittest.TestCase):
         )
         self.assertEqual(self.record["status"], "CLOSED")
         self.assertEqual(self.record["result"], "LOSS")
-        self.assertEqual(self.record["evaluation_status"], "AMBIGUOUS_CANDLE_STOP_FIRST")
+        self.assertEqual(self.record["evaluation_status"], "STOP_LOSS_TOUCHED")
         self.assertEqual(self.record["exit_price"], 95.0)
+        self.assertFalse(self.record["stop_gap_filled"])
+        self.assertEqual(PaperMetrics.trade_r_multiple(self.record), -1.0)
         self.assertEqual(events[0]["resolution"], "CONSERVATIVE_STOP_FIRST")
         self.assertEqual(self.engine.statistics()["review_required"], 0)
+
+    def test_ambiguous_same_candle_without_open_remains_quarantined(self):
+        candle_time = (
+            PerformanceEngine.timestamp_ms(self.record["created_at"]) + 300_000
+        )
+        self.engine.evaluate_open_signals(
+            market="BTC/USD",
+            candles=[{"time": candle_time, "high": 106, "low": 94}],
+        )
+        self.assertEqual(self.record["status"], "REVIEW_REQUIRED")
+        self.engine.evaluate_open_signals(market="BTC/USD", candles=[])
+        self.assertEqual(self.record["status"], "REVIEW_REQUIRED")
+        self.assertEqual(
+            self.record["evaluation_status"], "AMBIGUOUS_SAME_CANDLE"
+        )
+        self.assertIsNone(self.record.get("exit_price"))
+        self.assertEqual(self.engine.statistics()["review_required"], 1)
 
     def test_entry_candle_stop_overlap_is_not_silently_skipped(self):
         created_ms = PerformanceEngine.timestamp_ms(self.record["created_at"])
@@ -409,12 +428,13 @@ class PerformanceLifecycleTests(unittest.TestCase):
         self.assertEqual(events[0]["event"], "REVIEW_REQUIRED")
 
         self.engine.evaluate_open_signals(market="BTC/USD", candles=[], interval_ms=60_000)
-        self.assertEqual(self.record["status"], "CLOSED")
-        self.assertEqual(self.record["result"], "LOSS")
+        self.assertEqual(self.record["status"], "REVIEW_REQUIRED")
         self.assertEqual(
             self.record["evaluation_status"],
-            "ENTRY_CANDLE_OVERLAP_CONSERVATIVE_STOP",
+            "ENTRY_CANDLE_OVERLAP_UNVERIFIABLE",
         )
+        self.assertIsNone(self.record.get("exit_price"))
+        self.assertEqual(self.engine.statistics()["review_required"], 1)
 
     def test_long_opening_gap_closes_before_later_same_candle_target(self):
         candle_time = (
