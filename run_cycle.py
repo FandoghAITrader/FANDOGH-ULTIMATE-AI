@@ -1093,7 +1093,7 @@ def _created_utc_date(value):
         return None
 
 
-def _audit_candidate_selection(bot, candidate, status, reason, rank=None):
+def _audit_candidate_selection(bot, candidate, status, reason, rank=None, slot_key=None):
     """Persist timeframe-slot ranking outcomes without generating Telegram noise."""
     audit = getattr(bot, "opportunity_audit", None)
     record = getattr(audit, "record", None)
@@ -1105,6 +1105,7 @@ def _audit_candidate_selection(bot, candidate, status, reason, rank=None):
         "rank": rank,
         "selection_status": status,
         "signal_candle_time": candidate.get("signal_candle_time"),
+        "slot_key": slot_key,
     }
     market_context = candidate.get("market_context")
     if isinstance(market_context, dict):
@@ -1429,6 +1430,7 @@ def register_approved_candidates(bot, candidates, now=None):
                             "WATCH_ONLY_QUEUED" if os.getenv("PAPER_DEFER_TELEGRAM_DELIVERY", "").strip() == "1" else "WATCH_ONLY_SENT",
                             "Best validated candidate surfaced while the global PAPER timeframe slot was occupied",
                             rank,
+                            slot_key=current_slot,
                         )
                         logger.info(
                             "Slot-blocked best candidate delivered WATCH ONLY: timeframe=%s market=%s score=%.1f slot=%s",
@@ -1606,6 +1608,7 @@ def register_approved_candidates(bot, candidates, now=None):
                         "WATCH_ONLY_QUEUED" if os.getenv("PAPER_DEFER_TELEGRAM_DELIVERY", "").strip() == "1" else "WATCH_ONLY_SENT",
                         "Best validated candidate queued or sent as non-trading WATCH ONLY alert",
                         watch_rank,
+                        slot_key=current_slot,
                     )
                     logger.info(
                         "WATCH ONLY opportunity %s: timeframe=%s market=%s score=%.1f slot=%s",
