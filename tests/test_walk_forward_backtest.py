@@ -550,7 +550,12 @@ class WalkForwardBacktesterTests(unittest.TestCase):
             "status": "CLOSED", "reason": "TP3", "highest_target_hit": 3,
             "take_profits": [101.0, 102.0, 103.0],
             "target_hit_candle_times": [1, 2, 3],
-            "position_size": {"underlying_quantity": 0.3},
+            "position_size": {
+                "quantity": 300.0, "quantity_unit": "CONTRACTS",
+                "underlying_quantity": 0.3, "contract_multiplier": 0.001,
+                "contract_quantity_step": 0.1, "underlying_step_size": 0.0001,
+                "min_underlying_quantity": 0.0001,
+            },
         }
         result = self.engine._capture_exit_execution_observations(
             trade, "/tmp/archive", "BTC/USD", "1m",
@@ -570,7 +575,12 @@ class WalkForwardBacktesterTests(unittest.TestCase):
             "status": "CLOSED",
             "reason": "TP3",
             "highest_target_hit": 3,
-            "position_size": {"underlying_quantity": 0.3},
+            "position_size": {
+                "quantity": 300.0, "quantity_unit": "CONTRACTS",
+                "underlying_quantity": 0.3, "contract_multiplier": 0.001,
+                "contract_quantity_step": 0.1, "underlying_step_size": 0.0001,
+                "min_underlying_quantity": 0.0001,
+            },
             "costs": {"gross_pnl": 30.0},
             "entry_execution_observation": {
                 "entry_quote_status": "OK",
@@ -611,7 +621,12 @@ class WalkForwardBacktesterTests(unittest.TestCase):
     def test_quote_crossing_scenario_withholds_pnl_when_exit_quote_is_missing(self):
         trade = {
             "status": "CLOSED", "reason": "TP3", "highest_target_hit": 3,
-            "position_size": {"underlying_quantity": 0.3},
+            "position_size": {
+                "quantity": 300.0, "quantity_unit": "CONTRACTS",
+                "underlying_quantity": 0.3, "contract_multiplier": 0.001,
+                "contract_quantity_step": 0.1, "underlying_step_size": 0.0001,
+                "min_underlying_quantity": 0.0001,
+            },
             "costs": {"gross_pnl": 30.0},
             "entry_execution_observation": {
                 "entry_quote_status": "OK",
@@ -628,7 +643,12 @@ class WalkForwardBacktesterTests(unittest.TestCase):
     def test_quote_crossing_scenario_never_reports_net_without_funding(self):
         trade = {
             "status": "CLOSED", "reason": "STOP_LOSS", "highest_target_hit": 0,
-            "position_size": {"underlying_quantity": 0.3},
+            "position_size": {
+                "quantity": 300.0, "quantity_unit": "CONTRACTS",
+                "underlying_quantity": 0.3, "contract_multiplier": 0.001,
+                "contract_quantity_step": 0.1, "underlying_step_size": 0.0001,
+                "min_underlying_quantity": 0.0001,
+            },
             "costs": {"gross_pnl": -15.0},
             "entry_execution_observation": {
                 "entry_quote_status": "OK",
