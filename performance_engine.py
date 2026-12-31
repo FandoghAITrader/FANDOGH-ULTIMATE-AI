@@ -11,6 +11,8 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from collections import defaultdict
 
+from durable_io import fsync_directory
+
 try:
     import fcntl
 except ImportError:
@@ -592,6 +594,7 @@ class PerformanceEngine:
 
             os.replace(temporary, self.filename)
             temporary = None
+            fsync_directory(directory)
 
         except Exception:
             logger.exception("Performance data saving failed")
