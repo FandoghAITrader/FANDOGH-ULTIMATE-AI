@@ -7,6 +7,7 @@ from run_cycle import (
     log_portfolio_risk_snapshot,
     register_approved_candidates,
     save_performance_state_or_fail,
+    perpetual_market_result_error,
 )
 
 
@@ -246,3 +247,62 @@ class PortfolioRiskTelemetryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+
+class PerpetualMarketResultGateTests(unittest.TestCase):
+    def valid_item(self, market="BTC/USD"):
+        symbol = {
+            "BTC/USD": "BTC-SWAP-USDT",
+            "XAU/USD": "XAU-SWAP-USDT",
+        }[market]
+        return {
+            "status": "OK",
+            "data_source": "TOOBIT_PERPETUAL",
+            "source_symbol": symbol,
+            "trading_rules": {
+                "market": market,
+                "symbol": symbol,
+                "instrument_type": "USDT_PERPETUAL",
+                "quantity_unit": "CONTRACTS",
+                "lot_size_unit": "BASE_ASSET",
+                "contract_multiplier": "0.001",
+            },
+        }
+
+    def test_accepts_exact_btc_perpetual_metadata(self):
+        self.assertIsNone(perpetual_market_result_error("BTC/USD", self.valid_item()))
+
+    def test_accepts_exact_gold_perpetual_metadata(self):
+        self.assertIsNone(perpetual_market_result_error("XAU/USD", self.valid_item("XAU/USD")))
+
+    def test_rejects_spot_source_even_when_status_is_ok(self):
+        item = self.valid_item()
+        item["data_source"] = "TOOBIT_SPOT"
+        self.assertIn("data_source", perpetual_market_result_error("BTC/USD", item))
+
+    def test_rejects_spot_symbol_even_when_source_claims_perpetual(self):
+        item = self.valid_item()
+        item["source_symbol"] = "BTCUSDT"
+        self.assertIn("source_symbol", perpetual_market_result_error("BTC/USD", item))
+
+    def test_rejects_wrong_contract_symbol_in_trading_rules(self):
+        item = self.valid_item()
+        item["trading_rules"]["symbol"] = "BTCUSDT"
+        self.assertIn("trading rule symbol", perpetual_market_result_error("BTC/USD", item))
+
+    def test_rejects_wrong_instrument_type(self):
+        item = self.valid_item()
+        item["trading_rules"]["instrument_type"] = "SPOT"
+        self.assertIn("instrument_type", perpetual_market_result_error("BTC/USD", item))
+
+    def test_rejects_missing_or_non_positive_multiplier(self):
+        for multiplier in (None, 0, -1, "nan", "inf", "invalid"):
+            with self.subTest(multiplier=multiplier):
+                item = self.valid_item()
+                item["trading_rules"]["contract_multiplier"] = multiplier
+                self.assertIn("Contract multiplier", perpetual_market_result_error("BTC/USD", item))
+
+    def test_rejects_unknown_market(self):
+        self.assertIn("Unsupported", perpetual_market_result_error("ETH/USD", self.valid_item()))
+
