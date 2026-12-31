@@ -169,6 +169,18 @@ class OpportunityAudit:
                 continue
             if item.get("latest_status") != status:
                 continue
+            latest_context = item.get("latest_context")
+            if isinstance(latest_context, dict) and "slot_key" in latest_context:
+                stored_slot = latest_context.get("slot_key")
+                if isinstance(stored_slot, bool):
+                    return True
+                try:
+                    stored_slot = int(stored_slot)
+                except (TypeError, ValueError, OverflowError):
+                    return True
+                if stored_slot == target_slot:
+                    return True
+                continue
             try:
                 timestamp_ms = self._timestamp_ms(item.get("signal_candle_time"))
             except (TypeError, ValueError, OverflowError):

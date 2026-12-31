@@ -28,6 +28,24 @@ class OpportunityAuditTests(unittest.TestCase):
                 audit.has_timeframe_slot_status("4h", slot, "WATCH_ONLY_SENT")
             )
 
+    def test_explicit_watch_only_slot_overrides_signal_candle_slot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            audit = OpportunityAudit(str(Path(directory) / "opportunities.json"))
+            candle_time = 1700000000000
+            signal_slot = int((candle_time / 1000) // (4 * 3600))
+            dispatch_slot = signal_slot + 1
+            audit.record(
+                "BTC/USD", "LONG", candle_time, "WATCH_ONLY_QUEUED",
+                "Global slot occupied", context={"slot_key": dispatch_slot},
+                timeframe="4h",
+            )
+            self.assertTrue(audit.has_timeframe_slot_status(
+                "4h", dispatch_slot, "WATCH_ONLY_QUEUED"
+            ))
+            self.assertFalse(audit.has_timeframe_slot_status(
+                "4h", signal_slot, "WATCH_ONLY_QUEUED"
+            ))
+
     def test_records_lifecycle_updates_for_same_market_candle(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "opportunities.json"
