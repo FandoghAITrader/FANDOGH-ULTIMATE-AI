@@ -12,7 +12,7 @@ def text(path):
 
 
 class ToobitArchiveConcurrencyTests(unittest.TestCase):
-    def test_append_only_collectors_share_one_writer_queue_without_blocking_pr_validation(self):
+    def test_append_only_collectors_have_independent_writer_queues_without_blocking_pr_validation(self):
         history = text(HISTORY_WORKFLOW)
         orderbook = text(ORDERBOOK_WORKFLOW)
 
@@ -24,12 +24,13 @@ class ToobitArchiveConcurrencyTests(unittest.TestCase):
         self.assertNotIn("concurrency:", history_header)
         self.assertNotIn("concurrency:", history_validate)
         self.assertIn("concurrency:", history_writer)
-        self.assertIn("group: toobit-perpetual-archive-main", history_writer)
+        self.assertIn("group: toobit-perpetual-candle-archive-main", history_writer)
+        self.assertNotEqual("toobit-perpetual-candle-archive-main", "toobit-perpetual-orderbook-archive-main")
         self.assertIn("queue: max", history_writer)
         self.assertIn("cancel-in-progress: false", history_writer)
 
         self.assertIn("concurrency:", orderbook_header)
-        self.assertIn("group: toobit-perpetual-archive-main", orderbook_header)
+        self.assertIn("group: toobit-perpetual-orderbook-archive-main", orderbook_header)
         self.assertIn("queue: max", orderbook_header)
         self.assertIn("cancel-in-progress: false", orderbook_header)
 
