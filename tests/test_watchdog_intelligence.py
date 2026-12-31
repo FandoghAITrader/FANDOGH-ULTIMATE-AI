@@ -72,12 +72,48 @@ class WatchdogIntelligenceTests(unittest.TestCase):
         }
         report = {
             "status": "blocked",
+            "base_ref": "main",
+            "changed_files": ["paper_watchdog.py"],
             "reasons": ["manual_security_review_required:paper_watchdog.py"],
             "diff_sha256": "a" * 64,
+            "automatic_merge": False,
+            "paper_only": True,
+            "exchange_orders": False,
         }
         log = "2026-12-31T21:26:44Z " + __import__("json").dumps(report)
         result = is_expected_security_review_block(run, log)
         self.assertEqual(result, report)
+
+    def test_security_gate_review_block_requires_complete_consistent_trusted_report(self):
+        run = {
+            "name": "FANDOGH Pull Request Security Gate",
+            "event": "workflow_run", "head_branch": "main",
+            "status": "completed", "conclusion": "failure",
+        }
+        valid = {
+            "status": "blocked",
+            "base_ref": "main",
+            "changed_files": ["paper_watchdog.py"],
+            "reasons": ["manual_security_review_required:paper_watchdog.py"],
+            "diff_sha256": "a" * 64,
+            "automatic_merge": False,
+            "paper_only": True,
+            "exchange_orders": False,
+        }
+        invalid_reports = [
+            dict(valid, base_ref="feature"),
+            dict(valid, changed_files=[]),
+            dict(valid, changed_files=["other.py"]),
+            dict(valid, automatic_merge=True),
+            dict(valid, paper_only=False),
+            dict(valid, exchange_orders=True),
+            {key: value for key, value in valid.items() if key != "changed_files"},
+            dict(valid, changed_files=["../paper_watchdog.py"]),
+        ]
+        for report in invalid_reports:
+            with self.subTest(report=report):
+                log = "trusted report " + __import__("json").dumps(report)
+                self.assertIsNone(is_expected_security_review_block(run, log))
 
     def test_security_gate_infrastructure_failure_is_not_suppressed(self):
         run = {
