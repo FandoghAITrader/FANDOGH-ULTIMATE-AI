@@ -95,9 +95,12 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
 
         self.assertIn("--redact=100", workflow)
         self.assertIn("--report-format=json", workflow)
-        self.assertIn("--report-path=/repo/gitleaks-report.json", workflow)
-        self.assertIn("if: always() && hashFiles('gitleaks-report.json') != ''", workflow)
-        self.assertIn("gitleaks-redacted-findings-${{ github.run_id }}", workflow)
+        self.assertIn("--report-path=/repo/gitleaks-current-report.json", workflow)
+        self.assertIn("--report-path=/repo/gitleaks-history-report.json", workflow)
+        self.assertIn("if: always() && hashFiles('gitleaks-current-report.json') != ''", workflow)
+        self.assertIn("if: always() && hashFiles('gitleaks-history-report.json') != ''", workflow)
+        self.assertIn("gitleaks-current-source-findings-${{ github.run_id }}", workflow)
+        self.assertIn("gitleaks-full-history-findings-${{ github.run_id }}", workflow)
         self.assertNotIn("--baseline-path", workflow)
 
     def test_backup_workflow_separates_source_backup_from_full_history_gate(self):
