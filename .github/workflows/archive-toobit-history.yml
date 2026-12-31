@@ -35,6 +35,7 @@ permissions:
 
 concurrency:
   group: toobit-perpetual-archive-main
+  queue: max
   cancel-in-progress: false
 
 jobs:

@@ -14,26 +14,28 @@ def workflow_text(path):
 
 def concurrency_group(text):
     match = re.search(
-        r"(?m)^concurrency:\s*\n\s+group:\s*([^\s#]+)\s*\n\s+cancel-in-progress:\s*(true|false)\s*$",
+        r"(?m)^concurrency:\s*\n\s+group:\s*([^\s#]+)\s*\n\s+queue:\s*(max)\s*\n\s+cancel-in-progress:\s*(true|false)\s*$",
         text,
     )
     if not match:
         raise AssertionError("Missing explicit workflow concurrency group")
-    return match.group(1), match.group(2)
+    return match.group(1), match.group(2), match.group(3)
 
 
 class ToobitArchiveConcurrencyTests(unittest.TestCase):
     def test_append_only_collectors_share_one_non_cancelling_lock(self):
-        history_group, history_cancel = concurrency_group(
+        history_group, history_queue, history_cancel = concurrency_group(
             workflow_text(HISTORY_WORKFLOW)
         )
-        orderbook_group, orderbook_cancel = concurrency_group(
+        orderbook_group, orderbook_queue, orderbook_cancel = concurrency_group(
             workflow_text(ORDERBOOK_WORKFLOW)
         )
 
         self.assertEqual(history_group, "toobit-perpetual-archive-main")
         self.assertEqual(orderbook_group, "toobit-perpetual-archive-main")
+        self.assertEqual(history_queue, "max")
         self.assertEqual(history_cancel, "false")
+        self.assertEqual(orderbook_queue, "max")
         self.assertEqual(orderbook_cancel, "false")
 
     def test_history_writer_rebases_and_retries_without_force_push(self):
