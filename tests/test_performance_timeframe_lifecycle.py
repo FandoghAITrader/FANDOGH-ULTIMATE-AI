@@ -129,6 +129,35 @@ class PerformanceTimeframeLifecycleTests(unittest.TestCase):
         )
 
 
+    def test_four_hour_entry_candle_uses_four_hour_overlap_window(self):
+        position = self.register_position("4h")
+        created_ms = PerformanceEngine.timestamp_ms(position["created_at"])
+        candle_start = (created_ms // 14_400_000) * 14_400_000
+        position["created_at"] = datetime.fromtimestamp(
+            (candle_start + 3_600_000) / 1000, tz=timezone.utc
+        ).isoformat()
+        position["last_evaluated_candle_time"] = None
+        self.engine.save()
+
+        events = self.engine.evaluate_open_signals(
+            "BTC/USD",
+            [{
+                "time": candle_start,
+                "open": 100.0,
+                "high": 106.0,
+                "low": 99.0,
+            }],
+            timeframe="4h",
+        )
+
+        self.assertEqual(events, [])
+        self.assertEqual(position["status"], "OPEN")
+        self.assertEqual(
+            position["evaluation_status"], "ENTRY_CANDLE_TARGET_IGNORED"
+        )
+        self.assertEqual(position["entry_candle_time"], candle_start)
+        self.assertEqual(position["candle_interval_ms"], 14_400_000)
+
     def test_multiple_contiguous_new_candles_do_not_create_false_gap(self):
         position = self.register_position("1m")
         checkpoint = PerformanceEngine.timestamp_ms(position["created_at"])
