@@ -246,12 +246,29 @@ def recover_lifecycle_candle_history(
         )
         return current
 
+    # Keep the older live-window candles as context. The normalizer and
+    # indicator pipeline require at least 250 rows; these rows are strictly
+    # before the recovered checkpoint and the lifecycle engine will skip them
+    # for active records.
+    prefix = []
+    for candle in current:
+        stamp = _lifecycle_timestamp_ms(
+            candle.get("time", candle.get("timestamp"))
+        )
+        if stamp is not None and stamp < start_time_ms:
+            prefix.append(candle)
+    combined = prefix + backfill
+    combined.sort(
+        key=lambda candle: _lifecycle_timestamp_ms(
+            candle.get("time", candle.get("timestamp"))
+        )
+    )
     logger.info(
         "%s: recovered and verified %s contiguous Toobit 1m Futures "
-        "lifecycle candles",
-        market, len(backfill),
+        "lifecycle candles; preserved %s pre-checkpoint context candles",
+        market, len(backfill), len(prefix),
     )
-    return backfill
+    return combined
 
 
 def load_report_state():
