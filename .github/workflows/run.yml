@@ -161,49 +161,20 @@ jobs:
           ref: ${{ github.ref }}
           fetch-depth: 1
 
+      - name: Setup Python for state publisher
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.11"
+
       - name: Download encrypted state artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: encrypted-paper-state
           path: .paper-state
 
-      - name: Publish encrypted state
-        shell: bash
-        run: |
-          set -e
+      - name: Publish encrypted state as a bounded single-commit snapshot
+        run: python paper_state_publisher.py .paper-state --message "Update encrypted paper state"
 
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          if ! STATE_REF=$(git ls-remote --heads origin refs/heads/paper-state); then
-            echo "Unable to check the encrypted state branch; refusing to publish." >&2
-            exit 1
-          fi
-
-          if [ -n "$STATE_REF" ]; then
-            git fetch --depth=1 origin +refs/heads/paper-state:refs/remotes/origin/paper-state
-            git worktree add --detach ../paper-state origin/paper-state
-            git -C ../paper-state switch -C paper-state --no-track origin/paper-state
-          else
-            git worktree add --detach ../paper-state HEAD
-            git -C ../paper-state switch --orphan paper-state
-            git -C ../paper-state rm -rf --ignore-unmatch .
-          fi
-
-          cp .paper-state/performance.json.enc ../paper-state/
-          cp .paper-state/report_state.json.enc ../paper-state/
-          cp .paper-state/opportunities.json.enc ../paper-state/
-
-          git -C ../paper-state add -f \
-            performance.json.enc report_state.json.enc opportunities.json.enc
-
-          if ! git -C ../paper-state diff --cached --quiet; then
-            git -C ../paper-state commit -m "Update encrypted paper state"
-            git -C ../paper-state push origin paper-state
-          else
-            echo "Encrypted state is unchanged."
-          fi
- 
   deliver-paper-notifications:
     needs: [paper-analysis, publish-paper-state]
     if: needs.publish-paper-state.result == 'success'
