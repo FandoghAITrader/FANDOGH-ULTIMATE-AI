@@ -1906,11 +1906,19 @@ def assess_cross_market_stress_context(bot, market_results):
         except (TypeError, ValueError, OverflowError):
             multiplier = float("nan")
         if not math.isfinite(multiplier) or not 0.0 <= multiplier <= 1.0:
-            result.update({
-                "status": "UNKNOWN", "risk_multiplier": 0.75,
-                "reasons": list(result.get("reasons") or [])
-                + ["INVALID_RISK_MULTIPLIER"],
-            })
+            reasons = result.get("reasons")
+            reasons = list(reasons) if isinstance(reasons, (list, tuple)) else []
+            if str(result.get("status") or "").upper() == "HALT":
+                result.update({
+                    "status": "HALT",
+                    "risk_multiplier": 0.0,
+                    "reasons": reasons + ["INVALID_RISK_MULTIPLIER_HALT_PRESERVED"],
+                })
+            else:
+                result.update({
+                    "status": "UNKNOWN", "risk_multiplier": 0.75,
+                    "reasons": reasons + ["INVALID_RISK_MULTIPLIER"],
+                })
         result["mode"] = "PAPER_ONLY"
         return result
     except Exception:
