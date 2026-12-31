@@ -158,6 +158,14 @@ class SentinelSupervisorTests(unittest.TestCase):
         )
         self.assertEqual(watchdog["status"], "unknown")
 
+    def test_collection_checks_are_unknown_without_main_branch_runs(self):
+        checks = build_collection_checks([], self.now)
+        self.assertEqual(
+            {item["name"] for item in checks},
+            {"Toobit Perpetual Order Book Collection", "Toobit Low-Timeframe Candle Collection"},
+        )
+        self.assertTrue(all(item["status"] == "unknown" for item in checks))
+
     def test_collector_reports_missing_workflow_as_unknown(self):
         checks = build_checks([], self.now)
         self.assertTrue(checks)
