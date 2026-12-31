@@ -13,6 +13,8 @@ from run_cycle import (
     assess_global_crisis_context,
     assess_and_attach_environment_contexts,
     recover_lifecycle_candle_history,
+    _has_watch_only_slot_status,
+    _send_watch_only_candidate,
 )
 
 
