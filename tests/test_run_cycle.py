@@ -12,6 +12,7 @@ from run_cycle import (
     assess_and_attach_environment_contexts,
     _has_watch_only_slot_status,
     _send_watch_only_candidate,
+    _audit_candidate_selection,
 )
 
 
@@ -101,6 +102,23 @@ class WatchOnlyDeduplicationTests(unittest.TestCase):
             [call.args[2] for call in audit.has_timeframe_slot_status.call_args_list],
             ["WATCH_ONLY_SENT", "WATCH_ONLY_QUEUED"],
         )
+
+    def test_watch_only_audit_persists_the_same_slot_used_for_deduplication(self):
+        bot = Mock()
+        candidate = self.candidate()
+
+        _audit_candidate_selection(
+            bot,
+            candidate,
+            "WATCH_ONLY_QUEUED",
+            "slot occupied",
+            rank=1,
+            slot_key=123,
+        )
+
+        context = bot.opportunity_audit.record.call_args.kwargs["context"]
+        self.assertEqual(context["slot_key"], 123)
+        self.assertEqual(context["selection_status"], "WATCH_ONLY_QUEUED")
 
     def test_audit_error_fails_closed_and_suppresses_duplicate_alert(self):
         audit = Mock()
