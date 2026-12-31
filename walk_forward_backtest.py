@@ -873,16 +873,25 @@ class WalkForwardBacktester:
                 cursor = trade["exit_index"] + 1
 
             fold_summary = self._summarize(fold_trades)
+            fold_test_candles = test_end - test_start
             folds.append({
                 "fold": fold_number,
                 "history_start_time": int(frame.iloc[0]["time"]),
                 "test_start_time": int(frame.iloc[test_start]["time"]),
                 "test_end_time": int(frame.iloc[test_end - 1]["time"]),
+                "test_candles": fold_test_candles,
+                "requested_test_window_candles": test_window,
+                "test_window_complete": fold_test_candles == test_window,
                 "trades": fold_summary,
             })
             test_start += step
 
         summary = self._summarize(all_trades)
+        actual_test_candles = sum(fold["test_candles"] for fold in folds)
+        requested_test_candles = test_window * len(folds)
+        test_window_complete = bool(folds) and all(
+            fold["test_window_complete"] for fold in folds
+        )
         return {
             "mode": "PAPER_BACKTEST_ONLY",
             "method": "EXPANDING_HISTORY_NEXT_OPEN_ENTRY",
@@ -892,6 +901,16 @@ class WalkForwardBacktester:
             "candles": len(frame),
             "warmup_candles": warmup,
             "test_window_candles": test_window,
+            "actual_test_candles": actual_test_candles,
+            "test_window_complete": test_window_complete,
+            "test_window_status": "COMPLETE" if test_window_complete else "PARTIAL",
+            "test_window_coverage_percent": (
+                round(actual_test_candles / requested_test_candles * 100, 2)
+                if requested_test_candles else 0.0
+            ),
+            "partial_test_fold_count": sum(
+                not fold["test_window_complete"] for fold in folds
+            ),
             "step_candles": step,
             "data_start_time": int(frame.iloc[0]["time"]),
             "data_end_time": int(frame.iloc[-1]["time"]),
