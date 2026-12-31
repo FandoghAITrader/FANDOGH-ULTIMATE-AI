@@ -15,6 +15,14 @@ class ToobitOrderBookArchiveTests(unittest.TestCase):
         self.assertIn('cron: "1-59/5 * * * *"', content)
         self.assertNotIn('cron: "*/5 * * * *"', content)
 
+    def test_orderbook_and_candle_writers_have_independent_concurrency_groups(self):
+        root = Path(__file__).resolve().parents[1]
+        orderbook = (root / ".github" / "workflows" / "archive-toobit-orderbook.yml").read_text(encoding="utf-8")
+        candles = (root / ".github" / "workflows" / "archive-toobit-history.yml").read_text(encoding="utf-8")
+        self.assertIn("group: toobit-perpetual-orderbook-archive-main", orderbook)
+        self.assertIn("group: toobit-perpetual-candle-archive-main", candles)
+        self.assertNotIn("toobit-perpetual-archive-main", orderbook + candles)
+
     def test_workflow_uploads_run_diagnostics_even_after_collection_step(self):
         workflow = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "archive-toobit-orderbook.yml"
         content = workflow.read_text(encoding="utf-8")
