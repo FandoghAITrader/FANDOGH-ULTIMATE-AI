@@ -30,7 +30,13 @@ NON_OVERRIDEABLE_SECURITY_PATHS = {
     "tests/test_repair_gate.py",
     "tests/test_repair_lifecycle.py",
 }
+REVIEW_REQUIRED_PATH_PREFIXES = (
+    ".github/workflows/",
+    ".github/scripts/",
+)
 REVIEW_REQUIRED_PATHS = {
+    "state_store.py",
+    "durable_notification_dispatch.py",
     ".github/scripts/execution_watchdog.py",
     ".github/scripts/sentinel_report.py",
     ".github/workflows/full_project_tests.yml",
@@ -71,7 +77,9 @@ def inspect_candidate(changed_files, diff_text, base_ref="main", diff_summary=""
         normalized = path.lower()
         if normalized in NON_OVERRIDEABLE_SECURITY_PATHS:
             reasons.append("non_overrideable_security_gate_path:" + path)
-        elif normalized in REVIEW_REQUIRED_PATHS:
+        elif normalized in REVIEW_REQUIRED_PATHS or any(
+            normalized.startswith(prefix) for prefix in REVIEW_REQUIRED_PATH_PREFIXES
+        ):
             reasons.append("manual_security_review_required:" + path)
     if not paths:
         reasons.append("no_changed_files")
@@ -140,15 +148,15 @@ def collect_candidate(pr_number, base_ref="main", expected_head_sha=""):
         raise ValueError("an exact pull request head SHA is required")
     pr_number = int(pr_number)
     remote_pr_ref = f"refs/remotes/origin/pr/{pr_number}"
-    _git("fetch", "--no-tags", "origin", base_ref)
-    _git(
-        "fetch", "--no-tags", "origin",
-        f"+refs/pull/{pr_number}/head:{remote_pr_ref}",
-    )
-    actual_head_sha = _git("rev-parse", remote_pr_ref).strip()
+    # Fetch only the trusted base and the immutable candidate SHA. The PR branch ref
+    # can move while workflow_run jobs are queued; inspecting that moving ref caused
+    # false failures for already-tested commits. Never substitute a newer PR tip.
+    _git("fetch", "--no-tags", "--depth=100", "origin", base_ref)
+    _git("fetch", "--no-tags", "--depth=100", "origin", str(expected_head_sha))
+    actual_head_sha = _git("rev-parse", "FETCH_HEAD").strip()
     if actual_head_sha.lower() != str(expected_head_sha).lower():
-        raise RuntimeError("pull request head changed during diff inspection")
-    comparison = f"origin/{base_ref}...{remote_pr_ref}"
+        raise RuntimeError("fetched candidate SHA does not match the requested PR head")
+    comparison = f"origin/{base_ref}...{actual_head_sha}"
     changed = [
         item for item in _git("diff", "--name-only", "--no-renames", "-z", comparison).split("\0")
         if item
