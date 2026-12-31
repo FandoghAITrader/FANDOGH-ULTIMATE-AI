@@ -8,6 +8,92 @@ from paper_metrics import PaperMetrics
 
 
 class PerformanceEngineTests(unittest.TestCase):
+    def test_long_position_with_missing_candle_moves_to_review_without_advancing_checkpoint(self):
+        signal_id = self.register_long()
+        checkpoint = 1_800_000_000_000
+        record = self.engine.records[0]
+        record["last_evaluated_candle_time"] = checkpoint
+        record["created_at"] = datetime.fromtimestamp(
+            (checkpoint - 120_000) / 1000, tz=timezone.utc
+        ).isoformat()
+        self.engine.save()
+
+        events = self.engine.evaluate_open_signals(
+            "BTC/USD",
+            [{
+                "time": checkpoint + 120_000,
+                "open": 100.0,
+                "high": 106.0,
+                "low": 94.0,
+            }],
+            interval_ms=60_000,
+        )
+
+        updated = next(item for item in self.engine.records if item["id"] == signal_id)
+        self.assertEqual(updated["status"], "REVIEW_REQUIRED")
+        self.assertEqual(updated["evaluation_status"], "DATA_GAP_UNVERIFIED")
+        self.assertEqual(updated["last_evaluated_candle_time"], checkpoint)
+        self.assertEqual(updated["missing_candle_intervals"], 1)
+        self.assertIsNone(updated.get("exit_price"))
+        self.assertTrue(any(event.get("reason") == "DATA_GAP_UNVERIFIED" for event in events))
+
+    def test_ten_hour_gap_for_short_position_is_quarantined_without_false_exit(self):
+        signal_id = self.register_short()
+        checkpoint = 1_800_000_000_000
+        record = self.engine.records[0]
+        record["last_evaluated_candle_time"] = checkpoint
+        record["created_at"] = datetime.fromtimestamp(
+            (checkpoint - 120_000) / 1000, tz=timezone.utc
+        ).isoformat()
+        self.engine.save()
+
+        events = self.engine.evaluate_open_signals(
+            "BTC/USD",
+            [{
+                "time": checkpoint + 601 * 60_000,
+                "open": 100.0,
+                "high": 106.0,
+                "low": 94.0,
+            }],
+            interval_ms=60_000,
+        )
+
+        updated = next(item for item in self.engine.records if item["id"] == signal_id)
+        self.assertEqual(updated["status"], "REVIEW_REQUIRED")
+        self.assertEqual(updated["evaluation_status"], "DATA_GAP_UNVERIFIED")
+        self.assertEqual(updated["last_evaluated_candle_time"], checkpoint)
+        self.assertEqual(updated["missing_candle_intervals"], 600)
+        self.assertIsNone(updated.get("exit_price"))
+        self.assertTrue(any(event.get("reason") == "DATA_GAP_UNVERIFIED" for event in events))
+
+    def test_contiguous_candle_after_checkpoint_still_evaluates_stop(self):
+        signal_id = self.register_long()
+        checkpoint = 1_800_000_000_000
+        record = self.engine.records[0]
+        record["last_evaluated_candle_time"] = checkpoint
+        record["created_at"] = datetime.fromtimestamp(
+            (checkpoint - 120_000) / 1000, tz=timezone.utc
+        ).isoformat()
+        self.engine.save()
+
+        events = self.engine.evaluate_open_signals(
+            "BTC/USD",
+            [{
+                "time": checkpoint + 60_000,
+                "open": 100.0,
+                "high": 101.0,
+                "low": 94.0,
+            }],
+            interval_ms=60_000,
+        )
+
+        updated = next(item for item in self.engine.records if item["id"] == signal_id)
+        self.assertEqual(updated["status"], "CLOSED")
+        self.assertEqual(updated["evaluation_status"], "STOP_LOSS_TOUCHED")
+        self.assertTrue(any(event.get("level") == "STOP_LOSS" for event in events))
+
+
+
 
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
