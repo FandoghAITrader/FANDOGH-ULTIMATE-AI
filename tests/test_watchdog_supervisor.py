@@ -425,3 +425,5 @@ class SentinelSupervisorTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+# Temporary smoke-test marker for PR-originated workflow_run guard.
