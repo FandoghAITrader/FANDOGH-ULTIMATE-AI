@@ -6,8 +6,8 @@ from scripts.check_backtest_archive_readiness import evaluate_archive_readiness
 def report_with_feeds():
     return {
         "feeds": [
-            {"market": "BTC_USDT_PERPETUAL", "interval": "5m", "status": "INTEGRITY_OK", "freshness_status": "FRESH", "coverage_days": 8.0},
-            {"market": "BTC_USDT_PERPETUAL", "interval": "15m", "status": "INTEGRITY_OK", "freshness_status": "FRESH", "coverage_days": 30.0},
+            {"market": "BTC_USDT_PERPETUAL", "interval": "5m", "status": "INTEGRITY_OK", "freshness_status": "FRESH", "coverage_days": 12.0},
+            {"market": "BTC_USDT_PERPETUAL", "interval": "15m", "status": "INTEGRITY_OK", "freshness_status": "FRESH", "coverage_days": 45.0},
             {"market": "XAU_USDT_PERPETUAL", "interval": "5m", "status": "INTEGRITY_OK", "freshness_status": "FRESH", "coverage_days": 8.0},
             {"market": "XAU_USDT_PERPETUAL", "interval": "15m", "status": "INTEGRITY_OK", "freshness_status": "FRESH", "coverage_days": 30.0},
         ]
@@ -15,13 +15,13 @@ def report_with_feeds():
 
 
 class BacktestArchiveReadinessTests(unittest.TestCase):
-    def test_1h_16d_requires_fresh_5m_and_15m_for_both_markets(self):
-        result = evaluate_archive_readiness(report_with_feeds(), "ALL", "1h", 16)
+    def test_1h_21d_requires_fresh_5m_and_15m_for_both_markets(self):
+        result = evaluate_archive_readiness(report_with_feeds(), "ALL", "1h", 21)
         self.assertTrue(result["ready"])
         self.assertEqual(len(result["checks"]), 4)
 
-    def test_4h_60d_requires_only_15m_for_selected_market(self):
-        result = evaluate_archive_readiness(report_with_feeds(), "BTC/USD", "4h", 60)
+    def test_4h_84d_requires_only_15m_for_selected_market(self):
+        result = evaluate_archive_readiness(report_with_feeds(), "BTC/USD", "4h", 84)
         self.assertTrue(result["ready"])
         self.assertEqual(len(result["checks"]), 1)
         self.assertEqual(result["checks"][0]["interval"], "15m")
