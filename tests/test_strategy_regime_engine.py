@@ -75,6 +75,29 @@ class StrategyRegimeAdapterTests(unittest.TestCase):
                            rows["MEAN_REVERSION"]["regime_weight"])
         self.assertEqual(result["signal"], "LONG")
 
+    def test_regime_weighting_reports_raw_and_adjusted_scores(self):
+        strategy = {
+            "signal": "SHORT", "long_score": 1, "short_score": 3,
+            "long_votes": 0, "short_votes": 1,
+            "strategies": [
+                {"name": "TREND_FOLLOWING", "direction": "SHORT",
+                 "long_score": 1, "short_score": 3, "score": -3,
+                 "reasons": ["Score breakdown: LONG 1.0 | SHORT 3.0"]},
+            ],
+        }
+        result = self.engine.apply(
+            strategy, {"status": "OK", "regime": "TRANSITIONAL"}
+        )
+        reasons = result["strategies"][0]["reasons"]
+        self.assertIn("Score breakdown: LONG 1.0 | SHORT 3.0", reasons)
+        self.assertTrue(any(
+            "REGIME-ADJUSTED SCORE: LONG 1 | SHORT 2" in reason
+            and "raw LONG 1.0" in reason
+            and "raw SHORT 3.0" in reason
+            and "weight 0.8" in reason
+            for reason in reasons
+        ))
+
     def test_range_disables_breakout_votes(self):
         strategy = {
             "signal": "LONG", "long_score": 2, "short_score": 0,
