@@ -27,6 +27,9 @@ INTERVALS = {
     "1d": 86_400_000,
 }
 TIMEFRAME_MIN_CANDLES = {"1m": 120, "5m": 60, "15m": 250, "1h": 60, "4h": 60, "1d": 60}
+# Daily context uses EMA20/EMA50 only. 150 closed candles provide a stable
+# warm-up while avoiding a 500-day request for newer contracts such as XAU.
+TIMEFRAME_FETCH_LIMITS = {"1d": 150}
 
 TIMEFRAME_MAX_AGE_MINUTES = {
     "1m": 3.0,
@@ -1348,7 +1351,9 @@ def fetch_timeframes(market, main_candles):
     # still fails conservatively when a signal begins inside a 1m candle.
     for interval in ("1m", "5m", "1h", "4h", "1d"):
         try:
-            candles = fetch_interval(market, interval, limit=500)
+            candles = fetch_interval(
+                market, interval, limit=TIMEFRAME_FETCH_LIMITS.get(interval, 500)
+            )
             result[interval] = candles.to_dict("records")
 
             logger.info(
