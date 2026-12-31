@@ -107,7 +107,7 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
             for evidence in report["pillars"]["historical_validation"]["evidence"]
         ))
         self.assertFalse(any(
-            "16d/60d" in evidence
+            "21d/84d" in evidence
             for evidence in report["pillars"]["historical_validation"]["evidence"]
         ))
         self.assertTrue(any(
@@ -167,7 +167,7 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
                     "ready_targets": ["1h_21d"],
                     "all_targets_ready": False,
                     "targets": {
-                        "1h_16d": {"auxiliary_archive_ready": True},
+                        "1h_21d": {"auxiliary_archive_ready": True},
                         "1h_90d": {"auxiliary_archive_ready": False},
                     },
                     "feeds": [{
@@ -193,7 +193,7 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
             report = audit_repository(root)
 
         self.assertIn(
-            "1h_16d",
+            "1h_21d",
             report["runtime_evidence"]["market_history_archive"]["ready_targets"],
         )
         self.assertEqual(
