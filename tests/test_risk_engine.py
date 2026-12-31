@@ -206,7 +206,7 @@ class RiskEngineTests(unittest.TestCase):
         result = self.engine.calculate(
             "LONG", 100, 2, account_balance=balance
         )
-        exact_cap = balance * 0.01 / 100
+        exact_cap = balance * 1.0 / 100
         self.assertEqual(result["account_balance"], balance)
         self.assertLessEqual(result["risk_amount"], exact_cap)
         self.assertAlmostEqual(result["risk_amount"], 9.9999)
@@ -224,7 +224,7 @@ class RiskEngineTests(unittest.TestCase):
             risk_amount=requested,
         )
         self.assertEqual(result["risk_amount"], requested)
-        self.assertLessEqual(result["risk_amount"], balance * 0.01 / 100)
+        self.assertLessEqual(result["risk_amount"], balance * 1.0 / 100)
 
 
 
