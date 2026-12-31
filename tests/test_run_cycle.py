@@ -8,6 +8,7 @@ from run_cycle import (
     register_approved_candidates,
     save_performance_state_or_fail,
     perpetual_market_result_error,
+    assess_global_crisis_context,
 )
 
 
@@ -243,6 +244,59 @@ class PortfolioRiskTelemetryTests(unittest.TestCase):
         bot = object()
 
         self.assertIsNone(log_portfolio_risk_snapshot(bot))
+
+
+class LiveCycleGlobalCrisisRadarTests(unittest.TestCase):
+    def test_assesses_radar_once_and_preserves_valid_context(self):
+        expected = {
+            "status": "WATCH",
+            "risk_multiplier": 0.55,
+            "events": [{"category": "ARMED_CONFLICT"}],
+            "successful_sources": ["BBC_WORLD", "UN_NEWS"],
+            "failed_sources": [],
+        }
+        bot = Mock()
+        bot.global_crisis_monitor.assess.return_value = expected
+
+        result = assess_global_crisis_context(bot)
+
+        self.assertEqual(result["status"], "WATCH")
+        self.assertEqual(result["risk_multiplier"], 0.55)
+        self.assertEqual(result["events"], expected["events"])
+        self.assertEqual(result["mode"], "PAPER_ONLY")
+        bot.global_crisis_monitor.assess.assert_called_once_with()
+
+    def test_monitor_exception_fails_closed_to_unknown(self):
+        bot = Mock()
+        bot.global_crisis_monitor.assess.side_effect = RuntimeError("feed timeout")
+
+        result = assess_global_crisis_context(bot)
+
+        self.assertEqual(result["status"], "UNKNOWN")
+        self.assertEqual(result["risk_multiplier"], 0.9)
+        self.assertIn("MONITOR_EXCEPTION", result["failed_sources"])
+        self.assertEqual(result["mode"], "PAPER_ONLY")
+
+    def test_missing_monitor_fails_closed_to_unknown(self):
+        result = assess_global_crisis_context(object())
+
+        self.assertEqual(result["status"], "UNKNOWN")
+        self.assertEqual(result["risk_multiplier"], 0.9)
+        self.assertIn("MONITOR_UNAVAILABLE", result["failed_sources"])
+
+    def test_invalid_multiplier_is_degraded_not_normal(self):
+        bot = Mock()
+        bot.global_crisis_monitor.assess.return_value = {
+            "status": "NORMAL", "risk_multiplier": float("nan"),
+            "events": [], "successful_sources": ["BBC_WORLD"],
+            "failed_sources": [],
+        }
+
+        result = assess_global_crisis_context(bot)
+
+        self.assertEqual(result["status"], "DEGRADED")
+        self.assertEqual(result["risk_multiplier"], 0.9)
+        self.assertIn("INVALID_RISK_MULTIPLIER", result["failed_sources"])
 
 
 if __name__ == "__main__":
