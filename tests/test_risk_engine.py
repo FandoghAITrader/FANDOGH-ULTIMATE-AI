@@ -215,6 +215,17 @@ class RiskEngineTests(unittest.TestCase):
             1.0,
         )
 
+    def test_risk_override_cannot_exceed_cap_within_float_epsilon(self):
+        balance = 999.99
+        exact_cap = Decimal(str(balance)) * Decimal("1.0") / Decimal("100")
+        slightly_over = float(exact_cap + Decimal("0.0000000005"))
+        with self.assertRaisesRegex(ValueError, "exceeds per-trade limit"):
+            self.engine.calculate(
+                "LONG", 100, 2,
+                account_balance=balance,
+                risk_amount=slightly_over,
+            )
+
     def test_fractional_cent_risk_override_is_not_rounded_up(self):
         balance = 999.99
         requested = 9.9998
