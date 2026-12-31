@@ -14,7 +14,21 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  require-main:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - name: Reject non-main execution before loading secrets or publishing state
+        env:
+          GITHUB_REF: ${{ github.ref }}
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "FANDOGH PAPER state workflow is restricted to refs/heads/main." >&2
+            exit 1
+          fi
+
   paper-analysis:
+    needs: require-main
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
