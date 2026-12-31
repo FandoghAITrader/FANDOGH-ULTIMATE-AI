@@ -107,7 +107,7 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
             for evidence in report["pillars"]["historical_validation"]["evidence"]
         ))
         self.assertFalse(any(
-            "21d/84d" in evidence
+            "16d/60d" in evidence
             for evidence in report["pillars"]["historical_validation"]["evidence"]
         ))
         self.assertTrue(any(
