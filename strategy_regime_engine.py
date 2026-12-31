@@ -216,10 +216,15 @@ class StrategyRegimeAdapter:
             row["raw_short_score"] = float(row.get("short_score", 0) or 0)
             row["long_score"] = int(round(row["raw_long_score"] * weight))
             row["short_score"] = int(round(row["raw_short_score"] * weight))
+            reasons = row.setdefault("reasons", [])
+            reasons.append(
+                "REGIME-ADJUSTED SCORE: "
+                f"LONG {row['long_score']} | SHORT {row['short_score']} "
+                f"(raw LONG {row['raw_long_score']} | "
+                f"raw SHORT {row['raw_short_score']} | weight {weight})"
+            )
             if weight == 0:
-                row.setdefault("reasons", []).append(
-                    f"REGIME FILTER: {name} disabled in {regime}"
-                )
+                reasons.append(f"REGIME FILTER: {name} disabled in {regime}")
             if row["long_score"] > row["short_score"]:
                 row["direction"] = "LONG"
                 row["score"] = float(row["long_score"])
