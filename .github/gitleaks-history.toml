@@ -1,0 +1,8 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "PAPER state ciphertext is authenticated, decrypted, and scanned separately by the full-history backup workflow."
+paths = [
+  '''(^|/)(opportunities|performance|report_state)\.json\.enc$''',
+]
