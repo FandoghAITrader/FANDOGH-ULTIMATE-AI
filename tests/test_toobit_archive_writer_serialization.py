@@ -23,7 +23,7 @@ def concurrency_group(text):
 
 
 class ToobitArchiveConcurrencyTests(unittest.TestCase):
-    def test_append_only_collectors_share_one_non_cancelling_lock(self):
+    def test_append_only_collectors_use_independent_non_cancelling_locks(self):
         history_group, history_queue, history_cancel = concurrency_group(
             workflow_text(HISTORY_WORKFLOW)
         )
@@ -31,8 +31,9 @@ class ToobitArchiveConcurrencyTests(unittest.TestCase):
             workflow_text(ORDERBOOK_WORKFLOW)
         )
 
-        self.assertEqual(history_group, "toobit-perpetual-archive-main")
-        self.assertEqual(orderbook_group, "toobit-perpetual-archive-main")
+        self.assertEqual(history_group, "toobit-perpetual-candle-archive-main")
+        self.assertEqual(orderbook_group, "toobit-perpetual-orderbook-archive-main")
+        self.assertNotEqual(history_group, orderbook_group)
         self.assertEqual(history_queue, "max")
         self.assertEqual(history_cancel, "false")
         self.assertEqual(orderbook_queue, "max")
