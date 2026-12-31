@@ -14,6 +14,7 @@ sys.path.insert(
 )
 from execution_watchdog import (
     _workflow_runs,
+    should_ignore_workflow_run_event,
     evaluate_event,
     evaluate_archive_health,
     evaluate_orderbook_archive_health,
@@ -39,6 +40,39 @@ from execution_watchdog import (
 
 
 class ExecutionWatchdogTests(unittest.TestCase):
+    def test_push_and_manual_completions_trigger_health_scan_but_not_schedule_heartbeat(self):
+        for event in ("push", "workflow_dispatch"):
+            payload = {"workflow_run": {
+                "name": "Toobit Perpetual Order Book Archive",
+                "event": event,
+                "head_branch": "main",
+                "status": "completed",
+                "conclusion": "success",
+                "created_at": self.now.isoformat() if hasattr(self, "now") else "2026-12-31T17:00:00Z",
+            }}
+            self.assertFalse(should_ignore_workflow_run_event(payload))
+            self.assertEqual(
+                evaluate_orderbook_archive_health([payload["workflow_run"]], self.now),
+                {
+                    "kind": "orderbook_missing_schedule",
+                    "run_id": None,
+                    "created_at": None,
+                    "conclusion": "no scheduled order-book runs found",
+                    "url": "https://github.com/FandoghAITrader/FANDOGH-ULTIMATE-AI/actions/workflows/archive-toobit-orderbook.yml",
+                    "detail": "هیچ اجرای زمان‌بندی‌شده‌ای برای آرشیو دفتر سفارش Futures توبیت پیدا نشد.",
+                },
+            )
+
+    def test_watchdog_ignores_unrelated_or_non_main_workflow_completions(self):
+        self.assertTrue(should_ignore_workflow_run_event({}))
+        self.assertTrue(should_ignore_workflow_run_event({"workflow_run": {
+            "name": "Unrelated workflow", "event": "push", "head_branch": "main",
+        }}))
+        self.assertTrue(should_ignore_workflow_run_event({"workflow_run": {
+            "name": "Toobit Perpetual Order Book Archive",
+            "event": "schedule", "head_branch": "feature/test",
+        }}))
+
     def test_watchdog_schedule_is_staggered_from_archive_collectors(self):
         workflow = (
             __import__("pathlib").Path(__file__).resolve().parents[1]
