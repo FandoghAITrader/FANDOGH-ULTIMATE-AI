@@ -371,7 +371,7 @@ class SentinelSupervisorTests(unittest.TestCase):
 
     def test_orderbook_green_workflow_is_degraded_when_artifact_is_sparse(self):
         checks = [{
-            "name": "Toobit Perpetual Order Book Archive",
+            "name": "Toobit Perpetual Order Book Collection",
             "status": "healthy", "severity": "high", "detail": "workflow success",
         }]
         report = {
@@ -389,7 +389,7 @@ class SentinelSupervisorTests(unittest.TestCase):
 
     def test_orderbook_is_healthy_only_when_both_market_artifacts_pass(self):
         checks = [{
-            "name": "Toobit Perpetual Order Book Archive",
+            "name": "Toobit Perpetual Order Book Collection",
             "status": "healthy", "severity": "high", "detail": "workflow success",
         }]
         report = {
@@ -407,7 +407,7 @@ class SentinelSupervisorTests(unittest.TestCase):
 
     def test_missing_orderbook_artifact_never_confirms_healthy_coverage(self):
         checks = [{
-            "name": "Toobit Perpetual Order Book Archive",
+            "name": "Toobit Perpetual Order Book Collection",
             "status": "healthy", "severity": "high", "detail": "workflow success",
         }]
         apply_orderbook_quality(checks, None)
@@ -416,7 +416,7 @@ class SentinelSupervisorTests(unittest.TestCase):
 
     def test_orderbook_integrity_error_is_failed(self):
         checks = [{
-            "name": "Toobit Perpetual Order Book Archive",
+            "name": "Toobit Perpetual Order Book Collection",
             "status": "healthy", "severity": "high", "detail": "workflow success",
         }]
         apply_orderbook_quality(checks, {
