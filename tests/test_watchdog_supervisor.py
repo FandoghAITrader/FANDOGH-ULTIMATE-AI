@@ -4,7 +4,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".github", "scripts"))
-from sentinel_report import apply_orderbook_quality, build_checks, build_collection_checks
+from sentinel_report import apply_orderbook_quality, build_checks, build_collection_checks, build_incidents
 from watchdog_supervisor import (
     aggregate_health,
     build_supervisor_report,
@@ -157,6 +157,29 @@ class SentinelSupervisorTests(unittest.TestCase):
             if item["name"] == "FANDOGH PAPER Schedule Watchdog"
         )
         self.assertEqual(watchdog["status"], "unknown")
+
+    def test_failed_schedule_and_collection_views_deduplicate_by_run_id(self):
+        checks = [
+            {
+                "name": "Toobit Perpetual Order Book Archive",
+                "status": "failed", "severity": "high", "run_id": 901,
+                "detail": "scheduled archive failed",
+                "evidence_ref": "https://github.com/FandoghAITrader/FANDOGH-ULTIMATE-AI/actions/runs/901",
+            },
+            {
+                "name": "Toobit Perpetual Order Book Collection",
+                "status": "failed", "severity": "critical", "run_id": 901,
+                "detail": "collection failed with quality evidence",
+                "evidence_ref": "https://github.com/FandoghAITrader/FANDOGH-ULTIMATE-AI/actions/runs/901",
+            },
+        ]
+        with unittest.mock.patch.dict(os.environ, {
+            "GITHUB_REPOSITORY": "FandoghAITrader/FANDOGH-ULTIMATE-AI"
+        }):
+            incidents = build_incidents(checks)
+        self.assertEqual(len(incidents), 1)
+        self.assertEqual(incidents[0]["component"], "Toobit Perpetual Order Book Collection")
+        self.assertEqual(incidents[0]["severity"], "critical")
 
     def test_collection_checks_are_unknown_without_main_branch_runs(self):
         checks = build_collection_checks([], self.now)
