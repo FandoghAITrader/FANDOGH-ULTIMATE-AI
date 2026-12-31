@@ -17,12 +17,12 @@ on:
 permissions:
   contents: write
 
-# Both append-only collectors write to main and must share one concurrency
-# group so their commits stay serialized. Keep a real queue: GitHub's default
-# single pending slot replaces older pending runs when newer schedules arrive.
-# The bounded fetch/rebase/push retries remain a second safety layer.
+# This writer touches only data/order_book_history and uses a dedicated group.
+# Candle archives write to separate paths and use their own group, allowing both
+# five-minute schedules to run independently. Bounded fetch/rebase/push retries
+# protect main when the two disjoint append-only commits race.
 concurrency:
-  group: toobit-perpetual-archive-main
+  group: toobit-perpetual-orderbook-archive-main
   queue: max
   cancel-in-progress: false
 
