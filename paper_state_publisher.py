@@ -117,10 +117,15 @@ def publish_encrypted_state(encrypted_dir, message, repository="."):
                 shutil.copy2(encrypted_dir / filename, worktree / filename)
 
             _git(worktree, "add", "-f", *STATE_FILES)
-            staged = _git(worktree, "diff", "--cached", "--name-only").stdout.splitlines()
-            if set(staged) != set(STATE_FILES):
+            staged = set(
+                _git(worktree, "diff", "--cached", "--name-only").stdout.splitlines()
+            )
+            if not staged:
+                logger.info("Encrypted PAPER-state snapshot is unchanged.")
+                return expected_sha
+            if not staged.issubset(set(STATE_FILES)):
                 raise RuntimeError(
-                    "PAPER-state snapshot contains unexpected or missing staged files."
+                    "PAPER-state snapshot contains unexpected staged files."
                 )
 
             _git(worktree, "commit", "-m", message)
