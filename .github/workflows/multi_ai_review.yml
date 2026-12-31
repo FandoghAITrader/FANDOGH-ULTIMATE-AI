@@ -1,10 +1,7 @@
 name: FANDOGH Multi-AI Read-only Review
 
 on:
-  # pull_request_target runs the trusted workflow from the base branch.
-  # Never check out or execute PR-head code in this workflow.
-  pull_request_target:
-    types: [opened, synchronize, reopened, ready_for_review]
+  # Manual only: independent external-AI reviews remain dormant unless explicitly requested.
   workflow_dispatch:
     inputs:
       pr_number:
@@ -21,7 +18,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  require-main:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - name: Reject non-main execution before loading external review credentials
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "External review workflow is manual-only and restricted to refs/heads/main." >&2
+            exit 1
+          fi
+
   independent-review:
+    needs: require-main
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
