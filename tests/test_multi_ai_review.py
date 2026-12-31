@@ -20,16 +20,18 @@ class MultiAIReviewTests(unittest.TestCase):
         self.assertIn("read-only review", report)
         self.assertIn("Do not merge based solely", report)
 
-    def test_workflow_uses_trusted_pull_request_target_and_manual_dispatch(self):
+    def test_workflow_is_manual_only_and_main_gated(self):
         workflow = (multi_ai_review.Path(__file__).parents[1] / ".github" / "workflows" / "multi_ai_review.yml").read_text(encoding="utf-8")
-        self.assertIn("pull_request_target:", workflow)
-        self.assertIn("workflow_dispatch:", workflow)
+        triggers = workflow.split("permissions:", 1)[0]
+        self.assertIn("workflow_dispatch:", triggers)
+        self.assertNotIn("pull_request_target:", triggers)
         self.assertIn("pr_number:", workflow)
+        self.assertIn("require-main:", workflow)
+        self.assertIn('if [ "$GITHUB_REF" != "refs/heads/main" ]', workflow)
+        self.assertIn("independent-review:\n    needs: require-main", workflow)
         self.assertIn("pull-requests: read", workflow)
         self.assertIn("contents: read", workflow)
         self.assertIn("persist-credentials: false", workflow)
-        self.assertNotIn("pull_request:", workflow)
-        self.assertNotIn("github.event.pull_request.draft == false", workflow)
 
     @patch("scripts.multi_ai_review.requests.post")
     def test_claude_response_is_extracted_without_echoing_key(self, post):

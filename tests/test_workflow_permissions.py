@@ -78,6 +78,46 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
             self.workflow.index("name: Publish encrypted state"),
         )
 
+    def test_all_remaining_secret_bearing_manual_workflows_require_main(self):
+        root = Path(__file__).resolve().parents[1] / ".github" / "workflows"
+        workflow_jobs = {
+            "create-full-backup.yml": ("source-snapshot", "full-history"),
+            "opportunity_audit_report.yml": ("opportunity-report",),
+            "paper-edge-review.yml": ("edge-review",),
+            "paper-state-instrument-audit.yml": ("read-only-audit",),
+            "research_pipeline.yml": ("research",),
+        }
+        for filename, jobs in workflow_jobs.items():
+            content = (root / filename).read_text(encoding="utf-8")
+            self.assertIn("require-main:", content, filename)
+            self.assertIn('if [ "$GITHUB_REF" != "refs/heads/main" ]', content, filename)
+            for job in jobs:
+                self.assertIn(f"{job}:\n    needs: require-main", content, f"{filename}:{job}")
+
+    def test_failure_triage_scopes_issue_write_to_main_gated_job(self):
+        content = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "failure-triage.yml").read_text(encoding="utf-8")
+        self.assertIn("require-main:", content)
+        self.assertIn('if [ "$GITHUB_REF" != "refs/heads/main" ]', content)
+        self.assertIn("triage:\n    needs: require-main", content)
+        self.assertIn("issues: write", content)
+        self.assertIn("      issues: write", content)
+        self.assertNotIn("permissions:\n  issues: write", content)
+
+    def test_external_multi_ai_review_is_manual_only_and_main_gated(self):
+        content = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "multi_ai_review.yml").read_text(encoding="utf-8")
+        triggers = content.split("permissions:", 1)[0]
+        self.assertIn("workflow_dispatch:", triggers)
+        self.assertNotIn("pull_request_target:", triggers)
+        self.assertIn("require-main:", content)
+        self.assertIn('if [ "$GITHUB_REF" != "refs/heads/main" ]', content)
+        self.assertIn("independent-review:\n    needs: require-main", content)
+
+    def test_two_hour_secret_bearing_manual_monitor_requires_main(self):
+        content = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "two_hour_status_report.yml").read_text(encoding="utf-8")
+        self.assertIn("require-main:", content)
+        self.assertIn('if [ "$GITHUB_REF" != "refs/heads/main" ]', content)
+        self.assertIn("live-monitor:\n    needs: require-main", content)
+
     def test_analysis_job_has_read_only_repository_permissions(self):
         self.assertIn("permissions:\n      contents: read", self.analysis)
         self.assertNotIn("contents: write", self.analysis)
