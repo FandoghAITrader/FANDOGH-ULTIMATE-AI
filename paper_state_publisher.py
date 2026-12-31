@@ -9,6 +9,7 @@ import logging
 import shutil
 import subprocess
 import tempfile
+import uuid
 from pathlib import Path
 
 STATE_FILES = (
@@ -57,6 +58,7 @@ def publish_encrypted_state(encrypted_dir, message, repository="."):
         raise RuntimeError("Remote PAPER-state branch lookup returned ambiguous refs.")
     expected_sha = remote_lines[0][0] if remote_lines else ""
 
+    snapshot_branch = "paper-state-snapshot-" + uuid.uuid4().hex
     with tempfile.TemporaryDirectory(prefix="fandogh-paper-state-") as temp:
         worktree = Path(temp) / "worktree"
         if expected_sha:
@@ -78,7 +80,7 @@ def publish_encrypted_state(encrypted_dir, message, repository="."):
 
         _git(repository, "worktree", "add", "--detach", str(worktree), start_point)
         try:
-            _git(worktree, "switch", "--orphan", BRANCH)
+            _git(worktree, "switch", "--orphan", snapshot_branch)
             _git(worktree, "rm", "-rf", "--ignore-unmatch", ".")
             _git(worktree, "clean", "-fdx")
 
@@ -99,6 +101,7 @@ def publish_encrypted_state(encrypted_dir, message, repository="."):
             return new_sha
         finally:
             _git(repository, "worktree", "remove", "--force", str(worktree), check=False)
+            _git(repository, "branch", "-D", snapshot_branch, check=False)
 
 
 def main():
