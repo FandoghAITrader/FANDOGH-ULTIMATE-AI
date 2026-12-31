@@ -52,10 +52,22 @@ jobs:
       - name: Run focused diagnostics tests
         run: python -m unittest discover -s tests -p "test_toobit_history_run_diagnostics.py"
 
+  require-main:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - name: Reject non-main archive dispatch before granting write access
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "Toobit candle archive writer is restricted to refs/heads/main." >&2
+            exit 1
+          fi
+
   archive:
     name: Archive 1m/5m/15m contract candles and 1m/15m mark prices
     if: github.event_name != 'pull_request'
-    needs: validate
+    needs: [validate, require-main]
     # Serialize only the main-branch writer; PR validation must not block live collectors.
     concurrency:
       group: toobit-perpetual-candle-archive-main

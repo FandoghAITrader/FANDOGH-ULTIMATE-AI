@@ -15,7 +15,7 @@ on:
       - ".github/workflows/archive-toobit-orderbook.yml"
 
 permissions:
-  contents: write
+  contents: read
 
 # This writer touches only data/order_book_history and uses a dedicated group.
 # Candle archives write to separate paths and use their own group, allowing both
@@ -27,8 +27,22 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  require-main:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - name: Reject non-main order-book dispatch before granting write access
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "Toobit order-book archive writer is restricted to refs/heads/main." >&2
+            exit 1
+          fi
+
   archive:
+    needs: require-main
     name: Archive BTC and XAU perpetual depth snapshots
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
