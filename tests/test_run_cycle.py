@@ -104,13 +104,14 @@ class LifecycleCandleBackfillTests(unittest.TestCase):
             limit=1000, max_pages=1,
         )
 
-    def test_partial_position_also_triggers_history_recovery(self):
+    def test_open_position_with_prior_target_progress_triggers_history_recovery(self):
         start = (1_700_000_000_000 // 60_000) * 60_000
         latest = start + 60_000
         self.performance.records_snapshot.return_value = [{
             "id": 11,
             "market": "BTC/USD",
-            "status": "PARTIAL",
+            "status": "OPEN",
+            "highest_target_hit": 1,
             "last_evaluated_candle_time": start - 60_000,
         }]
         full_history = [self.candle(start), self.candle(latest)]
