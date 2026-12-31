@@ -22,7 +22,8 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
     def test_four_hour_workflow_scopes_write_permissions_to_state_jobs(self):
         self.assertIn("permissions:\n  contents: read", self.four_hour)
         analysis, delivery = self.four_hour.split("  deliver-paper-notifications:", 1)
-        self.assertIn("best-paper-signal:\n    permissions:\n      contents: write", analysis)
+        self.assertIn("best-paper-signal:\n    needs: require-main", analysis)
+        self.assertIn("permissions:\n      contents: write", analysis)
         self.assertIn("permissions:\n      contents: write", delivery)
 
     def test_four_hour_secret_and_state_writer_requires_main_preflight(self):
@@ -46,7 +47,9 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
         self.assertIn("issues: write", execution_watchdog)
 
     def test_schedule_watchdog_can_only_dispatch_guarded_recovery(self):
-        self.assertIn("permissions:\n  actions: write\n  contents: read", self.watchdog)
+        self.assertIn("permissions:\n  contents: read", self.watchdog)
+        self.assertIn("watchdog:\n    needs: require-main", self.watchdog)
+        self.assertIn("permissions:\n      actions: write", self.watchdog)
         self.assertIn("python paper_watchdog.py", self.watchdog)
         self.assertNotIn("paper-state", self.watchdog)
         self.assertNotIn("contents: write", self.watchdog)
