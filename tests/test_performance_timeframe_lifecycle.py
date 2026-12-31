@@ -190,6 +190,37 @@ class PerformanceTimeframeLifecycleTests(unittest.TestCase):
             position["first_missing_candle_time"], entry_candle_time
         )
 
+    def test_invalid_future_entry_checkpoint_falls_back_to_created_at(self):
+        position = self.register_position("1m")
+        created_ms = PerformanceEngine.timestamp_ms(position["created_at"])
+        entry_candle_time = (created_ms // 60_000) * 60_000
+        position["created_at"] = datetime.fromtimestamp(
+            (entry_candle_time + 20_000) / 1000, tz=timezone.utc
+        ).isoformat()
+        position["entry_candle_time"] = entry_candle_time + 60_000
+        position["last_evaluated_candle_time"] = None
+        self.engine.save()
+
+        events = self.engine.evaluate_open_signals(
+            "BTC/USD",
+            [{
+                "time": entry_candle_time + 120_000,
+                "open": 100.0,
+                "high": 106.0,
+                "low": 99.0,
+            }],
+            interval_ms=60_000,
+            timeframe="1m",
+            strict_initial_checkpoint=True,
+        )
+
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["event"], "REVIEW_REQUIRED")
+        self.assertEqual(position["status"], "REVIEW_REQUIRED")
+        self.assertEqual(
+            position["first_missing_candle_time"], entry_candle_time
+        )
+
     def test_gaps_wholly_before_entry_do_not_quarantine_the_new_position(self):
         position = self.register_position("1m")
         created_ms = PerformanceEngine.timestamp_ms(position["created_at"])
