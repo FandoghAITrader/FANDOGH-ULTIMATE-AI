@@ -77,6 +77,14 @@ class RepairGateTests(unittest.TestCase):
         self.assertEqual(inspect_candidate(["src/a.py"], "+ safe\n", True, base_ref="develop")["status"], "blocked")
         self.assertEqual(inspect_candidate(["src/a.py"], "x" * 500001, True)["status"], "blocked")
 
+    def test_binary_marker_text_inside_reviewable_source_diff_is_not_a_binary_patch(self):
+        diff = (
+            '+ example = "Binary files a/b and c/d differ"\\n'
+            '+ note = "GIT binary patch is a git format marker"\\n'
+        )
+        report = inspect_candidate(["src/engine.py"], diff, True)
+        self.assertEqual(report["status"], "passed")
+
     def test_empty_diff_and_no_files_are_blocked(self):
         self.assertEqual(inspect_candidate([], "", True)["status"], "blocked")
 
