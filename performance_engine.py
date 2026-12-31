@@ -1547,7 +1547,7 @@ class PerformanceEngine:
     @_synchronized
     def evaluate_open_signals(
         self, market, candles, interval_ms=300000, timeframe=None,
-        instrument_context=None,
+        instrument_context=None, require_entry_candle=False,
     ):
         if not isinstance(market, str) or not market.strip():
             raise ValueError("Invalid market")
@@ -1568,6 +1568,8 @@ class PerformanceEngine:
                 str(timeframe).lower(), effective_interval_ms
             )
 
+        if not isinstance(require_entry_candle, bool):
+            raise ValueError("require_entry_candle must be a boolean")
         if instrument_context is not None and not isinstance(instrument_context, dict):
             raise ValueError("Instrument context must be a dictionary")
 
@@ -1902,31 +1904,33 @@ class PerformanceEngine:
                     continue
 
                 gap_interval_ms = effective_interval_ms
-                stored_entry_candle_time = self.timestamp_ms(
-                    record.get("entry_candle_time")
-                )
+                expected_next_candle_time = None
                 if last_seen >= 0:
                     expected_next_candle_time = last_seen + gap_interval_ms
-                elif stored_entry_candle_time is not None:
-                    expected_next_candle_time = stored_entry_candle_time
-                else:
-                    # A new PAPER position has no lifecycle checkpoint yet.
-                    # Its entry candle is still mandatory evidence: without it,
-                    # a later candle could hide an unobserved stop/target event.
+                elif require_entry_candle:
+                    stored_entry_candle_time = self.timestamp_ms(
+                        record.get("entry_candle_time")
+                    )
                     expected_next_candle_time = (
-                        created_ms // gap_interval_ms
-                    ) * gap_interval_ms
+                        stored_entry_candle_time
+                        if stored_entry_candle_time is not None
+                        else (created_ms // gap_interval_ms) * gap_interval_ms
+                    )
                 for candle_time, candle_open, high, low in parsed:
                     if candle_time <= last_seen:
                         continue
                     if (
-                        last_seen < 0
+                        expected_next_candle_time is not None
+                        and last_seen < 0
                         and candle_time < expected_next_candle_time
                     ):
                         # Ignore candles that are wholly before this position's
                         # entry candle; they cannot satisfy its first checkpoint.
                         continue
-                    if candle_time > expected_next_candle_time:
+                    if (
+                        expected_next_candle_time is not None
+                        and candle_time > expected_next_candle_time
+                    ):
                         missing_delta_ms = (
                             candle_time - expected_next_candle_time
                         )
