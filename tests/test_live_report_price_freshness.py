@@ -27,6 +27,16 @@ class LatestMarketPriceFreshnessTests(unittest.TestCase):
             "status": "OK",
             "main_interval": interval,
             "candles": candles,
+            "data_source": "TOOBIT_PERPETUAL",
+            "source_symbol": "BTC-SWAP-USDT",
+            "trading_rules": {
+                "market": "BTC/USD",
+                "symbol": "BTC-SWAP-USDT",
+                "instrument_type": "USDT_PERPETUAL",
+                "quantity_unit": "CONTRACTS",
+                "lot_size_unit": "BASE_ASSET",
+                "contract_multiplier": "0.001",
+            },
         }
 
     def test_fresh_closed_candle_is_reportable(self):
@@ -63,6 +73,21 @@ class LatestMarketPriceFreshnessTests(unittest.TestCase):
     def test_non_finite_or_non_positive_price_is_not_reportable(self):
         item = self.item()
         item["candles"][-1]["close"] = float("nan")
+        self.assertEqual(
+            latest_market_price(item, self.Bot(), now_ms=self.NOW_MS),
+            (None, None),
+        )
+
+    def test_wrong_logical_market_fails_closed_even_with_valid_btc_contract(self):
+        item = self.item()
+        self.assertEqual(
+            latest_market_price(item, self.Bot(), now_ms=self.NOW_MS, market="XAU/USD"),
+            (None, None),
+        )
+
+    def test_wrong_rules_market_fails_closed_when_market_is_inferred(self):
+        item = self.item()
+        item["trading_rules"]["market"] = "XAU/USD"
         self.assertEqual(
             latest_market_price(item, self.Bot(), now_ms=self.NOW_MS),
             (None, None),
