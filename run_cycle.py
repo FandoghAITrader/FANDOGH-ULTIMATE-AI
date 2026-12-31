@@ -2312,6 +2312,7 @@ def run_cycle():
                                 timeframe=lifecycle_timeframe,
                                 instrument_context=instrument_context,
                                 interval_ms=INTERVALS["1m"],
+                                strict_initial_checkpoint=True,
                             )
                         lifecycle_1m_available = True
                     except Exception:
