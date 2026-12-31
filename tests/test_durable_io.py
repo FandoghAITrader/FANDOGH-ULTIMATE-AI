@@ -21,6 +21,11 @@ class DirectoryFsyncTests(unittest.TestCase):
         with patch("durable_io.os.open", side_effect=OSError(errno.EINVAL, "unsupported")):
             self.assertFalse(durable_io.fsync_directory("."))
 
+    def test_required_directory_fsync_fails_closed_on_windows(self):
+        with patch("durable_io.os.name", "nt"):
+            with self.assertRaisesRegex(OSError, "unavailable on Windows"):
+                durable_io.fsync_directory(".", required=True)
+
     def test_required_directory_fsync_fails_closed_when_unsupported(self):
         with patch("durable_io.os.open", side_effect=OSError(errno.EINVAL, "unsupported")):
             with self.assertRaisesRegex(OSError, "refusing to claim durable state"):
