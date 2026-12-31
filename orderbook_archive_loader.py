@@ -146,6 +146,8 @@ def load_orderbook_snapshot(
         "book_time": timestamp,
         "book_age_seconds": age,
         "quantity_unit": EXPECTED_QUANTITY_UNIT,
+        "quantity_unit_verified": False,
+        "depth_impact_estimation_allowed": False,
         "decision_time_ms": decision_ms,
         "max_age_seconds": max_age,
     }
