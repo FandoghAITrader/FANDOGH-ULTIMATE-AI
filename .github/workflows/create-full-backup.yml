@@ -142,6 +142,7 @@ jobs:
           test -s performance.json
           test -s report_state.json
           test -s opportunities.json
+          rm -rf "$GITHUB_WORKSPACE/paper-state"
 
       - name: Scan all refs and Git history for secrets outside encrypted state blobs
         shell: bash
@@ -196,7 +197,9 @@ jobs:
       - name: Remove ephemeral decrypted PAPER state
         if: always()
         shell: bash
-        run: rm -rf "$RUNNER_TEMP/fandogh-decrypted-paper-state"
+        run: |
+          rm -rf "$RUNNER_TEMP/fandogh-decrypted-paper-state"
+          rm -rf "$GITHUB_WORKSPACE/paper-state"
 
       - name: Build and verify full-history Git bundle
         shell: bash
