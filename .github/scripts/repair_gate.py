@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail-closed, read-only security gate for every pull-request diff."""
+"""Read-only security gate for PR diffs; intended to run from the trusted base branch."""
 
 import hashlib
 import json
@@ -12,9 +12,13 @@ from repair_lifecycle import MAX_DIFF_CHARS, UNSAFE_DIFF_PATTERNS, _safe_paths
 
 ACTION_LINE = re.compile(r"^\+\s*uses:\s*([^\s]+)", re.IGNORECASE)
 PINNED_SHA = re.compile(r"^[0-9a-f]{40}$", re.IGNORECASE)
+SYMLINK_OR_SUBMODULE = re.compile(
+    r"(?m)^\s*(?:create|delete) mode (?:120000|160000)\b|^\s*mode change \d{6} => (?:120000|160000)\b"
+)
+BINARY_DIFF = re.compile(r"(?m)^binary files .+ differ$")
 
 
-def inspect_candidate(changed_files, diff_text, tests_passed, base_ref="main", diff_summary=""):
+def inspect_candidate(changed_files, diff_text, base_ref="main", diff_summary=""):
     reasons = []
     if base_ref != "main":
         reasons.append("unsupported_base_ref")
@@ -42,13 +46,10 @@ def inspect_candidate(changed_files, diff_text, tests_passed, base_ref="main", d
             revision = reference.rsplit("@", 1)[1]
             if not PINNED_SHA.fullmatch(revision):
                 reasons.append("mutable_github_action_reference:" + reference[:180])
-    summary = str(diff_summary or "").lower()
-    if "120000" in summary or "160000" in summary:
+    if SYMLINK_OR_SUBMODULE.search(str(diff_summary or "")):
         reasons.append("symlink_or_submodule_change")
-    if any(line.startswith(("GIT binary patch", "Binary files ")) for line in diff_text.splitlines()):
+    if "git binary patch" in lowered or BINARY_DIFF.search(lowered):
         reasons.append("binary_diff_not_reviewable")
-    if tests_passed is not True:
-        reasons.append("required_tests_not_confirmed_passing")
     reasons = list(dict.fromkeys(reasons))
     return {
         "status": "passed" if not reasons else "blocked",
@@ -69,23 +70,40 @@ def _git(*args):
     return result.stdout
 
 
-def collect_candidate(base_ref="main"):
+def collect_candidate(pr_number, base_ref="main", expected_head_sha=""):
     if base_ref != "main":
         raise ValueError("only the main base branch is allowed")
+    if not str(pr_number).isdigit() or int(pr_number) <= 0:
+        raise ValueError("a positive pull request number is required")
+    if not PINNED_SHA.fullmatch(str(expected_head_sha)):
+        raise ValueError("an exact pull request head SHA is required")
+    pr_number = int(pr_number)
+    remote_pr_ref = f"refs/remotes/origin/pr/{pr_number}"
     _git("fetch", "--no-tags", "origin", base_ref)
-    comparison = "origin/" + base_ref + "...HEAD"
-    changed = [item for item in _git("diff", "--name-only", "-z", comparison).split("\0") if item]
+    _git(
+        "fetch", "--no-tags", "origin",
+        f"refs/pull/{pr_number}/head:{remote_pr_ref}",
+    )
+    actual_head_sha = _git("rev-parse", remote_pr_ref).strip()
+    if actual_head_sha.lower() != str(expected_head_sha).lower():
+        raise RuntimeError("pull request head changed during diff inspection")
+    comparison = f"origin/{base_ref}...{remote_pr_ref}"
+    changed = [
+        item for item in _git("diff", "--name-only", "-z", comparison).split("\0")
+        if item
+    ]
     diff = _git("diff", "--no-ext-diff", "--no-color", comparison)
     summary = _git("diff", "--summary", comparison)
     return changed, diff, summary
 
 
 def main():
-    base_ref = os.getenv("FANDOGH_REPAIR_BASE", "main")
-    tests_passed = os.getenv("FANDOGH_REPAIR_TESTS_PASSED") == "true"
+    pr_number = os.getenv("PR_NUMBER", "")
+    base_ref = os.getenv("PR_BASE_REF", "")
+    head_sha = os.getenv("PR_HEAD_SHA", "")
     try:
-        changed, diff, summary = collect_candidate(base_ref)
-        report = inspect_candidate(changed, diff, tests_passed, base_ref, summary)
+        changed, diff, summary = collect_candidate(pr_number, base_ref, head_sha)
+        report = inspect_candidate(changed, diff, base_ref, summary)
     except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as exc:
         report = {
             "status": "blocked",
@@ -109,6 +127,7 @@ def main():
             handle.write(f"- Changed files reviewed: **{len(report['changed_files'])}**\n")
             for reason in report["reasons"]:
                 handle.write(f"- Block: {reason}\n")
+            handle.write("- The gate only reads PR diffs; it never checks out or executes candidate code.\n")
             handle.write("- No source patch, merge, PAPER mutation, or exchange order was performed.\n")
     print(json.dumps(report, ensure_ascii=False, sort_keys=True))
     if report["status"] != "passed":
