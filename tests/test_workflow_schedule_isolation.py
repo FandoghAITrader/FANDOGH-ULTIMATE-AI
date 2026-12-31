@@ -18,7 +18,7 @@ class WorkflowScheduleIsolationTests(unittest.TestCase):
 
         self.assertNotRegex(header, r"(?m)^concurrency:")
         self.assertNotIn("concurrency:", validate)
-        self.assertIn("group: toobit-perpetual-archive-main", archive)
+        self.assertIn("group: toobit-perpetual-candle-archive-main", archive)
         self.assertIn("queue: max", archive)
         self.assertIn("needs: validate", archive)
         self.assertIn("if: github.event_name != 'pull_request'", archive)
