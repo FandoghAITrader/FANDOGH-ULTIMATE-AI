@@ -37,10 +37,10 @@ on:
           - 4h
         default: 1h
       days:
-        description: Lookback days (minimum 16 for 1h, 60 for 4h, 90 for ALL)
+        description: "Total history days: minimum 21 for 1h (250 warmup + 250 test candles), 84 for 4h, 90 for ALL"
         required: true
         type: number
-        default: 16
+        default: 21
 
 permissions:
   contents: read
@@ -74,8 +74,8 @@ jobs:
       - name: Verify Futures archive readiness for selected backtest
         env:
           BACKTEST_MARKET: ${{ github.event_name != 'workflow_dispatch' && 'ALL' || inputs.market }}
-          BACKTEST_TIMEFRAME: ${{ github.event_name != 'workflow_dispatch' && '4h' || inputs.timeframe }}
-          BACKTEST_DAYS: ${{ github.event_name != 'workflow_dispatch' && '60' || inputs.days }}
+          BACKTEST_TIMEFRAME: ${{ github.event_name != 'workflow_dispatch' && '1h' || inputs.timeframe }}
+          BACKTEST_DAYS: ${{ github.event_name != 'workflow_dispatch' && '21' || inputs.days }}
         run: >-
           python scripts/check_backtest_archive_readiness.py
           --market "$BACKTEST_MARKET"
@@ -91,8 +91,8 @@ jobs:
         run: |
           python run_paper_backtest.py \
             --market "${{ github.event_name != 'workflow_dispatch' && 'ALL' || inputs.market }}" \
-            --days "${{ github.event_name != 'workflow_dispatch' && '60' || inputs.days }}" \
-            --timeframe "${{ github.event_name != 'workflow_dispatch' && '4h' || inputs.timeframe }}" \
+            --days "${{ github.event_name != 'workflow_dispatch' && '21' || inputs.days }}" \
+            --timeframe "${{ github.event_name != 'workflow_dispatch' && '1h' || inputs.timeframe }}" \
             --warmup 250 \
             --test-window 250 \
             --step 250 \
