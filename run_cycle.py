@@ -1797,6 +1797,53 @@ def capture_forward_opportunity_audit(
         )
 
 
+def assess_global_crisis_context(bot):
+    """Assess the crisis-news radar once per live cycle; never assume missing means normal."""
+    monitor = getattr(bot, "global_crisis_monitor", None)
+    assess = getattr(monitor, "assess", None)
+    if not callable(assess):
+        logger.error("Global crisis radar is unavailable in the live PAPER cycle")
+        return {
+            "status": "UNKNOWN",
+            "risk_multiplier": 0.9,
+            "events": [],
+            "successful_sources": [],
+            "failed_sources": ["MONITOR_UNAVAILABLE"],
+            "mode": "PAPER_ONLY",
+        }
+
+    try:
+        context = assess()
+        if not isinstance(context, dict):
+            raise ValueError("Global crisis radar returned a non-dictionary result")
+        result = dict(context)
+        multiplier = result.get("risk_multiplier")
+        try:
+            multiplier = float(multiplier)
+        except (TypeError, ValueError, OverflowError):
+            multiplier = float("nan")
+        if not math.isfinite(multiplier) or not 0.0 <= multiplier <= 1.0:
+            logger.error("Global crisis radar returned an invalid risk multiplier")
+            result.update({
+                "status": "DEGRADED",
+                "risk_multiplier": 0.9,
+                "failed_sources": list(result.get("failed_sources") or [])
+                + ["INVALID_RISK_MULTIPLIER"],
+            })
+        result["mode"] = "PAPER_ONLY"
+        return result
+    except Exception:
+        logger.exception("Global crisis news monitor failed in live PAPER cycle")
+        return {
+            "status": "UNKNOWN",
+            "risk_multiplier": 0.9,
+            "events": [],
+            "successful_sources": [],
+            "failed_sources": ["MONITOR_EXCEPTION"],
+            "mode": "PAPER_ONLY",
+        }
+
+
 def run_cycle():
     bot = UltimateAI()
     performance_saved_before_report = False
@@ -1834,6 +1881,24 @@ def run_cycle():
                 }
                 for market in bot.MARKETS
             }
+
+        # The live run_cycle path is independent of UltimateAI.run(); assess
+        # the crisis radar here and attach one shared result to every market.
+        global_crisis_context = assess_global_crisis_context(bot)
+        logger.info(
+            "GLOBAL CRISIS RADAR | status=%s risk_multiplier=%s "
+            "corroborated=%s single_source=%s successful=%s failed=%s",
+            global_crisis_context.get("status"),
+            global_crisis_context.get("risk_multiplier"),
+            global_crisis_context.get("corroborated_event_count"),
+            global_crisis_context.get("single_source_event_count"),
+            global_crisis_context.get("successful_sources"),
+            global_crisis_context.get("failed_sources"),
+        )
+        for crisis_market in bot.MARKETS:
+            crisis_item = market_results.get(crisis_market)
+            if isinstance(crisis_item, dict) and crisis_item.get("status") == "OK":
+                crisis_item["global_crisis"] = global_crisis_context
 
         # Revalidate feed identity at the cycle boundary. Never trust an upstream
         # status flag without exact Toobit USDT perpetual metadata.
