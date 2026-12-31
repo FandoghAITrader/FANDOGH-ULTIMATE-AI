@@ -81,6 +81,11 @@ class WalkForwardBacktesterTests(unittest.TestCase):
         self.assertEqual(trade["signal_context"]["market_regime"], "TREND")
         self.assertEqual(trade["signal_context"]["rsi"], 58.0)
         self.assertEqual(trade["signal_reasons"], ["trend aligned"])
+        self.assertEqual(result["actual_test_candles"], 5)
+        self.assertTrue(result["test_window_complete"])
+        self.assertEqual(result["test_window_status"], "COMPLETE")
+        self.assertEqual(result["test_window_coverage_percent"], 100.0)
+        self.assertEqual(result["folds"][0]["test_candles"], 5)
         self.assertIsInstance(trade["exit_candle_time"], int)
         self.assertEqual(len(trade["target_hit_candle_times"]), 3)
         self.assertTrue(all(
@@ -398,6 +403,21 @@ class WalkForwardBacktesterTests(unittest.TestCase):
                 frame, lambda history: {"signal": "WAIT"},
                 "BTC/USD", "1m", warmup=3, test_window=2,
             )
+
+    def test_partial_final_test_window_is_reported_explicitly(self):
+        frame = candles([(100, 101, 99, 100)] * 7)
+        result = self.engine.run(
+            frame, lambda history: {"signal": "WAIT"},
+            "BTC/USD", "1m", warmup=3, test_window=5,
+        )
+        self.assertEqual(result["test_window_candles"], 5)
+        self.assertEqual(result["actual_test_candles"], 4)
+        self.assertFalse(result["test_window_complete"])
+        self.assertEqual(result["test_window_status"], "PARTIAL")
+        self.assertEqual(result["test_window_coverage_percent"], 80.0)
+        self.assertEqual(result["partial_test_fold_count"], 1)
+        self.assertEqual(result["folds"][0]["test_candles"], 4)
+        self.assertFalse(result["folds"][0]["test_window_complete"])
 
     def test_overlapping_test_folds_are_rejected(self):
         frame = candles([(100, 101, 99, 100)] * 10)
