@@ -9,6 +9,7 @@ from run_cycle import (
     save_performance_state_or_fail,
     perpetual_market_result_error,
     assess_global_crisis_context,
+    assess_and_attach_environment_contexts,
 )
 
 
@@ -322,6 +323,45 @@ class PortfolioRiskTelemetryTests(unittest.TestCase):
         self.assertEqual(result["risk_multiplier"], 0.75)
         self.assertIn("MONITOR_EXCEPTION", result["reasons"])
 
+
+class LiveCycleEnvironmentContextIntegrationTests(unittest.TestCase):
+    def test_shared_contexts_are_assessed_once_and_attached_only_to_healthy_markets(self):
+        bot = Mock()
+        bot.MARKETS = ("BTC/USD", "XAU/USD")
+        bot.global_crisis_monitor.assess.return_value = {
+            "status": "WATCH", "risk_multiplier": 0.55, "events": []
+        }
+        bot.global_macro_monitor.assess.return_value = {
+            "status": "WATCH", "risk_multiplier": 0.75, "events": []
+        }
+        bot.cross_market_stress_engine.analyze.return_value = {
+            "status": "NORMAL", "risk_multiplier": 1.0, "reasons": []
+        }
+        market_results = {
+            "BTC/USD": {"status": "OK", "data_source": "TOOBIT_PERPETUAL"},
+            "XAU/USD": {"status": "ERROR", "error": "stale feed"},
+        }
+
+        contexts = assess_and_attach_environment_contexts(bot, market_results)
+
+        self.assertEqual(contexts["global_crisis"]["risk_multiplier"], 0.55)
+        self.assertEqual(contexts["global_macro"]["risk_multiplier"], 0.75)
+        self.assertEqual(contexts["cross_market_stress"]["status"], "NORMAL")
+        self.assertEqual(
+            market_results["BTC/USD"]["global_crisis"]["risk_multiplier"], 0.55
+        )
+        self.assertEqual(
+            market_results["BTC/USD"]["global_macro"]["risk_multiplier"], 0.75
+        )
+        self.assertEqual(
+            market_results["BTC/USD"]["cross_market_stress"]["status"], "NORMAL"
+        )
+        self.assertNotIn("global_crisis", market_results["XAU/USD"])
+        self.assertNotIn("global_macro", market_results["XAU/USD"])
+        self.assertNotIn("cross_market_stress", market_results["XAU/USD"])
+        bot.global_crisis_monitor.assess.assert_called_once_with()
+        bot.global_macro_monitor.assess.assert_called_once_with()
+        bot.cross_market_stress_engine.analyze.assert_called_once_with(market_results)
 
 class LiveCycleGlobalCrisisRadarTests(unittest.TestCase):
     def test_assesses_radar_once_and_preserves_valid_context(self):
