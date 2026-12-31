@@ -678,10 +678,15 @@ class WalkForwardBacktester:
             return base
         if reason == "TP3" and highest == 3:
             expected = ["TP1", "TP2", "TP3"]
-        elif reason == "STOP_LOSS":
+        elif reason == "STOP_LOSS" and highest < 3:
             expected = [f"TP{i}" for i in range(1, highest + 1)] + ["STOP_LOSS"]
         else:
             base["status"] = "UNSUPPORTED_EXIT_PATTERN"
+            return base
+        if len(exits) != len(expected) or any(
+            not isinstance(observation, dict) for observation in exits
+        ):
+            base["status"] = "UNEXPECTED_EXIT_QUOTE_COVERAGE"
             return base
         by_level = {}
         for observation in exits:
@@ -744,29 +749,18 @@ class WalkForwardBacktester:
         has_lot_metadata = isinstance(position, dict) and any(
             key in position for key in lot_keys
         )
-        if has_lot_metadata:
-            if not all(key in position for key in lot_keys):
-                base["status"] = "INVALID_EXIT_LOT_METADATA"
-                return base
-            from position_sizing import split_position_into_thirds
-            split = split_position_into_thirds(position)
-            if split is None:
-                base["status"] = "INVALID_EXIT_LOT_METADATA"
-                return base
-            expected_quantities = (
-                split if len(expected) == 3
-                else split[:highest] + [sum(split[highest:])]
-            )
-        else:
-            if "estimated_total_stop_risk_usdt" in position:
-                base["status"] = "MISSING_CURRENT_EXIT_LOT_METADATA"
-                return base
-            first = total_quantity / 3.0
-            split = [first, first, total_quantity - 2.0 * first]
-            expected_quantities = (
-                split if len(expected) == 3
-                else split[:highest] + [sum(split[highest:])]
-            )
+        if not has_lot_metadata or not all(key in position for key in lot_keys):
+            base["status"] = "MISSING_CURRENT_EXIT_LOT_METADATA"
+            return base
+        from position_sizing import split_position_into_thirds
+        split = split_position_into_thirds(position)
+        if split is None:
+            base["status"] = "INVALID_EXIT_LOT_METADATA"
+            return base
+        expected_quantities = (
+            split if len(expected) == 3
+            else split[:highest] + [sum(split[highest:])]
+        )
 
         observed_quantities = [
             finite_nonnegative(by_level[level].get("quantity_underlying"))
@@ -810,7 +804,11 @@ class WalkForwardBacktester:
             fee_values.append(finite_nonnegative(observation.get("fee_estimate_usdt")))
             fee_rates.append(observation.get("fee_rate"))
             fee_valid = fee_valid and observation.get("fee_status") == "ESTIMATED_FROM_SNAPSHOTTED_RATE"
-        if configured_fee is None or not WalkForwardBacktester._finite(configured_fee):
+        if (
+            configured_fee is None
+            or not WalkForwardBacktester._finite(configured_fee)
+            or not 0.0 < float(configured_fee) <= 0.05
+        ):
             fee_valid = False
         else:
             try:
