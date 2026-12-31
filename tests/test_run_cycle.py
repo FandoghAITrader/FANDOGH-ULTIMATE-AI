@@ -294,6 +294,22 @@ class PortfolioRiskTelemetryTests(unittest.TestCase):
             "XAU/USD": payloads["XAU/USD"],
         })
 
+    def test_invalid_multiplier_cannot_downgrade_cross_market_halt(self):
+        from run_cycle import assess_cross_market_stress_context
+        bot = Mock()
+        bot.MARKETS = ("BTC/USD", "XAU/USD")
+        bot.cross_market_stress_engine.analyze.return_value = {
+            "status": "HALT",
+            "risk_multiplier": float("nan"),
+            "reasons": ["SYNCHRONIZED_EXTREME_BTC_XAU_VOLATILITY"],
+        }
+
+        result = assess_cross_market_stress_context(bot, {})
+
+        self.assertEqual(result["status"], "HALT")
+        self.assertEqual(result["risk_multiplier"], 0.0)
+        self.assertIn("INVALID_RISK_MULTIPLIER_HALT_PRESERVED", result["reasons"])
+
     def test_cross_market_stress_failure_is_conservative(self):
         from run_cycle import assess_cross_market_stress_context
         bot = Mock()
