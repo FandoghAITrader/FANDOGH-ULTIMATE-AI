@@ -107,6 +107,8 @@ jobs:
 
   full-history:
     name: Scan full Git history and publish verified history bundle
+    # Pushes get an immediate source snapshot; expensive full-history scans run weekly or on demand.
+    if: github.event_name != 'push'
     concurrency:
       group: fandogh-full-history-${{ github.ref }}
       queue: max
