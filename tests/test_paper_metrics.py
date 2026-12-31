@@ -257,6 +257,38 @@ class PaperMetricsTests(unittest.TestCase):
         self.assertLess(net["net_r"], 2.0)
         self.assertAlmostEqual(net["net_r"], net["net_pnl"] / 18.0)
 
+    def test_net_pnl_uses_adverse_stop_gap_fill(self):
+        record = make_record(
+            result="LOSS",
+            evaluation="STOP_LOSS_TOUCHED",
+            highest=0,
+        )
+        record["exit_price"] = 90.0
+        record["stop_gap_filled"] = True
+        record["position_size"] = {
+            "quantity": 3000.0,
+            "quantity_unit": "CONTRACTS",
+            "underlying_quantity": 3.0,
+            "contract_multiplier": 0.001,
+            "contract_quantity_step": 1.0,
+            "underlying_step_size": 0.01,
+            "min_underlying_quantity": 0.01,
+            "symbol": "BTC-SWAP-USDT",
+            "instrument_type": "USDT_PERPETUAL",
+            "estimated_stop_loss": 15.0,
+        }
+        record["cost_model"] = {
+            "fee_rate": 0.001,
+            "slippage_bps": 0,
+            "source": "TEST_EXPLICIT_CONFIG",
+        }
+        record["funding_included"] = True
+        record["funding_pnl"] = 0.0
+
+        net = PaperMetrics.trade_net_metrics(record)
+        self.assertIsNotNone(net)
+        self.assertAlmostEqual(net["gross_pnl"], -30.0)
+
     def test_btc_and_xau_legacy_records_without_instrument_type_are_not_reported_as_net(self):
         for market in ("BTC/USD", "XAU/USD"):
             record = make_record()
