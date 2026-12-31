@@ -59,21 +59,21 @@ class RepairGateTests(unittest.TestCase):
 
     def test_read_only_permissions_are_allowed(self):
         report = inspect_candidate(
-            [".github/workflows/check.yml"],
+            ["ci/check.txt"],
             "+ permissions:\n+   actions: read\n+   contents: read\n",
         )
         self.assertEqual(report["status"], "passed")
 
     def test_mutable_actions_and_docker_tags_are_blocked(self):
-        unpinned = inspect_candidate([".github/workflows/check.yml"], "+ uses: attacker/action")
-        mutable_docker = inspect_candidate([".github/workflows/check.yml"], "+ uses: docker://example/action:latest")
+        unpinned = inspect_candidate(["ci/check.txt"], "+ uses: attacker/action")
+        mutable_docker = inspect_candidate(["ci/check.txt"], "+ uses: docker://example/action:latest")
         pinned_docker = inspect_candidate(
-            [".github/workflows/check.yml"],
+            ["ci/check.txt"],
             "+ uses: docker://example/action@sha256:" + "a" * 64,
         )
-        local = inspect_candidate([".github/workflows/check.yml"], "+ uses: ./local-action")
+        local = inspect_candidate(["ci/check.txt"], "+ uses: ./local-action")
         pinned = inspect_candidate(
-            [".github/workflows/check.yml"],
+            ["ci/check.txt"],
             "+ uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
         )
         self.assertEqual(unpinned["status"], "blocked")
@@ -128,14 +128,18 @@ class RepairGateTests(unittest.TestCase):
             f"{head}:refs/remotes/origin/fandogh-pr/123/head"))
         self.assertIn("--no-renames", git.call_args_list[5].args)
 
-    def test_collect_candidate_fails_closed_on_head_race_or_invalid_pr(self):
+    def test_collect_candidate_fails_closed_on_missing_sha_or_snapshot_mismatch(self):
         with self.assertRaises(ValueError):
-            collect_candidate("0", "main", "a" * 40)
+            collect_candidate("0", "main", "a" * 40, "b" * 40)
         with self.assertRaises(ValueError):
-            collect_candidate(123, "develop", "a" * 40)
-        with patch("repair_gate._git", side_effect=["", "", "b" * 40 + "\n"]):
+            collect_candidate(123, "develop", "a" * 40, "b" * 40)
+        with self.assertRaises(ValueError):
+            collect_candidate(123, "main", "a" * 40)
+        with patch("repair_gate._git", side_effect=[
+            "", "", "b" * 40 + "\n", "c" * 40 + "\n",
+        ]):
             with self.assertRaises(RuntimeError):
-                collect_candidate(123, "main", "a" * 40)
+                collect_candidate(123, "main", "a" * 40, "b" * 40)
 
     def test_publish_check_run_updates_existing_check_instead_of_duplicating(self):
         class Response:
