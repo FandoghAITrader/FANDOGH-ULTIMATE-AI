@@ -127,10 +127,18 @@ def recover_lifecycle_candle_history(
             expected_start = checkpoint_ms + interval_ms
         else:
             entry_ms = _lifecycle_timestamp_ms(record.get("entry_candle_time"))
-            if entry_ms is not None:
+            created_ms = _lifecycle_timestamp_ms(record.get("created_at"))
+            entry_checkpoint_valid = (
+                entry_ms is not None
+                and entry_ms % interval_ms == 0
+                and (
+                    created_ms is None
+                    or entry_ms <= created_ms < entry_ms + interval_ms
+                )
+            )
+            if entry_checkpoint_valid:
                 expected_start = entry_ms
             else:
-                created_ms = _lifecycle_timestamp_ms(record.get("created_at"))
                 if created_ms is None:
                     continue
                 # Include the candle containing entry so the engine can apply
