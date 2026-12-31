@@ -46,7 +46,7 @@ class PositionSizingTests(unittest.TestCase):
                 info = {
                     "contracts": [dict(self.info["contracts"][0], minTradePrecision=precision)]
                 }
-                with self.assertRaisesRegex(ValueError, "baseAssetPrecision"):
+                with self.assertRaisesRegex(ValueError, "minTradePrecision"):
                     parse_market_rules(info, "XAU/USD", self.xau_config)
 
     def test_position_sizing_requires_direction_and_directional_stop_side(self):
