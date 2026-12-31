@@ -269,9 +269,18 @@ def main():
                 output.write("alert=false\n")
         return
 
-    # The dedicated execution watchdog owns all recovery guards. This
-    # scheduled monitor only asks it to inspect and recover stale jobs; it never
-    # dispatches market collectors or touches PAPER state directly.
+    alert_key = health["alert_key"]
+    already_alerted = not should_send_alert(repository, github_token, alert_key)
+    if already_alerted:
+        print(f"Watchdog alert already sent for this stale window: {alert_key}")
+        if output_path:
+            with open(output_path, "a", encoding="utf-8") as output:
+                output.write("alert=false\n")
+        return
+
+    # Dispatch guarded recovery once per newly observed incident, not on
+    # every five-minute watchdog poll while the same historical gap remains
+    # inside the six-hour observation window.
     try:
         dispatch_execution_watchdog(repository, github_token)
         print("Requested guarded execution-watchdog recovery check.")
@@ -282,15 +291,6 @@ def main():
         )
         print(f"::warning::{warning}")
         print(warning)
-
-    alert_key = health["alert_key"]
-    already_alerted = not should_send_alert(repository, github_token, alert_key)
-    if already_alerted:
-        print(f"Watchdog alert already sent for this stale window: {alert_key}")
-        if output_path:
-            with open(output_path, "a", encoding="utf-8") as output:
-                output.write("alert=false\n")
-        return
 
     overdue_lines = []
     for label, result in health["stale_workflows"].items():
