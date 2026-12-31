@@ -20,7 +20,7 @@ class ArchiveIntegrityAuditTests(unittest.TestCase):
     def test_candle_archive_schedule_is_staggered_off_quarter_hours(self):
         workflow = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "archive-toobit-history.yml"
         content = workflow.read_text(encoding="utf-8")
-        self.assertIn('cron: "*/5 * * * *"', content)
+        self.assertIn('cron: "2-59/5 * * * *"', content)
         self.assertNotIn('cron: "4,19,34,49 * * * *"', content)
 
     def setUp(self):
