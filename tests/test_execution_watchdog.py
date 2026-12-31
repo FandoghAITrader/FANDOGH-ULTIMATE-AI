@@ -795,5 +795,58 @@ class ExecutionWatchdogTests(unittest.TestCase):
         self.assertFalse(report["paper_state_mutation"])
         self.assertFalse(report["exchange_order_access"])
 
+
+    def test_telegram_send_retries_transient_connection_reset(self):
+        from urllib.error import URLError
+        success = io.BytesIO(json.dumps({"ok": True}).encode("utf-8"))
+        with patch("execution_watchdog.urlopen",
+                   side_effect=[URLError("connection reset"), success]) as mocked, \
+             patch("execution_watchdog.time.sleep") as sleep:
+            from execution_watchdog import telegram_send
+            telegram_send("watchdog test", "test-token", "123")
+        self.assertEqual(mocked.call_count, 2)
+        sleep.assert_called_once_with(0.5)
+
+    def test_telegram_send_stops_after_bounded_transient_retries(self):
+        from urllib.error import URLError
+        with patch("execution_watchdog.urlopen",
+                   side_effect=URLError("connection reset")) as mocked, \
+             patch("execution_watchdog.time.sleep") as sleep:
+            from execution_watchdog import telegram_send
+            with self.assertRaises(URLError):
+                telegram_send("watchdog test", "test-token", "123")
+        self.assertEqual(mocked.call_count, 3)
+        self.assertEqual(sleep.call_count, 2)
+
+
+    def test_telegram_send_retries_rate_limit_and_honors_bounded_retry_after(self):
+        from urllib.error import HTTPError
+        from execution_watchdog import telegram_send
+        rate_limited = HTTPError(
+            "https://api.telegram.org/test", 429, "Too Many Requests",
+            {"Retry-After": "9"}, io.BytesIO(b"{}"),
+        )
+        success = io.BytesIO(json.dumps({"ok": True}).encode("utf-8"))
+        with patch("execution_watchdog.urlopen",
+                   side_effect=[rate_limited, success]) as mocked, \
+             patch("execution_watchdog.time.sleep") as sleep:
+            telegram_send("watchdog test", "test-token", "123")
+        self.assertEqual(mocked.call_count, 2)
+        sleep.assert_called_once_with(5.0)
+
+    def test_telegram_send_does_not_retry_permanent_http_error(self):
+        from urllib.error import HTTPError
+        from execution_watchdog import telegram_send
+        permanent = HTTPError(
+            "https://api.telegram.org/test", 400, "Bad Request",
+            {}, io.BytesIO(b"{}"),
+        )
+        with patch("execution_watchdog.urlopen", side_effect=permanent) as mocked, \
+             patch("execution_watchdog.time.sleep") as sleep:
+            with self.assertRaises(HTTPError):
+                telegram_send("watchdog test", "test-token", "123")
+        mocked.assert_called_once()
+        sleep.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()

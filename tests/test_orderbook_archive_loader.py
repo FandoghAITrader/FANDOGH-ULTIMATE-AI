@@ -55,6 +55,9 @@ class OrderBookArchiveLoaderTests(unittest.TestCase):
         self.assertEqual(result["book_time"], self.snapshot_time)
         self.assertEqual(result["book_age_seconds"], 60.0)
         self.assertEqual(result["book_source"], "TOOBIT_PERPETUAL_ORDER_BOOK_ARCHIVE")
+        self.assertEqual(result["quantity_unit"], "UNVERIFIED_BY_PUBLIC_SPEC")
+        self.assertFalse(result["quantity_unit_verified"])
+        self.assertFalse(result["depth_impact_estimation_allowed"])
 
     def test_never_uses_future_or_stale_snapshot(self):
         future = dict(self.row, timestamp_ms=str(self.decision + 1_000))

@@ -24,6 +24,12 @@ class ToobitHistoryDiagnosticsTests(unittest.TestCase):
     def feed(self, kind="candle", interval="1m"):
         return {"feed": kind, "symbol": "BTC-SWAP-USDT", "interval": interval}
 
+    def test_candle_writer_has_independent_concurrency_group(self):
+        workflow = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "archive-toobit-history.yml"
+        content = workflow.read_text(encoding="utf-8")
+        self.assertIn("group: toobit-perpetual-candle-archive-main", content)
+        self.assertNotIn("group: toobit-perpetual-archive-main", content)
+
     def test_matrix_has_all_ten_perpetual_feeds(self):
         feeds = matrix()
         self.assertEqual(len(feeds), 10)
