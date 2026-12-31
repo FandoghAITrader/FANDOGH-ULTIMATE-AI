@@ -452,9 +452,6 @@ def market_instrument_label(market, source, symbol):
 
 
 def market_summary(market, item, bot):
-    contract_error = perpetual_market_result_error(market, item)
-    if contract_error is not None:
-        return f"📊 {market}\nوضعیت: داده فیوچرز تأیید نشد ({contract_error})"
     if not isinstance(item, dict) or item.get("status") != "OK":
         error = (
             item.get("error", "داده معتبر دریافت نشد")
@@ -462,6 +459,9 @@ def market_summary(market, item, bot):
             else "داده معتبر دریافت نشد"
         )
         return f"📊 {market}\nوضعیت: {error}"
+    contract_error = perpetual_market_result_error(market, item)
+    if contract_error is not None:
+        return f"📊 {market}\nوضعیت: داده فیوچرز تأیید نشد ({contract_error})"
 
     try:
         candles = bot.normalize_candles(item.get("candles"))
