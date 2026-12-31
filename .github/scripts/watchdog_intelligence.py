@@ -94,6 +94,35 @@ def is_expected_security_review_block(run, log_excerpt):
     return None
 
 
+
+def select_recent_security_review_runs(runs, now=None, limit=2):
+    """Select a tiny, recent, newest-first set before making log API requests."""
+    if not isinstance(runs, (list, tuple)) or not isinstance(limit, int) or limit <= 0:
+        return []
+    now = now or datetime.now(timezone.utc)
+    if not isinstance(now, datetime) or now.tzinfo is None:
+        return []
+    candidates = []
+    for run in runs:
+        if not (
+            isinstance(run, dict)
+            and run.get("name") == "FANDOGH Pull Request Security Gate"
+            and run.get("event") == "workflow_run"
+            and run.get("head_branch") == "main"
+            and run.get("status") == "completed"
+            and run.get("conclusion") == "failure"
+        ):
+            continue
+        try:
+            created = datetime.fromisoformat(str(run.get("created_at", "")).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            continue
+        age = now - created
+        if timedelta(0) <= age <= timedelta(hours=6):
+            candidates.append((created, run))
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    return [run for _, run in candidates[:limit]]
+
 def _diagnostic_sources(run, jobs, log_excerpt):
     """Return bounded text sources with provenance; step labels are weak evidence."""
     run = run if isinstance(run, dict) else {}
