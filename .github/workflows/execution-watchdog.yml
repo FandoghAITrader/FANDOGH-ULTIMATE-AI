@@ -5,7 +5,7 @@ on:
     workflows: ["FANDOGH ULTIMATE AI", "FANDOGH SENTINEL X", "Toobit Low-Timeframe Candle Archive", "Toobit Perpetual Order Book Archive"]
     types: [completed]
   schedule:
-    - cron: "4,14,24,34,44,54 * * * *"
+    - cron: "*/5 * * * *"
   workflow_dispatch:
   push:
     branches: [main]
