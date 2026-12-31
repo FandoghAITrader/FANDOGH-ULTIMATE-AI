@@ -58,7 +58,7 @@ jobs:
     needs: validate
     # Serialize only the main-branch writer; PR validation must not block live collectors.
     concurrency:
-      group: toobit-perpetual-archive-main
+      group: toobit-perpetual-candle-archive-main
       queue: max
       cancel-in-progress: false
     runs-on: ubuntu-latest
