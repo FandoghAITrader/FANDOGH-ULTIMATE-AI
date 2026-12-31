@@ -184,7 +184,7 @@ class RunCycleDispatchTests(unittest.TestCase):
         self.assertIn("2,020.0000", message)
         self.assertIn("1,940.0000", message)
         self.assertIn("معامله‌ای ثبت نمی‌شود", message)
-        slot_check.assert_called_once()
+        self.assertEqual(slot_check.call_count, 2)
         statuses = [call.args[3] for call in audit_record.call_args_list]
         self.assertEqual(statuses.count("RANKED_WATCH_ONLY"), 2)
         self.assertEqual(statuses.count("WATCH_ONLY_SENT"), 1)
@@ -235,7 +235,7 @@ class RunCycleDispatchTests(unittest.TestCase):
         statuses = [call.args[3] for call in audit_record.call_args_list]
         self.assertIn("RANKED_DUPLICATE_BLOCKED_WATCH_ONLY", statuses)
         self.assertIn("WATCH_ONLY_SENT", statuses)
-        slot_check.assert_called_once()
+        self.assertEqual(slot_check.call_count, 2)
 
     def test_open_duplicate_candidate_is_reported_watch_only(self):
         audit_record = Mock()
@@ -493,7 +493,7 @@ class RunCycleDispatchTests(unittest.TestCase):
         self.assertIn("94.0/100", message)
         self.assertIn("سهمیه جهانی 4h", message)
         self.assertIn("هیچ معامله یا ریسک PAPER ثبت نمی‌شود", message)
-        slot_check.assert_called_once()
+        self.assertEqual(slot_check.call_count, 2)
         statuses = [call.args[3] for call in audit_record.call_args_list]
         self.assertIn("RANKED_SLOT_BLOCKED_WATCH_ONLY", statuses)
         self.assertIn("WATCH_ONLY_SENT", statuses)
@@ -734,7 +734,7 @@ class RunCycleDispatchTests(unittest.TestCase):
         self.assertIn("51,500.0000", message)
         statuses = [call.args[3] for call in audit_record.call_args_list]
         self.assertIn("WATCH_ONLY_SENT", statuses)
-        slot_check.assert_called_once()
+        self.assertEqual(slot_check.call_count, 2)
 
     def test_watch_only_alert_is_suppressed_when_slot_was_already_notified(self):
         self.bot.opportunity_audit = SimpleNamespace(
