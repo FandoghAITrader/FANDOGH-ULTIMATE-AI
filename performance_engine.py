@@ -1890,9 +1890,44 @@ class PerformanceEngine:
                     changed = True
                     continue
 
+                expected_next_candle_time = (
+                    last_seen + int(interval_ms) if last_seen >= 0 else None
+                )
                 for candle_time, candle_open, high, low in parsed:
                     if candle_time <= last_seen:
                         continue
+                    if (
+                        expected_next_candle_time is not None
+                        and candle_time > expected_next_candle_time
+                    ):
+                        missing_intervals = (
+                            candle_time - expected_next_candle_time
+                        ) // int(interval_ms)
+                        reason = (
+                            "Verified Toobit perpetual candle history has a gap "
+                            f"of {missing_intervals} missing interval(s) after "
+                            f"{expected_next_candle_time}; no exit can be inferred "
+                            "from candles after the gap."
+                        )
+                        record.update({
+                            "status": "REVIEW_REQUIRED",
+                            "evaluation_status": "DATA_GAP_UNVERIFIED",
+                            "review_reason": reason,
+                            "review_required_at": self.now(),
+                            "first_missing_candle_time": expected_next_candle_time,
+                            "first_candle_after_gap_time": candle_time,
+                            "missing_candle_intervals": missing_intervals,
+                        })
+                        events.append({
+                            "id": record["id"],
+                            "market": market,
+                            "event": "REVIEW_REQUIRED",
+                            "reason": "DATA_GAP_UNVERIFIED",
+                            "missing_candle_intervals": missing_intervals,
+                            "first_missing_candle_time": expected_next_candle_time,
+                        })
+                        changed = True
+                        break
 
                     candle_end_time = candle_time + int(interval_ms)
                     entry_overlap = candle_time < created_ms < candle_end_time
