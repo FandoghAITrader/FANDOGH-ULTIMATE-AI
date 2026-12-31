@@ -271,6 +271,17 @@ class ExecutionWatchdogTests(unittest.TestCase):
             {"kind": "stalled_run", "run_id": 302}, runs, self.now
         ))
 
+    def test_paper_recovery_requires_latest_scheduled_run_to_be_successful(self):
+        incident = {"kind": "stale_schedule", "run_id": 309}
+        failed = [{
+            "name": "FANDOGH ULTIMATE AI", "event": "schedule", "head_branch": "main",
+            "status": "completed", "conclusion": "failure",
+            "created_at": (self.now - timedelta(minutes=30)).isoformat(), "id": 309,
+        }]
+        unknown = [dict(failed[0], conclusion=None)]
+        self.assertFalse(should_dispatch_paper_recovery(incident, failed, self.now))
+        self.assertFalse(should_dispatch_paper_recovery(incident, unknown, self.now))
+
     def test_paper_recovery_suppresses_when_any_run_is_active(self):
         incident = {"kind": "stale_schedule", "run_id": 303}
         old = (self.now - timedelta(minutes=30)).isoformat()
