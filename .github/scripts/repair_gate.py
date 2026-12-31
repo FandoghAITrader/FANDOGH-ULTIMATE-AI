@@ -12,6 +12,15 @@ from repair_lifecycle import MAX_DIFF_CHARS, UNSAFE_DIFF_PATTERNS, _safe_paths
 
 ACTION_LINE = re.compile(r"^\+\s*uses:\s*([^\s]+)", re.IGNORECASE)
 PINNED_SHA = re.compile(r"^[0-9a-f]{40}$", re.IGNORECASE)
+PROTECTED_SECURITY_PATHS = {
+    ".github/scripts/repair_gate.py",
+    ".github/scripts/repair_lifecycle.py",
+    ".github/workflows/pr-security-gate.yml",
+    ".github/workflows/repair-lifecycle.yml",
+    ".github/workflows/full_project_tests.yml",
+    "tests/test_repair_gate.py",
+    "tests/test_repair_lifecycle.py",
+}
 SYMLINK_OR_SUBMODULE = re.compile(
     r"(?m)^\s*(?:create|delete) mode (?:120000|160000)\b|^\s*mode change \d{6} => (?:120000|160000)\b"
 )
@@ -24,6 +33,9 @@ def inspect_candidate(changed_files, diff_text, base_ref="main", diff_summary=""
         reasons.append("unsupported_base_ref")
     paths, path_reasons = _safe_paths(changed_files)
     reasons.extend(path_reasons)
+    for path in paths:
+        if path.lower() in PROTECTED_SECURITY_PATHS:
+            reasons.append("protected_security_gate_path:" + path)
     if not paths:
         reasons.append("no_changed_files")
     if not isinstance(diff_text, str) or not diff_text.strip():
