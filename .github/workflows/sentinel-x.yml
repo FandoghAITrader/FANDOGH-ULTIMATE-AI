@@ -36,6 +36,7 @@ concurrency:
 
 jobs:
   operational-health:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
