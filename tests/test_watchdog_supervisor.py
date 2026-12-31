@@ -4,7 +4,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".github", "scripts"))
-from sentinel_report import apply_orderbook_quality, build_checks
+from sentinel_report import apply_orderbook_quality, build_checks, build_collection_checks
 from watchdog_supervisor import (
     aggregate_health,
     build_supervisor_report,
@@ -162,6 +162,110 @@ class SentinelSupervisorTests(unittest.TestCase):
         checks = build_checks([], self.now)
         self.assertTrue(checks)
         self.assertTrue(all(item["status"] == "unknown" for item in checks))
+
+    def test_collector_uses_latest_manual_orderbook_recovery_for_quality(self):
+        runs = [
+            {"name": "Toobit Perpetual Order Book Archive", "event": "schedule",
+             "head_branch": "main", "status": "completed", "conclusion": "success",
+             "created_at": (self.now - timedelta(minutes=18)).isoformat(), "id": 43},
+            {"name": "Toobit Perpetual Order Book Archive", "event": "workflow_dispatch",
+             "head_branch": "main", "status": "completed", "conclusion": "success",
+             "created_at": (self.now - timedelta(minutes=3)).isoformat(), "id": 44},
+        ]
+        checks = build_checks(runs, self.now) + build_collection_checks(runs, self.now)
+        schedule = next(item for item in checks
+                        if item["name"] == "Toobit Perpetual Order Book Archive")
+        collection = next(item for item in checks
+                          if item["name"] == "Toobit Perpetual Order Book Collection")
+        self.assertIn("event=schedule", schedule["detail"])
+        self.assertIn("run_id=43", schedule["detail"])
+        self.assertTrue(evaluate_component(schedule, self.now)["stale"])
+        self.assertEqual(collection["status"], "healthy")
+        self.assertIn("event=workflow_dispatch", collection["detail"])
+        self.assertIn("run_id=44", collection["detail"])
+
+    def test_collector_uses_latest_manual_candle_recovery_for_quality(self):
+        runs = [
+            {
+                "name": "Toobit Low-Timeframe Candle Archive", "event": "schedule",
+                "head_branch": "main", "status": "completed", "conclusion": "success",
+                "created_at": (self.now - timedelta(minutes=40)).isoformat(), "id": 52,
+            },
+            {
+                "name": "Toobit Low-Timeframe Candle Archive", "event": "workflow_dispatch",
+                "head_branch": "main", "status": "completed", "conclusion": "success",
+                "created_at": (self.now - timedelta(minutes=1)).isoformat(), "id": 53,
+            },
+            {
+                "name": "Toobit Low-Timeframe Candle Archive", "event": "workflow_dispatch",
+                "head_branch": "feature/test", "status": "completed", "conclusion": "success",
+                "created_at": self.now.isoformat(), "id": 54,
+            },
+        ]
+        checks = build_checks(runs, self.now) + build_collection_checks(runs, self.now)
+        schedule = next(item for item in checks
+                        if item["name"] == "Toobit Low-Timeframe Candle Archive")
+        collection = next(item for item in checks
+                          if item["name"] == "Toobit Low-Timeframe Candle Collection")
+        self.assertIn("event=schedule", schedule["detail"])
+        self.assertIn("run_id=52", schedule["detail"])
+        self.assertTrue(evaluate_component(schedule, self.now)["stale"])
+        self.assertEqual(collection["status"], "healthy")
+        self.assertIn("event=workflow_dispatch", collection["detail"])
+        self.assertIn("run_id=53", collection["detail"])
+
+    def test_collector_reports_failed_latest_scheduled_run(self):
+        runs = [{
+            "name": "Toobit Perpetual Order Book Archive", "event": "schedule",
+            "head_branch": "main", "status": "completed", "conclusion": "failure",
+            "created_at": self.now.isoformat(), "id": 44,
+            "html_url": "https://github.com/example/run/44",
+        }]
+        checks = build_checks(runs, self.now)
+        orderbook = next(item for item in checks
+                         if item["name"] == "Toobit Perpetual Order Book Archive")
+        self.assertEqual(orderbook["status"], "failed")
+        self.assertEqual(orderbook["evidence_ref"], "https://github.com/example/run/44")
+
+    def test_collector_downgrades_queued_workflow_to_degraded(self):
+        runs = [{
+            "name": "FANDOGH Failure Triage", "event": "schedule",
+            "head_branch": "main", "status": "queued", "conclusion": None,
+            "created_at": self.now.isoformat(), "id": 45,
+        }]
+        checks = build_checks(runs, self.now)
+        triage = next(item for item in checks if item["name"] == "FANDOGH Failure Triage")
+        self.assertEqual(triage["status"], "degraded")
+
+
+    def test_future_timestamp_is_degraded_not_fresh(self):
+        future = self.now + timedelta(minutes=5)
+        result = evaluate_component({
+            "name": "clock_skew", "status": "healthy",
+            "observed_at": future.isoformat(), "max_age_seconds": 600,
+        }, self.now)
+        self.assertTrue(result["stale"])
+        self.assertTrue(result["future_timestamp"])
+        self.assertEqual(result["status"], "degraded")
+
+    def test_failed_component_outranks_unknown_even_with_lower_severity(self):
+        result = aggregate_health([
+            {"name": "unknown_critical", "status": "unknown", "severity": "critical"},
+            {"name": "failed_low", "status": "failed", "severity": "low"},
+        ], self.now)
+        self.assertEqual(result["worst_component"], "failed_low")
+
+    def test_collector_includes_workflow_run_triggered_integrity_audit(self):
+        runs = [{
+            "name": "Toobit Archive Integrity Audit", "event": "workflow_run",
+            "head_branch": "main", "status": "completed", "conclusion": "success",
+            "created_at": self.now.isoformat(), "id": 46,
+        }]
+        checks = build_checks(runs, self.now)
+        audit = next(item for item in checks if item["name"] == "Toobit Archive Integrity Audit")
+        self.assertEqual(audit["status"], "healthy")
+        self.assertIn("event=workflow_run", audit["detail"])
+
 
     def test_collector_uses_latest_manual_orderbook_recovery_for_quality(self):
         runs = [
@@ -343,15 +447,21 @@ class SentinelSupervisorTests(unittest.TestCase):
                 "created_at": self.now.isoformat(), "id": 54,
             },
         ]
-        checks = build_checks(runs, self.now)
-        orderbook = next(item for item in checks
-                         if item["name"] == "Toobit Perpetual Order Book Archive")
-        candles = next(item for item in checks
-                       if item["name"] == "Toobit Low-Timeframe Candle Archive")
-        self.assertEqual(orderbook["status"], "healthy")
-        self.assertIn("run_id=51", orderbook["detail"])
-        self.assertEqual(candles["status"], "healthy")
-        self.assertIn("run_id=53", candles["detail"])
+        checks = build_checks(runs, self.now) + build_collection_checks(runs, self.now)
+        orderbook_schedule = next(item for item in checks
+                                  if item["name"] == "Toobit Perpetual Order Book Archive")
+        orderbook_collection = next(item for item in checks
+                                     if item["name"] == "Toobit Perpetual Order Book Collection")
+        candle_schedule = next(item for item in checks
+                               if item["name"] == "Toobit Low-Timeframe Candle Archive")
+        candle_collection = next(item for item in checks
+                                 if item["name"] == "Toobit Low-Timeframe Candle Collection")
+        self.assertTrue(evaluate_component(orderbook_schedule, self.now)["stale"])
+        self.assertTrue(evaluate_component(candle_schedule, self.now)["stale"])
+        self.assertEqual(orderbook_collection["status"], "healthy")
+        self.assertIn("run_id=51", orderbook_collection["detail"])
+        self.assertEqual(candle_collection["status"], "healthy")
+        self.assertIn("run_id=53", candle_collection["detail"])
 
     def test_manual_recovery_does_not_replace_paper_scheduled_health(self):
         runs = [
