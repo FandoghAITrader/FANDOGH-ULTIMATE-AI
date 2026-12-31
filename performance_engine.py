@@ -1910,9 +1910,14 @@ class PerformanceEngine:
                         expected_next_candle_time is not None
                         and candle_time > expected_next_candle_time
                     ):
-                        missing_intervals = (
+                        missing_delta_ms = (
                             candle_time - expected_next_candle_time
-                        ) // gap_interval_ms
+                        )
+                        missing_intervals = max(
+                            1,
+                            (missing_delta_ms + gap_interval_ms - 1)
+                            // gap_interval_ms,
+                        )
                         reason = (
                             "Verified Toobit perpetual candle history has a gap "
                             f"of {missing_intervals} missing interval(s) after "
