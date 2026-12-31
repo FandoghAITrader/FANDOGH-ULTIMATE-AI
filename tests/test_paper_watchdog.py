@@ -4,7 +4,13 @@ from pathlib import Path
 from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 
-from paper_watchdog import artifact_exists, evaluate_schedule_health, evaluate_monitored_workflows, should_send_alert
+from paper_watchdog import (
+    artifact_exists,
+    dispatch_execution_watchdog,
+    evaluate_schedule_health,
+    evaluate_monitored_workflows,
+    should_send_alert,
+)
 
 
 class PaperWatchdogTests(unittest.TestCase):
@@ -198,6 +204,18 @@ class PaperWatchdogTests(unittest.TestCase):
         self.assertIsNone(result["last_success_id"])
 
 
+    def test_dispatch_execution_watchdog_uses_guarded_workflow_dispatch(self):
+        from paper_watchdog import GITHUB_API
+
+        with patch("paper_watchdog._request_json") as request:
+            dispatch_execution_watchdog("owner/repo", "token")
+        request.assert_called_once_with(
+            f"{GITHUB_API}/repos/owner/repo/actions/workflows/execution-watchdog.yml/dispatches",
+            "token",
+            method="POST",
+            payload={"ref": "main"},
+        )
+
     def test_main_sends_once_and_persists_marker_before_suppressing_repeat(self):
         import os
         import tempfile
@@ -225,7 +243,8 @@ class PaperWatchdogTests(unittest.TestCase):
                     "GITHUB_OUTPUT": output_path,
                 }), patch("paper_watchdog._request_json", return_value=stale_runs), \
                      patch("paper_watchdog.artifact_exists", side_effect=[False, True]) as lookup, \
-                     patch("paper_watchdog.send_telegram_alert") as send:
+                     patch("paper_watchdog.send_telegram_alert") as send, \
+                     patch("paper_watchdog.dispatch_execution_watchdog") as dispatch:
                     main()
                     marker_path = Path(temp_dir) / ".paper-watchdog-alert"
                     self.assertTrue(marker_path.is_file())
@@ -234,6 +253,7 @@ class PaperWatchdogTests(unittest.TestCase):
                     main()
 
                 self.assertEqual(send.call_count, 1)
+                self.assertEqual(dispatch.call_count, 2)
                 self.assertEqual(lookup.call_count, 2)
                 self.assertEqual(lookup.call_args_list[0].args[2], lookup.call_args_list[1].args[2])
                 output = Path(output_path).read_text(encoding="utf-8")
