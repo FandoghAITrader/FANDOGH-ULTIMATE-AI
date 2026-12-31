@@ -156,6 +156,42 @@ class LifecycleCandleBackfillTests(unittest.TestCase):
         self.assertEqual(recovered, current)
         fetcher.assert_not_called()
 
+    def test_old_checkpoint_does_not_block_recovery_for_newer_active_position(self):
+        start = (1_700_000_000_000 // 60_000) * 60_000
+        latest = start + 10_005 * 60_000
+        newer_start = latest - 60_000
+        self.performance.records_snapshot.return_value = [
+            {
+                "id": 14,
+                "market": "BTC/USD",
+                "status": "OPEN",
+                "last_evaluated_candle_time": start - 60_000,
+            },
+            {
+                "id": 15,
+                "market": "BTC/USD",
+                "status": "PARTIAL",
+                "last_evaluated_candle_time": newer_start - 60_000,
+            },
+        ]
+        fetcher = Mock(return_value=[
+            self.candle(newer_start),
+            self.candle(latest),
+        ])
+
+        recovered = recover_lifecycle_candle_history(
+            "BTC/USD", [self.candle(latest)], self.performance,
+            fetcher=fetcher,
+        )
+
+        self.assertEqual(
+            [item["time"] for item in recovered], [newer_start, latest]
+        )
+        fetcher.assert_called_once_with(
+            "BTC/USD", "1m", newer_start, latest + 60_000,
+            limit=1000, max_pages=1,
+        )
+
     def test_contiguous_current_history_does_not_make_network_request(self):
         start = (1_700_000_000_000 // 60_000) * 60_000
         self.performance.records_snapshot.return_value = [{
