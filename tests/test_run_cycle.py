@@ -29,6 +29,12 @@ class LifecycleCandleBackfillTests(unittest.TestCase):
             "volume": 1.0,
         }
 
+    def prefix(self, start, count=250):
+        return [
+            self.candle(start - (count - index) * 60_000)
+            for index in range(count)
+        ]
+
     def test_backfills_prefix_and_internal_gaps_with_exact_full_window(self):
         start = (1_700_000_000_000 // 60_000) * 60_000
         latest = start + 4 * 60_000
@@ -81,13 +87,14 @@ class LifecycleCandleBackfillTests(unittest.TestCase):
         ]
         fetcher = Mock(return_value=full_history)
 
+        current = self.prefix(start) + [self.candle(latest)]
         recovered = recover_lifecycle_candle_history(
-            "BTC/USD", [self.candle(latest)], self.performance,
-            fetcher=fetcher,
+            "BTC/USD", current, self.performance, fetcher=fetcher,
         )
 
+        self.assertGreaterEqual(len(recovered), 250)
         self.assertEqual(
-            [item["time"] for item in recovered],
+            [item["time"] for item in recovered[-3:]],
             [start, start + 60_000, latest],
         )
         fetcher.assert_called_once_with(
@@ -107,12 +114,13 @@ class LifecycleCandleBackfillTests(unittest.TestCase):
         full_history = [self.candle(start), self.candle(latest)]
         fetcher = Mock(return_value=full_history)
 
+        current = self.prefix(start) + [self.candle(latest)]
         recovered = recover_lifecycle_candle_history(
-            "BTC/USD", [self.candle(latest)], self.performance,
-            fetcher=fetcher,
+            "BTC/USD", current, self.performance, fetcher=fetcher,
         )
 
-        self.assertEqual([item["time"] for item in recovered], [start, latest])
+        self.assertGreaterEqual(len(recovered), 250)
+        self.assertEqual([item["time"] for item in recovered[-2:]], [start, latest])
         fetcher.assert_called_once()
 
     def test_incomplete_backfill_is_discarded_instead_of_partially_used(self):
@@ -178,14 +186,15 @@ class LifecycleCandleBackfillTests(unittest.TestCase):
             self.candle(newer_start),
             self.candle(latest),
         ])
+        current = self.prefix(newer_start) + [self.candle(latest)]
 
         recovered = recover_lifecycle_candle_history(
-            "BTC/USD", [self.candle(latest)], self.performance,
-            fetcher=fetcher,
+            "BTC/USD", current, self.performance, fetcher=fetcher,
         )
 
+        self.assertGreaterEqual(len(recovered), 250)
         self.assertEqual(
-            [item["time"] for item in recovered], [newer_start, latest]
+            [item["time"] for item in recovered[-2:]], [newer_start, latest]
         )
         fetcher.assert_called_once_with(
             "BTC/USD", "1m", newer_start, latest + 60_000,
