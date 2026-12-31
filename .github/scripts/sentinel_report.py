@@ -25,13 +25,23 @@ WATCHED = {
     "Toobit Archive Integrity Audit": 26 * 60 * 60,
 }
 WORKFLOW_EVENTS = {
-    # The watchdog separately monitors scheduled cadence. Sentinel must inspect
-    # the latest actual collection, including a safe manual recovery dispatch,
-    # so it can validate that run's quality artifact instead of stale evidence.
-    "Toobit Perpetual Order Book Archive": {"schedule", "workflow_dispatch"},
-    "Toobit Low-Timeframe Candle Archive": {"schedule", "workflow_dispatch"},
+    # These entries are schedule heartbeats only. Manual recovery is tracked
+    # separately by build_collection_checks and cannot hide a missed schedule.
+    "Toobit Perpetual Order Book Archive": {"schedule"},
+    "Toobit Low-Timeframe Candle Archive": {"schedule"},
     "Toobit Archive Integrity Audit": {"schedule", "workflow_run"},
 }
+COLLECTION_WATCHED = {
+    "Toobit Perpetual Order Book Collection": (
+        "Toobit Perpetual Order Book Archive",
+        WATCHED["Toobit Perpetual Order Book Archive"],
+    ),
+    "Toobit Low-Timeframe Candle Collection": (
+        "Toobit Low-Timeframe Candle Archive",
+        WATCHED["Toobit Low-Timeframe Candle Archive"],
+    ),
+}
+COLLECTION_EVENTS = {"schedule", "workflow_dispatch"}
 USER_AGENT = "FANDOGH-SENTINEL-X"
 
 
@@ -175,7 +185,7 @@ def apply_orderbook_quality(checks, report):
     """Downgrade a green archive workflow when its actual coverage artifact is weak."""
     item = next(
         (check for check in checks
-         if check.get("name") == "Toobit Perpetual Order Book Archive"),
+         if check.get("name") == "Toobit Perpetual Order Book Collection"),
         None,
     )
     if item is None:
@@ -281,6 +291,61 @@ def build_checks(runs, now=None):
     return checks
 
 
+def build_collection_checks(runs, now=None):
+    """Track actual data collection separately from the scheduled heartbeat."""
+    now = now or datetime.now(timezone.utc)
+    checks = []
+    for display_name, (workflow_name, max_age) in COLLECTION_WATCHED.items():
+        candidates = [
+            run for run in runs
+            if run.get("name") == workflow_name
+            and run.get("head_branch") == "main"
+            and run.get("event") in COLLECTION_EVENTS
+        ]
+        latest = max(
+            candidates,
+            key=lambda run: parse_time(run.get("created_at")) or datetime.min.replace(tzinfo=timezone.utc),
+            default=None,
+        )
+        if latest is None:
+            checks.append({
+                "name": display_name,
+                "status": "unknown",
+                "severity": "critical" if "Order Book" in display_name else "high",
+                "detail": "No scheduled or manual main-branch collection run found.",
+                "max_age_seconds": max_age,
+            })
+            continue
+        created = parse_time(latest.get("created_at"))
+        age = max(0, int((now - created).total_seconds())) if created else None
+        conclusion = latest.get("conclusion")
+        status = "unknown"
+        if latest.get("status") == "completed":
+            if conclusion == "success":
+                status = "healthy"
+            elif conclusion in {"failure", "timed_out", "action_required", "startup_failure"}:
+                status = "failed"
+            elif conclusion in {"cancelled", "skipped", "neutral", "stale"}:
+                status = "degraded"
+        elif latest.get("status") in {"queued", "in_progress"}:
+            status = "degraded"
+        checks.append({
+            "name": display_name,
+            "status": status,
+            "severity": "critical" if status == "failed" and "Order Book" in display_name else "high",
+            "observed_at": created.isoformat() if created else None,
+            "max_age_seconds": max_age,
+            "detail": (
+                f"latest collection run workflow={workflow_name}, "
+                f"event={latest.get('event')}, status={latest.get('status')}, "
+                f"conclusion={conclusion}, age_seconds={age}, run_id={latest.get('id')}"
+            ),
+            "evidence_ref": latest.get("html_url") or "",
+            "run_id": latest.get("id"),
+        })
+    return checks
+
+
 def build_incidents(checks):
     """Create auditable incident records only for completed failed workflow checks.
 
@@ -363,10 +428,10 @@ def main():
         raise RuntimeError("GITHUB_TOKEN and GITHUB_REPOSITORY are required")
     data = github_get(f"/repos/{repository}/actions/runs?branch=main&per_page=100", token)
     runs = data.get("workflow_runs", [])
-    checks = build_checks(runs)
+    checks = build_checks(runs) + build_collection_checks(runs)
     orderbook_check = next(
         (item for item in checks
-         if item.get("name") == "Toobit Perpetual Order Book Archive"),
+         if item.get("name") == "Toobit Perpetual Order Book Collection"),
         None,
     )
     if orderbook_check and orderbook_check.get("run_id"):
