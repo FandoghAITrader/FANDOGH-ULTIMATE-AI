@@ -749,8 +749,11 @@ class WalkForwardBacktester:
         has_lot_metadata = isinstance(position, dict) and any(
             key in position for key in lot_keys
         )
-        if not has_lot_metadata or not all(key in position for key in lot_keys):
+        if not has_lot_metadata:
             base["status"] = "MISSING_CURRENT_EXIT_LOT_METADATA"
+            return base
+        if not all(key in position for key in lot_keys):
+            base["status"] = "INVALID_EXIT_LOT_METADATA"
             return base
         from position_sizing import split_position_into_thirds
         split = split_position_into_thirds(position)
