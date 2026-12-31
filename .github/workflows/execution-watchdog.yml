@@ -16,16 +16,30 @@ on:
       - ".github/workflows/execution-watchdog.yml"
 
 permissions:
-  actions: write
   contents: read
-  issues: write
 
 concurrency:
   group: fandogh-execution-watchdog
   cancel-in-progress: false
 
 jobs:
+  require-main:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - name: Reject non-main execution before using privileged workflow token
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "Execution watchdog is restricted to refs/heads/main." >&2
+            exit 1
+          fi
+
   monitor:
+    needs: require-main
+    permissions:
+      actions: write
+      contents: read
+      issues: write
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
