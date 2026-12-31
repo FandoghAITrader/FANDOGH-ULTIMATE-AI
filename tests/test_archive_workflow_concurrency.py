@@ -1,4 +1,3 @@
-import re
 import unittest
 from pathlib import Path
 
@@ -14,18 +13,14 @@ class ToobitArchiveConcurrencyTests(unittest.TestCase):
     def test_append_only_collectors_share_a_bounded_non_cancelling_queue(self):
         configurations = []
         for path in ARCHIVE_WORKFLOWS:
-            workflow = path.read_text(encoding="utf-8")
-            match = re.search(
-                r"(?ms)^concurrency:\n(?P<body>(?:^[ \\t]+.*\\n?)*)",
-                workflow,
-            )
-            self.assertIsNotNone(match, f"Missing concurrency configuration: {path.name}")
-            body = match.group("body")
-            group = re.search(r"(?m)^  group: (.+)$", body)
-            self.assertIsNotNone(group, f"Missing concurrency group: {path.name}")
-            self.assertRegex(body, r"(?m)^  queue: max$")
-            self.assertRegex(body, r"(?m)^  cancel-in-progress: false$")
-            configurations.append(group.group(1).strip())
+            lines = path.read_text(encoding="utf-8").splitlines()
+            index = lines.index("concurrency:")
+            body = lines[index + 1:index + 5]
+            group_lines = [line for line in body if line.startswith("  group: ")]
+            self.assertEqual(len(group_lines), 1, path.name)
+            self.assertIn("  queue: max", body, path.name)
+            self.assertIn("  cancel-in-progress: false", body, path.name)
+            configurations.append(group_lines[0].split(":", 1)[1].strip())
 
         self.assertEqual(configurations, ["toobit-perpetual-archive-main"] * 2)
 
@@ -34,7 +29,7 @@ class ToobitArchiveConcurrencyTests(unittest.TestCase):
             workflow = path.read_text(encoding="utf-8")
             self.assertIn("git rebase origin/main", workflow, path.name)
             self.assertIn("git push origin HEAD:main", workflow, path.name)
-            self.assertNotRegex(workflow, r"git\\s+push[^\\n]*--force", path.name)
+            self.assertNotIn("--force", workflow, path.name)
 
 
 if __name__ == "__main__":
