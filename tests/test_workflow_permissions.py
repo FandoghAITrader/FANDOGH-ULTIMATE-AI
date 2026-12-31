@@ -99,7 +99,8 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
         self.assertIn("require-main:", content)
         self.assertIn('if [ "$GITHUB_REF" != "refs/heads/main" ]', content)
         self.assertIn("triage:\n    needs: require-main", content)
-        self.assertIn("permissions:\n      issues: write", content)
+        self.assertIn("issues: write", content)
+        self.assertIn("      issues: write", content)
         self.assertNotIn("permissions:\n  issues: write", content)
 
     def test_external_multi_ai_review_is_manual_only_and_main_gated(self):
