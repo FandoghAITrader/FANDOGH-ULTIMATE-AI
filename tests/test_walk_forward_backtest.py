@@ -88,6 +88,12 @@ class WalkForwardBacktesterTests(unittest.TestCase):
         ))
         self.assertAlmostEqual(trade["gross_r"], 2.0)
         self.assertEqual(result["summary"]["closed_trades"], 1)
+        self.assertEqual(result["out_of_sample_candles"], 5)
+        self.assertEqual(result["out_of_sample_coverage_percent"], 100.0)
+        self.assertTrue(result["test_window_fully_covered"])
+        self.assertEqual(result["fold_count"], 1)
+        self.assertEqual(result["folds"][0]["test_candles"], 5)
+        self.assertTrue(result["folds"][0]["test_window_fully_covered"])
         self.assertEqual(
             result["signal_context_diagnostics"]["signals_with_context"], 1
         )
@@ -543,6 +549,30 @@ class WalkForwardBacktesterTests(unittest.TestCase):
             item["reason"] == "UNSUPPORTED_TIMEFRAME_FOR_EXIT_QUOTE"
             for item in result
         ))
+
+    def test_partial_final_test_window_is_reported_as_incomplete(self):
+        frame = candles([
+            (100, 101, 99, 100),
+            (100, 101, 99, 100),
+            (100, 101, 99, 100),
+            (100, 101, 99, 100),
+            (100, 101, 99, 100),
+            (100, 101, 99, 100),
+            (100, 101, 99, 100),
+        ])
+
+        result = self.engine.run(
+            frame, lambda history: {"signal": "WAIT"},
+            "BTC/USD", "1m", warmup=3, test_window=5, step=5,
+        )
+
+        self.assertEqual(result["out_of_sample_candles"], 4)
+        self.assertEqual(result["out_of_sample_coverage_percent"], 80.0)
+        self.assertFalse(result["test_window_fully_covered"])
+        self.assertEqual(result["fold_count"], 1)
+        self.assertEqual(result["folds"][0]["test_candles"], 4)
+        self.assertFalse(result["folds"][0]["test_window_fully_covered"])
+        self.assertEqual(result["summary"]["closed_trades"], 0)
 
 if __name__ == "__main__":
     unittest.main()
