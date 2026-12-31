@@ -87,6 +87,19 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
         self.assertNotIn("actions/checkout@v4", workflow)
         self.assertNotIn("actions/upload-artifact@v4", workflow)
 
+    def test_backup_workflow_preserves_redacted_secret_findings_on_scan_failure(self):
+        root = Path(__file__).resolve().parents[1]
+        workflow = (
+            root / ".github" / "workflows" / "create-full-backup.yml"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn("--redact=100", workflow)
+        self.assertIn("--report-format=json", workflow)
+        self.assertIn("--report-path=/repo/gitleaks-report.json", workflow)
+        self.assertIn("if: always() && hashFiles('gitleaks-report.json') != ''", workflow)
+        self.assertIn("gitleaks-redacted-findings-${{ github.run_id }}", workflow)
+        self.assertNotIn("--baseline-path", workflow)
+
     def test_audit_reports_all_seven_pillars_and_preserves_safety(self):
         with tempfile.TemporaryDirectory() as temp:
             self.make_repo(temp)

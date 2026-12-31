@@ -19,8 +19,8 @@ jobs:
   create-backup:
     name: Create sanitized source snapshot
     runs-on: ubuntu-latest
-    # The full-history Gitleaks scan was cancelled at exactly the previous
-    # 30-minute job limit. Keep the full-history scan and allow it to finish.
+    # The full-history scan processed 3,767 commits / ~700 MB in 79 minutes
+    # and found 70 findings. Preserve redacted evidence and keep the gate fail-closed.
     timeout-minutes: 120
     steps:
       - name: Checkout repository
@@ -35,8 +35,19 @@ jobs:
           docker run --rm -v "$PWD:/repo" zricethezav/gitleaks@sha256:b5918eb91b8d2473cec722f066abb4352e4ffdc4ec9f4283ec143aba9ec9ebc4 detect \
             --source=/repo \
             --log-opts="--all" \
-            --redact \
+            --redact=100 \
+            --report-format=json \
+            --report-path=/repo/gitleaks-report.json \
             --exit-code=1
+
+      - name: Upload redacted full-history secret findings
+        if: always() && hashFiles('gitleaks-report.json') != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gitleaks-redacted-findings-${{ github.run_id }}
+          path: gitleaks-report.json
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Build backup archive
         shell: bash
