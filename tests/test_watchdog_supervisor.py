@@ -1,6 +1,7 @@
 import os
 import sys
 import unittest
+from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".github", "scripts"))
@@ -173,7 +174,7 @@ class SentinelSupervisorTests(unittest.TestCase):
                 "evidence_ref": "https://github.com/FandoghAITrader/FANDOGH-ULTIMATE-AI/actions/runs/901",
             },
         ]
-        with unittest.mock.patch.dict(os.environ, {
+        with patch.dict(os.environ, {
             "GITHUB_REPOSITORY": "FandoghAITrader/FANDOGH-ULTIMATE-AI"
         }):
             incidents = build_incidents(checks)
