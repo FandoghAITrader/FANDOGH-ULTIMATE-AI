@@ -218,6 +218,7 @@ def publish_check_run(report, token, repository, pr_number, head_sha, details_ur
         if parsed_details and parsed_details.scheme == "https" and parsed_details.hostname == "github.com":
             payload["details_url"] = details_url
         if existing:
+            payload.pop("head_sha", None)
             endpoint = f"{api_base}/check-runs/{existing['id']}"
             method = "PATCH"
         else:
