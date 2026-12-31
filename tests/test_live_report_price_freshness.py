@@ -27,6 +27,16 @@ class LatestMarketPriceFreshnessTests(unittest.TestCase):
             "status": "OK",
             "main_interval": interval,
             "candles": candles,
+            "data_source": "TOOBIT_PERPETUAL",
+            "source_symbol": "BTC-SWAP-USDT",
+            "trading_rules": {
+                "market": "BTC/USD",
+                "symbol": "BTC-SWAP-USDT",
+                "instrument_type": "USDT_PERPETUAL",
+                "quantity_unit": "CONTRACTS",
+                "lot_size_unit": "BASE_ASSET",
+                "contract_multiplier": "0.001",
+            },
         }
 
     def test_fresh_closed_candle_is_reportable(self):
