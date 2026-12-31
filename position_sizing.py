@@ -192,7 +192,7 @@ def calculate_position_size(risk, rules, cost_model=None):
     estimated_loss = estimated_stop_loss + estimated_execution_cost
     if estimated_loss > risk_amount:
         raise ValueError("Calculated stop loss exceeds risk budget")
-    return {
+    result = {
         "quantity": float(quantity), "quantity_unit": "CONTRACTS",
         "underlying_quantity": float(underlying_quantity),
         "contract_multiplier": float(multiplier),
@@ -211,6 +211,11 @@ def calculate_position_size(risk, rules, cost_model=None):
         "min_underlying_quantity": float(min_qty),
         "sizing_mode": "PAPER_ONLY_EXCHANGE_RULES",
     }
+    if split_position_into_thirds(result) is None:
+        raise ValueError(
+            "Position size cannot support three individually lot-valid PAPER exits"
+        )
+    return result
 
 
 def split_position_into_thirds(position):

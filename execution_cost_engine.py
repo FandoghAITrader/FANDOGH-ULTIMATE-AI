@@ -258,6 +258,33 @@ class ExecutionCostEngine:
         ):
             result["status"] = "INVALID_CONTRACT_SIZING"
             return result
+        lot_keys = (
+            "contract_quantity_step", "underlying_step_size",
+            "min_underlying_quantity",
+        )
+        has_lot_metadata = any(key in position_size for key in lot_keys)
+        if has_lot_metadata:
+            if not all(key in position_size for key in lot_keys):
+                result["status"] = "INVALID_EXIT_LOT_SIZE"
+                return result
+            from position_sizing import split_position_into_thirds
+            valid_legs = split_position_into_thirds(position_size)
+            valid_exit_quantities = (
+                valid_legs
+                + [sum(valid_legs[index:]) for index in range(1, 3)]
+                + [sum(valid_legs)]
+                if valid_legs is not None else []
+            )
+            if not any(
+                math.isclose(underlying, leg, rel_tol=1e-9, abs_tol=1e-12)
+                for leg in valid_exit_quantities
+            ):
+                result["status"] = "INVALID_EXIT_LOT_SIZE"
+                return result
+        elif "estimated_total_stop_risk_usdt" in position_size:
+            result["status"] = "MISSING_EXIT_LOT_METADATA"
+            return result
+
         bid = cls._number(market_context.get("best_bid"))
         ask = cls._number(market_context.get("best_ask"))
         mid = cls._number(market_context.get("book_mid_price"))

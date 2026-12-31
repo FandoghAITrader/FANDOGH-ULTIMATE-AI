@@ -129,6 +129,41 @@ class ExecutionCostEngineTests(unittest.TestCase):
         self.assertAlmostEqual(result["quote_delay_after_candle_close_seconds"], 2.0)
 
 
+    def test_exit_observation_rejects_non_lot_aligned_partial_quantity(self):
+        candle_time = self.now - 62_000
+        position = dict(
+            self.position,
+            quantity=3001.0,
+            underlying_quantity=3.001,
+            contract_quantity_step=0.1,
+            underlying_step_size=0.0001,
+            min_underlying_quantity=0.0001,
+        )
+        result = ExecutionCostEngine.estimate_exit_observation(
+            "BTC/USD", "LONG", 65010.0, 1.0002,
+            position, dict(self.context, book_time=self.now),
+            candle_time, 60_000, now_ms=self.now,
+        )
+        self.assertEqual(result["status"], "INVALID_EXIT_LOT_SIZE")
+
+    def test_exit_observation_accepts_lot_aligned_and_residual_quantities(self):
+        candle_time = self.now - 62_000
+        position = dict(
+            self.position,
+            quantity=3001.0,
+            underlying_quantity=3.001,
+            contract_quantity_step=0.1,
+            underlying_step_size=0.0001,
+            min_underlying_quantity=0.0001,
+        )
+        context = dict(self.context, book_time=self.now)
+        for quantity in (1.0003, 2.0007, 1.0004, 3.001):
+            result = ExecutionCostEngine.estimate_exit_observation(
+                "BTC/USD", "LONG", 65010.0, quantity,
+                position, context, candle_time, 60_000, now_ms=self.now,
+            )
+            self.assertEqual(result["status"], "QUOTE_OBSERVED")
+
     def test_short_exit_observation_uses_ask(self):
         candle_time = self.now - 62_000
         result = ExecutionCostEngine.estimate_exit_observation(

@@ -226,21 +226,31 @@ class PaperMetrics:
         ):
             return None
 
-        # Automatic stop loss.
+        # Automatic stop loss. A gap fill uses the adverse candle-open
+        # price, not the stop trigger, for the remaining position.
         if evaluation == "STOP_LOSS_TOUCHED":
+            stop_fill = (
+                cls.number(record.get("exit_price"))
+                if record.get("stop_gap_filled") is True else stop
+            )
+            if stop_fill is None or stop_fill <= 0:
+                return None
+            remaining_r = cls.directional_r(
+                direction, entry, stop_fill, risk
+            )
+            if remaining_r is None:
+                return None
             if highest == 0 and result == "LOSS":
-                return -1.0
+                return remaining_r
 
             if 1 <= highest <= 2 and result == "MIXED":
                 realized = cls.partial_target_r(
                     direction, entry, targets, risk, highest, weights
                 )
-
                 if realized is None:
                     return None
-
                 remaining = sum(weights[highest:])
-                return realized - remaining
+                return realized + remaining * remaining_r
 
             return None
 
@@ -412,7 +422,13 @@ class PaperMetrics:
 
         evaluation = str(record.get("evaluation_status", "")).upper()
         if evaluation == "STOP_LOSS_TOUCHED":
-            exit_prices = targets[:highest] + [stop]
+            stop_fill = (
+                cls.number(record.get("exit_price"))
+                if record.get("stop_gap_filled") is True else stop
+            )
+            if stop_fill is None or stop_fill <= 0:
+                return None
+            exit_prices = targets[:highest] + [stop_fill]
         elif evaluation == "TP3_TOUCHED" and highest == 3:
             exit_prices = targets
         elif evaluation == "MANUALLY_CLOSED" and highest < 3:

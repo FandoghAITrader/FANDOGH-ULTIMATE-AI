@@ -1591,27 +1591,57 @@ class PerformanceEngine:
                 record["final_exit_quote_observation"] = copy.deepcopy(observation)
             return observation
 
-        def close_at_stop(record, candle_time, stop_price, highest, candle_open=None,
-                          evaluation_status="CONSERVATIVE_STOP_FIRST"):
+        def exit_quantities_for_record(record):
+            """Return exact lot-valid TP legs, preserving legacy-only estimates."""
+            position = record.get("position_size")
+            if not isinstance(position, dict):
+                return None
+            lot_keys = (
+                "contract_quantity_step",
+                "underlying_step_size",
+                "min_underlying_quantity",
+            )
+            has_lot_metadata = any(key in position for key in lot_keys)
+            if has_lot_metadata:
+                if not all(key in position for key in lot_keys):
+                    return None
+                from position_sizing import split_position_into_thirds
+                return split_position_into_thirds(position)
+            # New all-in-risk positions must never fall back to fractional exits.
+            if "estimated_total_stop_risk_usdt" in position:
+                return None
+            total = position.get("underlying_quantity")
+            if not self.valid_number(total) or float(total) <= 0:
+                return None
+            total = float(total)
+            first = total / 3.0
+            second = total / 3.0
+            return [first, second, total - first - second]
+
+        def close_at_stop(record, candle_time, stop_price, highest, candle_open):
             nonlocal changed
             direction = record.get("direction")
             exit_price = float(stop_price)
-            # A gap through the stop is filled at the candle open, not at the
-            # unavailable stop level. For an entry-overlap candle, its open may
-            # predate the PAPER entry, so the caller deliberately passes None.
             if self.valid_number(candle_open):
                 candle_open = float(candle_open)
                 if direction == "LONG" and candle_open < exit_price:
                     exit_price = candle_open
                 elif direction == "SHORT" and candle_open > exit_price:
                     exit_price = candle_open
+            gap_filled = not math.isclose(
+                exit_price, float(stop_price), rel_tol=1e-12, abs_tol=1e-12
+            )
             result = "MIXED" if highest > 0 else "LOSS"
             record.update({
                 "status": "CLOSED",
                 "result": result,
                 "exit_price": exit_price,
                 "closed_at": self.now(),
-                "evaluation_status": evaluation_status,
+                # Canonical lifecycle value is shared with ordinary stop exits
+                # so PaperMetrics includes this conservative review resolution.
+                "evaluation_status": "STOP_LOSS_TOUCHED",
+                "stop_gap_filled": gap_filled,
+                "trigger_stop_price": float(stop_price),
                 "last_evaluated_candle_time": int(candle_time),
                 "exit_candle_time": int(candle_time),
                 "exit_fill_model": "STOP_FIRST_GAP_AWARE_OHLC",
@@ -1625,18 +1655,15 @@ class PerformanceEngine:
                 "level": "STOP_LOSS",
                 "highest_target_hit": highest,
                 "price": exit_price,
+                "trigger_price": float(stop_price),
+                "gap_fill": gap_filled,
                 "candle_time": int(candle_time),
                 "resolution": "CONSERVATIVE_STOP_FIRST",
             })
-            position = record.get("position_size")
-            total_quantity = (
-                position.get("underlying_quantity")
-                if isinstance(position, dict) else None
-            )
+            exit_quantities = exit_quantities_for_record(record)
             remaining_quantity = (
-                float(total_quantity) * (3 - highest) / 3.0
-                if self.valid_number(total_quantity)
-                and float(total_quantity) > 0 else None
+                sum(exit_quantities[highest:])
+                if exit_quantities is not None else None
             )
             if remaining_quantity is not None and remaining_quantity > 0:
                 capture_exit_quote(
@@ -1648,12 +1675,14 @@ class PerformanceEngine:
         try:
             for record in self.records:
                 review_status = str(record.get("evaluation_status") or "").upper()
+                # A same-candle ambiguity can be conservatively resolved only
+                # when that candle's open is known. Without it, a gap through
+                # the stop cannot be ruled out. Entry-overlap candles are never
+                # auto-resolved: their open predates the PAPER entry.
                 resolvable_review = (
                     record.get("status") == "REVIEW_REQUIRED"
-                    and review_status in {
-                        "AMBIGUOUS_SAME_CANDLE",
-                        "ENTRY_CANDLE_OVERLAP_UNVERIFIABLE",
-                    }
+                    and review_status == "AMBIGUOUS_SAME_CANDLE"
+                    and self.valid_number(record.get("ambiguous_candle_open"))
                 )
                 if (
                     record.get("market") != market
@@ -1680,16 +1709,7 @@ class PerformanceEngine:
                         review_time,
                         float(record["stop_loss"]),
                         int(record.get("highest_target_hit", 0) or 0),
-                        candle_open=(
-                            record.get("ambiguous_candle_open")
-                            if review_status == "AMBIGUOUS_SAME_CANDLE"
-                            else None
-                        ),
-                        evaluation_status=(
-                            "AMBIGUOUS_CANDLE_STOP_FIRST"
-                            if review_status == "AMBIGUOUS_SAME_CANDLE"
-                            else "ENTRY_CANDLE_OVERLAP_CONSERVATIVE_STOP"
-                        ),
+                        candle_open=record.get("ambiguous_candle_open"),
                     )
                     continue
 
@@ -1877,6 +1897,57 @@ class PerformanceEngine:
                         )
                     ]
 
+                    stop_gap_at_open = (
+                        candle_open is not None
+                        and (
+                            candle_open <= stop if direction == "LONG"
+                            else candle_open >= stop
+                        )
+                    )
+                    if stop_gap_at_open:
+                        stop_fill_price = float(candle_open)
+                        result = "MIXED" if highest > 0 else "LOSS"
+                        gap_filled = not math.isclose(
+                            stop_fill_price, float(stop),
+                            rel_tol=1e-12, abs_tol=1e-12,
+                        )
+                        record.update({
+                            "status": "CLOSED",
+                            "result": result,
+                            "exit_price": stop_fill_price,
+                            "closed_at": self.now(),
+                            "evaluation_status": "STOP_LOSS_TOUCHED",
+                            "stop_gap_filled": gap_filled,
+                            "trigger_stop_price": float(stop),
+                            "last_evaluated_candle_time": candle_time,
+                            "exit_candle_time": candle_time,
+                            "candle_interval_ms": int(interval_ms),
+                            "exit_fill_model": "STOP_FIRST_GAP_AWARE_OHLC",
+                        })
+                        events.append({
+                            "id": record["id"],
+                            "market": market,
+                            "event": result,
+                            "level": "STOP_LOSS",
+                            "highest_target_hit": highest,
+                            "price": stop_fill_price,
+                            "trigger_price": float(stop),
+                            "gap_fill": gap_filled,
+                            "candle_time": candle_time,
+                        })
+                        exit_quantities = exit_quantities_for_record(record)
+                        remaining_quantity = (
+                            sum(exit_quantities[highest:])
+                            if exit_quantities is not None else None
+                        )
+                        if remaining_quantity is not None and remaining_quantity > 0:
+                            capture_exit_quote(
+                                record, "STOP_LOSS", candle_time,
+                                stop_fill_price, remaining_quantity, final=True,
+                            )
+                        changed = True
+                        break
+
                     if stop_hit and hit_targets:
                         record.update({
                             "status": "REVIEW_REQUIRED",
@@ -1903,6 +1974,30 @@ class PerformanceEngine:
                         changed = True
                         break
 
+                    if stop_hit and candle_open is None:
+                        reason = (
+                            "Stop was touched but candle open is missing; "
+                            "the PAPER stop-market fill cannot be verified "
+                            "against a possible opening gap."
+                        )
+                        record.update({
+                            "status": "REVIEW_REQUIRED",
+                            "evaluation_status": "STOP_FILL_UNVERIFIABLE_OPEN_MISSING",
+                            "review_reason": reason,
+                            "review_required_at": self.now(),
+                            "last_evaluated_candle_time": candle_time,
+                            "ambiguous_candle_time": candle_time,
+                        })
+                        events.append({
+                            "id": record["id"],
+                            "market": market,
+                            "event": "REVIEW_REQUIRED",
+                            "candle_time": candle_time,
+                            "reason": reason,
+                        })
+                        changed = True
+                        break
+
                     if stop_hit:
                         result = "MIXED" if highest > 0 else "LOSS"
                         stop_fill = float(stop)
@@ -1912,12 +2007,17 @@ class PerformanceEngine:
                                 stop_fill = candle_open
                             elif direction == "SHORT" and candle_open > stop_fill:
                                 stop_fill = candle_open
+                        gap_filled = not math.isclose(
+                            stop_fill, float(stop), rel_tol=1e-12, abs_tol=1e-12
+                        )
                         record.update({
                             "status": "CLOSED",
                             "result": result,
                             "exit_price": stop_fill,
                             "closed_at": self.now(),
-                            "evaluation_status": "STOP_LOSS_TOUCHED_GAP_AWARE",
+                            "evaluation_status": "STOP_LOSS_TOUCHED",
+                            "stop_gap_filled": gap_filled,
+                            "trigger_stop_price": float(stop),
                             "last_evaluated_candle_time": candle_time,
                             "exit_candle_time": candle_time,
                             "candle_interval_ms": int(interval_ms),
@@ -1930,17 +2030,14 @@ class PerformanceEngine:
                             "level": "STOP_LOSS",
                             "highest_target_hit": highest,
                             "price": stop_fill,
+                            "trigger_price": float(stop),
+                            "gap_fill": gap_filled,
                             "candle_time": candle_time,
                         })
-                        position = record.get("position_size")
-                        total_quantity = (
-                            position.get("underlying_quantity")
-                            if isinstance(position, dict) else None
-                        )
+                        exit_quantities = exit_quantities_for_record(record)
                         remaining_quantity = (
-                            float(total_quantity) * (3 - highest) / 3.0
-                            if self.valid_number(total_quantity)
-                            and float(total_quantity) > 0 else None
+                            sum(exit_quantities[highest:])
+                            if exit_quantities is not None else None
                         )
                         if remaining_quantity is not None and remaining_quantity > 0:
                             capture_exit_quote(
@@ -1970,15 +2067,10 @@ class PerformanceEngine:
                                     "price": target_price,
                                     "candle_time": candle_time,
                                 })
-                                position = record.get("position_size")
-                                total_quantity = (
-                                    position.get("underlying_quantity")
-                                    if isinstance(position, dict) else None
-                                )
+                                exit_quantities = exit_quantities_for_record(record)
                                 target_quantity = (
-                                    float(total_quantity) / 3.0
-                                    if self.valid_number(total_quantity)
-                                    and float(total_quantity) > 0 else None
+                                    exit_quantities[target_number - 1]
+                                    if exit_quantities is not None else None
                                 )
                                 if target_quantity is not None and target_quantity > 0:
                                     capture_exit_quote(

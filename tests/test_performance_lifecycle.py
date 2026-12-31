@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import Mock
 
 from performance_engine import PerformanceEngine
+from paper_metrics import PaperMetrics
 
 
 class PerformanceLifecycleTests(unittest.TestCase):
@@ -386,10 +387,29 @@ class PerformanceLifecycleTests(unittest.TestCase):
         )
         self.assertEqual(self.record["status"], "CLOSED")
         self.assertEqual(self.record["result"], "LOSS")
-        self.assertEqual(self.record["evaluation_status"], "AMBIGUOUS_CANDLE_STOP_FIRST")
+        self.assertEqual(self.record["evaluation_status"], "STOP_LOSS_TOUCHED")
         self.assertEqual(self.record["exit_price"], 95.0)
+        self.assertFalse(self.record["stop_gap_filled"])
+        self.assertEqual(PaperMetrics.trade_r_multiple(self.record), -1.0)
         self.assertEqual(events[0]["resolution"], "CONSERVATIVE_STOP_FIRST")
         self.assertEqual(self.engine.statistics()["review_required"], 0)
+
+    def test_ambiguous_same_candle_without_open_remains_quarantined(self):
+        candle_time = (
+            PerformanceEngine.timestamp_ms(self.record["created_at"]) + 300_000
+        )
+        self.engine.evaluate_open_signals(
+            market="BTC/USD",
+            candles=[{"time": candle_time, "high": 106, "low": 94}],
+        )
+        self.assertEqual(self.record["status"], "REVIEW_REQUIRED")
+        self.engine.evaluate_open_signals(market="BTC/USD", candles=[])
+        self.assertEqual(self.record["status"], "REVIEW_REQUIRED")
+        self.assertEqual(
+            self.record["evaluation_status"], "AMBIGUOUS_SAME_CANDLE"
+        )
+        self.assertIsNone(self.record.get("exit_price"))
+        self.assertEqual(self.engine.statistics()["review_required"], 1)
 
     def test_entry_candle_stop_overlap_is_not_silently_skipped(self):
         created_ms = PerformanceEngine.timestamp_ms(self.record["created_at"])
@@ -408,12 +428,126 @@ class PerformanceLifecycleTests(unittest.TestCase):
         self.assertEqual(events[0]["event"], "REVIEW_REQUIRED")
 
         self.engine.evaluate_open_signals(market="BTC/USD", candles=[], interval_ms=60_000)
-        self.assertEqual(self.record["status"], "CLOSED")
-        self.assertEqual(self.record["result"], "LOSS")
+        self.assertEqual(self.record["status"], "REVIEW_REQUIRED")
         self.assertEqual(
             self.record["evaluation_status"],
-            "ENTRY_CANDLE_OVERLAP_CONSERVATIVE_STOP",
+            "ENTRY_CANDLE_OVERLAP_UNVERIFIABLE",
         )
+        self.assertIsNone(self.record.get("exit_price"))
+        self.assertEqual(self.engine.statistics()["review_required"], 1)
+
+    def test_long_opening_gap_closes_before_later_same_candle_target(self):
+        candle_time = (
+            PerformanceEngine.timestamp_ms(self.record["created_at"]) + 300_000
+        )
+        events = self.engine.evaluate_open_signals(
+            market="BTC/USD",
+            candles=[{"time": candle_time, "open": 90, "high": 106, "low": 89}],
+            interval_ms=300_000,
+        )
+        self.assertEqual(self.record["status"], "CLOSED")
+        self.assertEqual(self.record["result"], "LOSS")
+        self.assertEqual(self.record["exit_price"], 90.0)
+        self.assertEqual(self.record["highest_target_hit"], 0)
+        self.assertTrue(self.record["stop_gap_filled"])
+        self.assertEqual(PaperMetrics.trade_r_multiple(self.record), -2.0)
+        self.assertEqual(events[0]["level"], "STOP_LOSS")
+
+    def test_short_opening_gap_closes_before_later_same_candle_target(self):
+        self.record["status"] = "CLOSED"
+        self.engine.save()
+        signal_id = self.engine.register_signal({
+            "market": "BTC/USD",
+            "direction": "SHORT",
+            "entry": 100,
+            "stop_loss": 105,
+            "take_profits": [95, 90, 85],
+            "confidence": 85,
+        })
+        record = next(item for item in self.engine.records if item["id"] == signal_id)
+        candle_time = PerformanceEngine.timestamp_ms(record["created_at"]) + 300_000
+        events = self.engine.evaluate_open_signals(
+            market="BTC/USD",
+            candles=[{"time": candle_time, "open": 110, "high": 111, "low": 84}],
+            interval_ms=300_000,
+        )
+        self.assertEqual(record["status"], "CLOSED")
+        self.assertEqual(record["result"], "LOSS")
+        self.assertEqual(record["exit_price"], 110.0)
+        self.assertEqual(record["highest_target_hit"], 0)
+        self.assertTrue(record["stop_gap_filled"])
+        self.assertEqual(PaperMetrics.trade_r_multiple(record), -2.0)
+        self.assertEqual(events[0]["level"], "STOP_LOSS")
+
+    def test_long_stop_without_candle_open_requires_review(self):
+        candle_time = (
+            PerformanceEngine.timestamp_ms(self.record["created_at"]) + 300_000
+        )
+        events = self.engine.evaluate_open_signals(
+            market="BTC/USD",
+            candles=[{"time": candle_time, "high": 99, "low": 94}],
+            interval_ms=300_000,
+        )
+        self.assertEqual(self.record["status"], "REVIEW_REQUIRED")
+        self.assertEqual(
+            self.record["evaluation_status"],
+            "STOP_FILL_UNVERIFIABLE_OPEN_MISSING",
+        )
+        self.assertIsNone(self.record.get("exit_price"))
+        self.assertTrue(any(event["event"] == "REVIEW_REQUIRED" for event in events))
+
+    def test_short_stop_gap_uses_adverse_candle_open_fill(self):
+        self.record["status"] = "CLOSED"
+        self.engine.save()
+        signal_id = self.engine.register_signal({
+            "market": "BTC/USD",
+            "direction": "SHORT",
+            "entry": 100,
+            "stop_loss": 105,
+            "take_profits": [95, 90, 85],
+            "confidence": 85,
+        })
+        record = next(item for item in self.engine.records if item["id"] == signal_id)
+        candle_time = PerformanceEngine.timestamp_ms(record["created_at"]) + 300_000
+        events = self.engine.evaluate_open_signals(
+            market="BTC/USD",
+            candles=[{"time": candle_time, "open": 110, "high": 111, "low": 106}],
+            interval_ms=300_000,
+        )
+        self.assertEqual(record["status"], "CLOSED")
+        self.assertEqual(record["result"], "LOSS")
+        self.assertEqual(record["exit_price"], 110.0)
+        self.assertTrue(record["stop_gap_filled"])
+        self.assertEqual(PaperMetrics.trade_r_multiple(record), -2.0)
+        stop_event = next(event for event in events if event["level"] == "STOP_LOSS")
+        self.assertEqual(stop_event["trigger_price"], 105.0)
+        self.assertTrue(stop_event["gap_fill"])
+
+    def test_short_stop_without_candle_open_requires_review(self):
+        self.record["status"] = "CLOSED"
+        self.engine.save()
+        signal_id = self.engine.register_signal({
+            "market": "BTC/USD",
+            "direction": "SHORT",
+            "entry": 100,
+            "stop_loss": 105,
+            "take_profits": [95, 90, 85],
+            "confidence": 85,
+        })
+        record = next(item for item in self.engine.records if item["id"] == signal_id)
+        candle_time = PerformanceEngine.timestamp_ms(record["created_at"]) + 300_000
+        events = self.engine.evaluate_open_signals(
+            market="BTC/USD",
+            candles=[{"time": candle_time, "high": 106, "low": 101}],
+            interval_ms=300_000,
+        )
+        self.assertEqual(record["status"], "REVIEW_REQUIRED")
+        self.assertEqual(
+            record["evaluation_status"],
+            "STOP_FILL_UNVERIFIABLE_OPEN_MISSING",
+        )
+        self.assertIsNone(record.get("exit_price"))
+        self.assertTrue(any(event["event"] == "REVIEW_REQUIRED" for event in events))
 
     def test_gap_through_long_stop_uses_candle_open_as_exit_price(self):
         candle_time = (
@@ -431,6 +565,10 @@ class PerformanceLifecycleTests(unittest.TestCase):
             self.record["exit_fill_model"],
             "STOP_FIRST_GAP_AWARE_OHLC",
         )
+        self.assertEqual(self.record["evaluation_status"], "STOP_LOSS_TOUCHED")
+        self.assertTrue(self.record["stop_gap_filled"])
+        self.assertEqual(self.record["trigger_stop_price"], 95.0)
+        self.assertEqual(PaperMetrics.trade_r_multiple(self.record), -2.0)
 
     def _configure_perpetual_position(self):
         self.record["position_size"] = {
@@ -438,6 +576,9 @@ class PerformanceLifecycleTests(unittest.TestCase):
             "quantity_unit": "CONTRACTS",
             "underlying_quantity": 0.1,
             "contract_multiplier": 0.001,
+            "contract_quantity_step": 0.1,
+            "underlying_step_size": 0.0001,
+            "min_underlying_quantity": 0.0001,
             "symbol": "BTC-SWAP-USDT",
             "instrument_type": "USDT_PERPETUAL",
             "estimated_stop_loss": 10.0,
@@ -486,6 +627,10 @@ class PerformanceLifecycleTests(unittest.TestCase):
                 ["BID", "BID", "BID"],
             )
             self.assertEqual(
+                [item["quantity_underlying"] for item in saved["exit_quote_observations"]],
+                [0.0333, 0.0333, 0.0334],
+            )
+            self.assertEqual(
                 saved["final_exit_quote_observation"]["level"], "TP3"
             )
             self.assertTrue(all(
@@ -499,6 +644,52 @@ class PerformanceLifecycleTests(unittest.TestCase):
                 instrument_context=context,
             )
         self.assertEqual(len(self.engine.records[0]["exit_quote_observations"]), 3)
+
+    def test_tp1_then_stop_uses_exact_lot_valid_residual_quantity(self):
+        from unittest.mock import patch
+
+        self._configure_perpetual_position()
+        base_time = PerformanceEngine.timestamp_ms(self.record["created_at"])
+        first_candle = base_time + 300_000
+        second_candle = base_time + 600_000
+        interval_ms = 60_000
+
+        def quote_context(book_time):
+            return {
+                "data_source": "TOOBIT_PERPETUAL",
+                "contract_symbol": "BTC-SWAP-USDT",
+                "instrument_type": "USDT_PERPETUAL",
+                "contract_multiplier": 0.001,
+                "best_bid": 99.0,
+                "best_ask": 101.0,
+                "book_mid_price": 100.0,
+                "book_time": book_time,
+                "book_source": "TOOBIT_USDT_PERPETUAL_ORDER_BOOK",
+            }
+
+        first_quote_time = first_candle + interval_ms + 2_000
+        with patch("execution_cost_engine.time.time", return_value=first_quote_time / 1000):
+            self.engine.evaluate_open_signals(
+                "BTC/USD",
+                [{"time": first_candle, "open": 100, "high": 106, "low": 99}],
+                interval_ms=interval_ms,
+                instrument_context=quote_context(first_quote_time),
+            )
+
+        second_quote_time = second_candle + interval_ms + 2_000
+        with patch("execution_cost_engine.time.time", return_value=second_quote_time / 1000):
+            self.engine.evaluate_open_signals(
+                "BTC/USD",
+                [{"time": second_candle, "open": 100, "high": 103, "low": 94}],
+                interval_ms=interval_ms,
+                instrument_context=quote_context(second_quote_time),
+            )
+
+        observations = self.record["exit_quote_observations"]
+        self.assertEqual([item["level"] for item in observations], ["TP1", "STOP_LOSS"])
+        self.assertAlmostEqual(observations[0]["quantity_underlying"], 0.0333, places=10)
+        self.assertAlmostEqual(observations[1]["quantity_underlying"], 0.0667, places=10)
+        self.assertTrue(all(item["status"] == "QUOTE_OBSERVED" for item in observations))
 
     def test_review_required_ambiguous_candle_never_captures_exit_quote(self):
         self._configure_perpetual_position()
@@ -546,7 +737,7 @@ class PerformanceLifecycleTests(unittest.TestCase):
 
         second_events = self.engine.evaluate_open_signals(
             market="BTC/USD",
-            candles=[{"time": second_candle, "high": 103, "low": 94}],
+            candles=[{"time": second_candle, "open": 100, "high": 103, "low": 94}],
             interval_ms=300_000,
         )
         self.assertEqual(
@@ -592,7 +783,7 @@ class PerformanceLifecycleTests(unittest.TestCase):
 
         second_events = self.engine.evaluate_open_signals(
             market="BTC/USD",
-            candles=[{"time": second_candle, "high": 106, "low": 97}],
+            candles=[{"time": second_candle, "open": 100, "high": 106, "low": 97}],
             interval_ms=300_000,
         )
         self.assertEqual(

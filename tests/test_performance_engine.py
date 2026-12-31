@@ -1017,12 +1017,13 @@ class PerformanceEngineTests(unittest.TestCase):
                 )
                 self.assertEqual(updated["highest_target_hit"], 1)
 
-    def test_entry_overlap_stop_requires_review_then_resolves_stop_first(self):
+    def test_entry_overlap_stop_remains_quarantined_without_verified_post_entry_fill(self):
         cases = (
-            ("LONG", "register_long", 94.0, 106.0, 95.0),
-            ("SHORT", "register_short", 94.0, 106.0, 105.0),
+            ("LONG", "register_long", 94.0, 106.0),
+            ("SHORT", "register_short", 94.0, 106.0),
         )
-        for direction, register_name, low, high, stop in cases:
+        expected_review_count = 0
+        for direction, register_name, low, high in cases:
             with self.subTest(direction=direction):
                 signal_id = getattr(self, register_name)()
                 record = next(
@@ -1056,23 +1057,25 @@ class PerformanceEngineTests(unittest.TestCase):
                     )
                 )
 
-                # The next lifecycle pass applies the documented conservative
-                # stop-first resolution without reusing pre-entry candle prices.
+                # A later lifecycle pass must not fabricate a fill from a
+                # candle whose open predates the PAPER entry.
                 self.engine.evaluate_open_signals("BTC/USD", [], interval_ms=60_000)
                 updated = next(
                     item for item in self.engine.records if item["id"] == signal_id
                 )
-                self.assertEqual(updated["status"], "CLOSED")
-                self.assertEqual(updated["result"], "LOSS")
-                self.assertEqual(updated["exit_price"], stop)
+                self.assertEqual(updated["status"], "REVIEW_REQUIRED")
+                self.assertIsNone(updated.get("exit_price"))
+                self.assertIsNone(updated.get("result"))
                 self.assertEqual(
                     updated["evaluation_status"],
-                    "ENTRY_CANDLE_OVERLAP_CONSERVATIVE_STOP",
+                    "ENTRY_CANDLE_OVERLAP_UNVERIFIABLE",
                 )
+                expected_review_count += 1
                 self.assertEqual(
-                    updated["review_resolution"],
-                    "CONSERVATIVE_STOP_FIRST",
+                    self.engine.statistics()["review_required"],
+                    expected_review_count,
                 )
+
 
 
 if __name__ == "__main__":
