@@ -86,6 +86,7 @@ class PerformanceEngineTests(unittest.TestCase):
                 "low": 94.0,
             }],
             interval_ms=60_000,
+            require_entry_candle=True,
         )
 
         updated = next(
@@ -131,6 +132,7 @@ class PerformanceEngineTests(unittest.TestCase):
                 },
             ],
             interval_ms=60_000,
+            require_entry_candle=True,
         )
 
         updated = next(
