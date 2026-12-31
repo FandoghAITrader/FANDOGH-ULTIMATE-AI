@@ -26,7 +26,7 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
             "run_paper_backtest.py": "apply_historical_funding()\n",
             "funding_engine.py": "funding_included = False\n",
             "tests/test_walk_forward_backtest.py": "# test\n",
-            "scripts/audit_market_history_archive.py": "1h_90d 4h_90d\n",
+            "scripts/audit_market_history_archive.py": "1h_21d 4h_84d 1h_90d 4h_90d\n",
             "scripts/check_backtest_archive_readiness.py": "def evaluate_archive_readiness(): pass\n",
             "tests/test_backtest_archive_readiness.py": "# test\n",
             ".github/workflows/paper-walk-forward-backtest.yml": "check_backtest_archive_readiness.py\n",
@@ -103,7 +103,11 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
         self.assertFalse(report["safety"]["exchange_order_submission"])
         self.assertEqual(report["overall_status"], "NOT_PRODUCTION_READY")
         self.assertTrue(any(
-            "coverage audit is automated" in evidence
+            "21d/84d/90d coverage audit is automated" in evidence
+            for evidence in report["pillars"]["historical_validation"]["evidence"]
+        ))
+        self.assertFalse(any(
+            "16d/60d" in evidence
             for evidence in report["pillars"]["historical_validation"]["evidence"]
         ))
         self.assertTrue(any(
@@ -160,10 +164,10 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
             (root / "archive_integrity_report.json").write_text(
                 __import__("json").dumps({
                     "overall_status": "INTEGRITY_OK",
-                    "ready_targets": ["1h_16d"],
+                    "ready_targets": ["1h_21d"],
                     "all_targets_ready": False,
                     "targets": {
-                        "1h_16d": {"auxiliary_archive_ready": True},
+                        "1h_21d": {"auxiliary_archive_ready": True},
                         "1h_90d": {"auxiliary_archive_ready": False},
                     },
                     "feeds": [{
@@ -189,7 +193,7 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
             report = audit_repository(root)
 
         self.assertIn(
-            "1h_16d",
+            "1h_21d",
             report["runtime_evidence"]["market_history_archive"]["ready_targets"],
         )
         self.assertEqual(
