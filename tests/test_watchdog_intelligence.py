@@ -109,6 +109,7 @@ class WatchdogIntelligenceTests(unittest.TestCase):
             dict(valid, exchange_orders=True),
             {key: value for key, value in valid.items() if key != "changed_files"},
             dict(valid, changed_files=["../paper_watchdog.py"]),
+            dict(valid, changed_files=["paper" + chr(92) + "watchdog.py"]),
         ]
         for report in invalid_reports:
             with self.subTest(report=report):
