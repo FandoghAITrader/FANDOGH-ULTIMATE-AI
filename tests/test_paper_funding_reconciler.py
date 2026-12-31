@@ -109,6 +109,41 @@ class PaperFundingReconcilerTests(unittest.TestCase):
             saved["net_pnl_after_funding"],
             saved["net_pnl"],
         )
+        self.assertTrue(saved["costs"]["funding_included"])
+        self.assertAlmostEqual(
+            saved["costs"]["net_pnl"], saved["net_pnl_after_funding"]
+        )
+        self.assertIn("fees", saved["costs"])
+        self.assertIn("slippage_cost", saved["costs"])
+
+    @patch("paper_funding_reconciler.fetch_historical_mark_prices")
+    @patch("paper_funding_reconciler.fetch_historical_funding_rates")
+    def test_funding_only_result_is_not_published_as_net_costs(
+        self, fetch_funding, fetch_marks
+    ):
+        trade = copy.deepcopy(self.trade)
+        trade.pop("cost_model")
+        fetch_funding.return_value = {
+            "records": [{
+                "id": 7, "settle_time": self.settle_time,
+                "settle_rate": 0.001, "funding_type": 0,
+            }],
+            "pagination_complete": True,
+            "source": "TEST_SETTLED_FUNDING",
+        }
+        fetch_marks.return_value = {
+            "candles": [{"time": self.settle_time, "open": 2500.0}],
+            "source": "TEST_MARK_PRICE",
+        }
+        performance = FakePerformance([trade])
+        reconcile_closed_futures(
+            performance, now_ms=trade["exit_candle_time"] + 10_000_000
+        )
+        saved = performance.updates[0][1]
+        self.assertTrue(saved["funding_included"])
+        self.assertFalse(saved["funding_base_costs_available"])
+        self.assertIsNone(saved["net_pnl_after_funding"])
+        self.assertIsNone(saved["costs"])
 
     @patch("paper_funding_reconciler.fetch_historical_mark_prices")
     @patch("paper_funding_reconciler.fetch_historical_funding_rates")
