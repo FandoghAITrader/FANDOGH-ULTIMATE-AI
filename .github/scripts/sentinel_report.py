@@ -347,17 +347,25 @@ def build_collection_checks(runs, now=None):
 
 
 def build_incidents(checks):
-    """Create auditable incident records only for completed failed workflow checks.
+    """Create one auditable incident per failed Actions run.
 
-    Unknown and queued/in-progress checks remain health states, not incidents:
-    this avoids manufacturing failure incidents from missing or transient evidence.
+    When the same failed archive run appears in both the schedule-heartbeat
+    and collection-freshness views, prefer the collection record so its
+    quality-artifact evidence is retained without duplicate alerts.
     """
     incidents = []
-    for check in checks:
-        if not isinstance(check, dict) or check.get("status") != "failed":
+    seen_run_ids = set()
+    ordered_checks = sorted(
+        (check for check in checks if isinstance(check, dict)),
+        key=lambda check: 0 if "Collection" in str(check.get("name") or "") else 1,
+    )
+    for check in ordered_checks:
+        if check.get("status") != "failed":
             continue
         run_id = check.get("run_id")
         if not isinstance(run_id, int) or isinstance(run_id, bool) or run_id <= 0:
+            continue
+        if run_id in seen_run_ids:
             continue
         evidence_ref = check.get("evidence_ref")
         parsed_evidence = urlparse(evidence_ref) if isinstance(evidence_ref, str) else None
@@ -371,6 +379,7 @@ def build_incidents(checks):
             or parsed_evidence.path.rstrip("/") != expected_path
         ):
             continue
+        seen_run_ids.add(run_id)
         incidents.append({
             "component": str(check.get("name") or "unknown")[:160],
             "severity": str(check.get("severity") or "high")[:24],
@@ -380,7 +389,6 @@ def build_incidents(checks):
             "evidence_ref": evidence_ref[:1000],
         })
     return incidents
-
 
 def render_markdown(report):
     health = report["health"]
