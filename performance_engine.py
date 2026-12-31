@@ -1908,12 +1908,25 @@ class PerformanceEngine:
                     last_seen + gap_interval_ms
                     if last_seen >= 0
                     else (
-                        (created_ms // gap_interval_ms) * gap_interval_ms
+                        (
+                            self.timestamp_ms(record.get("entry_candle_time"))
+                            or (created_ms // gap_interval_ms) * gap_interval_ms
+                        )
                         if strict_initial_checkpoint else None
                     )
                 )
                 for candle_time, candle_open, high, low in parsed:
                     if candle_time <= last_seen:
+                        continue
+                    if (
+                        strict_initial_checkpoint
+                        and last_seen < 0
+                        and expected_next_candle_time is not None
+                        and candle_time < expected_next_candle_time
+                    ):
+                        # Ignore historical candles wholly before this
+                        # position's entry checkpoint; pre-entry gaps cannot
+                        # contaminate its lifecycle evidence.
                         continue
                     if (
                         expected_next_candle_time is not None
