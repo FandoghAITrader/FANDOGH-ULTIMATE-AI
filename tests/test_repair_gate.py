@@ -26,13 +26,16 @@ class RepairGateTests(unittest.TestCase):
             "keys/private_keys/live.jks", "../outside.py", "C:\\Windows\\system32",
             ".github/scripts/repair_gate.py", ".github/scripts/repair_lifecycle.py",
             ".github/scripts/execution_watchdog.py", ".github/scripts/sentinel_report.py",
+            ".github/scripts/new_trusted_helper.py",
             ".github/workflows/pr-security-gate.yml", ".github/workflows/repair-lifecycle.yml",
             ".github/workflows/full_project_tests.yml", ".github/workflows/regression.yml",
             ".github/workflows/dependency_security_audit.yml", ".github/workflows/run.yml",
             ".github/workflows/execution-watchdog.yml", ".github/workflows/paper_watchdog.yml",
             ".github/workflows/archive-toobit-history.yml", ".github/workflows/archive-toobit-orderbook.yml",
             ".github/workflows/toobit-archive-integrity-audit.yml", ".github/workflows/sentinel-x.yml",
-            ".github/workflows/sentinel-failure-handoff-e2e.yml", "paper_watchdog.py",
+            ".github/workflows/sentinel-failure-handoff-e2e.yml",
+            ".github/workflows/new-unreviewed-workflow.yml",
+            "state_store.py", "durable_notification_dispatch.py", "paper_watchdog.py",
             "tests/test_repair_gate.py",
         ):
             with self.subTest(path=path):
@@ -119,13 +122,16 @@ class RepairGateTests(unittest.TestCase):
         self.assertEqual(diff, "+ safe change\n")
         self.assertEqual(summary, "")
         self.assertIn("100644", raw)
-        self.assertEqual(git.call_args_list[0], call("fetch", "--no-tags", "origin", "main"))
+        self.assertEqual(
+            git.call_args_list[0],
+            call("fetch", "--no-tags", "--depth=100", "origin", "main"),
+        )
         self.assertEqual(
             git.call_args_list[1],
-            call("fetch", "--no-tags", "origin",
-                 "+refs/pull/123/head:refs/remotes/origin/pr/123"),
+            call("fetch", "--no-tags", "--depth=100", "origin", head),
         )
-        self.assertIn("--no-renames", git.call_args_list[3].args)
+        self.assertEqual(git.call_args_list[2], call("rev-parse", "FETCH_HEAD"))
+        self.assertIn("--no-renames", git.call_args_list[4].args)
 
     def test_collect_candidate_fails_closed_on_head_race_or_invalid_pr(self):
         with self.assertRaises(ValueError):
