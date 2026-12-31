@@ -116,7 +116,7 @@ def recover_lifecycle_candle_history(
         if (
             not isinstance(record, dict)
             or record.get("market") != market
-            or record.get("status") not in ("OPEN", "PARTIAL")
+            or record.get("status") != "OPEN"
         ):
             continue
 
