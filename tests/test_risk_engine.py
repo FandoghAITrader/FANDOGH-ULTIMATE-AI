@@ -1,4 +1,5 @@
 import unittest
+from decimal import Decimal
 
 from risk_engine import RiskEngine
 
