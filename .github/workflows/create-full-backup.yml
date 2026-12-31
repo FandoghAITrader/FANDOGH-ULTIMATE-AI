@@ -36,7 +36,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout current source
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 1
           persist-credentials: false
@@ -92,7 +92,7 @@ jobs:
 
       - name: Upload redacted current-source findings
         if: always() && hashFiles('gitleaks-current-report.json') != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: gitleaks-current-source-findings-${{ github.run_id }}
           path: gitleaks-current-report.json
@@ -110,7 +110,7 @@ jobs:
           sha256sum --check SHA256SUMS.txt
 
       - name: Upload sanitized source backup
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: FANDOGH_ULTIMATE_AI_SOURCE_BACKUP_${{ github.run_id }}
           path: backup/
@@ -130,13 +130,13 @@ jobs:
     timeout-minutes: 120
     steps:
       - name: Checkout complete Git history
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
 
       - name: Checkout encrypted PAPER state
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: paper-state
           path: paper-state
@@ -191,7 +191,7 @@ jobs:
 
       - name: Upload redacted full-history findings
         if: always() && hashFiles('gitleaks-history-report.json') != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: gitleaks-full-history-findings-${{ github.run_id }}
           path: gitleaks-history-report.json
@@ -200,7 +200,7 @@ jobs:
 
       - name: Upload redacted decrypted PAPER-state findings
         if: always() && hashFiles('gitleaks-decrypted-paper-state-report.json') != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: gitleaks-decrypted-paper-state-findings-${{ github.run_id }}
           path: gitleaks-decrypted-paper-state-report.json
@@ -231,7 +231,7 @@ jobs:
           sha256sum --check SHA256SUMS.txt
 
       - name: Upload verified full-history backup
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: FANDOGH_ULTIMATE_AI_FULL_HISTORY_BACKUP_${{ github.run_id }}
           path: history-backup/
