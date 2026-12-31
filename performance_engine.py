@@ -1904,6 +1904,57 @@ class PerformanceEngine:
                         )
                     ]
 
+                    stop_gap_at_open = (
+                        candle_open is not None
+                        and (
+                            candle_open <= stop if direction == "LONG"
+                            else candle_open >= stop
+                        )
+                    )
+                    if stop_gap_at_open:
+                        stop_fill_price = float(candle_open)
+                        result = "MIXED" if highest > 0 else "LOSS"
+                        gap_filled = not math.isclose(
+                            stop_fill_price, float(stop),
+                            rel_tol=1e-12, abs_tol=1e-12,
+                        )
+                        record.update({
+                            "status": "CLOSED",
+                            "result": result,
+                            "exit_price": stop_fill_price,
+                            "closed_at": self.now(),
+                            "evaluation_status": "STOP_LOSS_TOUCHED",
+                            "stop_gap_filled": gap_filled,
+                            "trigger_stop_price": float(stop),
+                            "last_evaluated_candle_time": candle_time,
+                            "exit_candle_time": candle_time,
+                            "candle_interval_ms": int(interval_ms),
+                            "exit_fill_model": "STOP_FIRST_GAP_AWARE_OHLC",
+                        })
+                        events.append({
+                            "id": record["id"],
+                            "market": market,
+                            "event": result,
+                            "level": "STOP_LOSS",
+                            "highest_target_hit": highest,
+                            "price": stop_fill_price,
+                            "trigger_price": float(stop),
+                            "gap_fill": gap_filled,
+                            "candle_time": candle_time,
+                        })
+                        exit_quantities = exit_quantities_for_record(record)
+                        remaining_quantity = (
+                            sum(exit_quantities[highest:])
+                            if exit_quantities is not None else None
+                        )
+                        if remaining_quantity is not None and remaining_quantity > 0:
+                            capture_exit_quote(
+                                record, "STOP_LOSS", candle_time,
+                                stop_fill_price, remaining_quantity, final=True,
+                            )
+                        changed = True
+                        break
+
                     if stop_hit and hit_targets:
                         record.update({
                             "status": "REVIEW_REQUIRED",
