@@ -15,13 +15,6 @@ from ultimate_ai import UltimateAI
 
 
 logger = logging.getLogger("FANDOGH_DURABLE_DISPATCH")
-STATE_FILES = (
-    "performance.json.enc",
-    "report_state.json.enc",
-    "opportunities.json.enc",
-)
-
-
 def publish_encrypted_state(message):
     """Encrypt and publish the latest snapshot before any Telegram network I/O."""
     encrypt_state(".paper-state")
