@@ -10,7 +10,97 @@ from run_cycle import (
     perpetual_market_result_error,
     assess_global_crisis_context,
     assess_and_attach_environment_contexts,
+    recover_lifecycle_candle_history,
 )
+
+
+class LifecycleHistoryRecoveryTests(unittest.TestCase):
+    def make_bot(self, checkpoint, status="OPEN", created_at=None):
+        bot = Mock()
+        record = {
+            "market": "BTC/USD",
+            "status": status,
+            "last_evaluated_candle_time": checkpoint,
+            "created_at": created_at or "2027-01-01T00:00:30+00:00",
+        }
+        bot.performance.records_snapshot.return_value = [record]
+        bot.normalize_candles.side_effect = lambda rows: rows
+        return bot
+
+    def test_missing_one_minute_history_is_backfilled_and_verified(self):
+        checkpoint = 1_800_000_000_000
+        current = [
+            {"time": checkpoint + 120_000, "open": 102, "high": 103, "low": 101},
+            {"time": checkpoint + 180_000, "open": 103, "high": 104, "low": 102},
+        ]
+        recovered = [
+            {"time": checkpoint + 60_000, "open": 101, "high": 102, "low": 100},
+            *current,
+        ]
+        bot = self.make_bot(checkpoint)
+        fetcher = Mock(return_value=recovered)
+
+        result = recover_lifecycle_candle_history(
+            bot, "BTC/USD", current, history_fetcher=fetcher
+        )
+
+        fetcher.assert_called_once_with(
+            "BTC/USD",
+            "1m",
+            checkpoint + 60_000,
+            checkpoint + 240_000,
+            limit=1000,
+            max_pages=10,
+        )
+        self.assertEqual(result, recovered)
+
+    def test_contiguous_lifecycle_history_does_not_make_network_request(self):
+        checkpoint = 1_800_000_000_000
+        current = [
+            {"time": checkpoint + 60_000, "open": 100, "high": 101, "low": 99},
+            {"time": checkpoint + 120_000, "open": 101, "high": 102, "low": 100},
+        ]
+        bot = self.make_bot(checkpoint)
+        fetcher = Mock()
+
+        result = recover_lifecycle_candle_history(
+            bot, "BTC/USD", current, history_fetcher=fetcher
+        )
+
+        self.assertIs(result, current)
+        fetcher.assert_not_called()
+
+    def test_incomplete_backfill_returns_original_feed_for_gap_quarantine(self):
+        checkpoint = 1_800_000_000_000
+        current = [
+            {"time": checkpoint + 120_000, "open": 102, "high": 103, "low": 101},
+            {"time": checkpoint + 180_000, "open": 103, "high": 104, "low": 102},
+        ]
+        incomplete = current[:]
+        bot = self.make_bot(checkpoint)
+        fetcher = Mock(return_value=incomplete)
+
+        result = recover_lifecycle_candle_history(
+            bot, "BTC/USD", current, history_fetcher=fetcher
+        )
+
+        self.assertIs(result, current)
+        fetcher.assert_called_once()
+
+    def test_review_required_records_are_never_reopened_by_backfill(self):
+        checkpoint = 1_800_000_000_000
+        current = [
+            {"time": checkpoint + 120_000, "open": 102, "high": 103, "low": 101},
+        ]
+        bot = self.make_bot(checkpoint, status="REVIEW_REQUIRED")
+        fetcher = Mock()
+
+        result = recover_lifecycle_candle_history(
+            bot, "BTC/USD", current, history_fetcher=fetcher
+        )
+
+        self.assertIs(result, current)
+        fetcher.assert_not_called()
 
 
 class PerformancePersistenceSafetyTests(unittest.TestCase):
