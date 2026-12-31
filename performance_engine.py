@@ -1547,7 +1547,7 @@ class PerformanceEngine:
     @_synchronized
     def evaluate_open_signals(
         self, market, candles, interval_ms=300000, timeframe=None,
-        instrument_context=None,
+        instrument_context=None, strict_initial_checkpoint=False,
     ):
         if not isinstance(market, str) or not market.strip():
             raise ValueError("Invalid market")
@@ -1570,6 +1570,8 @@ class PerformanceEngine:
 
         if instrument_context is not None and not isinstance(instrument_context, dict):
             raise ValueError("Instrument context must be a dictionary")
+        if not isinstance(strict_initial_checkpoint, bool):
+            raise ValueError("strict_initial_checkpoint must be a boolean")
 
         expected_symbols = {
             "BTC/USD": "BTC-SWAP-USDT",
@@ -1903,10 +1905,28 @@ class PerformanceEngine:
 
                 gap_interval_ms = effective_interval_ms
                 expected_next_candle_time = (
-                    last_seen + gap_interval_ms if last_seen >= 0 else None
+                    last_seen + gap_interval_ms
+                    if last_seen >= 0
+                    else (
+                        (
+                            self.timestamp_ms(record.get("entry_candle_time"))
+                            or (created_ms // gap_interval_ms) * gap_interval_ms
+                        )
+                        if strict_initial_checkpoint else None
+                    )
                 )
                 for candle_time, candle_open, high, low in parsed:
                     if candle_time <= last_seen:
+                        continue
+                    if (
+                        strict_initial_checkpoint
+                        and last_seen < 0
+                        and expected_next_candle_time is not None
+                        and candle_time < expected_next_candle_time
+                    ):
+                        # Ignore historical candles wholly before this
+                        # position's entry checkpoint; pre-entry gaps cannot
+                        # contaminate its lifecycle evidence.
                         continue
                     if (
                         expected_next_candle_time is not None

@@ -7,7 +7,11 @@ import tempfile
 from datetime import datetime, timezone
 
 from ultimate_ai import UltimateAI, fetch_market_data
-from market_data import INTERVALS, TIMEFRAME_MAX_AGE_MINUTES
+from market_data import (
+    INTERVALS,
+    TIMEFRAME_MAX_AGE_MINUTES,
+    fetch_historical_toobit,
+)
 from indicators import TechnicalIndicators
 from opportunity_engine import OpportunityEngine
 from paper_report import PaperPerformanceReporter
@@ -19,6 +23,213 @@ from instrument_review_diagnostics import audit_instrument_consistency
 logger = logging.getLogger("FANDOGH_CYCLE")
 
 STATE_FILE = "report_state.json"
+
+LIFECYCLE_CANDLE_INTERVAL_MS = INTERVALS["1m"]
+MAX_LIFECYCLE_BACKFILL_CANDLES = 10_000
+
+
+def _lifecycle_timestamp_ms(value):
+    """Parse a persisted PAPER lifecycle timestamp without guessing units."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        if not math.isfinite(float(value)) or float(value) <= 0:
+            return None
+        timestamp = int(value)
+        return timestamp * 1000 if timestamp < 100_000_000_000 else timestamp
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError, OverflowError):
+        numeric = None
+    if numeric is not None:
+        if not math.isfinite(numeric) or numeric <= 0:
+            return None
+        timestamp = int(numeric)
+        return timestamp * 1000 if timestamp < 100_000_000_000 else timestamp
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    timestamp = int(parsed.timestamp() * 1000)
+    return timestamp if timestamp > 0 else None
+
+
+def recover_lifecycle_candle_history(
+    market, candles, performance, fetcher=None
+):
+    """Return a fully verified 1m Futures history for every active PAPER position.
+
+    If the live window omits any required candle, fetch the complete bounded
+    interval from Toobit. A failed or partial backfill is discarded so the
+    performance engine can quarantine the original gap without guessing.
+    """
+    if hasattr(candles, "to_dict"):
+        current = candles.to_dict("records")
+    elif isinstance(candles, (list, tuple)):
+        current = list(candles)
+    else:
+        return []
+
+    if not current:
+        return current
+
+    interval_ms = LIFECYCLE_CANDLE_INTERVAL_MS
+    current_times = []
+    for candle in current:
+        if not isinstance(candle, dict):
+            return current
+        stamp = _lifecycle_timestamp_ms(
+            candle.get("time", candle.get("timestamp"))
+        )
+        if stamp is None or stamp % interval_ms:
+            return current
+        current_times.append(stamp)
+
+    current_times = sorted(set(current_times))
+    if not current_times:
+        return current
+
+    snapshot_method = getattr(performance, "records_snapshot", None)
+    try:
+        records = (
+            snapshot_method()
+            if callable(snapshot_method)
+            else getattr(performance, "records", [])
+        )
+    except Exception:
+        logger.exception(
+            "%s: unable to inspect open PAPER checkpoints; "
+            "lifecycle backfill skipped",
+            market,
+        )
+        return current
+
+    if not isinstance(records, (list, tuple)):
+        return current
+
+    required_starts = []
+    for record in records:
+        if (
+            not isinstance(record, dict)
+            or record.get("market") != market
+            or record.get("status") not in ("OPEN", "PARTIAL")
+        ):
+            continue
+
+        checkpoint_ms = _lifecycle_timestamp_ms(
+            record.get("last_evaluated_candle_time")
+        )
+        if checkpoint_ms is not None:
+            expected_start = checkpoint_ms + interval_ms
+        else:
+            entry_ms = _lifecycle_timestamp_ms(record.get("entry_candle_time"))
+            if entry_ms is not None:
+                expected_start = entry_ms
+            else:
+                created_ms = _lifecycle_timestamp_ms(record.get("created_at"))
+                if created_ms is None:
+                    continue
+                # Include the candle containing entry so the engine can apply
+                # its explicit entry-candle overlap policy.
+                expected_start = (created_ms // interval_ms) * interval_ms
+
+        if expected_start <= current_times[-1]:
+            required_starts.append(expected_start)
+
+    if not required_starts:
+        return current
+
+    start_time_ms = min(required_starts)
+    end_time_ms = current_times[-1] + interval_ms
+    if (
+        start_time_ms <= 0
+        or end_time_ms <= start_time_ms
+        or start_time_ms % interval_ms
+        or end_time_ms % interval_ms
+    ):
+        logger.warning(
+            "%s: lifecycle backfill bounds are invalid or off-grid; "
+            "leaving conservative gap handling to the performance engine",
+            market,
+        )
+        return current
+
+    expected_count = (end_time_ms - start_time_ms) // interval_ms
+    if expected_count <= 0 or expected_count > MAX_LIFECYCLE_BACKFILL_CANDLES:
+        logger.warning(
+            "%s: lifecycle history requires %s candles, above bounded "
+            "recovery limit %s; position remains subject to gap review",
+            market, expected_count, MAX_LIFECYCLE_BACKFILL_CANDLES,
+        )
+        return current
+
+    expected_times = list(range(start_time_ms, end_time_ms, interval_ms))
+    current_relevant_times = [
+        stamp for stamp in current_times
+        if start_time_ms <= stamp < end_time_ms
+    ]
+    if current_relevant_times == expected_times:
+        return current
+
+    historical_fetcher = fetcher or fetch_historical_toobit
+    max_pages = max(1, math.ceil(expected_count / 1000))
+    try:
+        historical = historical_fetcher(
+            market,
+            "1m",
+            start_time_ms,
+            end_time_ms,
+            limit=1000,
+            max_pages=max_pages,
+        )
+    except Exception:
+        logger.exception(
+            "%s: Toobit 1m lifecycle backfill failed; "
+            "no partial history will be evaluated",
+            market,
+        )
+        return current
+
+    if hasattr(historical, "to_dict"):
+        backfill = historical.to_dict("records")
+    elif isinstance(historical, (list, tuple)):
+        backfill = list(historical)
+    else:
+        logger.error(
+            "%s: Toobit lifecycle backfill returned an invalid collection",
+            market,
+        )
+        return current
+
+    actual_times = []
+    for candle in backfill:
+        if not isinstance(candle, dict):
+            return current
+        stamp = _lifecycle_timestamp_ms(
+            candle.get("time", candle.get("timestamp"))
+        )
+        if stamp is None:
+            return current
+        actual_times.append(stamp)
+
+    if actual_times != expected_times:
+        logger.error(
+            "%s: Toobit lifecycle backfill is incomplete, duplicated, or "
+            "unordered (expected %s candles, received %s); refusing recovery",
+            market, len(expected_times), len(actual_times),
+        )
+        return current
+
+    logger.info(
+        "%s: recovered and verified %s contiguous Toobit 1m Futures "
+        "lifecycle candles",
+        market, len(backfill),
+    )
+    return backfill
 
 
 def load_report_state():
@@ -2111,6 +2322,10 @@ def run_cycle():
                 if isinstance(raw_lifecycle_candles, (list, tuple)) and raw_lifecycle_candles:
                     try:
                         lifecycle_candles = bot.normalize_candles(raw_lifecycle_candles)
+                        lifecycle_candles = recover_lifecycle_candle_history(
+                            market, lifecycle_candles, bot.performance
+                        )
+                        lifecycle_candles = bot.normalize_candles(lifecycle_candles)
                         for lifecycle_timeframe in ("15m", "1h", "4h"):
                             bot.evaluate_market_performance(
                                 market,
@@ -2118,6 +2333,7 @@ def run_cycle():
                                 timeframe=lifecycle_timeframe,
                                 instrument_context=instrument_context,
                                 interval_ms=INTERVALS["1m"],
+                                strict_initial_checkpoint=True,
                             )
                         lifecycle_1m_available = True
                     except Exception:
