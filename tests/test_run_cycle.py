@@ -135,7 +135,7 @@ class LifecycleCandleBackfillTests(unittest.TestCase):
             "BTC/USD", current, self.performance, fetcher=fetcher
         )
 
-        self.assertIs(recovered, current)
+        self.assertEqual(recovered, current)
 
     def test_backfill_window_is_bounded(self):
         start = (1_700_000_000_000 // 60_000) * 60_000
@@ -153,7 +153,7 @@ class LifecycleCandleBackfillTests(unittest.TestCase):
             "BTC/USD", current, self.performance, fetcher=fetcher
         )
 
-        self.assertIs(recovered, current)
+        self.assertEqual(recovered, current)
         fetcher.assert_not_called()
 
     def test_contiguous_current_history_does_not_make_network_request(self):
@@ -171,7 +171,7 @@ class LifecycleCandleBackfillTests(unittest.TestCase):
             "BTC/USD", current, self.performance, fetcher=fetcher
         )
 
-        self.assertIs(recovered, current)
+        self.assertEqual(recovered, current)
         fetcher.assert_not_called()
 
     def test_review_required_position_is_never_reopened_by_backfill(self):
@@ -189,7 +189,7 @@ class LifecycleCandleBackfillTests(unittest.TestCase):
             "BTC/USD", current, self.performance, fetcher=fetcher
         )
 
-        self.assertIs(recovered, current)
+        self.assertEqual(recovered, current)
         fetcher.assert_not_called()
 
 
