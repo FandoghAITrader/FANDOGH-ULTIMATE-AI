@@ -24,8 +24,15 @@ class RepairGateTests(unittest.TestCase):
             ".env.local", "config/api_key.json", ".ssh/id_rsa", ".aws/credentials",
             "keys/private_keys/live.jks", "../outside.py", "C:\\Windows\\system32",
             ".github/scripts/repair_gate.py", ".github/scripts/repair_lifecycle.py",
+            ".github/scripts/execution_watchdog.py", ".github/scripts/sentinel_report.py",
             ".github/workflows/pr-security-gate.yml", ".github/workflows/repair-lifecycle.yml",
-            ".github/workflows/full_project_tests.yml", "tests/test_repair_gate.py",
+            ".github/workflows/full_project_tests.yml", ".github/workflows/regression.yml",
+            ".github/workflows/dependency_security_audit.yml", ".github/workflows/run.yml",
+            ".github/workflows/execution-watchdog.yml", ".github/workflows/paper_watchdog.yml",
+            ".github/workflows/archive-toobit-history.yml", ".github/workflows/archive-toobit-orderbook.yml",
+            ".github/workflows/toobit-archive-integrity-audit.yml", ".github/workflows/sentinel-x.yml",
+            ".github/workflows/sentinel-failure-handoff-e2e.yml", "paper_watchdog.py",
+            "tests/test_repair_gate.py",
         ):
             with self.subTest(path=path):
                 report = inspect_candidate([path], "+ safe\n")
