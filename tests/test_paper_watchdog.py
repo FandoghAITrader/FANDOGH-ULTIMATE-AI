@@ -160,6 +160,45 @@ class PaperWatchdogTests(unittest.TestCase):
         self.assertEqual(result["max_cadence_gap_minutes"], 30.0)
         self.assertIn("cadence", result["alert_key"])
 
+    def test_same_cadence_gap_keeps_one_alert_identity_across_reminder_buckets(self):
+        runs = [
+            {"id": 20, "event": "schedule", "status": "completed",
+             "conclusion": "success",
+             "created_at": (self.now - timedelta(minutes=100)).isoformat()},
+            {"id": 21, "event": "schedule", "status": "completed",
+             "conclusion": "success",
+             "created_at": (self.now - timedelta(minutes=60)).isoformat()},
+        ]
+        first = evaluate_schedule_health(runs, now=self.now)
+        later = evaluate_schedule_health(
+            runs, now=self.now + timedelta(minutes=30)
+        )
+        self.assertTrue(first["stale"])
+        self.assertTrue(later["stale"])
+        self.assertEqual(first["reason"], "missed scheduled-run interval")
+        self.assertEqual(first["alert_key"], later["alert_key"])
+
+    def test_different_cadence_gap_has_a_different_alert_identity(self):
+        runs_a = [
+            {"id": 30, "event": "schedule", "status": "completed",
+             "conclusion": "success",
+             "created_at": (self.now - timedelta(minutes=100)).isoformat()},
+            {"id": 31, "event": "schedule", "status": "completed",
+             "conclusion": "success",
+             "created_at": (self.now - timedelta(minutes=60)).isoformat()},
+        ]
+        runs_b = [
+            {"id": 32, "event": "schedule", "status": "completed",
+             "conclusion": "success",
+             "created_at": (self.now - timedelta(minutes=90)).isoformat()},
+            {"id": 33, "event": "schedule", "status": "completed",
+             "conclusion": "success",
+             "created_at": (self.now - timedelta(minutes=50)).isoformat()},
+        ]
+        first = evaluate_schedule_health(runs_a, now=self.now)
+        second = evaluate_schedule_health(runs_b, now=self.now)
+        self.assertNotEqual(first["alert_key"], second["alert_key"])
+
     def test_schedule_gap_crossing_six_hour_window_boundary_is_detected(self):
         runs = [{
             "id": 1, "event": "schedule", "status": "completed",
