@@ -1,5 +1,7 @@
 import unittest
 from datetime import datetime, timezone
+
+import pandas as pd
 from unittest.mock import Mock
 
 from run_cycle import (
@@ -85,7 +87,7 @@ class LifecycleCandleBackfillTests(unittest.TestCase):
             self.candle(start + 60_000),
             self.candle(latest),
         ]
-        fetcher = Mock(return_value=full_history)
+        fetcher = Mock(return_value=pd.DataFrame(full_history))
 
         current = self.prefix(start) + [self.candle(latest)]
         recovered = recover_lifecycle_candle_history(
