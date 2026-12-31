@@ -4,6 +4,7 @@ Classifications are deterministic heuristics, never probabilities or trading sig
 Ambiguous or weak evidence stays low-confidence and cannot authorize a repair proposal.
 This module never executes remediation.
 """
+import json
 from datetime import datetime, timedelta, timezone
 
 FAILED_CONCLUSIONS = {"failure", "timed_out", "action_required"}
