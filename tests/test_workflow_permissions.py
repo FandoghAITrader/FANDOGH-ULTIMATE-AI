@@ -121,6 +121,21 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
             for job in jobs:
                 self.assertIn(f"{job}:\n    needs: require-main", content, f"{filename}:{job}")
 
+    def test_full_backup_contains_a_verified_paper_state_history_bundle(self):
+        content = (
+            Path(__file__).resolve().parents[1]
+            / ".github"
+            / "workflows"
+            / "create-full-backup.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn('git -C "$GITHUB_WORKSPACE/paper-state" bundle create', content)
+        self.assertIn('bundle verify', content)
+        self.assertIn('git clone --mirror', content)
+        self.assertIn('fsck --full', content)
+        self.assertIn('FANDOGH_PAPER_STATE_HISTORY.bundle', content)
+        self.assertIn('PAPER_STATE_BUNDLE_REFS.txt', content)
+        self.assertIn('retention-days: 90', content)
+
     def test_failure_triage_scopes_issue_write_to_main_gated_job(self):
         content = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "failure-triage.yml").read_text(encoding="utf-8")
         self.assertIn("require-main:", content)
