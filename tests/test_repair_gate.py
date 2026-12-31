@@ -171,6 +171,7 @@ class RepairGateTests(unittest.TestCase):
         payload = json.loads(request.data.decode("utf-8"))
         self.assertEqual(payload["conclusion"], "failure")
         self.assertEqual(payload["external_id"], external_id)
+        self.assertNotIn("head_sha", payload)
 
     def test_publish_check_run_creates_new_check_when_none_exists(self):
         class Response:
@@ -210,7 +211,7 @@ class RepairGateTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         workflow = (root / ".github" / "workflows" / "pr-security-gate.yml").read_text(encoding="utf-8")
         self.assertIn("workflow_run:", workflow)
-        self.assertIn('workflows: ["Full Project Test Suite"]', workflow)
+        self.assertIn('workflows: ["Full Project Test Suite", "FANDOGH regression tests"]', workflow)
         self.assertIn("permissions:\n  checks: write\n  contents: read", workflow)
         self.assertIn("ref: main", workflow)
         self.assertIn("persist-credentials: false", workflow)
