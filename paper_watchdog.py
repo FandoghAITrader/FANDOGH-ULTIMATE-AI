@@ -1,8 +1,8 @@
-"""Read-only monitor for delayed GitHub Actions PAPER cycles.
+"""Monitor delayed GitHub Actions PAPER cycles and request guarded recovery.
 
-The GitHub scheduler is best-effort; this watchdog alerts when the last
-successful scheduled analysis is older than the configured safety window.
-It never reads or writes trading state and never places orders.
+The GitHub scheduler is best-effort; this watchdog requests the dedicated
+execution watchdog when scheduled workflows are stale. It never reads or writes
+trading state, dispatches market collectors directly, or places orders.
 """
 import json
 import math
