@@ -109,19 +109,26 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
         self.assertIn("exit 1", publisher_step)
         self.assertIn('[ -n "$STATE_REF" ]', publisher_step)
 
-    def test_scheduled_analysis_runs_all_preflight_tests_before_state_restore(self):
+    def test_scheduled_analysis_keeps_full_test_suites_out_of_the_hot_path(self):
         commands = (
             'python -m unittest discover -s tests -v',
             'python -m unittest discover -s tests/tests -p "test*.py" -v',
             'python -m unittest discover -s tests/test_system_integration.py/tests -p "test*.py" -v',
             'python -m unittest discover -s tests -p "system_integration_test.py" -v',
         )
-        restore_index = self.workflow.index("name: Restore encrypted state")
-        cycle_index = self.workflow.index("name: Run FANDOGH paper analysis cycle")
         for command in commands:
-            self.assertIn(command, self.analysis)
-            self.assertLess(self.analysis.index(command), restore_index)
-            self.assertLess(self.analysis.index(command), cycle_index)
+            self.assertNotIn(command, self.analysis)
+        self.assertIn("cache: pip", self.analysis)
+        self.assertIn("pip install -r requirements.txt", self.analysis)
+        self.assertNotIn("upgrade pip", self.analysis)
+        self.assertIn("cache: pip", self.delivery)
+        self.assertIn("pip install -r requirements.txt", self.delivery)
+        self.assertNotIn("upgrade pip", self.delivery)
+
+    def test_full_suite_runs_when_the_scheduled_scan_workflow_changes(self):
+        self.assertIn('".github/workflows/run.yml"', self.full_suite)
+        self.assertIn('pull_request:', self.full_suite)
+        self.assertIn('python -m unittest discover -s tests -v', self.full_suite)
 
     def test_regression_and_full_suite_discover_both_integration_test_sets(self):
         nested = 'python -m unittest discover -s tests/test_system_integration.py/tests -p "test*.py" -v'
