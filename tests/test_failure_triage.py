@@ -91,7 +91,7 @@ class FailureTriageTests(unittest.TestCase):
     @patch.object(failure_triage, "api_request", side_effect=[None, {}])
     def test_triage_handles_malformed_top_level_api_payloads(self, api):
         result = failure_triage.triage_failures("owner/repo", "token", now=self.now)
-        self.assertEqual(result, {"selected": 0, "created": [], "already_reported": []})
+        self.assertEqual(result, {"selected": 0, "created": [], "already_reported": [], "policy_blocks": []})
         self.assertEqual(api.call_count, 2)
 
     @patch.object(failure_triage, "api_request")
@@ -380,6 +380,70 @@ class FailureTriageTests(unittest.TestCase):
         self.assertEqual(result["created"][0]["diagnosis"]["confidence"], "medium")
         log_fetch.assert_called_once()
         self.assertEqual(api.call_count, 4)
+
+
+    def test_security_review_block_requires_complete_trusted_report(self):
+        run = {
+            "name": "FANDOGH Pull Request Security Gate",
+            "event": "workflow_run", "head_branch": "main",
+            "status": "completed", "conclusion": "failure",
+        }
+        report = {
+            "status": "blocked", "base_ref": "main",
+            "changed_files": [".github/scripts/execution_watchdog.py"],
+            "reasons": ["manual_security_review_required:.github/scripts/execution_watchdog.py"],
+            "diff_sha256": "a" * 64, "automatic_merge": False,
+            "paper_only": True, "exchange_orders": False,
+        }
+        log = "trusted gate report " + __import__("json").dumps(report)
+        self.assertEqual(failure_triage.is_expected_security_review_block(run, log), report)
+        invalid = [
+            dict(report, automatic_merge=True),
+            dict(report, paper_only=False),
+            dict(report, exchange_orders=True),
+            dict(report, base_ref="feature"),
+            dict(report, changed_files=["../unsafe.py"]),
+            dict(report, reasons=["manual_security_review_required:other.py"]),
+            dict(report, reasons=["manual_security_review_required:.github/scripts/execution_watchdog.py", "unsafe_marker"]),
+            dict(report, diff_sha256="z" * 64),
+        ]
+        for item in invalid:
+            with self.subTest(item=item):
+                self.assertIsNone(failure_triage.is_expected_security_review_block(
+                    run, "report " + __import__("json").dumps(item)
+                ))
+        self.assertIsNone(failure_triage.is_expected_security_review_block(
+            dict(run, name="Unrelated workflow"), log
+        ))
+
+    @patch.object(failure_triage, "api_request")
+    def test_verified_security_policy_block_does_not_create_operational_issue(self, api):
+        run = {
+            "id": 9021, "name": "FANDOGH Pull Request Security Gate",
+            "event": "workflow_run", "head_branch": "main",
+            "status": "completed", "conclusion": "failure",
+            "created_at": (self.now - timedelta(minutes=1)).isoformat(),
+        }
+        report = {
+            "status": "blocked", "base_ref": "main",
+            "changed_files": [".github/scripts/execution_watchdog.py"],
+            "reasons": ["manual_security_review_required:.github/scripts/execution_watchdog.py"],
+            "diff_sha256": "b" * 64, "automatic_merge": False,
+            "paper_only": True, "exchange_orders": False,
+        }
+        api.side_effect = [
+            {"workflow_runs": [run]}, [],
+            {"jobs": [{"id": 22, "name": "inspect", "conclusion": "failure",
+                       "steps": [{"name": "Inspect PR diff", "conclusion": "failure"}]}]},
+        ]
+        with patch.object(failure_triage, "fetch_failed_job_log_excerpt",
+                          return_value="gate report " + __import__("json").dumps(report)):
+            result = failure_triage.triage_failures("owner/repo", "token", now=self.now)
+        self.assertEqual(result["created"], [])
+        self.assertEqual(result["policy_blocks"], [
+            {"run_id": 9021, "diff_sha256": "b" * 64}
+        ])
+        self.assertEqual(api.call_count, 3)
 
     @patch.object(failure_triage, "api_request")
     def test_existing_issue_is_not_duplicated(self, api):
