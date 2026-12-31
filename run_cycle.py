@@ -2280,6 +2280,9 @@ def run_cycle():
                 if isinstance(raw_lifecycle_candles, (list, tuple)) and raw_lifecycle_candles:
                     try:
                         lifecycle_candles = bot.normalize_candles(raw_lifecycle_candles)
+                        lifecycle_candles = recover_lifecycle_candle_history(
+                            bot, market, lifecycle_candles
+                        )
                         for lifecycle_timeframe in ("15m", "1h", "4h"):
                             bot.evaluate_market_performance(
                                 market,
