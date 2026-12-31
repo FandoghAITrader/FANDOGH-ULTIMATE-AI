@@ -95,7 +95,7 @@ class RepairGateTests(unittest.TestCase):
         self.assertEqual(
             git.call_args_list[1],
             call("fetch", "--no-tags", "origin",
-                 "refs/pull/123/head:refs/remotes/origin/pr/123"),
+                 "+refs/pull/123/head:refs/remotes/origin/pr/123"),
         )
 
     def test_collect_candidate_fails_closed_on_head_race_or_invalid_pr(self):
