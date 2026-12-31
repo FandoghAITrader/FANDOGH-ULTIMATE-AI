@@ -89,7 +89,7 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
         self.assertNotIn("actions/upload-artifact@v4", workflow)
 
         image_refs = re.findall(r"zricethezav/gitleaks@sha256:([0-9a-f]+)", workflow)
-        self.assertEqual(len(image_refs), 2)
+        self.assertEqual(len(image_refs), 3)
         self.assertTrue(all(len(digest) == 64 for digest in image_refs))
         self.assertEqual(len(set(image_refs)), 1)
 
@@ -279,6 +279,48 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
             "cannot establish" in gap
             for gap in report["pillars"]["statistical_edge"]["gaps"]
         ))
+
+
+    def test_backup_workflow_scans_all_decrypted_paper_state_history(self):
+        root = Path(__file__).resolve().parents[1]
+        workflow = (
+            root / ".github" / "workflows" / "create-full-backup.yml"
+        ).read_text(encoding="utf-8")
+        scanner = (
+            root / "scripts" / "scan_encrypted_paper_state_history.py"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn("ref: paper-state", workflow)
+        self.assertIn("path: paper-state", workflow)
+        self.assertIn("fetch-depth: 0", workflow)
+        self.assertIn(
+            "PAPER_STATE_ENCRYPTION_KEY: ${{ secrets.PAPER_STATE_ENCRYPTION_KEY }}",
+            workflow,
+        )
+        self.assertIn(
+            'python "$GITHUB_WORKSPACE/scripts/scan_encrypted_paper_state_history.py"',
+            workflow,
+        )
+        self.assertIn('rm -rf "$GITHUB_WORKSPACE/paper-state"', workflow)
+        self.assertIn('"rev-list", "--all"', scanner)
+        self.assertIn('"ls-tree", "-r", "--full-tree"', scanner)
+        self.assertIn('"cat-file", "blob"', scanner)
+        self.assertIn("cipher.decrypt(encrypted)", scanner)
+        self.assertIn("InvalidToken", scanner)
+        self.assertIn("--exclude-path=opportunities.json.enc", workflow)
+        self.assertIn("--exclude-path=performance.json.enc", workflow)
+        self.assertIn("--exclude-path=report_state.json.enc", workflow)
+        self.assertIn("--report-path=/repo/gitleaks-decrypted-paper-state-report.json", workflow)
+        self.assertIn("--source=/scan", workflow)
+        self.assertIn("--no-git", workflow)
+        self.assertIn("--redact=100", workflow)
+        self.assertIn("gitleaks-decrypted-paper-state-findings-${{ github.run_id }}", workflow)
+        self.assertIn('rm -rf "$RUNNER_TEMP/fandogh-decrypted-paper-state"', workflow)
+        self.assertNotIn("state_store.py restore", workflow)
+        self.assertNotIn("--baseline-path", workflow)
+        self.assertNotIn("--exit-code=0", workflow)
+        self.assertNotIn("continue-on-error: true", workflow)
+
 
 
 if __name__ == "__main__":
