@@ -283,11 +283,9 @@ EXPECTED_CYCLE_PERPETUAL_SYMBOLS = {
 def perpetual_market_result_error(market, item):
     """Return a fail-closed error unless cycle data proves the exact approved contract."""
     if market is None and isinstance(item, dict):
-        source_symbol = item.get("source_symbol")
-        market = next(
-            (name for name, symbol in EXPECTED_CYCLE_PERPETUAL_SYMBOLS.items()
-             if symbol == source_symbol),
-            None,
+        rules = item.get("trading_rules")
+        market = item.get("market") or (
+            rules.get("market") if isinstance(rules, dict) else None
         )
     expected_symbol = EXPECTED_CYCLE_PERPETUAL_SYMBOLS.get(market)
     if expected_symbol is None:
@@ -330,11 +328,11 @@ def perpetual_market_result_error(market, item):
     return None
 
 
-def latest_market_price(item, bot, now_ms=None):
+def latest_market_price(item, bot, now_ms=None, market=None):
     """Return a price only when its source candle is demonstrably fresh and closed."""
     if not isinstance(item, dict) or item.get("status") != "OK":
         return None, None
-    if perpetual_market_result_error(None, item) is not None:
+    if perpetual_market_result_error(market, item) is not None:
         return None, None
 
     try:
@@ -674,7 +672,7 @@ def monitoring_report(bot, market_results):
         )
 
         item = market_results.get(market, {})
-        current, current_candle = latest_market_price(item, bot)
+        current, current_candle = latest_market_price(item, bot, market=market)
 
         if status == "REVIEW_REQUIRED":
             evaluation_status = str(
@@ -1839,11 +1837,13 @@ def run_cycle():
 
         # Revalidate feed identity at the cycle boundary. Never trust an upstream
         # status flag without exact Toobit USDT perpetual metadata.
+        identity_rejected_markets = set()
         for market in bot.MARKETS:
             item = market_results.get(market)
             if isinstance(item, dict) and item.get("status") == "OK":
                 contract_error = perpetual_market_result_error(market, item)
                 if contract_error is not None:
+                    identity_rejected_markets.add(market)
                     market_results[market] = {
                         "status": "ERROR",
                         "error": f"Perpetual contract validation failed: {contract_error}",
@@ -1857,6 +1857,12 @@ def run_cycle():
 
         for market in bot.MARKETS:
             item = market_results.get(market)
+
+            if market in identity_rejected_markets:
+                market_status.append(
+                    f"❌ {market}: هویت قرارداد فیوچرز تأیید نشد؛ تحلیل و ارزیابی چرخه متوقف شد"
+                )
+                continue
 
             if not isinstance(item, dict) or item.get("status") != "OK":
                 # Resolve already-quarantined ambiguous records conservatively
