@@ -637,6 +637,7 @@ class ExecutionWatchdogTests(unittest.TestCase):
         incident = evaluate_archive_health(runs, self.now)
         self.assertEqual(incident["kind"], "archive_stale_schedule")
         self.assertEqual(incident["run_id"], 701)
+        self.assertFalse(should_dispatch_archive_recovery(runs, self.now))
 
     def test_failed_manual_candle_recovery_does_not_fabricate_schedule_failure(self):
         runs = [{
