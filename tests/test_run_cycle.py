@@ -2,7 +2,7 @@ import unittest
 from datetime import datetime, timezone
 
 import pandas as pd
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from run_cycle import (
     build_cycle_health_summary,
@@ -257,6 +257,57 @@ class LifecycleCandleBackfillTests(unittest.TestCase):
 
         self.assertEqual(recovered, current)
         fetcher.assert_not_called()
+
+
+class WatchOnlyDeduplicationTests(unittest.TestCase):
+    def candidate(self):
+        return {
+            "market": "BTC/USD", "timeframe": "4h", "signal": "LONG",
+            "quality_score": 91, "watch_only": True,
+            "signal_candle_time": 1700000000000,
+            "risk": {"entry": 100.0, "stop_loss": 95.0,
+                     "take_profits": [105.0, 110.0, 115.0]},
+        }
+
+    def test_deferred_watch_only_id_is_stable_and_duplicate_queue_is_not_reported(self):
+        bot = Mock()
+        queued = set()
+        observed = []
+        def queue(message, notification_id, kind):
+            observed.append(notification_id)
+            if notification_id in queued:
+                return False
+            queued.add(notification_id)
+            return True
+        first, second = self.candidate(), self.candidate()
+        second["risk"]["entry"] = 100.25
+        with patch.dict("os.environ", {"PAPER_DEFER_TELEGRAM_DELIVERY": "1"}):
+            with patch("run_cycle.queue_deferred_status_notification", side_effect=queue):
+                self.assertTrue(_send_watch_only_candidate(bot, first, "occupied", 123))
+                self.assertFalse(_send_watch_only_candidate(bot, second, "occupied", 123))
+        self.assertEqual(observed[0], observed[1])
+        self.assertEqual(len(queued), 1)
+
+    def test_watch_only_id_changes_for_a_new_slot(self):
+        bot, ids = Mock(), []
+        with patch.dict("os.environ", {"PAPER_DEFER_TELEGRAM_DELIVERY": "1"}):
+            with patch("run_cycle.queue_deferred_status_notification",
+                       side_effect=lambda message, notification_id, kind: ids.append(notification_id) or True):
+                self.assertTrue(_send_watch_only_candidate(bot, self.candidate(), "reason", 123))
+                self.assertTrue(_send_watch_only_candidate(bot, self.candidate(), "reason", 124))
+        self.assertNotEqual(ids[0], ids[1])
+
+    def test_queued_watch_only_status_suppresses_duplicate(self):
+        audit = Mock()
+        audit.has_timeframe_slot_status.side_effect = lambda timeframe, slot, status: status == "WATCH_ONLY_QUEUED"
+        self.assertTrue(_has_watch_only_slot_status(audit, "4h", 123))
+        self.assertEqual([c.args[2] for c in audit.has_timeframe_slot_status.call_args_list],
+                         ["WATCH_ONLY_SENT", "WATCH_ONLY_QUEUED"])
+
+    def test_audit_error_fails_closed(self):
+        audit = Mock()
+        audit.has_timeframe_slot_status.side_effect = RuntimeError("audit unavailable")
+        self.assertTrue(_has_watch_only_slot_status(audit, "4h", 123))
 
 
 class PerformancePersistenceSafetyTests(unittest.TestCase):
