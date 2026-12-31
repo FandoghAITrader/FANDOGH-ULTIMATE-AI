@@ -115,9 +115,23 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
             root / ".github" / "workflows" / "create-full-backup.yml"
         ).read_text(encoding="utf-8")
 
-        self.assertIn("queue: max", workflow)
         self.assertIn("source-snapshot:", workflow)
         self.assertIn("full-history:", workflow)
+        self.assertIn(
+            "group: fandogh-source-snapshot-${{ github.ref }}",
+            workflow,
+        )
+        self.assertIn(
+            "group: fandogh-full-history-${{ github.ref }}",
+            workflow,
+        )
+        self.assertEqual(workflow.count("queue: max"), 2)
+        workflow_header = workflow.split("\njobs:\n", 1)[0]
+        self.assertNotIn("\nconcurrency:", workflow_header)
+        self.assertIn(
+            "Do not serialize the entire workflow",
+            workflow_header,
+        )
         self.assertIn("--no-git", workflow)
         self.assertIn('--log-opts="--all"', workflow)
         self.assertIn("gitleaks-current-source-findings-", workflow)
