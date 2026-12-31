@@ -26,10 +26,12 @@ class WorkflowScheduleIsolationTests(unittest.TestCase):
     def test_critical_five_minute_schedules_are_offset_from_minute_zero(self):
         schedules = {
             "archive-toobit-history.yml": "2-59/5 * * * *",
-            "paper_watchdog.yml": "1-59/5 * * * *",
+            "paper_watchdog.yml": "5-59/5 * * * *",
             "run.yml": "3-59/5 * * * *",
             "archive-toobit-orderbook.yml": "1-59/5 * * * *",
+            "execution-watchdog.yml": "4-59/5 * * * *",
         }
+        self.assertEqual(len({value.split()[0] for value in schedules.values()}), len(schedules))
         for filename, expected in schedules.items():
             with self.subTest(workflow=filename):
                 workflow = self.read_workflow(filename)
