@@ -24,6 +24,7 @@ from execution_watchdog import (
     scheduled_runs_with_event,
     telegram_alert_delivered,
     should_dispatch_orderbook_recovery,
+    build_orderbook_archive_run_queries,
     should_dispatch_paper_recovery,
     should_dispatch_archive_recovery,
     TELEGRAM_DELIVERY_MARKER,
@@ -40,6 +41,21 @@ from execution_watchdog import (
 
 
 class ExecutionWatchdogTests(unittest.TestCase):
+    def test_orderbook_watchdog_separates_scheduled_heartbeat_from_recovery_history(self):
+        from urllib.parse import parse_qs
+
+        heartbeat_query, recovery_query = build_orderbook_archive_run_queries()
+
+        self.assertEqual(
+            parse_qs(heartbeat_query),
+            {"event": ["schedule"], "branch": ["main"], "per_page": ["20"]},
+        )
+        self.assertEqual(
+            parse_qs(recovery_query),
+            {"branch": ["main"], "per_page": ["20"]},
+        )
+        self.assertNotIn("event", parse_qs(recovery_query))
+
     def test_push_and_manual_completions_trigger_health_scan_but_not_schedule_heartbeat(self):
         now = datetime(2026, 12, 31, 17, 10, tzinfo=timezone.utc)
         for event in ("push", "workflow_dispatch"):

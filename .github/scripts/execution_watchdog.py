@@ -779,6 +779,20 @@ def find_open_alert(repo, token):
     )
 
 
+def build_orderbook_archive_run_queries():
+    """Build separate scheduled-heartbeat and all-event recovery API queries."""
+    heartbeat = urlencode({
+        "event": "schedule",
+        "branch": "main",
+        "per_page": 20,
+    })
+    recovery = urlencode({
+        "branch": "main",
+        "per_page": 20,
+    })
+    return heartbeat, recovery
+
+
 def main():
     token = os.environ["GITHUB_TOKEN"]
     repo = os.environ["GITHUB_REPOSITORY"]
@@ -855,11 +869,8 @@ def main():
             {"ref": "main"},
         )
         print("FANDOGH watchdog: dispatched read-only Toobit low-timeframe candle archive recovery.")
-    # Keep the scheduled heartbeat isolated from the recovery guard. The
-    # heartbeat query is the only source for schedule freshness; the recovery
-    # query must include schedule, workflow_dispatch, and push runs so an
-    # active/manual/recently completed collector prevents duplicate dispatch.
-    orderbook_query = urlencode({"event": "schedule", "branch": "main", "per_page": 20})
+    # Keep scheduled heartbeat and all-event recovery history independent.
+    orderbook_query, orderbook_recovery_query = build_orderbook_archive_run_queries()
     orderbook_data = api_request(
         "GET",
         f"/repos/{repo}/actions/workflows/{ORDERBOOK_WORKFLOW_FILE}/runs?{orderbook_query}",
@@ -867,7 +878,6 @@ def main():
     )
     orderbook_runs = _workflow_runs(orderbook_data)
     orderbook_incident = evaluate_orderbook_archive_health(orderbook_runs)
-    orderbook_recovery_query = urlencode({"branch": "main", "per_page": 20})
     orderbook_recovery_data = api_request(
         "GET",
         f"/repos/{repo}/actions/workflows/{ORDERBOOK_WORKFLOW_FILE}/runs?{orderbook_recovery_query}",
