@@ -19,12 +19,12 @@ WARMUP_CANDLES = 250
 LOW_TIMEFRAME_CONTEXT_CANDLES = 60
 MAX_STALENESS_INTERVALS = 12
 
-# These targets reflect the production pipeline's actual auxiliary-history
-# request: 250 main-timeframe warmup candles, then 60 completed lower-timeframe
+# These targets reflect the strict walk-forward windows: 250 main-timeframe
+# warmup candles, 250 out-of-sample candles, and 60 completed lower-timeframe
 # context candles before the first eligible signal.
 BACKTEST_TARGETS = {
-    "1h_16d": {"days": 16, "main_timeframe": "1h", "auxiliary_timeframes": ("5m", "15m")},
-    "4h_60d": {"days": 60, "main_timeframe": "4h", "auxiliary_timeframes": ("15m",)},
+    "1h_21d": {"days": 21, "main_timeframe": "1h", "auxiliary_timeframes": ("5m", "15m")},
+    "4h_84d": {"days": 84, "main_timeframe": "4h", "auxiliary_timeframes": ("15m",)},
     "1h_90d": {"days": 90, "main_timeframe": "1h", "auxiliary_timeframes": ("5m", "15m")},
     "4h_90d": {"days": 90, "main_timeframe": "4h", "auxiliary_timeframes": ("15m",)},
 }

@@ -40,7 +40,7 @@ concurrency:
 
 jobs:
   paper-edge-evidence:
-    name: 16-day 1h verified-history PAPER walk-forward
+    name: 21-day 1h verified-history PAPER walk-forward
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -61,10 +61,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Verify 16-day Futures archive readiness
+      - name: Verify 21-day Futures archive readiness
         run: >-
           python scripts/check_backtest_archive_readiness.py
-          --market ALL --timeframe 1h --days 16
+          --market ALL --timeframe 1h --days 21
           --output archive_integrity_report.json
 
       - name: Test profitability evidence gate
@@ -81,7 +81,7 @@ jobs:
         run: |
           python run_paper_backtest.py \
             --market ALL \
-            --days 16 \
+            --days 21 \
             --timeframe 1h \
             --warmup 250 \
             --test-window 250 \

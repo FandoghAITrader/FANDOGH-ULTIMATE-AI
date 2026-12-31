@@ -147,13 +147,13 @@ class ArchiveIntegrityAuditTests(unittest.TestCase):
 
     def test_target_coverage_accounts_for_warmup_and_auxiliary_context(self):
         self.assertEqual(
-            required_auxiliary_coverage_days(16, "1h", "5m"), 5.75
+            required_auxiliary_coverage_days(21, "1h", "5m"), 10.75
         )
         self.assertEqual(
-            required_auxiliary_coverage_days(16, "1h", "15m"), 6.166667
+            required_auxiliary_coverage_days(21, "1h", "15m"), 11.166667
         )
         self.assertEqual(
-            required_auxiliary_coverage_days(60, "4h", "15m"), 18.791667
+            required_auxiliary_coverage_days(84, "4h", "15m"), 42.791667
         )
         self.assertEqual(
             required_auxiliary_coverage_days(90, "1h", "5m"), 79.75
@@ -166,13 +166,13 @@ class ArchiveIntegrityAuditTests(unittest.TestCase):
                 "interval": interval,
                 "status": "INTEGRITY_OK",
                 "freshness_status": "FRESH",
-                "coverage_days": 8.0 if interval == "5m" else 30.0,
+                "coverage_days": 12.0 if interval == "5m" else 45.0,
             }
         with patch("scripts.audit_market_history_archive.audit_feed", side_effect=fake_audit):
             report = audit_archive(self.root, now_ms=self.now_ms)
-        self.assertEqual(report["ready_targets"], ["1h_16d", "4h_60d"])
-        self.assertTrue(report["targets"]["1h_16d"]["auxiliary_archive_ready"])
-        self.assertTrue(report["targets"]["4h_60d"]["auxiliary_archive_ready"])
+        self.assertEqual(report["ready_targets"], ["1h_21d", "4h_84d"])
+        self.assertTrue(report["targets"]["1h_21d"]["auxiliary_archive_ready"])
+        self.assertTrue(report["targets"]["4h_84d"]["auxiliary_archive_ready"])
         self.assertFalse(report["targets"]["1h_90d"]["auxiliary_archive_ready"])
         self.assertFalse(report["targets"]["4h_90d"]["auxiliary_archive_ready"])
 
@@ -187,7 +187,7 @@ class ArchiveIntegrityAuditTests(unittest.TestCase):
                 "interval": interval,
                 "status": "INTEGRITY_OK",
                 "freshness_status": "FRESH",
-                "coverage_days": 8.0 if interval == "5m" else 30.0,
+                "coverage_days": 12.0 if interval == "5m" else 45.0,
                 "last_closed_candle_utc": last_closed,
             }
 
@@ -199,7 +199,7 @@ class ArchiveIntegrityAuditTests(unittest.TestCase):
             one_hour["markets"]["BTC_USDT_PERPETUAL"]["feeds"]["5m"][
                 "additional_contiguous_collection_days"
             ],
-            71.75,
+            67.75,
         )
         self.assertEqual(
             one_hour["markets"]["BTC_USDT_PERPETUAL"]["feeds"]["5m"]["estimate_status"],
@@ -210,7 +210,7 @@ class ArchiveIntegrityAuditTests(unittest.TestCase):
             four_hour["markets"]["BTC_USDT_PERPETUAL"]["feeds"]["15m"][
                 "additional_contiguous_collection_days"
             ],
-            18.791667,
+            3.791667,
         )
         self.assertIsNotNone(four_hour["estimated_ready_at_utc"])
         self.assertIn("uninterrupted", four_hour["estimate_note"])
