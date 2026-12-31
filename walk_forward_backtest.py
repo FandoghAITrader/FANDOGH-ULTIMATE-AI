@@ -878,6 +878,9 @@ class WalkForwardBacktester:
                 "history_start_time": int(frame.iloc[0]["time"]),
                 "test_start_time": int(frame.iloc[test_start]["time"]),
                 "test_end_time": int(frame.iloc[test_end - 1]["time"]),
+                "test_candles": test_end - test_start,
+                "requested_test_window_candles": test_window,
+                "test_window_fully_covered": (test_end - test_start) == test_window,
                 "trades": fold_summary,
             })
             test_start += step
@@ -893,6 +896,14 @@ class WalkForwardBacktester:
             "warmup_candles": warmup,
             "test_window_candles": test_window,
             "step_candles": step,
+            "out_of_sample_candles": len(frame) - warmup,
+            "out_of_sample_coverage_percent": round(
+                min(1.0, (len(frame) - warmup) / test_window) * 100.0, 2
+            ),
+            "test_window_fully_covered": (len(frame) - warmup) >= test_window,
+            "fold_count": len(folds),
+            "out_of_sample_start_time": int(frame.iloc[warmup]["time"]),
+            "out_of_sample_end_time": int(frame.iloc[-1]["time"]),
             "data_start_time": int(frame.iloc[0]["time"]),
             "data_end_time": int(frame.iloc[-1]["time"]),
             "risk_percent": float(risk_percent),
