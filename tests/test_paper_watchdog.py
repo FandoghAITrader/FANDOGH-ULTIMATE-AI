@@ -4,7 +4,13 @@ from pathlib import Path
 from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 
-from paper_watchdog import artifact_exists, evaluate_schedule_health, evaluate_monitored_workflows, should_send_alert
+from paper_watchdog import (
+    artifact_exists,
+    dispatch_execution_watchdog,
+    evaluate_schedule_health,
+    evaluate_monitored_workflows,
+    should_send_alert,
+)
 
 
 class PaperWatchdogTests(unittest.TestCase):
@@ -198,6 +204,77 @@ class PaperWatchdogTests(unittest.TestCase):
         self.assertIsNone(result["last_success_id"])
 
 
+    def test_empty_http_204_dispatch_response_is_accepted(self):
+        from paper_watchdog import _request_json
+
+        class EmptyResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, traceback):
+                return False
+
+            def read(self):
+                return b""
+
+        with patch("paper_watchdog.urlopen", return_value=EmptyResponse()):
+            self.assertIsNone(
+                _request_json(
+                    "https://api.github.com/repos/owner/repo/actions/workflows/execution-watchdog.yml/dispatches",
+                    "token",
+                    method="POST",
+                    payload={"ref": "main"},
+                )
+            )
+
+    def test_dispatch_execution_watchdog_uses_guarded_workflow_dispatch(self):
+        from paper_watchdog import GITHUB_API
+
+        with patch("paper_watchdog._request_json") as request:
+            dispatch_execution_watchdog("owner/repo", "token")
+        request.assert_called_once_with(
+            f"{GITHUB_API}/repos/owner/repo/actions/workflows/execution-watchdog.yml/dispatches",
+            "token",
+            method="POST",
+            payload={"ref": "main"},
+        )
+
+    def test_healthy_watchdog_does_not_dispatch_recovery(self):
+        import os
+        import tempfile
+        from datetime import datetime, timezone
+        from unittest.mock import patch
+        from pathlib import Path
+        from paper_watchdog import main
+
+        now = datetime.now(timezone.utc).isoformat()
+        healthy_runs = {
+            "workflow_runs": [{
+                "id": 100,
+                "event": "schedule",
+                "status": "completed",
+                "conclusion": "success",
+                "created_at": now,
+                "run_started_at": now,
+                "updated_at": now,
+            }]
+        }
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output_path = str(Path(temp_dir) / "output.txt")
+            with patch.dict(os.environ, {
+                "GITHUB_REPOSITORY": "owner/repo",
+                "GH_TOKEN": "token",
+                "BOT_TOKEN": "bot",
+                "CHAT_ID": "chat",
+                "GITHUB_OUTPUT": output_path,
+            }), patch("paper_watchdog._request_json", return_value=healthy_runs), \
+                 patch("paper_watchdog.dispatch_execution_watchdog") as dispatch, \
+                 patch("paper_watchdog.send_telegram_alert") as send:
+                main()
+
+        dispatch.assert_not_called()
+        send.assert_not_called()
+
     def test_main_sends_once_and_persists_marker_before_suppressing_repeat(self):
         import os
         import tempfile
@@ -225,7 +302,11 @@ class PaperWatchdogTests(unittest.TestCase):
                     "GITHUB_OUTPUT": output_path,
                 }), patch("paper_watchdog._request_json", return_value=stale_runs), \
                      patch("paper_watchdog.artifact_exists", side_effect=[False, True]) as lookup, \
-                     patch("paper_watchdog.send_telegram_alert") as send:
+                     patch("paper_watchdog.send_telegram_alert") as send, \
+                     patch(
+                         "paper_watchdog.dispatch_execution_watchdog",
+                         side_effect=RuntimeError("dispatch unavailable"),
+                     ) as dispatch:
                     main()
                     marker_path = Path(temp_dir) / ".paper-watchdog-alert"
                     self.assertTrue(marker_path.is_file())
@@ -234,6 +315,7 @@ class PaperWatchdogTests(unittest.TestCase):
                     main()
 
                 self.assertEqual(send.call_count, 1)
+                self.assertEqual(dispatch.call_count, 2)
                 self.assertEqual(lookup.call_count, 2)
                 self.assertEqual(lookup.call_args_list[0].args[2], lookup.call_args_list[1].args[2])
                 output = Path(output_path).read_text(encoding="utf-8")

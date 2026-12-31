@@ -25,11 +25,12 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
         self.assertIn("best-paper-signal:\n    permissions:\n      contents: write", analysis)
         self.assertIn("permissions:\n      contents: write", delivery)
 
-    def test_schedule_watchdog_is_read_only_and_never_touches_paper_state(self):
-        self.assertIn("permissions:\n  actions: read\n  contents: read", self.watchdog)
+    def test_schedule_watchdog_can_only_dispatch_guarded_recovery(self):
+        self.assertIn("permissions:\n  actions: write\n  contents: read", self.watchdog)
         self.assertIn("python paper_watchdog.py", self.watchdog)
         self.assertNotIn("paper-state", self.watchdog)
         self.assertNotIn("contents: write", self.watchdog)
+        self.assertNotIn("issues: write", self.watchdog)
 
     def test_historical_paper_audit_is_read_only_and_publishes_its_report(self):
         self.assertIn("permissions:\n  contents: read", self.historical_audit)

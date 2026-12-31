@@ -1,8 +1,8 @@
-"""Read-only monitor for delayed GitHub Actions PAPER cycles.
+"""Monitor delayed GitHub Actions PAPER cycles and request guarded recovery.
 
-The GitHub scheduler is best-effort; this watchdog alerts when the last
-successful scheduled analysis is older than the configured safety window.
-It never reads or writes trading state and never places orders.
+The GitHub scheduler is best-effort; this watchdog requests the dedicated
+execution watchdog when scheduled workflows are stale. It never reads or writes
+trading state, dispatches market collectors directly, or places orders.
 """
 import json
 import math
@@ -36,7 +36,8 @@ def _request_json(url, token, method="GET", payload=None):
         },
     )
     with urlopen(request, timeout=20) as response:
-        return json.loads(response.read().decode("utf-8"))
+        raw = response.read()
+        return json.loads(raw.decode("utf-8")) if raw else None
 
 
 def evaluate_schedule_health(runs, now=None, stale_after_seconds=DEFAULT_STALE_AFTER_SECONDS):
@@ -219,6 +220,16 @@ def should_send_alert(repository, token, alert_key):
         return True
 
 
+def dispatch_execution_watchdog(repository, token):
+    """Request the guarded execution watchdog to inspect and recover stale jobs."""
+    _request_json(
+        f"{GITHUB_API}/repos/{repository}/actions/workflows/execution-watchdog.yml/dispatches",
+        token,
+        method="POST",
+        payload={"ref": "main"},
+    )
+
+
 def main():
     repository = os.environ.get("GITHUB_REPOSITORY", "").strip()
     github_token = os.environ.get("GH_TOKEN", "").strip()
@@ -252,6 +263,20 @@ def main():
             with open(output_path, "a", encoding="utf-8") as output:
                 output.write("alert=false\n")
         return
+
+    # The dedicated execution watchdog owns all recovery guards. This
+    # scheduled monitor only asks it to inspect and recover stale jobs; it never
+    # dispatches market collectors or touches PAPER state directly.
+    try:
+        dispatch_execution_watchdog(repository, github_token)
+        print("Requested guarded execution-watchdog recovery check.")
+    except (HTTPError, URLError, TimeoutError, OSError, ValueError, RuntimeError) as exc:
+        warning = (
+            "Could not dispatch guarded execution-watchdog recovery check "
+            f"({type(exc).__name__}); alerting remains enabled."
+        )
+        print(f"::warning::{warning}")
+        print(warning)
 
     alert_key = health["alert_key"]
     already_alerted = not should_send_alert(repository, github_token, alert_key)
