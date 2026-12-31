@@ -369,6 +369,19 @@ class RunCycleDispatchTests(unittest.TestCase):
                             for call in self.bot.evaluate_market_performance.call_args_list))
         self.bot.register_and_send.assert_not_called()
 
+    def test_wrong_contract_symbol_skips_analysis_and_lifecycle_for_that_market(self):
+        self.market_results["BTC/USD"]["trading_rules"]["symbol"] = "BTCUSDT"
+
+        run_cycle.run_cycle()
+
+        self.assertEqual(self.bot.analyze_market.call_count, 2)
+        self.assertTrue(all(call.args[0] == "XAU/USD"
+                            for call in self.bot.analyze_market.call_args_list))
+        self.assertEqual(self.bot.evaluate_market_performance.call_count, 3)
+        self.assertTrue(all(call.args[0] == "XAU/USD"
+                            for call in self.bot.evaluate_market_performance.call_args_list))
+        self.bot.register_and_send.assert_not_called()
+
     def test_verified_perpetual_quote_context_is_forwarded_to_all_lifecycle_checks(self):
         run_cycle.run_cycle()
         calls = self.bot.evaluate_market_performance.call_args_list
