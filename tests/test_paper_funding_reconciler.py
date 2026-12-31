@@ -115,6 +115,10 @@ class PaperFundingReconcilerTests(unittest.TestCase):
         )
         self.assertIn("fees", saved["costs"])
         self.assertIn("slippage_cost", saved["costs"])
+        self.assertEqual(
+            saved["costs"]["funding_source"],
+            "TOOBIT_HISTORICAL_FUNDING_AND_MARK_PRICE",
+        )
 
     @patch("paper_funding_reconciler.fetch_historical_mark_prices")
     @patch("paper_funding_reconciler.fetch_historical_funding_rates")
