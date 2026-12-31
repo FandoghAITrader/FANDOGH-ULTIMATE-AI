@@ -53,6 +53,26 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
         self.assertIn("workflow_run.pull_requests[0] == null", execution_watchdog)
         self.assertIn("workflow_run.head_branch == 'main'", execution_watchdog)
 
+    def test_secret_and_write_enabled_archives_are_restricted_to_main(self):
+        root = Path(__file__).resolve().parents[1] / ".github" / "workflows"
+        candle = (root / "archive-toobit-history.yml").read_text(encoding="utf-8")
+        orderbook = (root / "archive-toobit-orderbook.yml").read_text(encoding="utf-8")
+        sentinel = (root / "sentinel-x.yml").read_text(encoding="utf-8")
+
+        self.assertIn("contents: read", candle)
+        self.assertIn("require-main:", candle)
+        self.assertIn("if: github.event_name != 'pull_request'", candle)
+        self.assertIn("needs: [validate, require-main]", candle)
+        self.assertIn("permissions:\n      contents: write", candle)
+
+        self.assertIn("permissions:\n  contents: read", orderbook)
+        self.assertIn("require-main:", orderbook)
+        self.assertIn("needs: require-main", orderbook)
+        self.assertIn("permissions:\n      contents: write", orderbook)
+
+        self.assertIn("if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'", sentinel)
+        self.assertIn("if: github.event_name != 'pull_request'", sentinel)
+
     def test_schedule_watchdog_can_only_dispatch_guarded_recovery(self):
         self.assertIn("permissions:\n  contents: read", self.watchdog)
         self.assertIn("watchdog:\n    needs: require-main", self.watchdog)
