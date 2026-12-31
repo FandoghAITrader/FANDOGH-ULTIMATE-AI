@@ -1,6 +1,6 @@
 import unittest
 
-from scripts.check_backtest_archive_readiness import evaluate_archive_readiness
+from scripts.check_backtest_archive_readiness import evaluate_archive_readiness, readiness_exit_code
 
 
 def report_with_feeds():
@@ -31,6 +31,26 @@ class BacktestArchiveReadinessTests(unittest.TestCase):
         self.assertFalse(result["ready"])
         self.assertEqual(result["status"], "BLOCKED")
         self.assertTrue(result["failures"])
+
+    def test_healthy_but_short_history_is_deferred_not_reported_as_corruption(self):
+        report = report_with_feeds()
+        report["feeds"][0]["coverage_days"] = 9.0
+        result = evaluate_archive_readiness(report, "BTC/USD", "1h", 21)
+        self.assertFalse(result["ready"])
+        self.assertEqual(result["status"], "WAITING_FOR_HISTORY")
+        self.assertTrue(result["deferred"])
+        self.assertEqual(readiness_exit_code(result), 2)
+
+    def test_corrupt_or_stale_archive_remains_hard_failure(self):
+        report = report_with_feeds()
+        report["feeds"][0]["status"] = "ISSUES_FOUND"
+        result = evaluate_archive_readiness(report, "BTC/USD", "1h", 21)
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertEqual(readiness_exit_code(result), 1)
+
+    def test_ready_archive_has_success_exit_code(self):
+        result = evaluate_archive_readiness(report_with_feeds(), "ALL", "1h", 21)
+        self.assertEqual(readiness_exit_code(result), 0)
 
     def test_stale_feed_blocks_even_when_coverage_is_sufficient(self):
         report = report_with_feeds()
