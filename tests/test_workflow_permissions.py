@@ -264,16 +264,18 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
                 self.assertEqual(content.count("fetch-depth: 1"), checkout_count)
                 self.assertNotIn("fetch-depth: 0", content)
                 self.assertEqual(
-                    content.count("fetch --depth=1 origin paper-state"),
+                    content.count("fetch --depth=1 origin +refs/heads/paper-state:refs/remotes/origin/paper-state"),
                     fetch_count,
                 )
                 self.assertNotIn("fetch origin paper-state", content)
 
         dispatch = (root / "durable_notification_dispatch.py").read_text(encoding="utf-8")
         self.assertIn(
-            'run_git(["fetch", "--depth=1", "origin", "paper-state"])',
+            'run_git(["fetch", "--depth=1", "origin", "+refs/heads/paper-state:refs/remotes/origin/paper-state"])',
             dispatch,
         )
+        self.assertIn('"--no-track", "origin/paper-state"', dispatch)
+        self.assertIn("switch -C paper-state --no-track origin/paper-state", self.workflow)
 
 
 if __name__ == "__main__":
