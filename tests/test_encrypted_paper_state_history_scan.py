@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet
 
 from scripts.scan_encrypted_paper_state_history import scan_history
 
@@ -36,10 +36,13 @@ class EncryptedPaperStateHistoryScanTests(unittest.TestCase):
             "opportunities.json.enc": json.dumps(opportunities).encode(),
         }
         for name, plaintext in payloads.items():
+            path = self.repo / name
+            if name != "opportunities.json.enc" and path.exists():
+                continue
             encrypted = self.cipher.encrypt(plaintext)
             if invalid and name == "opportunities.json.enc":
                 encrypted = b"not-a-valid-fernet-token"
-            (self.repo / name).write_bytes(encrypted)
+            path.write_bytes(encrypted)
         subprocess.run(["git", "-C", str(self.repo), "add", "."], check=True)
         subprocess.run(
             ["git", "-C", str(self.repo), "commit", "-qm", "state update"],
