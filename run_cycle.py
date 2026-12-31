@@ -1093,7 +1093,7 @@ def _created_utc_date(value):
         return None
 
 
-def _audit_candidate_selection(bot, candidate, status, reason, rank=None):
+def _audit_candidate_selection(bot, candidate, status, reason, rank=None, slot_key=None):
     """Persist timeframe-slot ranking outcomes without generating Telegram noise."""
     audit = getattr(bot, "opportunity_audit", None)
     record = getattr(audit, "record", None)
@@ -1105,6 +1105,7 @@ def _audit_candidate_selection(bot, candidate, status, reason, rank=None):
         "rank": rank,
         "selection_status": status,
         "signal_candle_time": candidate.get("signal_candle_time"),
+        "slot_key": slot_key,
     }
     market_context = candidate.get("market_context")
     if isinstance(market_context, dict):
@@ -1128,17 +1129,29 @@ def _audit_candidate_selection(bot, candidate, status, reason, rank=None):
         )
 
 
-def _send_watch_only_candidate(bot, candidate, reason):
-    """Send a non-trading opportunity alert with validated price levels."""
+def _has_watch_only_slot_status(audit, timeframe, slot_key):
+    """Treat both sent and durably queued WATCH ONLY alerts as deduplicated."""
+    slot_check = getattr(audit, "has_timeframe_slot_status", None)
+    if not callable(slot_check):
+        return True
+    try:
+        return bool(
+            slot_check(timeframe, slot_key, "WATCH_ONLY_SENT")
+            or slot_check(timeframe, slot_key, "WATCH_ONLY_QUEUED")
+        )
+    except Exception:
+        logger.exception("WATCH ONLY slot deduplication check failed; suppressing alert")
+        return True
+
+
+def _send_watch_only_candidate(bot, candidate, reason, slot_key=None):
+    """Send or durably queue one validated non-trading opportunity alert."""
     if not isinstance(candidate, dict) or candidate.get("watch_only") is not True:
         return False
-
     risk = candidate.get("risk")
     if not isinstance(risk, dict):
         return False
-    entry = risk.get("entry")
-    stop_loss = risk.get("stop_loss")
-    targets = risk.get("take_profits")
+    entry, stop_loss, targets = risk.get("entry"), risk.get("stop_loss"), risk.get("take_profits")
     score = candidate.get("quality_score")
 
     def valid_price(value):
@@ -1150,14 +1163,9 @@ def _send_watch_only_candidate(bot, candidate, reason):
             return False
         return math.isfinite(number) and number > 0
 
-    if (
-        not valid_price(entry)
-        or not valid_price(stop_loss)
-        or not isinstance(targets, (list, tuple))
-        or len(targets) != 3
-        or not all(valid_price(value) for value in targets)
-        or isinstance(score, bool)
-    ):
+    if (not valid_price(entry) or not valid_price(stop_loss)
+            or not isinstance(targets, (list, tuple)) or len(targets) != 3
+            or not all(valid_price(value) for value in targets) or isinstance(score, bool)):
         return False
     try:
         score_value = float(score)
@@ -1166,37 +1174,52 @@ def _send_watch_only_candidate(bot, candidate, reason):
     if not math.isfinite(score_value) or not 0 <= score_value <= 100:
         return False
 
-    sender = getattr(getattr(bot, "telegram", None), "send_status", None)
-    if not callable(sender):
+    if slot_key is None:
+        slot_key = _timeframe_slot_key(candidate.get("signal_candle_time"), candidate.get("timeframe"))
+    if isinstance(slot_key, bool):
+        return False
+    try:
+        slot_key = int(slot_key)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    identity = (
+        str(candidate.get("market") or "").strip().upper(),
+        str(candidate.get("timeframe") or "").strip().lower(),
+        str(candidate.get("signal") or "").strip().upper(),
+        str(slot_key),
+    )
+    if not all(identity):
         return False
 
     message = (
-        "👀 WATCH ONLY — فرصت برتر بازار\n"
-        "⛔ فقط اطلاع‌رسانی؛ هیچ معامله یا ریسک PAPER ثبت نمی‌شود.\n\n"
-        f"📊 بازار: {candidate.get('market', 'نامشخص')}\n"
-        f"⏱ تایم‌فریم: {candidate.get('timeframe', 'نامشخص')}\n"
-        f"🧭 جهت: {candidate.get('signal', 'نامشخص')}\n"
-        f"⭐ امتیاز کیفیت: {score_value:.1f}/100\n"
-        f"🎯 ورود پیشنهادی: {float(entry):,.4f}\n"
-        f"🛑 حد ضرر: {float(stop_loss):,.4f}\n"
-        f"🥇 TP1: {float(targets[0]):,.4f}\n"
-        f"🥈 TP2: {float(targets[1]):,.4f}\n"
-        f"🥉 TP3: {float(targets[2]):,.4f}\n\n"
-        f"علت: {reason}\n"
+        "👀 WATCH ONLY — فرصت برتر بازار\\n"
+        "⛔ فقط اطلاع‌رسانی؛ هیچ معامله یا ریسک PAPER ثبت نمی‌شود.\\n\\n"
+        f"📊 بازار: {candidate.get('market', 'نامشخص')}\\n"
+        f"⏱ تایم‌فریم: {candidate.get('timeframe', 'نامشخص')}\\n"
+        f"🧭 جهت: {candidate.get('signal', 'نامشخص')}\\n"
+        f"⭐ امتیاز کیفیت: {score_value:.1f}/100\\n"
+        f"🎯 ورود پیشنهادی: {float(entry):,.4f}\\n"
+        f"🛑 حد ضرر: {float(stop_loss):,.4f}\\n"
+        f"🥇 TP1: {float(targets[0]):,.4f}\\n"
+        f"🥈 TP2: {float(targets[1]):,.4f}\\n"
+        f"🥉 TP3: {float(targets[2]):,.4f}\\n\\n"
+        f"علت: {reason}\\n"
         "این سطوح صرفاً برای پایش‌اند؛ ورود خودکار یا رزرو بودجه انجام نشده است."
     )
     if os.getenv("PAPER_DEFER_TELEGRAM_DELIVERY", "").strip() == "1":
         import hashlib
-        notification_id = "WATCH_ONLY:" + hashlib.sha256(message.encode("utf-8")).hexdigest()
+        stable_identity = "\\x1f".join(identity)
+        notification_id = "WATCH_ONLY:" + hashlib.sha256(stable_identity.encode("utf-8")).hexdigest()
         try:
-            queue_deferred_status_notification(
-                message, notification_id, "WATCH_ONLY"
-            )
-            return True
+            # False means an identical notification is already durably queued.
+            return bool(queue_deferred_status_notification(message, notification_id, "WATCH_ONLY"))
         except Exception:
             logger.exception("Could not queue WATCH ONLY Telegram notification")
             return False
 
+    sender = getattr(getattr(bot, "telegram", None), "send_status", None)
+    if not callable(sender):
+        return False
     try:
         return bool(sender(message))
     except Exception:
@@ -1344,18 +1367,7 @@ def register_approved_candidates(bot, candidates, now=None):
             # deduplicated WATCH ONLY alert without reserving risk or mutating
             # the active PAPER position.
             audit = getattr(bot, "opportunity_audit", None)
-            slot_check = getattr(audit, "has_timeframe_slot_status", None)
-            already_sent = True
-            if callable(slot_check):
-                try:
-                    already_sent = bool(
-                        slot_check(timeframe, current_slot, "WATCH_ONLY_SENT")
-                    )
-                except Exception:
-                    logger.exception(
-                        "WATCH ONLY slot deduplication check failed; suppressing alert"
-                    )
-                    already_sent = True
+            already_sent = _has_watch_only_slot_status(audit, timeframe, current_slot)
 
             if not already_sent:
                 ranked_watch = []
@@ -1385,18 +1397,21 @@ def register_approved_candidates(bot, candidates, now=None):
                         bot, watch_candidate, "RANKED_SLOT_BLOCKED_WATCH_ONLY",
                         "Global PAPER timeframe slot is already occupied; candidate is informational only",
                         rank,
+                        slot_key=current_slot,
                     )
                     if _send_watch_only_candidate(
                         bot,
                         watch_candidate,
                         f"سهمیه جهانی {timeframe} قبلاً توسط سیگنال PAPER دیگری اشغال شده است؛ "
                         "این فرصت فقط برای پایش گزارش می‌شود و معامله جدیدی ثبت نمی‌شود.",
+                        slot_key=current_slot,
                     ):
                         _audit_candidate_selection(
                             bot, watch_candidate,
                             "WATCH_ONLY_QUEUED" if os.getenv("PAPER_DEFER_TELEGRAM_DELIVERY", "").strip() == "1" else "WATCH_ONLY_SENT",
                             "Best validated candidate surfaced while the global PAPER timeframe slot was occupied",
                             rank,
+                            slot_key=current_slot,
                         )
                         logger.info(
                             "Slot-blocked best candidate delivered WATCH ONLY: timeframe=%s market=%s score=%.1f slot=%s",
@@ -1561,26 +1576,18 @@ def register_approved_candidates(bot, candidates, now=None):
         if not selected and watch_only_ranked:
             _, watch_candidate, watch_rank, watch_reason = watch_only_ranked[0]
             audit = getattr(bot, "opportunity_audit", None)
-            slot_check = getattr(audit, "has_timeframe_slot_status", None)
-            already_sent = True
-            if callable(slot_check):
-                try:
-                    already_sent = bool(
-                        slot_check(timeframe, current_slot, "WATCH_ONLY_SENT")
-                    )
-                except Exception:
-                    logger.exception(
-                        "WATCH ONLY deduplication check failed; suppressing alert"
-                    )
-                    already_sent = True
+            already_sent = _has_watch_only_slot_status(audit, timeframe, current_slot)
 
             if not already_sent:
-                if _send_watch_only_candidate(bot, watch_candidate, watch_reason):
+                if _send_watch_only_candidate(
+                    bot, watch_candidate, watch_reason, slot_key=current_slot
+                ):
                     _audit_candidate_selection(
                         bot, watch_candidate,
                         "WATCH_ONLY_QUEUED" if os.getenv("PAPER_DEFER_TELEGRAM_DELIVERY", "").strip() == "1" else "WATCH_ONLY_SENT",
                         "Best validated candidate queued or sent as non-trading WATCH ONLY alert",
                         watch_rank,
+                        slot_key=current_slot,
                     )
                     logger.info(
                         "WATCH ONLY opportunity %s: timeframe=%s market=%s score=%.1f slot=%s",
