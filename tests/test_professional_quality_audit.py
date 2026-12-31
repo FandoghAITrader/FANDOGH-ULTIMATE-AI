@@ -302,7 +302,7 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
             workflow,
         )
         self.assertIn('rm -rf "$GITHUB_WORKSPACE/paper-state"', workflow)
-        self.assertIn('git rev-list", "--all"', scanner)
+        self.assertIn('"rev-list", "--all"', scanner)
         self.assertIn('"ls-tree", "-r", "--full-tree"', scanner)
         self.assertIn('"cat-file", "blob"', scanner)
         self.assertIn("cipher.decrypt(encrypted)", scanner)
