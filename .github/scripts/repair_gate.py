@@ -147,7 +147,6 @@ def collect_candidate(pr_number, base_ref="main", expected_head_sha=""):
     if not PINNED_SHA.fullmatch(str(expected_head_sha)):
         raise ValueError("an exact pull request head SHA is required")
     pr_number = int(pr_number)
-    remote_pr_ref = f"refs/remotes/origin/pr/{pr_number}"
     # Fetch only the trusted base and the immutable candidate SHA. The PR branch ref
     # can move while workflow_run jobs are queued; inspecting that moving ref caused
     # false failures for already-tested commits. Never substitute a newer PR tip.
