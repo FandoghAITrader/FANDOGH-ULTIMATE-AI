@@ -221,6 +221,8 @@ def should_dispatch_paper_recovery(incident, all_runs, now=None):
     latest_scheduled = scheduled[0] if scheduled else None
     if latest_scheduled is None or latest_scheduled.get("id") != incident_run_id:
         return False
+    if latest_scheduled.get("status") != "completed" or latest_scheduled.get("conclusion") != "success":
+        return False
     scheduled_at = parse_timestamp(latest_scheduled.get("created_at"))
     if scheduled_at is None or now - scheduled_at <= STALE_AFTER:
         return False
