@@ -101,12 +101,11 @@ def evaluate_schedule_health(runs, now=None, stale_after_seconds=DEFAULT_STALE_A
 
     if cadence_gaps:
         import hashlib
-        # Key the full set of observed gaps, not just the first one: a new
-        # gap during the same six-hour window must create a new incident key,
-        # while the unchanged set must not re-alert every 30-minute bucket.
-        gap_identity = "|".join(
-            f"{gap['from_epoch']}:{gap['to_epoch']}" for gap in cadence_gaps
-        )
+        # The newest gap is the incident identity: a newly missed interval
+        # changes the key, while older gaps aging out of the six-hour window
+        # cannot make the same newest incident look new again.
+        latest_gap = cadence_gaps[-1]
+        gap_identity = f"{latest_gap['from_epoch']}:{latest_gap['to_epoch']}"
         digest = hashlib.sha256(gap_identity.encode("utf-8")).hexdigest()[:12]
         return {
             "stale": True,
