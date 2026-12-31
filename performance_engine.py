@@ -1436,6 +1436,48 @@ class PerformanceEngine:
         ):
             raise ValueError("Included funding must have a finite PnL")
 
+        base_costs_available = result.get("funding_base_costs_available") is True
+        costs = result.get("costs")
+        net_after_funding = result.get("net_pnl_after_funding")
+        if base_costs_available:
+            if (
+                not included
+                or not isinstance(costs, dict)
+                or costs.get("funding_included") is not True
+                or any(
+                    not self.valid_number(costs.get(field))
+                    for field in (
+                        "gross_pnl", "fees", "slippage_bps", "slippage_cost",
+                        "net_pnl_before_funding", "funding_pnl", "net_pnl",
+                    )
+                )
+                or not self.valid_number(net_after_funding)
+                or not math.isclose(
+                    float(costs["net_pnl"]),
+                    float(net_after_funding),
+                    rel_tol=1e-9,
+                    abs_tol=1e-8,
+                )
+                or not math.isclose(
+                    float(costs["funding_pnl"]),
+                    float(funding_pnl),
+                    rel_tol=1e-9,
+                    abs_tol=1e-8,
+                )
+                or not math.isclose(
+                    float(costs["net_pnl"]),
+                    float(costs["net_pnl_before_funding"])
+                    + float(costs["funding_pnl"]),
+                    rel_tol=1e-9,
+                    abs_tol=1e-8,
+                )
+            ):
+                raise ValueError("Complete net costs must match reconciled funding")
+        elif costs is not None or net_after_funding is not None:
+            raise ValueError(
+                "Net costs cannot be stored without complete base costs"
+            )
+
         for record in self.records:
             if record.get("id") != signal_id:
                 continue
@@ -1462,6 +1504,7 @@ class PerformanceEngine:
                         if self.valid_number(result.get("net_pnl_after_funding"))
                         else None
                     ),
+                    "costs": copy.deepcopy(costs) if base_costs_available else None,
                     "funding_error": (
                         str(result.get("funding_error"))
                         if result.get("funding_error") is not None else None
