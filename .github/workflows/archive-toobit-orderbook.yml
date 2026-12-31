@@ -18,10 +18,12 @@ permissions:
   contents: write
 
 # Both append-only collectors write to main and must share one concurrency
-# group; separate groups allow simultaneous checkouts/rebases to race.
-# Bounded fetch/rebase/push retries remain a second safety layer.
+# group so their commits stay serialized. Keep a real queue: GitHub's default
+# single pending slot replaces older pending runs when newer schedules arrive.
+# The bounded fetch/rebase/push retries remain a second safety layer.
 concurrency:
   group: toobit-perpetual-archive-main
+  queue: max
   cancel-in-progress: false
 
 jobs:
