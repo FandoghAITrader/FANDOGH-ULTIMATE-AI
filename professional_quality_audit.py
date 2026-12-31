@@ -168,7 +168,7 @@ def audit_repository(root: str | Path) -> dict:
     else:
         history_gaps.append("Walk-forward evaluator, runner or tests are missing")
     if history_audit and history_workflow and "1h_90d" in history_audit and "4h_90d" in history_audit:
-        history_evidence.append("Target-specific Toobit Futures archive integrity and 16d/60d/90d coverage audit is automated")
+        history_evidence.append("Target-specific Toobit Futures archive integrity and 21d/84d/90d coverage audit is automated")
     if history_gate and history_gate_test and "check_backtest_archive_readiness.py" in content(".github/workflows/paper-walk-forward-backtest.yml"):
         history_evidence.append("PAPER backtests are gated by tested, target-specific freshness and contiguous-coverage checks")
     if isinstance(market_history_report, dict):
