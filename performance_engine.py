@@ -1554,10 +1554,10 @@ class PerformanceEngine:
 
         if (
             not self.valid_number(interval_ms)
-            or effective_interval_ms <= 0
+            or int(interval_ms) <= 0
         ):
             raise ValueError("Invalid candle interval")
-        effective_interval_ms = effective_interval_ms
+        effective_interval_ms = int(interval_ms)
         if timeframe is not None and effective_interval_ms == 300_000:
             timeframe_intervals = {
                 "1m": 60_000, "5m": 300_000, "15m": 900_000,
