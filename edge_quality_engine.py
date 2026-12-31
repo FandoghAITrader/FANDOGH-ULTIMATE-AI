@@ -7,7 +7,7 @@ from collections import defaultdict
 import math
 from datetime import datetime, timezone
 
-from profitability_evidence import evaluate_profitability_evidence
+from profitability_evidence import evaluate_profitability_evidence, trade_net_values
 
 
 GROUP_FIELDS = ("market", "strategy", "regime", "timeframe")
@@ -39,16 +39,10 @@ def _utc_day(value):
 
 
 def _trade_net_r(trade):
-    costs = trade.get("costs")
-    risk = _finite(trade.get("risk_budget"))
-    if not isinstance(costs, dict) or risk is None or risk <= 0:
-        return None, "COST_OR_RISK_BUDGET_MISSING"
-    if costs.get("funding_included") is not True:
-        return None, "FUNDING_INCOMPLETE"
-    net_pnl = _finite(costs.get("net_pnl"))
-    if net_pnl is None:
-        return None, "NET_PNL_MISSING"
-    return net_pnl / risk, None
+    _, net_r, reason = trade_net_values(trade)
+    if reason is not None or net_r is None:
+        return None, reason or "NET_PNL_MISSING"
+    return net_r, None
 
 
 def _summarize(rows):
