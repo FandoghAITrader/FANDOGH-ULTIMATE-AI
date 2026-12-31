@@ -1,22 +1,25 @@
 name: FANDOGH Pull Request Security Gate
 
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened, ready_for_review, edited]
+  workflow_run:
+    workflows: ["Full Project Test Suite", "FANDOGH regression tests"]
+    types: [completed]
 
 permissions:
+  checks: write
   contents: read
 
 concurrency:
-  group: fandogh-pr-security-${{ github.event.pull_request.number }}
+  group: fandogh-pr-security-${{ github.event.workflow_run.head_sha }}
   cancel-in-progress: false
 
 jobs:
   inspect:
+    if: ${{ github.event.workflow_run.pull_requests[0] != null }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Checkout trusted base revision only
+      - name: Checkout trusted main revision
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: main
@@ -28,11 +31,13 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Inspect pull request diff without executing candidate code
+      - name: Inspect PR diff and publish the check on its exact head SHA
         env:
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+          PR_BASE_REF: ${{ github.event.workflow_run.pull_requests[0].base.ref }}
+          PR_HEAD_SHA: ${{ github.event.workflow_run.pull_requests[0].head.sha }}
+          SECURITY_RUN_URL: ${{ github.event.workflow_run.html_url }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: python .github/scripts/repair_gate.py
 
       - name: Upload security gate report

@@ -1,11 +1,12 @@
 import os
+import json
 import sys
 import unittest
 from pathlib import Path
 from unittest.mock import call, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".github", "scripts"))
-from repair_gate import collect_candidate, inspect_candidate
+from repair_gate import collect_candidate, inspect_candidate, publish_check_run
 
 
 class RepairGateTests(unittest.TestCase):
@@ -135,15 +136,91 @@ class RepairGateTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 collect_candidate(123, "main", "a" * 40)
 
-    def test_workflow_uses_trusted_pull_request_target_and_read_only_permissions(self):
+    def test_publish_check_run_updates_existing_check_instead_of_duplicating(self):
+        class Response:
+            def __init__(self, payload):
+                self.payload = json.dumps(payload).encode("utf-8")
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def read(self):
+                return self.payload
+
+        head = "a" * 40
+        external_id = "fandogh-pr-security:123:" + head
+        report = {
+            "status": "blocked",
+            "changed_files": [".github/workflows/run.yml"],
+            "reasons": ["manual_security_review_required:.github/workflows/run.yml"],
+            "warnings": [],
+            "diff_sha256": "abc123",
+        }
+        with patch("repair_gate.urlopen", side_effect=[
+            Response({"check_runs": [{"id": 77, "external_id": external_id}]}),
+            Response({"id": 77}),
+        ]) as mocked:
+            published = publish_check_run(
+                report, "token", "FandoghAITrader/FANDOGH-ULTIMATE-AI",
+                123, head, "https://github.com/FandoghAITrader/FANDOGH-ULTIMATE-AI/actions/runs/99",
+            )
+        self.assertTrue(published)
+        self.assertEqual(mocked.call_count, 2)
+        request = mocked.call_args_list[1].args[0]
+        self.assertEqual(request.get_method(), "PATCH")
+        payload = json.loads(request.data.decode("utf-8"))
+        self.assertEqual(payload["conclusion"], "failure")
+        self.assertEqual(payload["external_id"], external_id)
+        self.assertNotIn("head_sha", payload)
+
+    def test_publish_check_run_creates_new_check_when_none_exists(self):
+        class Response:
+            def __init__(self, payload):
+                self.payload = json.dumps(payload).encode("utf-8")
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def read(self):
+                return self.payload
+
+        head = "b" * 40
+        with patch("repair_gate.urlopen", side_effect=[
+            Response({"check_runs": []}), Response({"id": 88}),
+        ]) as mocked:
+            published = publish_check_run(
+                {"status": "passed", "changed_files": ["src/engine.py"],
+                 "reasons": [], "warnings": [], "diff_sha256": "def456"},
+                "token", "FandoghAITrader/FANDOGH-ULTIMATE-AI", 124, head,
+            )
+        self.assertTrue(published)
+        request = mocked.call_args_list[1].args[0]
+        self.assertEqual(request.get_method(), "POST")
+        payload = json.loads(request.data.decode("utf-8"))
+        self.assertEqual(payload["conclusion"], "success")
+
+    def test_publish_check_run_fails_closed_without_token(self):
+        self.assertFalse(
+            publish_check_run(
+                {"status": "passed"}, "", "FandoghAITrader/FANDOGH-ULTIMATE-AI",
+                123, "a" * 40,
+            )
+        )
+
+    def test_workflow_uses_trusted_workflow_run_and_limited_check_write_permission(self):
         root = Path(__file__).resolve().parents[1]
         workflow = (root / ".github" / "workflows" / "pr-security-gate.yml").read_text(encoding="utf-8")
-        self.assertIn("pull_request_target:", workflow)
-        self.assertIn("permissions:\n  contents: read", workflow)
+        self.assertIn("workflow_run:", workflow)
+        self.assertIn('workflows: ["Full Project Test Suite", "FANDOGH regression tests"]', workflow)
+        self.assertIn("permissions:\n  checks: write\n  contents: read", workflow)
         self.assertIn("ref: main", workflow)
         self.assertIn("persist-credentials: false", workflow)
+        self.assertIn("workflow_run.pull_requests[0].head.sha", workflow)
+        self.assertIn("GITHUB_TOKEN: " + "$" + "{{ github.token }}", workflow)
         self.assertIn("python .github/scripts/repair_gate.py", workflow)
+        self.assertNotIn("pull_request_target:", workflow)
         self.assertNotIn("actions: write", workflow)
+        self.assertNotIn("contents: write", workflow)
 
 
 if __name__ == "__main__":
