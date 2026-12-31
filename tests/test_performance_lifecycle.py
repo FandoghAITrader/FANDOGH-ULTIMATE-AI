@@ -653,7 +653,7 @@ class PerformanceLifecycleTests(unittest.TestCase):
         self._configure_perpetual_position()
         base_time = PerformanceEngine.timestamp_ms(self.record["created_at"])
         first_candle = base_time + 300_000
-        second_candle = base_time + 600_000
+        second_candle = base_time + 360_000
         interval_ms = 60_000
 
         def quote_context(book_time):
