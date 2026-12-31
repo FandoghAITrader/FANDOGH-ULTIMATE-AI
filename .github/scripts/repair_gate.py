@@ -102,7 +102,7 @@ def collect_candidate(pr_number, base_ref="main", expected_head_sha=""):
     _git("fetch", "--no-tags", "origin", base_ref)
     _git(
         "fetch", "--no-tags", "origin",
-        f"refs/pull/{pr_number}/head:{remote_pr_ref}",
+        f"+refs/pull/{pr_number}/head:{remote_pr_ref}",
     )
     actual_head_sha = _git("rev-parse", remote_pr_ref).strip()
     if actual_head_sha.lower() != str(expected_head_sha).lower():
