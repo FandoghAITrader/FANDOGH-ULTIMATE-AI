@@ -299,59 +299,6 @@ class SentinelSupervisorTests(unittest.TestCase):
         self.assertIn("event=workflow_run", audit["detail"])
 
 
-    def test_collector_reports_failed_latest_scheduled_run(self):
-        runs = [{
-            "name": "Toobit Perpetual Order Book Archive", "event": "schedule",
-            "head_branch": "main", "status": "completed", "conclusion": "failure",
-            "created_at": self.now.isoformat(), "id": 44,
-            "html_url": "https://github.com/example/run/44",
-        }]
-        checks = build_checks(runs, self.now)
-        orderbook = next(item for item in checks
-                         if item["name"] == "Toobit Perpetual Order Book Archive")
-        self.assertEqual(orderbook["status"], "failed")
-        self.assertEqual(orderbook["evidence_ref"], "https://github.com/example/run/44")
-
-    def test_collector_downgrades_queued_workflow_to_degraded(self):
-        runs = [{
-            "name": "FANDOGH Failure Triage", "event": "schedule",
-            "head_branch": "main", "status": "queued", "conclusion": None,
-            "created_at": self.now.isoformat(), "id": 45,
-        }]
-        checks = build_checks(runs, self.now)
-        triage = next(item for item in checks if item["name"] == "FANDOGH Failure Triage")
-        self.assertEqual(triage["status"], "degraded")
-
-
-    def test_future_timestamp_is_degraded_not_fresh(self):
-        future = self.now + timedelta(minutes=5)
-        result = evaluate_component({
-            "name": "clock_skew", "status": "healthy",
-            "observed_at": future.isoformat(), "max_age_seconds": 600,
-        }, self.now)
-        self.assertTrue(result["stale"])
-        self.assertTrue(result["future_timestamp"])
-        self.assertEqual(result["status"], "degraded")
-
-    def test_failed_component_outranks_unknown_even_with_lower_severity(self):
-        result = aggregate_health([
-            {"name": "unknown_critical", "status": "unknown", "severity": "critical"},
-            {"name": "failed_low", "status": "failed", "severity": "low"},
-        ], self.now)
-        self.assertEqual(result["worst_component"], "failed_low")
-
-    def test_collector_includes_workflow_run_triggered_integrity_audit(self):
-        runs = [{
-            "name": "Toobit Archive Integrity Audit", "event": "workflow_run",
-            "head_branch": "main", "status": "completed", "conclusion": "success",
-            "created_at": self.now.isoformat(), "id": 46,
-        }]
-        checks = build_checks(runs, self.now)
-        audit = next(item for item in checks if item["name"] == "Toobit Archive Integrity Audit")
-        self.assertEqual(audit["status"], "healthy")
-        self.assertIn("event=workflow_run", audit["detail"])
-
-
     def test_orderbook_green_workflow_is_degraded_when_artifact_is_sparse(self):
         checks = [{
             "name": "Toobit Perpetual Order Book Collection",
