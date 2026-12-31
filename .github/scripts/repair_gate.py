@@ -45,6 +45,8 @@ REVIEW_REQUIRED_PATHS = {
     ".github/workflows/sentinel-x.yml",
     ".github/workflows/sentinel-failure-handoff-e2e.yml",
     "paper_watchdog.py",
+    "state_store.py",
+    "durable_notification_dispatch.py",
 }
 
 
@@ -71,7 +73,7 @@ def inspect_candidate(changed_files, diff_text, base_ref="main", diff_summary=""
         normalized = path.lower()
         if normalized in NON_OVERRIDEABLE_SECURITY_PATHS:
             reasons.append("non_overrideable_security_gate_path:" + path)
-        elif normalized in REVIEW_REQUIRED_PATHS:
+        elif normalized.startswith(".github/workflows/") or normalized in REVIEW_REQUIRED_PATHS:
             reasons.append("manual_security_review_required:" + path)
     if not paths:
         reasons.append("no_changed_files")
@@ -131,24 +133,34 @@ def _git(*args):
     return result.stdout
 
 
-def collect_candidate(pr_number, base_ref="main", expected_head_sha=""):
+def collect_candidate(pr_number, base_ref="main", expected_head_sha="", expected_base_sha=""):
+    """Inspect the immutable base/head snapshots carried by the workflow_run event."""
     if base_ref != "main":
         raise ValueError("only the main base branch is allowed")
     if not str(pr_number).isdigit() or int(pr_number) <= 0:
         raise ValueError("a positive pull request number is required")
     if not PINNED_SHA.fullmatch(str(expected_head_sha)):
         raise ValueError("an exact pull request head SHA is required")
+    if not PINNED_SHA.fullmatch(str(expected_base_sha)):
+        raise ValueError("an exact pull request base SHA is required")
     pr_number = int(pr_number)
-    remote_pr_ref = f"refs/remotes/origin/pr/{pr_number}"
-    _git("fetch", "--no-tags", "origin", base_ref)
-    _git(
-        "fetch", "--no-tags", "origin",
-        f"+refs/pull/{pr_number}/head:{remote_pr_ref}",
-    )
-    actual_head_sha = _git("rev-parse", remote_pr_ref).strip()
+    base_ref_name = f"refs/remotes/origin/fandogh-pr/{pr_number}/base"
+    head_ref_name = f"refs/remotes/origin/fandogh-pr/{pr_number}/head"
+    # Fetch the exact event SHAs, not the moving main or refs/pull/N/head names.
+    # This prevents a newer push from making an older workflow_run fail its gate.
+    _git("fetch", "--no-tags", "--depth=1", "origin",
+         f"{expected_base_sha}:{base_ref_name}")
+    _git("fetch", "--no-tags", "--depth=1", "origin",
+         f"{expected_head_sha}:{head_ref_name}")
+    actual_base_sha = _git("rev-parse", base_ref_name).strip()
+    actual_head_sha = _git("rev-parse", head_ref_name).strip()
+    if actual_base_sha.lower() != str(expected_base_sha).lower():
+        raise RuntimeError("pull request base snapshot mismatch during diff inspection")
     if actual_head_sha.lower() != str(expected_head_sha).lower():
-        raise RuntimeError("pull request head changed during diff inspection")
-    comparison = f"origin/{base_ref}...{remote_pr_ref}"
+        raise RuntimeError("pull request head snapshot mismatch during diff inspection")
+    # Two-dot diff is intentional: compare exactly the base and head snapshots
+    # supplied by GitHub for this event; do not recalculate against a moving main.
+    comparison = f"{base_ref_name} {head_ref_name}"
     changed = [
         item for item in _git("diff", "--name-only", "--no-renames", "-z", comparison).split("\0")
         if item
@@ -241,8 +253,11 @@ def main():
     pr_number = os.getenv("PR_NUMBER", "")
     base_ref = os.getenv("PR_BASE_REF", "")
     head_sha = os.getenv("PR_HEAD_SHA", "")
+    base_sha = os.getenv("PR_BASE_SHA", "")
     try:
-        changed, diff, summary, raw = collect_candidate(pr_number, base_ref, head_sha)
+        changed, diff, summary, raw = collect_candidate(
+            pr_number, base_ref, head_sha, base_sha
+        )
         report = inspect_candidate(changed, diff, base_ref, summary, raw)
     except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as exc:
         report = {
