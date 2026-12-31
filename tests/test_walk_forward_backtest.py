@@ -618,6 +618,16 @@ class WalkForwardBacktesterTests(unittest.TestCase):
         self.assertEqual(result["funding_status"], "NOT_INCLUDED")
         self.assertTrue(result["diagnostic_only"])
 
+        legacy_trade = dict(trade)
+        legacy_trade["position_size"] = {"underlying_quantity": 0.3}
+        legacy_result = self.engine._quote_crossing_cost_scenario(
+            legacy_trade, {"fee_rate": 0.0008}
+        )
+        self.assertEqual(
+            legacy_result["status"], "MISSING_CURRENT_EXIT_LOT_METADATA"
+        )
+        self.assertIsNone(legacy_result["pnl_before_funding_usdt"])
+
     def test_quote_crossing_scenario_withholds_pnl_when_exit_quote_is_missing(self):
         trade = {
             "status": "CLOSED", "reason": "TP3", "highest_target_hit": 3,
