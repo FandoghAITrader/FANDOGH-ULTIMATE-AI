@@ -27,16 +27,11 @@ on:
       - "tests/test_toobit_history_run_diagnostics.py"
       - ".github/workflows/archive-toobit-history.yml"
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "2-59/5 * * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
-
-concurrency:
-  group: toobit-perpetual-archive-main
-  queue: max
-  cancel-in-progress: false
 
 jobs:
   validate:
@@ -61,6 +56,11 @@ jobs:
     name: Archive 1m/5m/15m contract candles and 1m/15m mark prices
     if: github.event_name != 'pull_request'
     needs: validate
+    # Serialize only the main-branch writer; PR validation must not block live collectors.
+    concurrency:
+      group: toobit-perpetual-archive-main
+      queue: max
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
