@@ -1,6 +1,6 @@
 import unittest
 from datetime import datetime, timezone
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from run_cycle import (
     build_cycle_health_summary,
@@ -10,7 +10,105 @@ from run_cycle import (
     perpetual_market_result_error,
     assess_global_crisis_context,
     assess_and_attach_environment_contexts,
+    _has_watch_only_slot_status,
+    _send_watch_only_candidate,
 )
+
+
+class WatchOnlyDeduplicationTests(unittest.TestCase):
+    def candidate(self):
+        return {
+            "market": "BTC/USD",
+            "timeframe": "4h",
+            "signal": "LONG",
+            "quality_score": 91,
+            "watch_only": True,
+            "risk": {
+                "entry": 100.0,
+                "stop_loss": 95.0,
+                "take_profits": [105.0, 110.0, 115.0],
+            },
+        }
+
+    def test_deferred_watch_only_id_is_stable_when_live_prices_change(self):
+        bot = Mock()
+        bot.telegram.send_status.return_value = True
+        queued_ids = set()
+        observed_ids = []
+
+        def queue_once(message, notification_id, kind):
+            observed_ids.append(notification_id)
+            if notification_id in queued_ids:
+                return False
+            queued_ids.add(notification_id)
+            return True
+
+        first = self.candidate()
+        second = self.candidate()
+        second["risk"]["entry"] = 100.25
+        second["risk"]["stop_loss"] = 95.25
+        second["risk"]["take_profits"] = [105.25, 110.25, 115.25]
+
+        with patch.dict("os.environ", {"PAPER_DEFER_TELEGRAM_DELIVERY": "1"}):
+            with patch(
+                "run_cycle.queue_deferred_status_notification",
+                side_effect=queue_once,
+            ):
+                self.assertTrue(
+                    _send_watch_only_candidate(bot, first, "slot occupied", 123)
+                )
+                self.assertTrue(
+                    _send_watch_only_candidate(bot, second, "slot occupied", 123)
+                )
+
+        self.assertEqual(len(observed_ids), 2)
+        self.assertEqual(observed_ids[0], observed_ids[1])
+        self.assertEqual(len(queued_ids), 1)
+
+    def test_watch_only_id_changes_for_a_new_slot(self):
+        bot = Mock()
+        bot.telegram.send_status.return_value = True
+        observed_ids = []
+
+        def queue(message, notification_id, kind):
+            observed_ids.append(notification_id)
+            return True
+
+        candidate = self.candidate()
+        with patch.dict("os.environ", {"PAPER_DEFER_TELEGRAM_DELIVERY": "1"}):
+            with patch(
+                "run_cycle.queue_deferred_status_notification",
+                side_effect=queue,
+            ):
+                self.assertTrue(
+                    _send_watch_only_candidate(bot, candidate, "slot occupied", 123)
+                )
+                self.assertTrue(
+                    _send_watch_only_candidate(bot, candidate, "slot occupied", 124)
+                )
+
+        self.assertEqual(len(observed_ids), 2)
+        self.assertNotEqual(observed_ids[0], observed_ids[1])
+
+    def test_queued_watch_only_status_suppresses_another_alert(self):
+        audit = Mock()
+        audit.has_timeframe_slot_status.side_effect = (
+            lambda timeframe, slot, status: status == "WATCH_ONLY_QUEUED"
+        )
+
+        self.assertTrue(_has_watch_only_slot_status(audit, "4h", 123))
+        self.assertEqual(
+            [call.args[2] for call in audit.has_timeframe_slot_status.call_args_list],
+            ["WATCH_ONLY_SENT", "WATCH_ONLY_QUEUED"],
+        )
+
+    def test_audit_error_fails_closed_and_suppresses_duplicate_alert(self):
+        audit = Mock()
+        audit.has_timeframe_slot_status.side_effect = RuntimeError("audit unavailable")
+
+        self.assertTrue(_has_watch_only_slot_status(audit, "4h", 123))
+
+
 
 
 class PerformancePersistenceSafetyTests(unittest.TestCase):
