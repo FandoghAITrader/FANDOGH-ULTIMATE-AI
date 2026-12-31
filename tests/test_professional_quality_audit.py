@@ -281,27 +281,32 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
         ))
 
 
-    def test_backup_workflow_scans_decrypted_paper_state_without_scanning_ciphertext_as_plaintext(self):
+    def test_backup_workflow_scans_all_decrypted_paper_state_history(self):
         root = Path(__file__).resolve().parents[1]
         workflow = (
             root / ".github" / "workflows" / "create-full-backup.yml"
         ).read_text(encoding="utf-8")
+        scanner = (
+            root / "scripts" / "scan_encrypted_paper_state_history.py"
+        ).read_text(encoding="utf-8")
 
         self.assertIn("ref: paper-state", workflow)
         self.assertIn("path: paper-state", workflow)
+        self.assertIn("fetch-depth: 0", workflow)
         self.assertIn(
             "PAPER_STATE_ENCRYPTION_KEY: ${{ secrets.PAPER_STATE_ENCRYPTION_KEY }}",
             workflow,
         )
         self.assertIn(
-            'python "$GITHUB_WORKSPACE/state_store.py" restore --encrypted-dir "$GITHUB_WORKSPACE/paper-state"',
+            'python "$GITHUB_WORKSPACE/scripts/scan_encrypted_paper_state_history.py"',
             workflow,
         )
-        restore_step = workflow.split(
-            "- name: Restore encrypted PAPER state into an ephemeral scan directory",
-            1,
-        )[1].split("- name: Scan all refs and Git history", 1)[0]
-        self.assertIn('rm -rf "$GITHUB_WORKSPACE/paper-state"', restore_step)
+        self.assertIn('rm -rf "$GITHUB_WORKSPACE/paper-state"', workflow)
+        self.assertIn('git rev-list", "--all"', scanner)
+        self.assertIn('"ls-tree", "-r", "--full-tree"', scanner)
+        self.assertIn('"cat-file", "blob"', scanner)
+        self.assertIn("cipher.decrypt(encrypted)", scanner)
+        self.assertIn("InvalidToken", scanner)
         self.assertIn("--exclude-path=opportunities.json.enc", workflow)
         self.assertIn("--exclude-path=performance.json.enc", workflow)
         self.assertIn("--exclude-path=report_state.json.enc", workflow)
@@ -311,6 +316,7 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
         self.assertIn("--redact=100", workflow)
         self.assertIn("gitleaks-decrypted-paper-state-findings-${{ github.run_id }}", workflow)
         self.assertIn('rm -rf "$RUNNER_TEMP/fandogh-decrypted-paper-state"', workflow)
+        self.assertNotIn("state_store.py restore", workflow)
         self.assertNotIn("--baseline-path", workflow)
         self.assertNotIn("--exit-code=0", workflow)
         self.assertNotIn("continue-on-error: true", workflow)
