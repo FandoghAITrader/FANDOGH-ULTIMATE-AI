@@ -52,6 +52,45 @@ def is_expected_synthetic_failure(run):
     )
 
 
+def is_expected_security_review_block(run, log_excerpt):
+    """Recognize a policy block only when the trusted gate log proves it."""
+    if not (
+        isinstance(run, dict)
+        and run.get("name") == "FANDOGH Pull Request Security Gate"
+        and run.get("event") == "workflow_run"
+        and run.get("head_branch") == "main"
+        and run.get("status") == "completed"
+        and run.get("conclusion") == "failure"
+        and isinstance(log_excerpt, str)
+        and log_excerpt
+    ):
+        return None
+
+    for line in log_excerpt.splitlines():
+        start = line.find("{")
+        if start < 0:
+            continue
+        try:
+            report = json.loads(line[start:])
+        except (TypeError, ValueError):
+            continue
+        reasons = report.get("reasons") if isinstance(report, dict) else None
+        if (
+            report.get("status") == "blocked"
+            and isinstance(reasons, list)
+            and reasons
+            and all(
+                isinstance(reason, str)
+                and reason.startswith("manual_security_review_required:")
+                for reason in reasons
+            )
+            and isinstance(report.get("diff_sha256"), str)
+            and len(report["diff_sha256"]) == 64
+        ):
+            return report
+    return None
+
+
 def _diagnostic_sources(run, jobs, log_excerpt):
     """Return bounded text sources with provenance; step labels are weak evidence."""
     run = run if isinstance(run, dict) else {}
