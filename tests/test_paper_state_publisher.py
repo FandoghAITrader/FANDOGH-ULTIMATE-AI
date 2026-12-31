@@ -1,0 +1,80 @@
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from paper_state_publisher import STATE_FILES, publish_encrypted_state
+
+
+class PaperStatePublisherTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.remote = self.root / "remote.git"
+        self.repo = self.root / "repo"
+        self.state = self.root / "encrypted"
+        self.state.mkdir()
+        subprocess.run(["git", "init", "--bare", str(self.remote)], check=True, capture_output=True)
+        subprocess.run(["git", "init", "-b", "main", str(self.repo)], check=True, capture_output=True)
+        self.git(self.repo, "config", "user.name", "FANDOGH test")
+        self.git(self.repo, "config", "user.email", "test@example.invalid")
+        (self.repo / "source.txt").write_text("source\n", encoding="utf-8")
+        self.git(self.repo, "add", "source.txt")
+        self.git(self.repo, "commit", "-m", "initial source")
+        self.git(self.repo, "remote", "add", "origin", str(self.remote))
+        self.git(self.repo, "push", "origin", "main")
+        for name in STATE_FILES:
+            (self.state / name).write_bytes((name + "-v1").encode())
+
+    def git(self, cwd, *args, check=True):
+        return subprocess.run(
+            ["git", "-C", str(cwd), *args],
+            check=check,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    def remote_count(self):
+        return self.git(self.remote, "rev-list", "--count", "refs/heads/paper-state")
+
+    def test_each_publish_replaces_history_with_one_recoverable_snapshot(self):
+        first = publish_encrypted_state(self.state, "snapshot one", self.repo)
+        self.assertEqual(self.remote_count(), "1")
+        self.assertEqual(
+            self.git(self.remote, "show", "refs/heads/paper-state:performance.json.enc"),
+            "performance.json.enc-v1",
+        )
+
+        for name in STATE_FILES:
+            (self.state / name).write_bytes((name + "-v2").encode())
+        second = publish_encrypted_state(self.state, "snapshot two", self.repo)
+
+        self.assertNotEqual(first, second)
+        self.assertEqual(self.remote_count(), "1")
+        self.assertEqual(
+            self.git(self.remote, "show", "refs/heads/paper-state:performance.json.enc"),
+            "performance.json.enc-v2",
+        )
+        self.assertEqual(
+            self.git(self.repo, "show", "HEAD:source.txt"),
+            "source",
+        )
+
+    def test_missing_or_empty_state_fails_before_remote_update(self):
+        (self.state / "opportunities.json.enc").write_bytes(b"")
+        with self.assertRaisesRegex(RuntimeError, "missing or empty"):
+            publish_encrypted_state(self.state, "invalid snapshot", self.repo)
+        self.assertEqual(
+            self.git(self.remote, "branch", "--list", "paper-state"),
+            "",
+        )
+
+    def test_paper_state_is_exactly_three_files(self):
+        publish_encrypted_state(self.state, "snapshot", self.repo)
+        names = set(self.git(self.remote, "ls-tree", "--name-only", "-r", "refs/heads/paper-state").splitlines())
+        self.assertEqual(names, set(STATE_FILES))
+
+
+if __name__ == "__main__":
+    unittest.main()
