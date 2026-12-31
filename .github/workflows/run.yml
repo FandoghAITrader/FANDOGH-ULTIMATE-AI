@@ -77,7 +77,7 @@ jobs:
         run: |
           set -e
           AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
-          git -c http.https://github.com/.extraheader="$AUTH_HEADER" fetch --depth=1 origin paper-state
+          git -c http.https://github.com/.extraheader="$AUTH_HEADER" fetch --depth=1 origin +refs/heads/paper-state:refs/remotes/origin/paper-state
           mkdir -p .paper-state
 
           git show origin/paper-state:performance.json.enc \
@@ -181,9 +181,9 @@ jobs:
           fi
 
           if [ -n "$STATE_REF" ]; then
-            git fetch --depth=1 origin paper-state
+            git fetch --depth=1 origin +refs/heads/paper-state:refs/remotes/origin/paper-state
             git worktree add --detach ../paper-state origin/paper-state
-            git -C ../paper-state switch -C paper-state --track origin/paper-state
+            git -C ../paper-state switch -C paper-state --no-track origin/paper-state
           else
             git worktree add --detach ../paper-state HEAD
             git -C ../paper-state switch --orphan paper-state
@@ -232,7 +232,7 @@ jobs:
         shell: bash
         run: |
           set -e
-          git fetch --depth=1 origin paper-state
+          git fetch --depth=1 origin +refs/heads/paper-state:refs/remotes/origin/paper-state
           mkdir -p .paper-state
           git show origin/paper-state:performance.json.enc > .paper-state/performance.json.enc
           git show origin/paper-state:report_state.json.enc > .paper-state/report_state.json.enc
