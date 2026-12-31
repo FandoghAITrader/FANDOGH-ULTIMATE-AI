@@ -40,6 +40,21 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
         self.assertIn("fandogh-historical-paper-integrity", self.historical_audit)
         self.assertIn("retention-days: 30", self.historical_audit)
 
+    def test_all_paper_state_secret_and_write_jobs_require_main_preflight(self):
+        self.assertIn("require-main:", self.workflow)
+        self.assertIn('if [ "$GITHUB_REF" != "refs/heads/main" ]', self.workflow)
+        self.assertIn("paper-analysis:\n    needs: require-main", self.analysis)
+        self.assertIn("publish-paper-state:\n    needs: paper-analysis", self.workflow)
+        self.assertIn("deliver-paper-notifications:\n    needs: [paper-analysis, publish-paper-state]", self.workflow)
+        self.assertLess(
+            self.workflow.index("name: Reject non-main execution"),
+            self.workflow.index("name: Restore encrypted state"),
+        )
+        self.assertLess(
+            self.workflow.index("name: Reject non-main execution"),
+            self.workflow.index("name: Publish encrypted state"),
+        )
+
     def test_analysis_job_has_read_only_repository_permissions(self):
         self.assertIn("permissions:\n      contents: read", self.analysis)
         self.assertNotIn("contents: write", self.analysis)
