@@ -653,7 +653,7 @@ class PerformanceLifecycleTests(unittest.TestCase):
         self._configure_perpetual_position()
         base_time = PerformanceEngine.timestamp_ms(self.record["created_at"])
         first_candle = base_time + 300_000
-        second_candle = base_time + 600_000
+        second_candle = base_time + 360_000
         interval_ms = 60_000
 
         def quote_context(book_time):
@@ -688,7 +688,14 @@ class PerformanceLifecycleTests(unittest.TestCase):
             )
 
         observations = self.record["exit_quote_observations"]
-        self.assertEqual([item["level"] for item in observations], ["TP1", "STOP_LOSS"])
+        self.assertEqual(
+            [item["level"] for item in observations],
+            ["TP1", "STOP_LOSS"],
+            msg=f"review_reason={self.record.get('review_reason')!r}; "
+                f"evaluation_status={self.record.get('evaluation_status')!r}; "
+                f"missing={self.record.get('missing_candle_intervals')!r}; "
+                f"last_seen={self.record.get('last_evaluated_candle_time')!r}",
+        )
         self.assertAlmostEqual(observations[0]["quantity_underlying"], 0.0333, places=10)
         self.assertAlmostEqual(observations[1]["quantity_underlying"], 0.0667, places=10)
         self.assertTrue(all(item["status"] == "QUOTE_OBSERVED" for item in observations))

@@ -1557,6 +1557,17 @@ class PerformanceEngine:
             or int(interval_ms) <= 0
         ):
             raise ValueError("Invalid candle interval")
+        effective_interval_ms = int(interval_ms)
+        if timeframe is not None and effective_interval_ms == 300_000:
+            timeframe_intervals = {
+                "1m": 60_000, "5m": 300_000, "15m": 900_000,
+                "1h": 3_600_000, "4h": 14_400_000,
+                "1d": 86_400_000,
+            }
+            effective_interval_ms = timeframe_intervals.get(
+                str(timeframe).lower(), effective_interval_ms
+            )
+
         if instrument_context is not None and not isinstance(instrument_context, dict):
             raise ValueError("Instrument context must be a dictionary")
 
@@ -1631,7 +1642,7 @@ class PerformanceEngine:
                 position_size=position,
                 market_context=instrument_context or {},
                 candle_time=candle_time,
-                interval_ms=int(interval_ms),
+                interval_ms=effective_interval_ms,
                 fee_rate=fee_rate,
             )
             observation.update({
@@ -1890,16 +1901,64 @@ class PerformanceEngine:
                     changed = True
                     continue
 
+                gap_interval_ms = effective_interval_ms
+                expected_next_candle_time = (
+                    last_seen + gap_interval_ms if last_seen >= 0 else None
+                )
                 for candle_time, candle_open, high, low in parsed:
                     if candle_time <= last_seen:
                         continue
+                    if (
+                        expected_next_candle_time is not None
+                        and candle_time > expected_next_candle_time
+                    ):
+                        missing_delta_ms = (
+                            candle_time - expected_next_candle_time
+                        )
+                        missing_intervals = max(
+                            1,
+                            (missing_delta_ms + gap_interval_ms - 1)
+                            // gap_interval_ms,
+                        )
+                        reason = (
+                            "Verified Toobit perpetual candle history has a gap "
+                            f"of {missing_intervals} missing interval(s) after "
+                            f"{expected_next_candle_time}; no exit can be inferred "
+                            "from candles after the gap."
+                        )
+                        record.update({
+                            "status": "REVIEW_REQUIRED",
+                            "evaluation_status": "DATA_GAP_UNVERIFIED",
+                            "review_reason": reason,
+                            "review_required_at": self.now(),
+                            "first_missing_candle_time": expected_next_candle_time,
+                            "first_candle_after_gap_time": candle_time,
+                            "missing_candle_intervals": missing_intervals,
+                        })
+                        events.append({
+                            "id": record["id"],
+                            "market": market,
+                            "event": "REVIEW_REQUIRED",
+                            "reason": "DATA_GAP_UNVERIFIED",
+                            "missing_candle_intervals": missing_intervals,
+                            "first_missing_candle_time": expected_next_candle_time,
+                        })
+                        changed = True
+                        break
 
-                    candle_end_time = candle_time + int(interval_ms)
+                    # Advance the expected timestamp for each successfully
+                    # traversed candle in this batch. Without this update, the
+                    # second contiguous new candle would be mistaken for a gap.
+                    expected_next_candle_time = candle_time + gap_interval_ms
+
+                    candle_end_time = candle_time + effective_interval_ms
                     entry_overlap = candle_time < created_ms < candle_end_time
                     if candle_time < created_ms and not entry_overlap:
                         continue
 
                     if entry_overlap:
+                        record["entry_candle_time"] = candle_time
+                        record["candle_interval_ms"] = effective_interval_ms
                         overlap_stop_hit = (
                             low <= stop if direction == "LONG"
                             else high >= stop
@@ -1947,7 +2006,7 @@ class PerformanceEngine:
 
                     if record.get("entry_candle_time") is None:
                         record["entry_candle_time"] = candle_time
-                        record["candle_interval_ms"] = int(interval_ms)
+                        record["candle_interval_ms"] = effective_interval_ms
                         changed = True
 
                     stop_hit = (
@@ -1988,7 +2047,7 @@ class PerformanceEngine:
                             "trigger_stop_price": float(stop),
                             "last_evaluated_candle_time": candle_time,
                             "exit_candle_time": candle_time,
-                            "candle_interval_ms": int(interval_ms),
+                            "candle_interval_ms": effective_interval_ms,
                             "exit_fill_model": "STOP_FIRST_GAP_AWARE_OHLC",
                         })
                         events.append({
@@ -2087,7 +2146,7 @@ class PerformanceEngine:
                             "trigger_stop_price": float(stop),
                             "last_evaluated_candle_time": candle_time,
                             "exit_candle_time": candle_time,
-                            "candle_interval_ms": int(interval_ms),
+                            "candle_interval_ms": effective_interval_ms,
                             "exit_fill_model": "STOP_FIRST_GAP_AWARE_OHLC",
                         })
                         events.append({
@@ -2163,7 +2222,7 @@ class PerformanceEngine:
                                 "closed_at": self.now(),
                                 "evaluation_status": "TP3_TOUCHED",
                                 "exit_candle_time": candle_time,
-                                "candle_interval_ms": int(interval_ms),
+                                "candle_interval_ms": effective_interval_ms,
                             })
                             events.append({
                                 "id": record["id"],
