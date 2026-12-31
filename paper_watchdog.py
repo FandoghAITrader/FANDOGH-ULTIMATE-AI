@@ -101,12 +101,13 @@ def evaluate_schedule_health(runs, now=None, stale_after_seconds=DEFAULT_STALE_A
 
     if cadence_gaps:
         import hashlib
-        first_gap = cadence_gaps[0]
-        # A cadence gap is one historical event, not a new alert every
-        # 30-minute reminder bucket. Key it by both immutable run boundaries.
-        digest = hashlib.sha256(
-            f"{first_gap['from_epoch']}:{first_gap['to_epoch']}".encode("utf-8")
-        ).hexdigest()[:12]
+        # Key the full set of observed gaps, not just the first one: a new
+        # gap during the same six-hour window must create a new incident key,
+        # while the unchanged set must not re-alert every 30-minute bucket.
+        gap_identity = "|".join(
+            f"{gap['from_epoch']}:{gap['to_epoch']}" for gap in cadence_gaps
+        )
+        digest = hashlib.sha256(gap_identity.encode("utf-8")).hexdigest()[:12]
         return {
             "stale": True,
             "reason": "missed scheduled-run interval",
