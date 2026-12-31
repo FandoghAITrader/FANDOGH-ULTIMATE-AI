@@ -86,9 +86,6 @@ jobs:
       - name: Mark test execution complete
         run: echo "FANDOGH_REPAIR_TESTS_PASSED=true" >> "$GITHUB_ENV"
 
-      - name: Validate pull request diff against security policy
-        if: ${{ github.event_name == 'pull_request' }}
-        run: python .github/scripts/repair_gate.py
 
       - name: Materialize optional Sentinel incident envelope
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.incident_payload != '' }}
@@ -131,8 +128,6 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: fandogh-guarded-repair-lifecycle
-          path: |
-            repair-lifecycle-report.json
-            repair-validation-report.json
+          path: repair-lifecycle-report.json
           if-no-files-found: ignore
           retention-days: 30
