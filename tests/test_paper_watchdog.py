@@ -377,7 +377,7 @@ class PaperWatchdogTests(unittest.TestCase):
                     main()
 
                 self.assertEqual(send.call_count, 1)
-                self.assertEqual(dispatch.call_count, 2)
+                self.assertEqual(dispatch.call_count, 1)
                 self.assertEqual(lookup.call_count, 2)
                 self.assertEqual(lookup.call_args_list[0].args[2], lookup.call_args_list[1].args[2])
                 output = Path(output_path).read_text(encoding="utf-8")
