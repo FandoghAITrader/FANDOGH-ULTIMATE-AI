@@ -32,6 +32,51 @@ class PositionSizingTests(unittest.TestCase):
         self.assertEqual(rules["quantity_unit"], "CONTRACTS")
         self.assertEqual(rules["instrument_type"], "USDT_PERPETUAL")
 
+    def test_precision_digit_count_is_normalized_to_a_decimal_quantum(self):
+        info = {
+            "contracts": [dict(self.info["contracts"][0], minTradePrecision="8")]
+        }
+        rules = parse_market_rules(info, "XAU/USD", self.xau_config)
+        self.assertEqual(rules["min_trade_precision"], "1E-8")
+        self.assertEqual(rules["quantity_precision"], 8)
+
+    def test_invalid_non_power_of_ten_precision_is_rejected(self):
+        for precision in ("0", "-1", "1.5", "2.5", "19", True):
+            with self.subTest(precision=precision):
+                info = {
+                    "contracts": [dict(self.info["contracts"][0], minTradePrecision=precision)]
+                }
+                with self.assertRaisesRegex(ValueError, "baseAssetPrecision"):
+                    parse_market_rules(info, "XAU/USD", self.xau_config)
+
+    def test_position_sizing_requires_direction_and_directional_stop_side(self):
+        rules = parse_market_rules(self.info, "XAU/USD", self.xau_config)
+        with self.assertRaisesRegex(ValueError, "position direction"):
+            calculate_position_size(
+                {"entry": 2000, "stop_loss": 1990, "risk_amount": 10},
+                rules, self.cost_model,
+            )
+        with self.assertRaisesRegex(ValueError, "LONG stop loss"):
+            calculate_position_size(
+                {"direction": "LONG", "entry": 2000, "stop_loss": 2010, "risk_amount": 10},
+                rules, self.cost_model,
+            )
+        with self.assertRaisesRegex(ValueError, "SHORT stop loss"):
+            calculate_position_size(
+                {"direction": "SHORT", "entry": 2000, "stop_loss": 1990, "risk_amount": 10},
+                rules, self.cost_model,
+            )
+
+    def test_short_position_sizing_respects_all_in_risk_budget(self):
+        rules = parse_market_rules(self.info, "XAU/USD", self.xau_config)
+        result = calculate_position_size(
+            {"direction": "SHORT", "entry": 2000, "stop_loss": 2010, "risk_amount": 10},
+            rules, self.cost_model,
+        )
+        self.assertLessEqual(result["estimated_total_stop_risk_usdt"], 10)
+        self.assertLessEqual(result["risk_utilization_percent"], 100)
+        self.assertEqual(result["symbol"], "XAU-SWAP-USDT")
+
     def test_spot_source_is_rejected_before_metadata_lookup(self):
         with self.assertRaisesRegex(ValueError, "only the exact Toobit USDT perpetual"):
             parse_market_rules(self.info, "BTC/USD", {
@@ -47,7 +92,7 @@ class PositionSizingTests(unittest.TestCase):
     def test_perpetual_size_converts_contract_multiplier(self):
         rules = parse_market_rules(self.info, "XAU/USD", self.xau_config)
         result = calculate_position_size(
-            {"entry": 2000, "stop_loss": 1990, "risk_amount": 10}, rules, self.cost_model,
+            {"direction": "LONG", "entry": 2000, "stop_loss": 1990, "risk_amount": 10}, rules, self.cost_model,
         )
         self.assertEqual(result["quantity"], 67.0)
         self.assertEqual(result["underlying_quantity"], 0.67)
@@ -58,7 +103,7 @@ class PositionSizingTests(unittest.TestCase):
     def test_position_size_exposes_lot_valid_partial_exit_metadata(self):
         rules = parse_market_rules(self.info, "XAU/USD", self.xau_config)
         result = calculate_position_size(
-            {"entry": 2000, "stop_loss": 1990, "risk_amount": 10},
+            {"direction": "LONG", "entry": 2000, "stop_loss": 1990, "risk_amount": 10},
             rules, self.cost_model,
         )
         legs = split_position_into_thirds(result)
@@ -115,7 +160,7 @@ class PositionSizingTests(unittest.TestCase):
             ValueError, "three individually lot-valid PAPER exits"
         ):
             calculate_position_size(
-                {"entry": 2000, "stop_loss": 1990, "risk_amount": 0.2},
+                {"direction": "LONG", "entry": 2000, "stop_loss": 1990, "risk_amount": 0.2},
                 rules, self.cost_model,
             )
 
@@ -125,7 +170,7 @@ class PositionSizingTests(unittest.TestCase):
         rules["step_size"] = "0.001"
         rules["underlying_step_size"] = "0.001"
         result = calculate_position_size(
-            {"entry": 2000, "stop_loss": 1990, "risk_amount": 0.05}, rules, self.cost_model,
+            {"direction": "LONG", "entry": 2000, "stop_loss": 1990, "risk_amount": 0.05}, rules, self.cost_model,
         )
         self.assertEqual(result["quantity"], 0.3)
         self.assertEqual(result["underlying_quantity"], 0.003)
@@ -133,7 +178,7 @@ class PositionSizingTests(unittest.TestCase):
     def test_perpetual_max_quantity_is_capped_in_underlying_units(self):
         rules = parse_market_rules(self.info, "XAU/USD", self.xau_config)
         result = calculate_position_size(
-            {"entry": 2000, "stop_loss": 1990, "risk_amount": 20000}, rules, self.cost_model,
+            {"direction": "LONG", "entry": 2000, "stop_loss": 1990, "risk_amount": 20000}, rules, self.cost_model,
         )
         self.assertEqual(result["quantity"], 100000.0)
         self.assertEqual(result["underlying_quantity"], 1000.0)
@@ -150,7 +195,7 @@ class PositionSizingTests(unittest.TestCase):
         }
         with self.assertRaisesRegex(ValueError, "Only exact Toobit USDT_PERPETUAL"):
             calculate_position_size(
-                {"entry": 50000, "stop_loss": 49000, "risk_amount": 10},
+                {"direction": "LONG", "entry": 50000, "stop_loss": 49000, "risk_amount": 10},
                 spot_rules,
             )
 
@@ -167,7 +212,7 @@ class PositionSizingTests(unittest.TestCase):
 
     def test_cost_model_is_required_and_invalid_costs_are_rejected(self):
         rules = parse_market_rules(self.info, "XAU/USD", self.xau_config)
-        risk = {"entry": 2000, "stop_loss": 1990, "risk_amount": 10}
+        risk = {"direction": "LONG", "entry": 2000, "stop_loss": 1990, "risk_amount": 10}
         with self.assertRaisesRegex(ValueError, "cost model is required"):
             calculate_position_size(risk, rules)
         with self.assertRaisesRegex(ValueError, "slippage_bps"):
@@ -177,7 +222,7 @@ class PositionSizingTests(unittest.TestCase):
         rules = parse_market_rules(self.info, "XAU/USD", self.xau_config)
         with self.assertRaises(ValueError):
             calculate_position_size(
-                {"entry": 50000, "stop_loss": 50000, "risk_amount": 10},
+                {"direction": "LONG", "entry": 50000, "stop_loss": 50000, "risk_amount": 10},
                 rules,
             )
 
