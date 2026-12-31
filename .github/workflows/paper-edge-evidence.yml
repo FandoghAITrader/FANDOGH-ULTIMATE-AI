@@ -62,17 +62,27 @@ jobs:
           pip install -r requirements.txt
 
       - name: Verify 21-day Futures archive readiness
-        run: >-
-          python scripts/check_backtest_archive_readiness.py
-          --market ALL --timeframe 1h --days 21
-          --output archive_integrity_report.json
-
+        id: archive_readiness
+        run: |
+          set +e
+          python scripts/check_backtest_archive_readiness.py --market ALL --timeframe 1h --days 21 --output archive_integrity_report.json
+          readiness_status=$?
+          set -e
+          if [ "$readiness_status" -eq 0 ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          elif [ "$readiness_status" -eq 2 ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::PAPER backtest deferred: archive is healthy but does not yet contain enough verified history. No shortened or synthetic data will be used."
+          else
+            exit "$readiness_status"
+          fi
       - name: Test profitability evidence gate
         run: |
           python -m unittest tests.test_profitability_evidence -v
           python -m unittest tests.test_walk_forward_backtest -v
 
       - name: Run production-signal PAPER walk-forward for both markets
+        if: steps.archive_readiness.outputs.ready == 'true'
         env:
           PAPER_BTC_FEE_RATE: ${{ vars.PAPER_BTC_FEE_RATE }}
           PAPER_BTC_SLIPPAGE_BPS: ${{ vars.PAPER_BTC_SLIPPAGE_BPS }}
