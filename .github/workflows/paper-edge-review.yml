@@ -33,7 +33,7 @@ jobs:
       - name: Checkout project
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: false
 
       - name: Set up Python
@@ -52,7 +52,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git fetch origin paper-state
+          git fetch --depth=1 origin +refs/heads/paper-state:refs/remotes/origin/paper-state
           mkdir -p .paper-state
           git show origin/paper-state:performance.json.enc > .paper-state/performance.json.enc
           git show origin/paper-state:report_state.json.enc > .paper-state/report_state.json.enc
