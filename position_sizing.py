@@ -39,30 +39,31 @@ def _common_step(left, right):
     return Decimal(abs(a * b) // gcd(a, b)) / scale
 
 
-def _parse_base_asset_precision(value):
-    """Convert Toobit's precision quantum (e.g. 0.0001) to decimal places.
+def _parse_contract_quantity_precision(value):
+    """Parse Toobit minTradePrecision for contract quantities.
 
-    Older/alternate payloads may express precision as a digit count (e.g. 8).
-    Both documented decimal quanta and integral digit counts are supported.
+    A decimal quantum such as 0.1 means one decimal place. Some payload
+    variants expose an integral decimal-place count (for example, 8).
     """
+
     if isinstance(value, bool) or value is None:
-        raise ValueError("Invalid baseAssetPrecision")
+        raise ValueError("Invalid minTradePrecision")
     try:
         precision = Decimal(str(value))
     except (InvalidOperation, TypeError, ValueError):
-        raise ValueError("Invalid baseAssetPrecision")
+        raise ValueError("Invalid minTradePrecision")
     if not precision.is_finite() or precision <= 0:
-        raise ValueError("Invalid baseAssetPrecision")
+        raise ValueError("Invalid minTradePrecision")
 
     if precision <= 1:
         normalized = precision.normalize()
         places = max(0, -normalized.as_tuple().exponent)
         if Decimal(1).scaleb(-places) != precision:
-            raise ValueError("Invalid baseAssetPrecision")
+            raise ValueError("Invalid minTradePrecision")
         return places
 
     if precision != precision.to_integral_value() or precision > 18:
-        raise ValueError("Invalid baseAssetPrecision")
+        raise ValueError("Invalid minTradePrecision")
     return int(precision)
 
 
@@ -105,7 +106,7 @@ def parse_market_rules(exchange_info, market, config):
     step_size = _decimal(lot_filter.get("stepSize"), "stepSize")
     max_qty = _decimal(lot_filter.get("maxQty"), "maxQty")
     multiplier = _decimal(instrument.get("contractMultiplier"), "contractMultiplier")
-    precision_places = _parse_base_asset_precision(instrument.get("minTradePrecision"))
+    precision_places = _parse_contract_quantity_precision(instrument.get("minTradePrecision"))
     precision = Decimal(1).scaleb(-precision_places)
     if min_qty > max_qty:
         raise ValueError("Invalid LOT_SIZE minimum/maximum quantity range")
