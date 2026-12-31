@@ -134,9 +134,9 @@ def evaluate_event(event_name, event_payload, scheduled_runs, now=None):
     scheduled_runs = scheduled_runs_with_event(scheduled_runs, event_name, event_payload)
 
     candidates = [
-        item for item in (scheduled_runs if isinstance(scheduled_runs, list) else [])
+        item for item in (archive_runs if isinstance(archive_runs, list) else [])
         if isinstance(item, dict) and item.get("name") == WORKFLOW_NAME
-        and item.get("event") == "schedule"
+        and item.get("event") in {"schedule", "workflow_dispatch"}
         and item.get("head_branch", "main") == "main"
         and item.get("conclusion") != "cancelled"
     ]
@@ -178,13 +178,13 @@ def evaluate_event(event_name, event_payload, scheduled_runs, now=None):
         "url": latest.get("html_url") or "", "detail": detail,
     }
 
-def evaluate_archive_health(scheduled_runs, now=None):
-    """Detect failed or missing scheduled Toobit archive runs independently."""
+def evaluate_archive_health(archive_runs, now=None):
+    """Detect failed or stale valid Toobit candle collection runs independently."""
     now = now or datetime.now(timezone.utc)
     candidates = [
-        item for item in (scheduled_runs if isinstance(scheduled_runs, list) else [])
+        item for item in (archive_runs if isinstance(archive_runs, list) else [])
         if isinstance(item, dict) and item.get("name") == ARCHIVE_WORKFLOW_NAME
-        and item.get("event") == "schedule"
+        and item.get("event") in {"schedule", "workflow_dispatch"}
         and item.get("head_branch", "main") == "main"
         and item.get("conclusion") != "cancelled"
     ]
@@ -193,16 +193,16 @@ def evaluate_archive_health(scheduled_runs, now=None):
     repo = os.getenv("GITHUB_REPOSITORY", "FandoghAITrader/FANDOGH-ULTIMATE-AI")
     if latest is None:
         return {"kind": "archive_missing_schedule", "run_id": None, "created_at": None,
-                "conclusion": "no scheduled archive runs found",
+                "conclusion": "no qualifying archive runs found",
                 "url": f"https://github.com/{repo}/actions/workflows/{ARCHIVE_WORKFLOW_FILE}",
-                "detail": "هیچ اجرای زمان‌بندی‌شده‌ای برای آرشیو کندل‌های Toobit پیدا نشد."}
+                "detail": "هیچ اجرای معتبر main برای آرشیو کندل‌های Toobit پیدا نشد."}
     created = parse_timestamp(latest.get("created_at"))
     age = now - created if created else None
     conclusion = latest.get("conclusion") or latest.get("status") or "unknown"
     if latest.get("status") == "completed" and conclusion != "success":
-        kind, detail = "archive_failed_run", "آخرین اجرای زمان‌بندی‌شدهٔ آرشیو Toobit ناموفق بوده است."
+        kind, detail = "archive_failed_run", "آخرین اجرای معتبر آرشیو کندل‌های Toobit ناموفق بوده است."
     elif age is None or age > ARCHIVE_STALE_AFTER:
-        kind, detail = "archive_stale_schedule", "از آخرین اجرای زمان‌بندی‌شدهٔ آرشیو Toobit بیش از ۳۵ دقیقه گذشته است."
+        kind, detail = "archive_stale_schedule", "از آخرین اجرای معتبر آرشیو کندل‌های Toobit بیش از ۳۵ دقیقه گذشته است."
     else:
         return None
     return {"kind": kind, "run_id": latest.get("id"), "created_at": latest.get("created_at"),
@@ -285,8 +285,8 @@ def should_dispatch_archive_recovery(runs, now=None):
     return age >= ARCHIVE_RECOVERY_COOLDOWN
 
 
-def evaluate_orderbook_archive_health(scheduled_runs, now=None):
-    """Detect missing, failed, or stale scheduled Toobit perpetual depth collection."""
+def evaluate_orderbook_archive_health(archive_runs, now=None):
+    """Detect missing, failed, or stale valid Toobit perpetual depth collection."""
     now = now or datetime.now(timezone.utc)
     candidates = [
         item for item in (scheduled_runs if isinstance(scheduled_runs, list) else [])
@@ -305,17 +305,17 @@ def evaluate_orderbook_archive_health(scheduled_runs, now=None):
     if latest is None:
         return {
             "kind": "orderbook_missing_schedule", "run_id": None,
-            "created_at": None, "conclusion": "no scheduled order-book runs found",
+            "created_at": None, "conclusion": "no qualifying order-book runs found",
             "url": f"https://github.com/{repo}/actions/workflows/{ORDERBOOK_WORKFLOW_FILE}",
-            "detail": "هیچ اجرای زمان‌بندی‌شده‌ای برای آرشیو دفتر سفارش Futures توبیت پیدا نشد.",
+            "detail": "هیچ اجرای معتبر main برای آرشیو دفتر سفارش Futures توبیت پیدا نشد.",
         }
     created = parse_timestamp(latest.get("created_at"))
     age = now - created if created else None
     conclusion = latest.get("conclusion") or latest.get("status") or "unknown"
     if latest.get("status") == "completed" and conclusion != "success":
-        kind, detail = "orderbook_failed_run", "آخرین اجرای زمان‌بندی‌شدهٔ آرشیو دفتر سفارش Futures توبیت ناموفق بوده است."
+        kind, detail = "orderbook_failed_run", "آخرین اجرای معتبر آرشیو دفتر سفارش Futures توبیت ناموفق بوده است."
     elif age is None or age > ORDERBOOK_STALE_AFTER:
-        kind, detail = "orderbook_stale_schedule", "از آخرین اجرای زمان‌بندی‌شدهٔ آرشیو دفتر سفارش Futures توبیت بیش از ۸ دقیقه گذشته است."
+        kind, detail = "orderbook_stale_schedule", "از آخرین اجرای معتبر آرشیو دفتر سفارش Futures توبیت بیش از ۸ دقیقه گذشته است."
     else:
         return None
     return {
@@ -842,12 +842,12 @@ def main():
         "GET", f"/repos/{repo}/actions/workflows/{ARCHIVE_WORKFLOW_FILE}/runs?{archive_query}", token
     )
     archive_runs = _workflow_runs(archive_data)
-    archive_incident = evaluate_archive_health(archive_runs)
     archive_recovery_query = urlencode({"branch": "main", "per_page": 20})
     archive_recovery_data = api_request(
         "GET", f"/repos/{repo}/actions/workflows/{ARCHIVE_WORKFLOW_FILE}/runs?{archive_recovery_query}", token
     )
     archive_recovery_runs = _workflow_runs(archive_recovery_data)
+    archive_incident = evaluate_archive_health(archive_recovery_runs)
     latest_archive_run = max(
         (item for item in archive_runs
          if item.get("name") == ARCHIVE_WORKFLOW_NAME
@@ -877,13 +877,13 @@ def main():
         token,
     )
     orderbook_runs = _workflow_runs(orderbook_data)
-    orderbook_incident = evaluate_orderbook_archive_health(orderbook_runs)
     orderbook_recovery_data = api_request(
         "GET",
         f"/repos/{repo}/actions/workflows/{ORDERBOOK_WORKFLOW_FILE}/runs?{orderbook_recovery_query}",
         token,
     )
     orderbook_recovery_runs = _workflow_runs(orderbook_recovery_data)
+    orderbook_incident = evaluate_orderbook_archive_health(orderbook_recovery_runs)
     latest_orderbook_run = max(
         (item for item in orderbook_runs
          if item.get("name") == ORDERBOOK_WORKFLOW_NAME
