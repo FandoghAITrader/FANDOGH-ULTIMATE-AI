@@ -1591,6 +1591,33 @@ class PerformanceEngine:
                 record["final_exit_quote_observation"] = copy.deepcopy(observation)
             return observation
 
+        def exit_quantities_for_record(record):
+            """Return exact lot-valid TP legs, preserving legacy-only estimates."""
+            position = record.get("position_size")
+            if not isinstance(position, dict):
+                return None
+            lot_keys = (
+                "contract_quantity_step",
+                "underlying_step_size",
+                "min_underlying_quantity",
+            )
+            has_lot_metadata = any(key in position for key in lot_keys)
+            if has_lot_metadata:
+                if not all(key in position for key in lot_keys):
+                    return None
+                from position_sizing import split_position_into_thirds
+                return split_position_into_thirds(position)
+            # New all-in-risk positions must never fall back to fractional exits.
+            if "estimated_total_stop_risk_usdt" in position:
+                return None
+            total = position.get("underlying_quantity")
+            if not self.valid_number(total) or float(total) <= 0:
+                return None
+            total = float(total)
+            first = total / 3.0
+            second = total / 3.0
+            return [first, second, total - first - second]
+
         def close_at_stop(record, candle_time, stop_price, highest, candle_open=None,
                           evaluation_status="CONSERVATIVE_STOP_FIRST"):
             nonlocal changed
@@ -1912,12 +1939,17 @@ class PerformanceEngine:
                                 stop_fill = candle_open
                             elif direction == "SHORT" and candle_open > stop_fill:
                                 stop_fill = candle_open
+                        gap_filled = not math.isclose(
+                            stop_fill, float(stop), rel_tol=1e-12, abs_tol=1e-12
+                        )
                         record.update({
                             "status": "CLOSED",
                             "result": result,
                             "exit_price": stop_fill,
                             "closed_at": self.now(),
-                            "evaluation_status": "STOP_LOSS_TOUCHED_GAP_AWARE",
+                            "evaluation_status": "STOP_LOSS_TOUCHED",
+                            "stop_gap_filled": gap_filled,
+                            "trigger_stop_price": float(stop),
                             "last_evaluated_candle_time": candle_time,
                             "exit_candle_time": candle_time,
                             "candle_interval_ms": int(interval_ms),
@@ -1930,17 +1962,14 @@ class PerformanceEngine:
                             "level": "STOP_LOSS",
                             "highest_target_hit": highest,
                             "price": stop_fill,
+                            "trigger_price": float(stop),
+                            "gap_fill": gap_filled,
                             "candle_time": candle_time,
                         })
-                        position = record.get("position_size")
-                        total_quantity = (
-                            position.get("underlying_quantity")
-                            if isinstance(position, dict) else None
-                        )
+                        exit_quantities = exit_quantities_for_record(record)
                         remaining_quantity = (
-                            float(total_quantity) * (3 - highest) / 3.0
-                            if self.valid_number(total_quantity)
-                            and float(total_quantity) > 0 else None
+                            sum(exit_quantities[highest:])
+                            if exit_quantities is not None else None
                         )
                         if remaining_quantity is not None and remaining_quantity > 0:
                             capture_exit_quote(
@@ -1970,15 +1999,10 @@ class PerformanceEngine:
                                     "price": target_price,
                                     "candle_time": candle_time,
                                 })
-                                position = record.get("position_size")
-                                total_quantity = (
-                                    position.get("underlying_quantity")
-                                    if isinstance(position, dict) else None
-                                )
+                                exit_quantities = exit_quantities_for_record(record)
                                 target_quantity = (
-                                    float(total_quantity) / 3.0
-                                    if self.valid_number(total_quantity)
-                                    and float(total_quantity) > 0 else None
+                                    exit_quantities[target_number - 1]
+                                    if exit_quantities is not None else None
                                 )
                                 if target_quantity is not None and target_quantity > 0:
                                     capture_exit_quote(
