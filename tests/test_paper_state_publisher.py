@@ -61,7 +61,7 @@ class PaperStatePublisherTests(unittest.TestCase):
 
         for name in STATE_FILES:
             (self.state / name).write_bytes((name + "-v3").encode())
-        with patch.dict(os.environ, {"PAPER_STATE_HISTORY_COMPACTION_APPROVED": "true"}):
+        with patch.dict(os.environ, {"PAPER_STATE_HISTORY_BACKUP_SHA": second}):
             third = publish_encrypted_state(self.state, "verified compacted snapshot", self.repo)
 
         self.assertNotEqual(second, third)
@@ -74,6 +74,12 @@ class PaperStatePublisherTests(unittest.TestCase):
             self.git(self.repo, "show", "HEAD:source.txt"),
             "source",
         )
+
+    def test_stale_backup_sha_never_compacts_current_branch(self):
+        publish_encrypted_state(self.state, "snapshot one", self.repo)
+        with patch.dict(os.environ, {"PAPER_STATE_HISTORY_BACKUP_SHA": "0" * 40}):
+            publish_encrypted_state(self.state, "snapshot with stale approval", self.repo)
+        self.assertEqual(self.remote_count(), "2")
 
     def test_missing_or_empty_state_fails_before_remote_update(self):
         (self.state / "opportunities.json.enc").write_bytes(b"")
