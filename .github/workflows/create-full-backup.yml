@@ -125,10 +125,10 @@ jobs:
         with:
           ref: paper-state
           path: paper-state
-          fetch-depth: 1
+          fetch-depth: 0
           persist-credentials: false
 
-      - name: Restore encrypted PAPER state into an ephemeral scan directory
+      - name: Decrypt every unique historical PAPER-state blob into an ephemeral scan directory
         shell: bash
         env:
           PAPER_STATE_ENCRYPTION_KEY: ${{ secrets.PAPER_STATE_ENCRYPTION_KEY }}
@@ -137,11 +137,9 @@ jobs:
           test -n "${PAPER_STATE_ENCRYPTION_KEY:-}"
           python -m pip install --disable-pip-version-check "cryptography>=50.0.0,<51.0.0"
           mkdir -p "$RUNNER_TEMP/fandogh-decrypted-paper-state"
-          cd "$RUNNER_TEMP/fandogh-decrypted-paper-state"
-          python "$GITHUB_WORKSPACE/state_store.py" restore --encrypted-dir "$GITHUB_WORKSPACE/paper-state"
-          test -s performance.json
-          test -s report_state.json
-          test -s opportunities.json
+          python "$GITHUB_WORKSPACE/scripts/scan_encrypted_paper_state_history.py" \
+            --repository "$GITHUB_WORKSPACE/paper-state" \
+            --output-dir "$RUNNER_TEMP/fandogh-decrypted-paper-state"
           rm -rf "$GITHUB_WORKSPACE/paper-state"
 
       - name: Scan all refs and Git history for secrets outside encrypted state blobs
