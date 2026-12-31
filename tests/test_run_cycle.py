@@ -54,6 +54,40 @@ class LifecycleHistoryRecoveryTests(unittest.TestCase):
         )
         self.assertEqual(result, recovered)
 
+    def test_ten_hour_gap_uses_bounded_paginated_futures_backfill(self):
+        checkpoint = 1_800_000_000_000
+        current = [
+            {"time": checkpoint + 601 * 60_000, "open": 102, "high": 103, "low": 101},
+            {"time": checkpoint + 602 * 60_000, "open": 103, "high": 104, "low": 102},
+        ]
+        recovered = [
+            {
+                "time": checkpoint + minute * 60_000,
+                "open": 100 + minute,
+                "high": 101 + minute,
+                "low": 99 + minute,
+            }
+            for minute in range(1, 603)
+        ]
+        bot = self.make_bot(checkpoint)
+        fetcher = Mock(return_value=recovered)
+
+        result = recover_lifecycle_candle_history(
+            bot, "BTC/USD", current, history_fetcher=fetcher
+        )
+
+        fetcher.assert_called_once_with(
+            "BTC/USD",
+            "1m",
+            checkpoint + 60_000,
+            checkpoint + 603 * 60_000,
+            limit=1000,
+            max_pages=10,
+        )
+        self.assertEqual(len(result), 602)
+        self.assertEqual(result[0]["time"], checkpoint + 60_000)
+        self.assertEqual(result[-1]["time"], checkpoint + 602 * 60_000)
+
     def test_contiguous_lifecycle_history_does_not_make_network_request(self):
         checkpoint = 1_800_000_000_000
         current = [
