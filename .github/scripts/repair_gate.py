@@ -45,7 +45,7 @@ def inspect_candidate(changed_files, diff_text, tests_passed, base_ref="main", d
     summary = str(diff_summary or "").lower()
     if "120000" in summary or "160000" in summary:
         reasons.append("symlink_or_submodule_change")
-    if "git binary patch" in lowered or "binary files " in lowered:
+    if any(line.startswith(("GIT binary patch", "Binary files ")) for line in diff_text.splitlines()):
         reasons.append("binary_diff_not_reviewable")
     if tests_passed is not True:
         reasons.append("required_tests_not_confirmed_passing")
