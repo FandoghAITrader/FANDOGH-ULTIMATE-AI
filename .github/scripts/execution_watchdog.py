@@ -192,6 +192,53 @@ def evaluate_archive_health(scheduled_runs, now=None):
             "url": latest.get("html_url") or f"https://github.com/{repo}/actions/workflows/{ARCHIVE_WORKFLOW_FILE}",
             "detail": detail}
 
+PAPER_RECOVERY_COOLDOWN = timedelta(minutes=20)
+
+
+def should_dispatch_paper_recovery(incident, all_runs, now=None):
+    """Permit one stale-only PAPER workflow dispatch, with active-run and cooldown guards."""
+    now = now or datetime.now(timezone.utc)
+    if not isinstance(incident, dict) or incident.get("kind") != "stale_schedule":
+        return False
+    incident_run_id = incident.get("run_id")
+    if not isinstance(incident_run_id, int) or isinstance(incident_run_id, bool) or incident_run_id <= 0:
+        return False
+    runs = [
+        item for item in (all_runs if isinstance(all_runs, list) else [])
+        if isinstance(item, dict)
+        and item.get("name") == WORKFLOW_NAME
+        and item.get("head_branch", "main") == "main"
+        and item.get("event") in {"schedule", "workflow_dispatch", "push"}
+    ]
+    if any(item.get("status") in {"queued", "in_progress"} for item in runs):
+        return False
+    scheduled = [item for item in runs if item.get("event") == "schedule"]
+    scheduled.sort(
+        key=lambda item: parse_timestamp(item.get("created_at"))
+        or datetime.min.replace(tzinfo=timezone.utc),
+        reverse=True,
+    )
+    latest_scheduled = scheduled[0] if scheduled else None
+    if latest_scheduled is None or latest_scheduled.get("id") != incident_run_id:
+        return False
+    if latest_scheduled.get("status") != "completed" or latest_scheduled.get("conclusion") != "success":
+        return False
+    scheduled_at = parse_timestamp(latest_scheduled.get("created_at"))
+    if scheduled_at is None or now - scheduled_at <= STALE_AFTER:
+        return False
+    runs.sort(
+        key=lambda item: parse_timestamp(item.get("created_at"))
+        or datetime.min.replace(tzinfo=timezone.utc),
+        reverse=True,
+    )
+    latest_any = runs[0] if runs else None
+    if latest_any is not None:
+        latest_at = parse_timestamp(latest_any.get("created_at"))
+        if latest_at is None or now - latest_at < PAPER_RECOVERY_COOLDOWN:
+            return False
+    return True
+
+
 def should_dispatch_archive_recovery(runs, now=None):
     """Throttle recovery; manual success does not count as a scheduled heartbeat."""
     now = now or datetime.now(timezone.utc)
@@ -728,6 +775,20 @@ def main():
         _workflow_runs(data), event_name, payload
     )
     primary_incident = evaluate_event("schedule", {}, scheduled_runs)
+    # PAPER recovery is deliberately stale-only. Never retry failed runs or overlap
+    # an active/manual run; a recent dispatch also acts as a durable cooldown marker.
+    paper_recovery_data = api_request(
+        "GET", f"/repos/{repo}/actions/workflows/{WORKFLOW_FILE}/runs?{urlencode({'branch': 'main', 'per_page': 20})}", token
+    )
+    paper_recovery_runs = _workflow_runs(paper_recovery_data)
+    if should_dispatch_paper_recovery(primary_incident, paper_recovery_runs):
+        api_request(
+            "POST", f"/repos/{repo}/actions/workflows/{WORKFLOW_FILE}/dispatches",
+            token, {"ref": "main"},
+        )
+        print("FANDOGH watchdog: dispatched one guarded stale PAPER recovery cycle.")
+    elif primary_incident and primary_incident.get("kind") == "stale_schedule":
+        print("FANDOGH watchdog: stale PAPER recovery suppressed by active-run, cooldown, or freshness guard.")
     archive_query = urlencode({"event": "schedule", "branch": "main", "per_page": 20})
     archive_data = api_request(
         "GET", f"/repos/{repo}/actions/workflows/{ARCHIVE_WORKFLOW_FILE}/runs?{archive_query}", token
