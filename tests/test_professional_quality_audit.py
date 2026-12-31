@@ -126,8 +126,8 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
             workflow,
         )
         self.assertEqual(workflow.count("queue: max"), 2)
-        workflow_header = workflow.split("\\njobs:\\n", 1)[0]
-        self.assertNotIn("\\nconcurrency:", workflow_header)
+        workflow_header = workflow.split("\njobs:\n", 1)[0]
+        self.assertNotIn("\nconcurrency:", workflow_header)
         self.assertIn(
             "Do not serialize the entire workflow",
             workflow_header,
