@@ -199,6 +199,29 @@ class PaperWatchdogTests(unittest.TestCase):
         second = evaluate_schedule_health(runs_b, now=self.now)
         self.assertNotEqual(first["alert_key"], second["alert_key"])
 
+    def test_new_gap_changes_alert_identity_even_when_first_gap_is_unchanged(self):
+        first_gap = [
+            {"id": 40, "event": "schedule", "status": "completed",
+             "conclusion": "success",
+             "created_at": (self.now - timedelta(minutes=120)).isoformat()},
+            {"id": 41, "event": "schedule", "status": "completed",
+             "conclusion": "success",
+             "created_at": (self.now - timedelta(minutes=90)).isoformat()},
+        ]
+        second_gap = first_gap + [
+            {"id": 42, "event": "schedule", "status": "completed",
+             "conclusion": "success",
+             "created_at": (self.now - timedelta(minutes=40)).isoformat()},
+            {"id": 43, "event": "schedule", "status": "completed",
+             "conclusion": "success",
+             "created_at": (self.now - timedelta(minutes=10)).isoformat()},
+        ]
+        first = evaluate_schedule_health(first_gap, now=self.now)
+        second = evaluate_schedule_health(second_gap, now=self.now)
+        self.assertTrue(first["stale"])
+        self.assertTrue(second["stale"])
+        self.assertNotEqual(first["alert_key"], second["alert_key"])
+
     def test_schedule_gap_crossing_six_hour_window_boundary_is_detected(self):
         runs = [{
             "id": 1, "event": "schedule", "status": "completed",
