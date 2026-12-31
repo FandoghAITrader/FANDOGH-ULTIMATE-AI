@@ -144,6 +144,12 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
         self.assertIn('FANDOGH_PAPER_STATE_HISTORY.bundle', content)
         self.assertIn('PAPER_STATE_BUNDLE_REFS.txt', content)
         self.assertIn('retention-days: 90', content)
+        self.assertIn('secrets.FANDOGH_BACKUP_REPO_TOKEN', content)
+        self.assertIn('gh release create', content)
+        self.assertIn('gh release download', content)
+        self.assertIn('sha256sum --check SHA256SUMS.txt', content)
+        self.assertIn('fandogh-remote-paper-state-restore', content)
+        self.assertIn('fandogh-remote-full-history-restore', content)
 
     def test_failure_triage_scopes_issue_write_to_main_gated_job(self):
         content = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "failure-triage.yml").read_text(encoding="utf-8")
