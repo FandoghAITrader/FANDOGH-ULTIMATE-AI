@@ -74,7 +74,9 @@ def is_expected_security_review_block(run, log_excerpt):
             report = json.loads(line[start:])
         except (TypeError, ValueError):
             continue
-        reasons = report.get("reasons") if isinstance(report, dict) else None
+        if not isinstance(report, dict):
+            continue
+        reasons = report.get("reasons")
         if (
             report.get("status") == "blocked"
             and isinstance(reasons, list)
