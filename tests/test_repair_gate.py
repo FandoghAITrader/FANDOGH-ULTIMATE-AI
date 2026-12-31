@@ -61,6 +61,16 @@ class RepairGateTests(unittest.TestCase):
         )
         self.assertEqual(pinned["status"], "passed")
 
+    def test_unpinned_actions_and_mutable_docker_tags_are_blocked(self):
+        unpinned = inspect_candidate([".github/workflows/check.yml"], "+ uses: attacker/action\\n")
+        mutable_docker = inspect_candidate([".github/workflows/check.yml"], "+ uses: docker://example/action:latest\\n")
+        pinned_docker = inspect_candidate([".github/workflows/check.yml"], "+ uses: docker://example/action@sha256:" + "a" * 64 + "\\n")
+        local = inspect_candidate([".github/workflows/check.yml"], "+ uses: ./local-action\\n")
+        self.assertEqual(unpinned["status"], "blocked")
+        self.assertEqual(mutable_docker["status"], "blocked")
+        self.assertEqual(pinned_docker["status"], "passed")
+        self.assertEqual(local["status"], "passed")
+
     def test_binary_symlink_and_submodule_changes_are_blocked(self):
         binary = inspect_candidate(["assets/model.bin"], "Binary files a/b and c/d differ")
         symlink = inspect_candidate(
