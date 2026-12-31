@@ -87,6 +87,18 @@ class RepairGateTests(unittest.TestCase):
         self.assertEqual(submodule["status"], "blocked")
         self.assertEqual(ordinary_name["status"], "passed")
 
+    def test_security_gate_and_validation_workflows_are_protected(self):
+        for path in (
+            ".github/scripts/repair_gate.py",
+            ".github/scripts/repair_lifecycle.py",
+            ".github/workflows/pr-security-gate.yml",
+            ".github/workflows/repair-lifecycle.yml",
+            ".github/workflows/full_project_tests.yml",
+            "tests/test_repair_gate.py",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(inspect_candidate([path], "+ safe\\n")["status"], "blocked")
+
     def test_empty_diff_and_non_main_base_are_blocked(self):
         self.assertEqual(inspect_candidate([], "", "main")["status"], "blocked")
         self.assertEqual(inspect_candidate(["src/a.py"], "+ safe\n", "develop")["status"], "blocked")
