@@ -2654,6 +2654,7 @@ class UltimateAI:
         timeframe=None,
         instrument_context=None,
         interval_ms=None,
+        strict_initial_checkpoint=False,
     ):
         try:
             resolved_interval_ms = (
@@ -2671,6 +2672,8 @@ class UltimateAI:
             }
             if timeframe is not None:
                 evaluation_args["timeframe"] = timeframe
+            if strict_initial_checkpoint:
+                evaluation_args["strict_initial_checkpoint"] = True
             if instrument_context is not None:
                 exit_context = dict(instrument_context)
                 try:
