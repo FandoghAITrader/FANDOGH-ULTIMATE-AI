@@ -158,8 +158,10 @@ jobs:
 
           # Preserve the actual paper-state branch history, not only main's history.
           mkdir -p "$GITHUB_WORKSPACE/history-backup"
+          git -C "$GITHUB_WORKSPACE/paper-state" show-ref --verify refs/heads/paper-state
           git -C "$GITHUB_WORKSPACE/paper-state" bundle create \
-            "$GITHUB_WORKSPACE/history-backup/FANDOGH_PAPER_STATE_HISTORY.bundle" --all
+            "$GITHUB_WORKSPACE/history-backup/FANDOGH_PAPER_STATE_HISTORY.bundle" \
+            refs/heads/paper-state
           git -C "$GITHUB_WORKSPACE/paper-state" bundle verify \
             "$GITHUB_WORKSPACE/history-backup/FANDOGH_PAPER_STATE_HISTORY.bundle"
           git -C "$GITHUB_WORKSPACE/paper-state" bundle list-heads \
