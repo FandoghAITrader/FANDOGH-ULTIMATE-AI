@@ -799,7 +799,7 @@ class ExecutionWatchdogTests(unittest.TestCase):
         from urllib.error import URLError
         success = io.BytesIO(json.dumps({"ok": True}).encode("utf-8"))
         with patch("execution_watchdog.urlopen",
-                   side_effect=[URLError("connection reset"), success]) as mocked, \\
+                   side_effect=[URLError("connection reset"), success]) as mocked, \
              patch("execution_watchdog.time.sleep") as sleep:
             from execution_watchdog import telegram_send
             telegram_send("watchdog test", "test-token", "123")
@@ -809,7 +809,7 @@ class ExecutionWatchdogTests(unittest.TestCase):
     def test_telegram_send_stops_after_bounded_transient_retries(self):
         from urllib.error import URLError
         with patch("execution_watchdog.urlopen",
-                   side_effect=URLError("connection reset")) as mocked, \\
+                   side_effect=URLError("connection reset")) as mocked, \
              patch("execution_watchdog.time.sleep") as sleep:
             from execution_watchdog import telegram_send
             with self.assertRaises(URLError):
