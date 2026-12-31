@@ -246,6 +246,67 @@ class PortfolioRiskTelemetryTests(unittest.TestCase):
         self.assertIsNone(log_portfolio_risk_snapshot(bot))
 
 
+    def test_global_macro_monitor_failure_is_conservative(self):
+        from run_cycle import assess_global_macro_context
+        bot = Mock()
+        bot.global_macro_monitor.assess.side_effect = RuntimeError("macro feed down")
+
+        result = assess_global_macro_context(bot)
+
+        self.assertEqual(result["status"], "UNKNOWN")
+        self.assertEqual(result["risk_multiplier"], 0.75)
+        self.assertIn("MONITOR_EXCEPTION", result["failed_sources"])
+        self.assertEqual(result["mode"], "PAPER_ONLY")
+
+    def test_global_macro_invalid_multiplier_is_degraded(self):
+        from run_cycle import assess_global_macro_context
+        bot = Mock()
+        bot.global_macro_monitor.assess.return_value = {
+            "status": "NORMAL", "risk_multiplier": float("nan"),
+            "events": [], "failed_sources": [],
+        }
+
+        result = assess_global_macro_context(bot)
+
+        self.assertEqual(result["status"], "DEGRADED")
+        self.assertEqual(result["risk_multiplier"], 0.75)
+
+    def test_cross_market_stress_receives_only_configured_markets(self):
+        from run_cycle import assess_cross_market_stress_context
+        bot = Mock()
+        bot.MARKETS = ("BTC/USD", "XAU/USD")
+        bot.cross_market_stress_engine.analyze.return_value = {
+            "status": "HALT", "risk_multiplier": 0.0,
+            "reasons": ["SYNCHRONIZED_STRESS"], "metrics": {},
+        }
+        payloads = {
+            "BTC/USD": {"status": "OK", "data_source": "TOOBIT_PERPETUAL"},
+            "XAU/USD": {"status": "OK", "data_source": "TOOBIT_PERPETUAL"},
+            "ETH/USD": {"status": "OK", "data_source": "UNEXPECTED"},
+        }
+
+        result = assess_cross_market_stress_context(bot, payloads)
+
+        self.assertEqual(result["status"], "HALT")
+        self.assertEqual(result["risk_multiplier"], 0.0)
+        bot.cross_market_stress_engine.analyze.assert_called_once_with({
+            "BTC/USD": payloads["BTC/USD"],
+            "XAU/USD": payloads["XAU/USD"],
+        })
+
+    def test_cross_market_stress_failure_is_conservative(self):
+        from run_cycle import assess_cross_market_stress_context
+        bot = Mock()
+        bot.MARKETS = ("BTC/USD", "XAU/USD")
+        bot.cross_market_stress_engine.analyze.side_effect = RuntimeError("stress failed")
+
+        result = assess_cross_market_stress_context(bot, {})
+
+        self.assertEqual(result["status"], "UNKNOWN")
+        self.assertEqual(result["risk_multiplier"], 0.75)
+        self.assertIn("MONITOR_EXCEPTION", result["reasons"])
+
+
 class LiveCycleGlobalCrisisRadarTests(unittest.TestCase):
     def test_assesses_radar_once_and_preserves_valid_context(self):
         expected = {
