@@ -25,6 +25,26 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
         self.assertIn("best-paper-signal:\n    permissions:\n      contents: write", analysis)
         self.assertIn("permissions:\n      contents: write", delivery)
 
+    def test_four_hour_secret_and_state_writer_requires_main_preflight(self):
+        four_hour = self.four_hour
+        self.assertIn("require-main:", four_hour)
+        self.assertIn('if [ "$GITHUB_REF" != "refs/heads/main" ]', four_hour)
+        self.assertIn("best-paper-signal:\n    needs: require-main", four_hour)
+        self.assertIn("deliver-paper-notifications:\n    needs: best-paper-signal", four_hour)
+
+    def test_privileged_watchdogs_gate_non_main_dispatch_and_scope_permissions(self):
+        for workflow_name in ("paper_watchdog.yml", "execution-watchdog.yml"):
+            content = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / workflow_name).read_text(encoding="utf-8")
+            self.assertIn("require-main:", content)
+            self.assertIn('if [ "$GITHUB_REF" != "refs/heads/main" ]', content)
+            self.assertIn("needs: require-main", content)
+            self.assertIn("permissions:\n  contents: read", content)
+        paper_watchdog = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "paper_watchdog.yml").read_text(encoding="utf-8")
+        execution_watchdog = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "execution-watchdog.yml").read_text(encoding="utf-8")
+        self.assertIn("permissions:\n      actions: write", paper_watchdog)
+        self.assertIn("permissions:\n      actions: write", execution_watchdog)
+        self.assertIn("issues: write", execution_watchdog)
+
     def test_schedule_watchdog_can_only_dispatch_guarded_recovery(self):
         self.assertIn("permissions:\n  actions: write\n  contents: read", self.watchdog)
         self.assertIn("python paper_watchdog.py", self.watchdog)
