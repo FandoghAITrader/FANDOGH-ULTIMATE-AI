@@ -86,9 +86,20 @@ def evaluate_archive_readiness(report, market, timeframe, days):
                         f"coverage={coverage:.3f}/{required_days:.3f}d)"
                     )
 
+    all_feeds_healthy = all(
+        check["feed_status"] == "INTEGRITY_OK"
+        and check["freshness_status"] == "FRESH"
+        for check in checks
+    )
+    status = (
+        "READY" if not failures
+        else "WAITING_FOR_HISTORY" if all_feeds_healthy
+        else "BLOCKED"
+    )
     return {
-        "status": "READY" if not failures else "BLOCKED",
+        "status": status,
         "ready": not failures,
+        "deferred": status == "WAITING_FOR_HISTORY",
         "market": market,
         "timeframe": timeframe,
         "days": days,
@@ -100,6 +111,17 @@ def evaluate_archive_readiness(report, market, timeframe, days):
             "exchange_order_submission": False,
         },
     }
+
+
+def readiness_exit_code(readiness):
+    """Return 2 only for healthy-but-insufficient history; hard faults stay 1."""
+    if not isinstance(readiness, dict):
+        return 1
+    if readiness.get("ready") is True:
+        return 0
+    if readiness.get("status") == "WAITING_FOR_HISTORY":
+        return 2
+    return 1
 
 
 def main():
@@ -120,7 +142,7 @@ def main():
         report, args.market, args.timeframe, args.days
     )
     print(json.dumps(readiness, ensure_ascii=False, indent=2))
-    return 0 if readiness["ready"] else 1
+    return readiness_exit_code(readiness)
 
 
 if __name__ == "__main__":
