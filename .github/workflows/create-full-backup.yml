@@ -11,15 +11,15 @@ on:
 permissions:
   contents: read
 
-# Keep every requested backup run; no pending run silently replaces another.
-concurrency:
-  group: fandogh-full-backup-snapshot
-  queue: max
-  cancel-in-progress: false
-
+# Do not serialize the entire workflow: source and history jobs must progress independently.
+# Each job has its own queue so a slow full-history scan cannot block a source snapshot.
 jobs:
   source-snapshot:
     name: Scan current source and create recoverable source backup
+    concurrency:
+      group: fandogh-source-snapshot-${{ github.ref }}
+      queue: max
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -107,6 +107,10 @@ jobs:
 
   full-history:
     name: Scan full Git history and publish verified history bundle
+    concurrency:
+      group: fandogh-full-history-${{ github.ref }}
+      queue: max
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
