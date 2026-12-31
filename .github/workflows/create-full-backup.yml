@@ -41,7 +41,7 @@ jobs:
             --exit-code=1
 
       - name: Upload redacted full-history secret findings
-        if: always() && hashFiles("gitleaks-report.json") != ""
+        if: always() && hashFiles('gitleaks-report.json') != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: gitleaks-redacted-findings-${{ github.run_id }}
