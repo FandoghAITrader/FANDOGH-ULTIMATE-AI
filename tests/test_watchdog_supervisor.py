@@ -179,6 +179,31 @@ class SentinelSupervisorTests(unittest.TestCase):
         self.assertIn("event=workflow_dispatch", orderbook["detail"])
         self.assertIn("run_id=44", orderbook["detail"])
 
+    def test_collector_uses_latest_manual_candle_recovery_for_quality(self):
+        runs = [
+            {
+                "name": "Toobit Low-Timeframe Candle Archive", "event": "schedule",
+                "head_branch": "main", "status": "completed", "conclusion": "success",
+                "created_at": (self.now - timedelta(minutes=40)).isoformat(), "id": 52,
+            },
+            {
+                "name": "Toobit Low-Timeframe Candle Archive", "event": "workflow_dispatch",
+                "head_branch": "main", "status": "completed", "conclusion": "success",
+                "created_at": (self.now - timedelta(minutes=1)).isoformat(), "id": 53,
+            },
+            {
+                "name": "Toobit Low-Timeframe Candle Archive", "event": "workflow_dispatch",
+                "head_branch": "feature/test", "status": "completed", "conclusion": "success",
+                "created_at": self.now.isoformat(), "id": 54,
+            },
+        ]
+        checks = build_checks(runs, self.now)
+        candles = next(item for item in checks
+                       if item["name"] == "Toobit Low-Timeframe Candle Archive")
+        self.assertEqual(candles["status"], "healthy")
+        self.assertIn("event=workflow_dispatch", candles["detail"])
+        self.assertIn("run_id=53", candles["detail"])
+
     def test_collector_reports_failed_latest_scheduled_run(self):
         runs = [{
             "name": "Toobit Perpetual Order Book Archive", "event": "schedule",
