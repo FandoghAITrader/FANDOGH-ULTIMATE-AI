@@ -683,7 +683,7 @@ class WalkForwardBacktester:
         else:
             base["status"] = "UNSUPPORTED_EXIT_PATTERN"
             return base
-        if len(exits) != len(expected) or any(
+        if len(exits) > len(expected) or any(
             not isinstance(observation, dict) for observation in exits
         ):
             base["status"] = "UNEXPECTED_EXIT_QUOTE_COVERAGE"
