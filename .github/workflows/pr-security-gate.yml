@@ -2,7 +2,7 @@ name: FANDOGH Pull Request Security Gate
 
 on:
   workflow_run:
-    workflows: ["Full Project Test Suite"]
+    workflows: ["Full Project Test Suite", "FANDOGH regression tests"]
     types: [completed]
 
 permissions:
