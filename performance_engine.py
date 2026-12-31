@@ -1957,6 +1957,8 @@ class PerformanceEngine:
                         continue
 
                     if entry_overlap:
+                        record["entry_candle_time"] = candle_time
+                        record["candle_interval_ms"] = effective_interval_ms
                         overlap_stop_hit = (
                             low <= stop if direction == "LONG"
                             else high >= stop
