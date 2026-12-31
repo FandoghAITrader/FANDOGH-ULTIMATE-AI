@@ -15,12 +15,15 @@ def funded_trade(index, net_pnl):
 
 
 def canonical_toobit_trade(index, funding=True):
+    stopped = index % 4 == 0
     return {
         "market": "BTC/USD", "direction": "LONG", "mode": "PAPER_ONLY",
-        "status": "CLOSED", "evaluation_status": "TP3_TOUCHED",
+        "status": "CLOSED",
+        "evaluation_status": "STOP_LOSS_TOUCHED" if stopped else "TP3_TOUCHED",
         "entry": 100.0, "stop_loss": 95.0,
         "take_profits": [105.0, 110.0, 115.0],
-        "highest_target_hit": 3, "exit_price": 115.0,
+        "highest_target_hit": 0 if stopped else 3,
+        "exit_price": 95.0 if stopped else 115.0,
         "entry_candle_time": 1_800_000_000_000 + index * 86_400_000,
         "position_size": {
             "quantity": 3000.0, "quantity_unit": "CONTRACTS",
