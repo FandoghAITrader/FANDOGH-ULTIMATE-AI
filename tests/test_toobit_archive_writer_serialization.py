@@ -18,8 +18,8 @@ def concurrency_group(text):
         text,
     )
     if not match:
-        raise AssertionError("Missing explicit workflow concurrency group")
-    return match.group(1), match.group(2), match.group(3)
+        raise AssertionError("Missing explicit concurrency group")
+    return match.group(2), match.group(3), match.group(4)
 
 
 class ToobitArchiveConcurrencyTests(unittest.TestCase):
