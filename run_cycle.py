@@ -2360,11 +2360,12 @@ def run_cycle():
                 raw_lifecycle_candles = timeframe_data.get("1m")
                 if isinstance(raw_lifecycle_candles, (list, tuple)) and raw_lifecycle_candles:
                     try:
-                        lifecycle_candles = bot.normalize_candles(raw_lifecycle_candles)
+                        # The market-data fetcher and historical backfill have
+                        # already validated OHLCV. Do not apply the strategy
+                        # normalizer's 250-row minimum to exit-only lifecycle data.
                         lifecycle_candles = recover_lifecycle_candle_history(
-                            market, lifecycle_candles, bot.performance
+                            market, raw_lifecycle_candles, bot.performance
                         )
-                        lifecycle_candles = bot.normalize_candles(lifecycle_candles)
                         for lifecycle_timeframe in ("15m", "1h", "4h"):
                             bot.evaluate_market_performance(
                                 market,
