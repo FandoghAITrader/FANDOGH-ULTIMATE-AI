@@ -231,8 +231,10 @@ class RiskEngine:
                 risk_distance, self.price_precision
             ),
             "risk_reward_ratios": list(self.ratios),
-            "account_balance": round(account_balance, 2),
-            "risk_amount": round(risk_amount, 2),
+            "account_balance": account_balance,
+            # Preserve the exact validated budget: rounding upward can exceed
+            # the configured percentage cap when downstream sizing consumes it.
+            "risk_amount": risk_amount,
             "risk_percent": round(risk_percent, 6),
             "price_precision": self.price_precision,
             "tick_size": tick_size,
