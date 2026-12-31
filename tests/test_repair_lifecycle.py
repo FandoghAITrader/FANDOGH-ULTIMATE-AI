@@ -240,5 +240,49 @@ class RepairLifecycleTests(unittest.TestCase):
                 load_sentinel_incident(str(payload_path.relative_to(Path.cwd())))
 
 
+
+    def test_sensitive_config_paths_and_key_formats_are_rejected(self):
+        for path in (
+            "config/api_key.json",
+            "config/private-token.yaml",
+            "config/access_token.txt",
+            "config/secrets.toml",
+            "certs/client.p7c",
+            "certs/key.der",
+            ".ssh/id_rsa",
+            ".aws/credentials",
+            "keys/private_keys/active.jks",
+        ):
+            with self.subTest(path=path):
+                _, reasons = _safe_paths([path])
+                self.assertTrue(reasons, path)
+
+    def test_secret_material_and_workflow_permission_escalation_are_rejected(self):
+        dangerous_diffs = (
+            "+ -----BEGIN " + "PRIVATE KEY-----\\n",
+            "+ ghp_" + "abcdefghijklmnopqrstuvwxyz1234567890\\n",
+            "+ github_pat_" + "abcdefghijklmnopqrstuvwxyz_1234567890\\n",
+            "+ AKIA" + "1234567890ABCDEF\\n",
+            "+ ASIA" + "1234567890ABCDEF\\n",
+            "+ actions: write\\n",
+            "+ contents: write\\n",
+            "+ permissions: write-all\\n",
+        )
+        for diff in dangerous_diffs:
+            with self.subTest(diff=diff):
+                proposal = dict(self.proposal, diff=diff)
+                report = build_repair_lifecycle(
+                    self.diagnosis, proposal, self.validation, self.pr, now=self.now
+                )
+                self.assertEqual(report["stages"][1]["status"], "blocked")
+                self.assertTrue(report["stages"][1]["reasons"])
+
+    def test_read_only_workflow_permissions_do_not_trigger_escalation(self):
+        proposal = dict(self.proposal, diff="+ actions: read\\n+ contents: read\\n")
+        report = build_repair_lifecycle(
+            self.diagnosis, proposal, self.validation, self.pr, now=self.now
+        )
+        self.assertEqual(report["stages"][1]["status"], "passed")
+
 if __name__ == "__main__":
     unittest.main()
