@@ -111,6 +111,12 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
         self.assertIn('if [ "$GITHUB_REF" != "refs/heads/main" ]', content)
         self.assertIn("independent-review:\n    needs: require-main", content)
 
+    def test_two_hour_secret_bearing_manual_monitor_requires_main(self):
+        content = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "two_hour_status_report.yml").read_text(encoding="utf-8")
+        self.assertIn("require-main:", content)
+        self.assertIn('if [ "$GITHUB_REF" != "refs/heads/main" ]', content)
+        self.assertIn("live-monitor:\n    needs: require-main", content)
+
     def test_analysis_job_has_read_only_repository_permissions(self):
         self.assertIn("permissions:\n      contents: read", self.analysis)
         self.assertNotIn("contents: write", self.analysis)
