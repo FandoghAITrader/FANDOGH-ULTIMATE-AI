@@ -75,6 +75,23 @@ def _workflow_runs(payload):
     return [run for run in runs if isinstance(run, dict)]
 
 
+def should_ignore_workflow_run_event(event_payload):
+    """Ignore only unrelated or non-main workflow completions, not their trigger type.
+
+    Push and manual completions may trigger a health scan, but they must never
+    be treated as scheduled heartbeats by the schedule-specific evaluators.
+    """
+    if not isinstance(event_payload, dict):
+        return True
+    event_run = event_payload.get("workflow_run", {})
+    if not isinstance(event_run, dict):
+        return True
+    return (
+        event_run.get("name") not in HEARTBEAT_WORKFLOW_NAMES
+        or event_run.get("head_branch", "main") != "main"
+    )
+
+
 def scheduled_runs_with_event(scheduled_runs, event_name, event_payload):
     """Include the triggering scheduled run without trusting event delivery order."""
     runs = [run for run in scheduled_runs if isinstance(run, dict)] if isinstance(scheduled_runs, list) else []
@@ -771,17 +788,15 @@ def main():
 
     payload = payload if isinstance(payload, dict) else {}
     if event_name == "workflow_run":
-        event_run = payload.get("workflow_run", {})
-        if not isinstance(event_run, dict):
-            print("FANDOGH watchdog: malformed workflow event ignored.")
+        if should_ignore_workflow_run_event(payload):
+            print("FANDOGH watchdog: unrelated or non-main workflow event ignored.")
             return
-        if (
-            event_run.get("name") not in HEARTBEAT_WORKFLOW_NAMES
-            or event_run.get("event") not in {"schedule", "workflow_dispatch"}
-            or event_run.get("head_branch", "main") != "main"
-        ):
-            print("FANDOGH watchdog: unrelated/manual workflow event ignored.")
-            return
+        event_run = payload["workflow_run"]
+        if event_run.get("event") != "schedule":
+            print(
+                "FANDOGH watchdog: non-scheduled completion accepted as a health-scan trigger; "
+                "it does not count as a scheduled heartbeat."
+            )
 
     # Always inspect the newest scheduled run from GitHub's API. workflow_run
     # events can arrive out of order, so an older success must not close a

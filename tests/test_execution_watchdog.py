@@ -14,6 +14,7 @@ sys.path.insert(
 )
 from execution_watchdog import (
     _workflow_runs,
+    should_ignore_workflow_run_event,
     evaluate_event,
     evaluate_archive_health,
     evaluate_orderbook_archive_health,
@@ -39,6 +40,33 @@ from execution_watchdog import (
 
 
 class ExecutionWatchdogTests(unittest.TestCase):
+    def test_push_and_manual_completions_trigger_health_scan_but_not_schedule_heartbeat(self):
+        now = datetime(2026, 12, 31, 17, 10, tzinfo=timezone.utc)
+        for event in ("push", "workflow_dispatch"):
+            payload = {"workflow_run": {
+                "name": "Toobit Perpetual Order Book Archive",
+                "event": event,
+                "head_branch": "main",
+                "status": "completed",
+                "conclusion": "success",
+                "created_at": "2026-12-31T17:00:00Z",
+            }}
+            self.assertFalse(should_ignore_workflow_run_event(payload))
+            incident = evaluate_orderbook_archive_health(
+                [payload["workflow_run"]], now
+            )
+            self.assertEqual(incident["kind"], "orderbook_missing_schedule")
+
+    def test_watchdog_ignores_unrelated_or_non_main_workflow_completions(self):
+        self.assertTrue(should_ignore_workflow_run_event({}))
+        self.assertTrue(should_ignore_workflow_run_event({"workflow_run": {
+            "name": "Unrelated workflow", "event": "push", "head_branch": "main",
+        }}))
+        self.assertTrue(should_ignore_workflow_run_event({"workflow_run": {
+            "name": "Toobit Perpetual Order Book Archive",
+            "event": "schedule", "head_branch": "feature/test",
+        }}))
+
     def test_watchdog_schedule_is_staggered_from_archive_collectors(self):
         workflow = (
             __import__("pathlib").Path(__file__).resolve().parents[1]
