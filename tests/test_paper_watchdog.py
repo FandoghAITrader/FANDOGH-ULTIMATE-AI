@@ -204,6 +204,29 @@ class PaperWatchdogTests(unittest.TestCase):
         self.assertIsNone(result["last_success_id"])
 
 
+    def test_empty_http_204_dispatch_response_is_accepted(self):
+        from paper_watchdog import _request_json
+
+        class EmptyResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, traceback):
+                return False
+
+            def read(self):
+                return b""
+
+        with patch("paper_watchdog.urlopen", return_value=EmptyResponse()):
+            self.assertIsNone(
+                _request_json(
+                    "https://api.github.com/repos/owner/repo/actions/workflows/execution-watchdog.yml/dispatches",
+                    "token",
+                    method="POST",
+                    payload={"ref": "main"},
+                )
+            )
+
     def test_dispatch_execution_watchdog_uses_guarded_workflow_dispatch(self):
         from paper_watchdog import GITHUB_API
 
