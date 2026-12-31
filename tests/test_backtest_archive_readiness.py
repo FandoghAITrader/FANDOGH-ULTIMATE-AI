@@ -43,6 +43,22 @@ class BacktestArchiveReadinessTests(unittest.TestCase):
         self.assertTrue(result["deferred"])
         self.assertEqual(readiness_exit_code(result), 2)
 
+    def test_non_finite_or_negative_coverage_is_a_hard_failure(self):
+        for invalid_coverage in (float("nan"), float("inf"), -1.0, None, "invalid"):
+            with self.subTest(coverage=invalid_coverage):
+                report = report_with_feeds()
+                report["feeds"][0]["coverage_days"] = invalid_coverage
+                result = evaluate_archive_readiness(report, "BTC/USD", "1h", 21)
+                self.assertEqual(result["status"], "BLOCKED")
+                self.assertFalse(result["checks"][0]["coverage_valid"])
+                self.assertEqual(readiness_exit_code(result), 1)
+
+    def test_duplicate_feed_entries_fail_closed(self):
+        report = report_with_feeds()
+        report["feeds"].append(dict(report["feeds"][0]))
+        with self.assertRaisesRegex(ValueError, "duplicate archive feed entry"):
+            evaluate_archive_readiness(report, "BTC/USD", "1h", 21)
+
     def test_corrupt_or_stale_archive_remains_hard_failure(self):
         report = report_with_feeds()
         report["feeds"][0]["status"] = "ISSUES_FOUND"
