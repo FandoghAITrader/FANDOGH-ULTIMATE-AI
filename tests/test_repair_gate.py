@@ -62,10 +62,10 @@ class RepairGateTests(unittest.TestCase):
         self.assertEqual(pinned["status"], "passed")
 
     def test_unpinned_actions_and_mutable_docker_tags_are_blocked(self):
-        unpinned = inspect_candidate([".github/workflows/check.yml"], "+ uses: attacker/action\\n")
-        mutable_docker = inspect_candidate([".github/workflows/check.yml"], "+ uses: docker://example/action:latest\\n")
+        unpinned = inspect_candidate([".github/workflows/check.yml"], "+ uses: attacker/action\n")
+        mutable_docker = inspect_candidate([".github/workflows/check.yml"], "+ uses: docker://example/action:latest\n")
         pinned_docker = inspect_candidate([".github/workflows/check.yml"], "+ uses: docker://example/action@sha256:" + "a" * 64)
-        local = inspect_candidate([".github/workflows/check.yml"], "+ uses: ./local-action\\n")
+        local = inspect_candidate([".github/workflows/check.yml"], "+ uses: ./local-action\n")
         self.assertEqual(unpinned["status"], "blocked")
         self.assertEqual(mutable_docker["status"], "blocked")
         self.assertEqual(pinned_docker["status"], "passed")
@@ -117,7 +117,7 @@ class RepairGateTests(unittest.TestCase):
         self.assertEqual(
             git.call_args_list[1],
             call("fetch", "--no-tags", "origin",
-                 "++refs/pull/123/head:refs/remotes/origin/pr/123"),
+                 "+refs/pull/123/head:refs/remotes/origin/pr/123"),
         )
 
     def test_collect_candidate_fails_closed_on_head_race_or_invalid_pr(self):
