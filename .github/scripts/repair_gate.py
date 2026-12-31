@@ -42,10 +42,18 @@ def inspect_candidate(changed_files, diff_text, base_ref="main", diff_summary=""
         if not match:
             continue
         reference = match.group(1)
-        if "@" in reference:
-            revision = reference.rsplit("@", 1)[1]
-            if not PINNED_SHA.fullmatch(revision):
-                reasons.append("mutable_github_action_reference:" + reference[:180])
+        if reference.startswith("./"):
+            continue
+        if reference.startswith("docker://"):
+            if not re.search(r"@sha256:[0-9a-f]{64}$", reference, re.IGNORECASE):
+                reasons.append("mutable_docker_action_reference:" + reference[:180])
+            continue
+        if "@" not in reference:
+            reasons.append("unpinned_github_action_reference:" + reference[:180])
+            continue
+        revision = reference.rsplit("@", 1)[1]
+        if not PINNED_SHA.fullmatch(revision):
+            reasons.append("mutable_github_action_reference:" + reference[:180])
     if SYMLINK_OR_SUBMODULE.search(str(diff_summary or "")):
         reasons.append("symlink_or_submodule_change")
     if "git binary patch" in lowered or BINARY_DIFF.search(lowered):
