@@ -4,7 +4,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".github", "scripts"))
-from watchdog_intelligence import diagnose_failure, assess_operational_risk, collect_independent_incidents, is_expected_synthetic_failure, is_expected_security_review_block
+from watchdog_intelligence import diagnose_failure, assess_operational_risk, collect_independent_incidents, is_expected_synthetic_failure, is_expected_security_review_block, select_recent_security_review_runs
 
 
 class WatchdogIntelligenceTests(unittest.TestCase):
@@ -33,6 +33,35 @@ class WatchdogIntelligenceTests(unittest.TestCase):
             {"name": "Run unit tests", "conclusion": "failure"}
         ]}])
         self.assertTrue(any("Run unit tests" in item for item in result["evidence"]))
+
+    def test_security_review_run_selection_is_recent_bounded_and_newest_first(self):
+        now = datetime(2026, 12, 31, 22, 0, tzinfo=timezone.utc)
+        base = {
+            "name": "FANDOGH Pull Request Security Gate",
+            "event": "workflow_run", "head_branch": "main",
+            "status": "completed", "conclusion": "failure",
+        }
+        runs = [
+            dict(base, id=1, created_at="2026-12-31T21:59:00Z"),
+            dict(base, id=2, created_at="2026-12-31T21:58:00Z"),
+            dict(base, id=3, created_at="2026-12-31T21:57:00Z"),
+            dict(base, id=4, created_at="2026-12-31T10:00:00Z"),
+            dict(base, id=5, created_at="invalid"),
+            dict(base, id=6, event="schedule", created_at="2026-12-31T21:59:30Z"),
+        ]
+        selected = select_recent_security_review_runs(runs, now=now, limit=2)
+        self.assertEqual([run["id"] for run in selected], [1, 2])
+
+    def test_security_review_run_selection_fails_closed_on_bad_inputs(self):
+        self.assertEqual(select_recent_security_review_runs(None), [])
+        self.assertEqual(select_recent_security_review_runs([], limit=0), [])
+        self.assertEqual(
+            select_recent_security_review_runs(
+                [{"name": "FANDOGH Pull Request Security Gate"}],
+                now=datetime(2026, 12, 31, 22, 0),
+            ),
+            [],
+        )
 
     def test_security_gate_manual_review_block_is_recognized_from_exact_report(self):
         run = {
