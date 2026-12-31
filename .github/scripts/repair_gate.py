@@ -12,6 +12,13 @@ from repair_lifecycle import MAX_DIFF_CHARS, UNSAFE_DIFF_PATTERNS, _safe_paths
 
 ACTION_LINE = re.compile(r"^\+\s*uses:\s*([^\s]+)", re.IGNORECASE)
 PINNED_SHA = re.compile(r"^[0-9a-f]{40}$", re.IGNORECASE)
+WORKFLOW_WRITE_PERMISSION = re.compile(
+    r"""(?im)^\+\s*(?:permissions:\s*(?:write-all|\{[^}]*["']?(?:actions|attestations|checks|contents|deployments|discussions|id-token|issues|packages|pages|pull-requests|repository-projects|security-events|statuses)["']?\s*:\s*["']?write["']?)|["']?(?:actions|attestations|checks|contents|deployments|discussions|id-token|issues|packages|pages|pull-requests|repository-projects|security-events|statuses)["']?\s*:\s*["']?write["']?)"""
+)
+SYMLINK_OR_SUBMODULE = re.compile(
+    r"(?m)^\s*(?:create|delete) mode (?:120000|160000)\b|^\s*mode change \d{6} => (?:120000|160000)\b"
+)
+BINARY_DIFF = re.compile(r"(?m)^binary files .+ differ$")
 PROTECTED_SECURITY_PATHS = {
     ".github/scripts/repair_gate.py",
     ".github/scripts/repair_lifecycle.py",
@@ -21,13 +28,23 @@ PROTECTED_SECURITY_PATHS = {
     "tests/test_repair_gate.py",
     "tests/test_repair_lifecycle.py",
 }
-SYMLINK_OR_SUBMODULE = re.compile(
-    r"(?m)^\s*(?:create|delete) mode (?:120000|160000)\b|^\s*mode change \d{6} => (?:120000|160000)\b"
-)
-BINARY_DIFF = re.compile(r"(?m)^binary files .+ differ$")
 
 
-def inspect_candidate(changed_files, diff_text, base_ref="main", diff_summary=""):
+def _raw_has_symlink_or_submodule(diff_raw):
+    for line in str(diff_raw or "").splitlines():
+        if not line.startswith(":"):
+            continue
+        fields = line.split()
+        if len(fields) < 2:
+            continue
+        old_mode = fields[0][1:]
+        new_mode = fields[1]
+        if old_mode in {"120000", "160000"} or new_mode in {"120000", "160000"}:
+            return True
+    return False
+
+
+def inspect_candidate(changed_files, diff_text, base_ref="main", diff_summary="", diff_raw=""):
     reasons = []
     if base_ref != "main":
         reasons.append("unsupported_base_ref")
@@ -47,6 +64,8 @@ def inspect_candidate(changed_files, diff_text, base_ref="main", diff_summary=""
     for marker, pattern in UNSAFE_DIFF_PATTERNS:
         if pattern.search(lowered):
             reasons.append("unsafe_execution_marker:" + marker)
+    if WORKFLOW_WRITE_PERMISSION.search(diff_text):
+        reasons.append("workflow_permission_escalation")
     for line in diff_text.splitlines():
         if not line.startswith("+") or line.startswith("+++"):
             continue
@@ -66,7 +85,7 @@ def inspect_candidate(changed_files, diff_text, base_ref="main", diff_summary=""
         revision = reference.rsplit("@", 1)[1]
         if not PINNED_SHA.fullmatch(revision):
             reasons.append("mutable_github_action_reference:" + reference[:180])
-    if SYMLINK_OR_SUBMODULE.search(str(diff_summary or "")):
+    if SYMLINK_OR_SUBMODULE.search(str(diff_summary or "")) or _raw_has_symlink_or_submodule(diff_raw):
         reasons.append("symlink_or_submodule_change")
     if "git binary patch" in lowered or BINARY_DIFF.search(lowered):
         reasons.append("binary_diff_not_reviewable")
@@ -109,12 +128,13 @@ def collect_candidate(pr_number, base_ref="main", expected_head_sha=""):
         raise RuntimeError("pull request head changed during diff inspection")
     comparison = f"origin/{base_ref}...{remote_pr_ref}"
     changed = [
-        item for item in _git("diff", "--name-only", "-z", comparison).split("\0")
+        item for item in _git("diff", "--name-only", "--no-renames", "-z", comparison).split("\0")
         if item
     ]
-    diff = _git("diff", "--no-ext-diff", "--no-color", comparison)
-    summary = _git("diff", "--summary", comparison)
-    return changed, diff, summary
+    diff = _git("diff", "--no-renames", "--no-ext-diff", "--no-color", comparison)
+    summary = _git("diff", "--no-renames", "--summary", comparison)
+    raw = _git("diff", "--no-renames", "--raw", "--no-abbrev", comparison)
+    return changed, diff, summary, raw
 
 
 def main():
@@ -122,8 +142,8 @@ def main():
     base_ref = os.getenv("PR_BASE_REF", "")
     head_sha = os.getenv("PR_HEAD_SHA", "")
     try:
-        changed, diff, summary = collect_candidate(pr_number, base_ref, head_sha)
-        report = inspect_candidate(changed, diff, base_ref, summary)
+        changed, diff, summary, raw = collect_candidate(pr_number, base_ref, head_sha)
+        report = inspect_candidate(changed, diff, base_ref, summary, raw)
     except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as exc:
         report = {
             "status": "blocked",
