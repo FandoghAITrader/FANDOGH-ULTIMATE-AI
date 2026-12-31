@@ -28,7 +28,7 @@ class MultiTimeframeAnalyzer:
             "trend": trend,
             "ema_alignment": "UNKNOWN",
             "price_position": "UNKNOWN",
-            "is_pullback": False,
+            "is_pullback": None,
             "price": None,
             "ema20": None,
             "ema50": None,
