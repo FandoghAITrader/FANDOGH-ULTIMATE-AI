@@ -51,6 +51,35 @@ def _market_regime(record):
     return "UNKNOWN"
 
 
+def _pullback_status(record):
+    context = record.get("market_context")
+    if not isinstance(context, dict) or not isinstance(context.get("is_pullback"), bool):
+        return "UNKNOWN"
+    return "PULLBACK" if context["is_pullback"] else "NO_PULLBACK"
+
+
+def _higher_timeframe_alignment(record):
+    context = record.get("market_context")
+    if not isinstance(context, dict):
+        return "INCOMPLETE"
+    direction = _label(record.get("direction"))
+    if direction not in ("LONG", "SHORT"):
+        return "INCOMPLETE"
+    expected = "BULLISH" if direction == "LONG" else "BEARISH"
+    observed = [
+        _label(context.get("four_hour_trend")),
+        _label(context.get("one_hour_trend")),
+    ]
+    if any(value not in ("BULLISH", "BEARISH") for value in observed):
+        return "INCOMPLETE"
+    aligned = sum(value == expected for value in observed)
+    if aligned == 2:
+        return "BOTH_ALIGNED"
+    if aligned == 1:
+        return "ONE_ALIGNED_ONE_CONFLICT"
+    return "BOTH_CONFLICT"
+
+
 def _evidence_level(sample_count):
     if sample_count >= MIN_ACTIONABLE_SAMPLE:
         return "ACTIONABLE_SAMPLE"
@@ -73,6 +102,10 @@ def _group_key(record, dimension):
         return _market_regime(record)
     if dimension == "confidence_band":
         return _confidence_band(record)
+    if dimension == "pullback_status":
+        return _pullback_status(record)
+    if dimension == "higher_timeframe_alignment":
+        return _higher_timeframe_alignment(record)
     raise ValueError(f"Unsupported edge dimension: {dimension}")
 
 
@@ -374,7 +407,10 @@ def evaluate_edge(records):
         ),
     })
 
-    for dimension in ("market", "timeframe", "strategy", "direction", "regime", "confidence_band"):
+    for dimension in (
+        "market", "timeframe", "strategy", "direction", "regime",
+        "confidence_band", "pullback_status", "higher_timeframe_alignment",
+    ):
         groups = defaultdict(list)
         for record in closed_records:
             groups[_group_key(record, dimension)].append(record)
