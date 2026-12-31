@@ -155,6 +155,21 @@ jobs:
           python "$GITHUB_WORKSPACE/scripts/scan_encrypted_paper_state_history.py" \
             --repository "$GITHUB_WORKSPACE/paper-state" \
             --output-dir "$RUNNER_TEMP/fandogh-decrypted-paper-state"
+
+          # Preserve the actual paper-state branch history, not only main's history.
+          mkdir -p "$GITHUB_WORKSPACE/history-backup"
+          git -C "$GITHUB_WORKSPACE/paper-state" bundle create \
+            "$GITHUB_WORKSPACE/history-backup/FANDOGH_PAPER_STATE_HISTORY.bundle" --all
+          git -C "$GITHUB_WORKSPACE/paper-state" bundle verify \
+            "$GITHUB_WORKSPACE/history-backup/FANDOGH_PAPER_STATE_HISTORY.bundle"
+          git -C "$GITHUB_WORKSPACE/paper-state" bundle list-heads \
+            "$GITHUB_WORKSPACE/history-backup/FANDOGH_PAPER_STATE_HISTORY.bundle" \
+            > "$GITHUB_WORKSPACE/history-backup/PAPER_STATE_BUNDLE_REFS.txt"
+          git clone --mirror \
+            "$GITHUB_WORKSPACE/history-backup/FANDOGH_PAPER_STATE_HISTORY.bundle" \
+            "$RUNNER_TEMP/fandogh-paper-state-restore-check"
+          git -C "$RUNNER_TEMP/fandogh-paper-state-restore-check" fsck --full
+          test -s "$GITHUB_WORKSPACE/history-backup/PAPER_STATE_BUNDLE_REFS.txt"
           rm -rf "$GITHUB_WORKSPACE/paper-state"
 
       - name: Scan all refs and Git history for secrets outside encrypted state blobs
@@ -227,7 +242,9 @@ jobs:
           git -C /tmp/fandogh-restore-check fsck --full
           printf 'Full-history bundle verified after a clean Gitleaks scan.\nCommit: %s\n' "$GITHUB_SHA" > history-backup/HISTORY_BACKUP_MANIFEST.txt
           cd history-backup
-          sha256sum FANDOGH_ULTIMATE_AI_FULL_HISTORY.bundle GIT_BUNDLE_REFS.txt HISTORY_BACKUP_MANIFEST.txt > SHA256SUMS.txt
+          test -s FANDOGH_PAPER_STATE_HISTORY.bundle
+          test -s PAPER_STATE_BUNDLE_REFS.txt
+          sha256sum FANDOGH_ULTIMATE_AI_FULL_HISTORY.bundle GIT_BUNDLE_REFS.txt HISTORY_BACKUP_MANIFEST.txt FANDOGH_PAPER_STATE_HISTORY.bundle PAPER_STATE_BUNDLE_REFS.txt > SHA256SUMS.txt
           sha256sum --check SHA256SUMS.txt
 
       - name: Upload verified full-history backup
