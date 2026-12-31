@@ -39,6 +39,14 @@ from execution_watchdog import (
 
 
 class ExecutionWatchdogTests(unittest.TestCase):
+    def test_watchdog_schedule_is_staggered_from_archive_collectors(self):
+        workflow = (
+            __import__("pathlib").Path(__file__).resolve().parents[1]
+            / ".github" / "workflows" / "execution-watchdog.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn('cron: "4-59/5 * * * *"', workflow)
+        self.assertNotIn('cron: "*/5 * * * *"', workflow)
+
     def test_watchdog_redacts_structured_and_multiline_secrets(self):
         values = [
             '"password": "two words secret"',
