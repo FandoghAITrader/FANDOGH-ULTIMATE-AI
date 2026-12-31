@@ -90,6 +90,15 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
         self.assertIn("fandogh-historical-paper-integrity", self.historical_audit)
         self.assertIn("retention-days: 30", self.historical_audit)
 
+    def test_state_compaction_requires_exact_backup_sha_in_all_publishers(self):
+        for workflow in (self.workflow, self.four_hour):
+            self.assertIn("PAPER_STATE_HISTORY_BACKUP_SHA", workflow)
+            self.assertIn("vars.PAPER_STATE_HISTORY_BACKUP_SHA", workflow)
+        root = Path(__file__).resolve().parents[1]
+        publisher = (root / "paper_state_publisher.py").read_text(encoding="utf-8")
+        self.assertIn('BACKUP_SHA_APPROVAL_ENV = "PAPER_STATE_HISTORY_BACKUP_SHA"', publisher)
+        self.assertIn("expected_sha.lower() == approved_backup_sha", publisher)
+
     def test_all_paper_state_secret_and_write_jobs_require_main_preflight(self):
         self.assertIn("require-main:", self.workflow)
         self.assertIn('if [ "$GITHUB_REF" != "refs/heads/main" ]', self.workflow)
