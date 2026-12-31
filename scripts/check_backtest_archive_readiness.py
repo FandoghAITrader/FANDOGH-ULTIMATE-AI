@@ -97,10 +97,13 @@ def evaluate_archive_readiness(report, market, timeframe, days):
                 }
                 checks.append(check)
                 if not ready:
+                    coverage_label = (
+                        f"{coverage:.3f}" if coverage_valid else "INVALID"
+                    )
                     failures.append(
                         f"{market_key}/{interval} for {selected_timeframe}/{target_days}d "
                         f"is not ready (status={status}, freshness={freshness}, "
-                        f"coverage={coverage:.3f}/{required_days:.3f}d)"
+                        f"coverage={coverage_label}/{required_days:.3f}d)"
                     )
 
     all_feeds_healthy = all(
