@@ -1884,11 +1884,11 @@ class PerformanceEngine:
                     continue
 
                 last_seen_raw = record.get("last_evaluated_candle_time")
-                last_seen = (
-                    int(last_seen_raw)
-                    if self.valid_number(last_seen_raw)
-                    else -1
-                )
+                # Persisted lifecycle timestamps may come from older state
+                # snapshots using seconds or ISO-8601; normalize them exactly
+                # like entry/exit timestamps before computing the next candle.
+                last_seen_ms = self.timestamp_ms(last_seen_raw)
+                last_seen = last_seen_ms if last_seen_ms is not None else -1
 
                 direction = record["direction"]
                 stop = float(record["stop_loss"])
