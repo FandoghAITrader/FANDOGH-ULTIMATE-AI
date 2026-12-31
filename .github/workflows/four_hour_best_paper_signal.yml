@@ -81,6 +81,8 @@ jobs:
         run: python state_store.py encrypt --output-dir .paper-state
 
       - name: Persist encrypted PAPER state as a bounded snapshot
+        env:
+          PAPER_STATE_HISTORY_BACKUP_SHA: ${{ vars.PAPER_STATE_HISTORY_BACKUP_SHA }}
         run: python paper_state_publisher.py .paper-state --message "Persist four-hour PAPER cycle state"
 
   deliver-paper-notifications:
@@ -128,4 +130,5 @@ jobs:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           CHAT_ID: ${{ secrets.CHAT_ID }}
           PAPER_STATE_ENCRYPTION_KEY: ${{ secrets.PAPER_STATE_ENCRYPTION_KEY }}
+          PAPER_STATE_HISTORY_BACKUP_SHA: ${{ vars.PAPER_STATE_HISTORY_BACKUP_SHA }}
         run: python durable_notification_dispatch.py
