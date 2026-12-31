@@ -61,21 +61,21 @@ class RepairGateTests(unittest.TestCase):
 
     def test_read_only_permissions_are_allowed(self):
         report = inspect_candidate(
-            [".github/workflows/check.yml"],
+            ["src/check.yml"],
             "+ permissions:\n+   actions: read\n+   contents: read\n",
         )
         self.assertEqual(report["status"], "passed")
 
     def test_mutable_actions_and_docker_tags_are_blocked(self):
-        unpinned = inspect_candidate([".github/workflows/check.yml"], "+ uses: attacker/action")
-        mutable_docker = inspect_candidate([".github/workflows/check.yml"], "+ uses: docker://example/action:latest")
+        unpinned = inspect_candidate(["src/check.yml"], "+ uses: attacker/action")
+        mutable_docker = inspect_candidate(["src/check.yml"], "+ uses: docker://example/action:latest")
         pinned_docker = inspect_candidate(
-            [".github/workflows/check.yml"],
+            ["src/check.yml"],
             "+ uses: docker://example/action@sha256:" + "a" * 64,
         )
-        local = inspect_candidate([".github/workflows/check.yml"], "+ uses: ./local-action")
+        local = inspect_candidate(["src/check.yml"], "+ uses: ./local-action")
         pinned = inspect_candidate(
-            [".github/workflows/check.yml"],
+            ["src/check.yml"],
             "+ uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
         )
         self.assertEqual(unpinned["status"], "blocked")
@@ -217,7 +217,10 @@ class RepairGateTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         workflow = (root / ".github" / "workflows" / "pr-security-gate.yml").read_text(encoding="utf-8")
         self.assertIn("workflow_run:", workflow)
-        self.assertIn('workflows: ["Full Project Test Suite", "FANDOGH regression tests"]', workflow)
+        self.assertIn('workflows: ["Full Project Test Suite"]', workflow)
+        self.assertNotIn('FANDOGH regression tests', workflow)
+        self.assertIn("fetch-depth: 1", workflow)
+        self.assertIn("pull_requests[0].head.sha", workflow)
         self.assertIn("permissions:\n  checks: write\n  contents: read", workflow)
         self.assertIn("ref: main", workflow)
         self.assertIn("persist-credentials: false", workflow)
