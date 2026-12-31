@@ -297,6 +297,11 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
             'python "$GITHUB_WORKSPACE/state_store.py" restore --encrypted-dir "$GITHUB_WORKSPACE/paper-state"',
             workflow,
         )
+        restore_step = workflow.split(
+            "- name: Restore encrypted PAPER state into an ephemeral scan directory",
+            1,
+        )[1].split("- name: Scan all refs and Git history", 1)[0]
+        self.assertIn('rm -rf "$GITHUB_WORKSPACE/paper-state"', restore_step)
         self.assertIn("--exclude-path=opportunities.json.enc", workflow)
         self.assertIn("--exclude-path=performance.json.enc", workflow)
         self.assertIn("--exclude-path=report_state.json.enc", workflow)
