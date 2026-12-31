@@ -175,7 +175,7 @@ class WalkForwardBacktester:
         position_size = None
         if trading_rules is not None:
             try:
-                position_size = calculate_position_size({"entry":entry,"stop_loss":stop,
+                position_size = calculate_position_size({"direction": direction, "entry":entry,"stop_loss":stop,
                     "risk_amount":risk["risk_amount"]}, trading_rules, cost_model)
                 if split_position_into_thirds(position_size) is None:
                     return {"status":"REJECTED","entry_index":entry_index,"exit_index":None,
