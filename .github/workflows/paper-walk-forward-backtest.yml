@@ -71,6 +71,37 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Reject undersized history requests before market-data retrieval
+        env:
+          BACKTEST_TIMEFRAME: ${{ github.event_name != 'workflow_dispatch' && '1h' || inputs.timeframe }}
+          BACKTEST_DAYS: ${{ github.event_name != 'workflow_dispatch' && '21' || inputs.days }}
+        run: |
+          python - <<'PY'
+          import os
+          import sys
+
+          timeframe = os.environ["BACKTEST_TIMEFRAME"]
+          try:
+              days = float(os.environ["BACKTEST_DAYS"])
+          except (TypeError, ValueError):
+              print("BACKTEST_DAYS must be numeric")
+              sys.exit(1)
+
+          minimum_days = {"1h": 21, "4h": 84, "ALL": 90}.get(timeframe)
+          if minimum_days is None or days < minimum_days or not days.is_integer():
+              print(
+                  f"Insufficient history request: timeframe={timeframe}, "
+                  f"days={days}; minimum={minimum_days} whole days are required "
+                  "for 250 warmup plus 250 out-of-sample candles."
+              )
+              sys.exit(1)
+
+          print(
+              f"History request accepted: timeframe={timeframe}, days={int(days)}, "
+              f"minimum={minimum_days}."
+          )
+          PY
+
       - name: Verify Futures archive readiness for selected backtest
         env:
           BACKTEST_MARKET: ${{ github.event_name != 'workflow_dispatch' && 'ALL' || inputs.market }}
@@ -82,6 +113,7 @@ jobs:
           --timeframe "$BACKTEST_TIMEFRAME"
           --days "$BACKTEST_DAYS"
           --output archive_integrity_report.json
+
       - name: Run production-pipeline walk-forward backtest
         env:
           PAPER_BTC_FEE_RATE: ${{ vars.PAPER_BTC_FEE_RATE }}
