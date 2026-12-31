@@ -253,5 +253,28 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
         self.assertLess(checkout, download)
 
 
+    def test_paper_state_runtime_workflows_use_shallow_checkouts_and_fetches(self):
+        root = Path(__file__).resolve().parents[1]
+        four_hour = (root / ".github" / "workflows" / "four_hour_best_paper_signal.yml").read_text(encoding="utf-8")
+        for filename, content, checkout_count, fetch_count in (
+            ("run.yml", self.workflow, 3, 3),
+            ("four_hour_best_paper_signal.yml", four_hour, 2, 2),
+        ):
+            with self.subTest(workflow=filename):
+                self.assertEqual(content.count("fetch-depth: 1"), checkout_count)
+                self.assertNotIn("fetch-depth: 0", content)
+                self.assertEqual(
+                    content.count("fetch --depth=1 origin paper-state"),
+                    fetch_count,
+                )
+                self.assertNotIn("fetch origin paper-state", content)
+
+        dispatch = (root / "durable_notification_dispatch.py").read_text(encoding="utf-8")
+        self.assertIn(
+            'run_git(["fetch", "--depth=1", "origin", "paper-state"])',
+            dispatch,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
