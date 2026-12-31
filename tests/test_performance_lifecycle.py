@@ -416,6 +416,49 @@ class PerformanceLifecycleTests(unittest.TestCase):
             "ENTRY_CANDLE_OVERLAP_CONSERVATIVE_STOP",
         )
 
+    def test_long_opening_gap_closes_before_later_same_candle_target(self):
+        candle_time = (
+            PerformanceEngine.timestamp_ms(self.record["created_at"]) + 300_000
+        )
+        events = self.engine.evaluate_open_signals(
+            market="BTC/USD",
+            candles=[{"time": candle_time, "open": 90, "high": 106, "low": 89}],
+            interval_ms=300_000,
+        )
+        self.assertEqual(self.record["status"], "CLOSED")
+        self.assertEqual(self.record["result"], "LOSS")
+        self.assertEqual(self.record["exit_price"], 90.0)
+        self.assertEqual(self.record["highest_target_hit"], 0)
+        self.assertTrue(self.record["stop_gap_filled"])
+        self.assertEqual(PaperMetrics.trade_r_multiple(self.record), -2.0)
+        self.assertEqual(events[0]["level"], "STOP_LOSS")
+
+    def test_short_opening_gap_closes_before_later_same_candle_target(self):
+        self.record["status"] = "CLOSED"
+        self.engine.save()
+        signal_id = self.engine.register_signal({
+            "market": "BTC/USD",
+            "direction": "SHORT",
+            "entry": 100,
+            "stop_loss": 105,
+            "take_profits": [95, 90, 85],
+            "confidence": 85,
+        })
+        record = next(item for item in self.engine.records if item["id"] == signal_id)
+        candle_time = PerformanceEngine.timestamp_ms(record["created_at"]) + 300_000
+        events = self.engine.evaluate_open_signals(
+            market="BTC/USD",
+            candles=[{"time": candle_time, "open": 110, "high": 111, "low": 84}],
+            interval_ms=300_000,
+        )
+        self.assertEqual(record["status"], "CLOSED")
+        self.assertEqual(record["result"], "LOSS")
+        self.assertEqual(record["exit_price"], 110.0)
+        self.assertEqual(record["highest_target_hit"], 0)
+        self.assertTrue(record["stop_gap_filled"])
+        self.assertEqual(PaperMetrics.trade_r_multiple(record), -2.0)
+        self.assertEqual(events[0]["level"], "STOP_LOSS")
+
     def test_long_stop_without_candle_open_requires_review(self):
         candle_time = (
             PerformanceEngine.timestamp_ms(self.record["created_at"]) + 300_000
