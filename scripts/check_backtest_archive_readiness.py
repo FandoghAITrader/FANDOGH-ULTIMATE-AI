@@ -1,6 +1,7 @@
 """Gate a PAPER walk-forward run on fresh, contiguous Toobit Futures auxiliary history."""
 import argparse
 import json
+import math
 from pathlib import Path
 
 try:
@@ -45,10 +46,14 @@ def evaluate_archive_readiness(report, market, timeframe, days):
         tuple(MARKET_KEYS.values()) if market == "ALL"
         else (MARKET_KEYS[market],)
     )
-    feed_lookup = {
-        (item.get("market"), item.get("interval")): item
-        for item in report["feeds"] if isinstance(item, dict)
-    }
+    feed_lookup = {}
+    for item in report["feeds"]:
+        if not isinstance(item, dict):
+            continue
+        key = (item.get("market"), item.get("interval"))
+        if key in feed_lookup:
+            raise ValueError(f"duplicate archive feed entry: {key}")
+        feed_lookup[key] = item
 
     checks = []
     failures = []
@@ -61,11 +66,20 @@ def evaluate_archive_readiness(report, market, timeframe, days):
                 feed = feed_lookup.get((market_key, interval))
                 status = feed.get("status") if feed else "MISSING"
                 freshness = feed.get("freshness_status") if feed else "MISSING"
-                coverage = float(feed.get("coverage_days", 0) or 0) if feed else 0.0
+                try:
+                    coverage = float(feed.get("coverage_days")) if feed else None
+                except (TypeError, ValueError, OverflowError):
+                    coverage = None
+                coverage_valid = (
+                    coverage is not None
+                    and math.isfinite(coverage)
+                    and coverage >= 0
+                )
                 ready = (
                     feed is not None
                     and status == "INTEGRITY_OK"
                     and freshness == "FRESH"
+                    and coverage_valid
                     and coverage >= required_days
                 )
                 check = {
@@ -73,22 +87,29 @@ def evaluate_archive_readiness(report, market, timeframe, days):
                     "timeframe": selected_timeframe,
                     "interval": interval,
                     "required_coverage_days": round(required_days, 6),
-                    "available_coverage_days": round(coverage, 6),
+                    "available_coverage_days": (
+                        round(coverage, 6) if coverage_valid else None
+                    ),
+                    "coverage_valid": coverage_valid,
                     "feed_status": status,
                     "freshness_status": freshness,
                     "ready": ready,
                 }
                 checks.append(check)
                 if not ready:
+                    coverage_label = (
+                        f"{coverage:.3f}" if coverage_valid else "INVALID"
+                    )
                     failures.append(
                         f"{market_key}/{interval} for {selected_timeframe}/{target_days}d "
                         f"is not ready (status={status}, freshness={freshness}, "
-                        f"coverage={coverage:.3f}/{required_days:.3f}d)"
+                        f"coverage={coverage_label}/{required_days:.3f}d)"
                     )
 
     all_feeds_healthy = all(
         check["feed_status"] == "INTEGRITY_OK"
         and check["freshness_status"] == "FRESH"
+        and check["coverage_valid"]
         for check in checks
     )
     status = (
