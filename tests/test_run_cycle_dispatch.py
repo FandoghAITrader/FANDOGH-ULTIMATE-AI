@@ -37,7 +37,11 @@ class RunCycleDispatchTests(unittest.TestCase):
                 "data_source": "TOOBIT_PERPETUAL",
                 "source_symbol": "BTC-SWAP-USDT",
                 "trading_rules": {
+                    "market": "BTC/USD",
+                    "symbol": "BTC-SWAP-USDT",
                     "instrument_type": "USDT_PERPETUAL",
+                    "quantity_unit": "CONTRACTS",
+                    "lot_size_unit": "BASE_ASSET",
                     "contract_multiplier": 0.001,
                 },
                 "best_bid": 99.9,
@@ -58,7 +62,11 @@ class RunCycleDispatchTests(unittest.TestCase):
                 "data_source": "TOOBIT_PERPETUAL",
                 "source_symbol": "XAU-SWAP-USDT",
                 "trading_rules": {
+                    "market": "XAU/USD",
+                    "symbol": "XAU-SWAP-USDT",
                     "instrument_type": "USDT_PERPETUAL",
+                    "quantity_unit": "CONTRACTS",
+                    "lot_size_unit": "BASE_ASSET",
                     "contract_multiplier": 1.0,
                 },
                 "best_bid": 199.9,
