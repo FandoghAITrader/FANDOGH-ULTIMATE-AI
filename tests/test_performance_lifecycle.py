@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import Mock
 
 from performance_engine import PerformanceEngine
+from paper_metrics import PaperMetrics
 
 
 class PerformanceLifecycleTests(unittest.TestCase):
@@ -431,6 +432,10 @@ class PerformanceLifecycleTests(unittest.TestCase):
             self.record["exit_fill_model"],
             "STOP_FIRST_GAP_AWARE_OHLC",
         )
+        self.assertEqual(self.record["evaluation_status"], "STOP_LOSS_TOUCHED")
+        self.assertTrue(self.record["stop_gap_filled"])
+        self.assertEqual(self.record["trigger_stop_price"], 95.0)
+        self.assertEqual(PaperMetrics.trade_r_multiple(self.record), -2.0)
 
     def _configure_perpetual_position(self):
         self.record["position_size"] = {
@@ -438,6 +443,9 @@ class PerformanceLifecycleTests(unittest.TestCase):
             "quantity_unit": "CONTRACTS",
             "underlying_quantity": 0.1,
             "contract_multiplier": 0.001,
+            "contract_quantity_step": 0.1,
+            "underlying_step_size": 0.0001,
+            "min_underlying_quantity": 0.0001,
             "symbol": "BTC-SWAP-USDT",
             "instrument_type": "USDT_PERPETUAL",
             "estimated_stop_loss": 10.0,
@@ -484,6 +492,10 @@ class PerformanceLifecycleTests(unittest.TestCase):
             self.assertEqual(
                 [item["quote_side"] for item in saved["exit_quote_observations"]],
                 ["BID", "BID", "BID"],
+            )
+            self.assertEqual(
+                [item["quantity_underlying"] for item in saved["exit_quote_observations"]],
+                [0.0333, 0.0333, 0.0334],
             )
             self.assertEqual(
                 saved["final_exit_quote_observation"]["level"], "TP3"
