@@ -89,6 +89,7 @@ def evaluate_schedule_health(runs, now=None, stale_after_seconds=DEFAULT_STALE_A
                 "to_at": right_time.isoformat(),
                 "gap_minutes": round(gap_seconds / 60.0, 2),
                 "from_epoch": int(left_time.timestamp()),
+                "to_epoch": int(right_time.timestamp()),
             })
 
     latest = scheduled[0] if scheduled else None
