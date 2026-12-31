@@ -36,6 +36,7 @@ jobs:
 
   monitor:
     needs: require-main
+    if: ${{ github.event_name != 'workflow_run' || (github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.pull_requests[0] == null) }}
     permissions:
       actions: write
       contents: read
@@ -60,7 +61,7 @@ jobs:
 
       - name: Upload Sentinel incident evidence for guarded repair
         if: always() && hashFiles('sentinel-incident.json') != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: fandogh-sentinel-repair-evidence
           path: sentinel-incident.json

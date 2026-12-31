@@ -78,11 +78,11 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
 
         self.assertIn(
-            "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+            "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
             workflow,
         )
         self.assertIn(
-            "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+            "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
             workflow,
         )
         self.assertNotIn("actions/checkout@v4", workflow)
