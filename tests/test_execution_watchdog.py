@@ -696,7 +696,7 @@ class ExecutionWatchdogTests(unittest.TestCase):
         incident = evaluate_orderbook_archive_health(runs, self.now)
         self.assertEqual(incident["kind"], "orderbook_stale_schedule")
 
-    def test_orderbook_recovery_waits_ten_minutes_after_recent_success(self):
+    def test_orderbook_recovery_waits_five_minutes_after_recent_success(self):
         runs = [{
             "name": "Toobit Perpetual Order Book Archive",
             "event": "workflow_dispatch", "head_branch": "main",
