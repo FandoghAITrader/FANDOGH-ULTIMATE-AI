@@ -1930,6 +1930,30 @@ class PerformanceEngine:
                         changed = True
                         break
 
+                    if stop_hit and candle_open is None:
+                        reason = (
+                            "Stop was touched but candle open is missing; "
+                            "the PAPER stop-market fill cannot be verified "
+                            "against a possible opening gap."
+                        )
+                        record.update({
+                            "status": "REVIEW_REQUIRED",
+                            "evaluation_status": "STOP_FILL_UNVERIFIABLE_OPEN_MISSING",
+                            "review_reason": reason,
+                            "review_required_at": self.now(),
+                            "last_evaluated_candle_time": candle_time,
+                            "ambiguous_candle_time": candle_time,
+                        })
+                        events.append({
+                            "id": record["id"],
+                            "market": market,
+                            "event": "REVIEW_REQUIRED",
+                            "candle_time": candle_time,
+                            "reason": reason,
+                        })
+                        changed = True
+                        break
+
                     if stop_hit:
                         result = "MIXED" if highest > 0 else "LOSS"
                         stop_fill = float(stop)
