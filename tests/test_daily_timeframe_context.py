@@ -57,7 +57,49 @@ class DailyTimeframeTests(unittest.TestCase):
         self.assertEqual(result["directional_valid_timeframes"], 2)
         self.assertEqual(result["overall_trend"], "BULLISH")
         self.assertEqual(result["timeframes"]["1d"]["trend"], "INSUFFICIENT_DATA")
+        self.assertIsNone(result["timeframes"]["1d"]["is_pullback"])
 
+
+    def test_invalid_or_missing_timeframe_data_has_unknown_pullback_state(self):
+        analyzer = MultiTimeframeAnalyzer()
+        result = analyzer.analyze({
+            "4h": self.candles(rising=True),
+            "1h": self.candles(rising=True),
+            "15m": self.candles(rising=True),
+            "5m": self.candles(rising=True),
+        })
+
+        self.assertIsNone(result["timeframes"]["1d"]["is_pullback"])
+
+        malformed = {
+            "1d": [{"open": 1.0, "high": 2.0, "low": 0.5, "volume": 10.0}]
+            * 80,
+            "4h": self.candles(rising=True),
+            "1h": self.candles(rising=True),
+            "15m": self.candles(rising=True),
+            "5m": self.candles(rising=True),
+        }
+        malformed_result = analyzer.analyze(malformed)
+        self.assertEqual(malformed_result["timeframes"]["1d"]["trend"], "ERROR")
+        self.assertIsNone(malformed_result["timeframes"]["1d"]["is_pullback"])
+
+    def test_valid_neutral_timeframe_is_not_mislabeled_as_unknown(self):
+        flat = [{
+            "open": 100.0,
+            "high": 101.0,
+            "low": 99.0,
+            "close": 100.0,
+            "volume": 1000.0,
+        } for _ in range(80)]
+        result = MultiTimeframeAnalyzer().analyze({
+            "1d": flat,
+            "4h": self.candles(rising=True),
+            "1h": self.candles(rising=True),
+            "15m": self.candles(rising=True),
+            "5m": self.candles(rising=True),
+        })
+        self.assertEqual(result["timeframes"]["1d"]["trend"], "NEUTRAL")
+        self.assertFalse(result["timeframes"]["1d"]["is_pullback"])
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
