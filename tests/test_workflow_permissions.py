@@ -102,6 +102,15 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
         self.assertIn("permissions:\n      issues: write", content)
         self.assertNotIn("permissions:\n  issues: write", content)
 
+    def test_external_multi_ai_review_is_manual_only_and_main_gated(self):
+        content = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "multi_ai_review.yml").read_text(encoding="utf-8")
+        triggers = content.split("permissions:", 1)[0]
+        self.assertIn("workflow_dispatch:", triggers)
+        self.assertNotIn("pull_request_target:", triggers)
+        self.assertIn("require-main:", content)
+        self.assertIn('if [ "$GITHUB_REF" != "refs/heads/main" ]', content)
+        self.assertIn("independent-review:\n    needs: require-main", content)
+
     def test_analysis_job_has_read_only_repository_permissions(self):
         self.assertIn("permissions:\n      contents: read", self.analysis)
         self.assertNotIn("contents: write", self.analysis)
