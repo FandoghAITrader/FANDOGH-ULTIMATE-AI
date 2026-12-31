@@ -2654,6 +2654,7 @@ class UltimateAI:
         timeframe=None,
         instrument_context=None,
         interval_ms=None,
+        require_entry_candle=False,
     ):
         try:
             resolved_interval_ms = (
@@ -2668,6 +2669,7 @@ class UltimateAI:
                 "market": market,
                 "candles": candles,
                 "interval_ms": resolved_interval_ms,
+                "require_entry_candle": require_entry_candle,
             }
             if timeframe is not None:
                 evaluation_args["timeframe"] = timeframe
