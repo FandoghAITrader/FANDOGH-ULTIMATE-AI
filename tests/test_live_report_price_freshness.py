@@ -78,6 +78,21 @@ class LatestMarketPriceFreshnessTests(unittest.TestCase):
             (None, None),
         )
 
+    def test_wrong_logical_market_fails_closed_even_with_valid_btc_contract(self):
+        item = self.item()
+        self.assertEqual(
+            latest_market_price(item, self.Bot(), now_ms=self.NOW_MS, market="XAU/USD"),
+            (None, None),
+        )
+
+    def test_wrong_rules_market_fails_closed_when_market_is_inferred(self):
+        item = self.item()
+        item["trading_rules"]["market"] = "XAU/USD"
+        self.assertEqual(
+            latest_market_price(item, self.Bot(), now_ms=self.NOW_MS),
+            (None, None),
+        )
+
     def test_unknown_interval_fails_closed(self):
         item = self.item(interval="2h")
         self.assertEqual(
