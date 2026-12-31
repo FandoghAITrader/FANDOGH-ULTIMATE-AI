@@ -14,7 +14,7 @@ def workflow_text(path):
 
 def concurrency_group(text):
     match = re.search(
-        r"(?m)^concurrency:\s*\n\s+group:\s*([^\s#]+)\s*\n\s+queue:\s*(max)\s*\n\s+cancel-in-progress:\s*(true|false)\s*$",
+        r"(?m)^( *)concurrency:\\s*\\n\\1  group:\\s*([^\\s#]+)\\s*\\n\\1  queue:\\s*(max)\\s*\\n\\1  cancel-in-progress:\\s*(true|false)\\s*$",
         text,
     )
     if not match:
@@ -59,7 +59,7 @@ class ToobitArchiveConcurrencyTests(unittest.TestCase):
     def test_existing_collection_cadences_and_feed_steps_are_preserved(self):
         history = workflow_text(HISTORY_WORKFLOW)
         orderbook = workflow_text(ORDERBOOK_WORKFLOW)
-        self.assertIn('cron: "*/5 * * * *"', history)
+        self.assertIn('cron: "2-59/5 * * * *"', history)
         self.assertIn("scripts/archive_toobit_history.py", history)
         self.assertIn("scripts/archive_toobit_mark_prices.py", history)
         self.assertIn("scripts/archive_toobit_mark_prices_1m.py", history)
