@@ -11,45 +11,25 @@ on:
 permissions:
   contents: read
 
+# Keep every requested backup run; no pending run silently replaces another.
 concurrency:
   group: fandogh-full-backup-snapshot
+  queue: max
   cancel-in-progress: false
 
 jobs:
-  create-backup:
-    name: Create sanitized source snapshot
+  source-snapshot:
+    name: Scan current source and create recoverable source backup
     runs-on: ubuntu-latest
-    # The full-history scan processed 3,767 commits / ~700 MB in 79 minutes
-    # and found 70 findings. Preserve redacted evidence and keep the gate fail-closed.
-    timeout-minutes: 120
+    timeout-minutes: 30
     steps:
-      - name: Checkout repository
+      - name: Checkout current source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          fetch-depth: 0
+          fetch-depth: 1
+          persist-credentials: false
 
-      - name: Scan tracked files and full Git history for secrets
-        shell: bash
-        run: |
-          set -euo pipefail
-          docker run --rm -v "$PWD:/repo" zricethezav/gitleaks@sha256:b5918eb91b8d2473cec722f066abb4352e4ffdc4ec9f4283ec143aba9ec9ebc4 detect \
-            --source=/repo \
-            --log-opts="--all" \
-            --redact=100 \
-            --report-format=json \
-            --report-path=/repo/gitleaks-report.json \
-            --exit-code=1
-
-      - name: Upload redacted full-history secret findings
-        if: always() && hashFiles('gitleaks-report.json') != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: gitleaks-redacted-findings-${{ github.run_id }}
-          path: gitleaks-report.json
-          if-no-files-found: ignore
-          retention-days: 7
-
-      - name: Build backup archive
+      - name: Prepare filename-filtered source snapshot
         shell: bash
         run: |
           set -euo pipefail
@@ -57,8 +37,7 @@ jobs:
           python - <<'PY'
           import os, re, subprocess, time
           paths = subprocess.check_output(["git", "ls-files", "-z"]).split(b"\0")
-          excluded = []
-          kept = []
+          excluded, kept = [], []
           pattern = re.compile(r"(^|/)(\.env($|\.)|secrets?($|/)|credentials?($|/)|id_rsa($|\.))|\.(pem|key|p12|pfx)$", re.I)
           for raw in paths:
               if not raw:
@@ -68,37 +47,117 @@ jobs:
                   excluded.append(path)
               else:
                   kept.append(raw)
-          with open("/tmp/fandogh-files.list", "wb") as f:
-              for p in kept:
-                  f.write(p + b"\0")
+          with open("/tmp/fandogh-source-files.list", "wb") as f:
+              for path in kept:
+                  f.write(path + b"\0")
           with open("backup/BACKUP_MANIFEST.txt", "w", encoding="utf-8") as f:
-              f.write("FANDOGH ULTIMATE AI - SOURCE SNAPSHOT\n")
+              f.write("FANDOGH ULTIMATE AI - SANITIZED SOURCE SNAPSHOT\n")
               f.write("Created UTC: " + time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()) + "\n")
               f.write("Repository: " + os.environ["GITHUB_REPOSITORY"] + "\n")
-              f.write("Branch: " + os.environ["GITHUB_REF_NAME"] + "\n")
               f.write("Commit: " + os.environ["GITHUB_SHA"] + "\n")
               f.write("Tracked files included: " + str(len(kept)) + "\n")
               f.write("Sensitive-looking paths excluded by filename rule: " + str(len(excluded)) + "\n")
-              f.write("\nThe source archive contains tracked files selected by the filename exclusion rule. The Git bundle contains all refs and their reachable history fetched by this workflow; it does not include GitHub settings, Actions secrets, issues, releases, or external LFS objects.\n")
-              f.write("Secrets and runtime credentials are intentionally excluded. Store them separately in a password manager. The Git bundle is included only after the full-history Gitleaks scan succeeds.\n")
-          subprocess.run(["tar", "--null", "-T", "/tmp/fandogh-files.list", "-czf", "backup/FANDOGH_ULTIMATE_AI_SOURCE.tar.gz"], check=True)
-          subprocess.run(["git", "log", "-n", "500", "--date=iso-strict", "--pretty=format:%H %ad %s"], stdout=open("backup/RECENT_GIT_HISTORY.txt", "w"), check=True)
+              f.write("This artifact is a current-source snapshot. Full Git history is published separately only after its independent full-history secret scan passes.\n")
+              f.write("Secrets and runtime credentials are intentionally excluded. Store them separately in a password manager.\n")
           PY
-          git bundle create backup/FANDOGH_ULTIMATE_AI_FULL_HISTORY.bundle --all
-          git bundle verify backup/FANDOGH_ULTIMATE_AI_FULL_HISTORY.bundle
-          git bundle list-heads backup/FANDOGH_ULTIMATE_AI_FULL_HISTORY.bundle > backup/GIT_BUNDLE_REFS.txt
-          test -s backup/GIT_BUNDLE_REFS.txt
-          git clone --mirror backup/FANDOGH_ULTIMATE_AI_FULL_HISTORY.bundle /tmp/fandogh-restore-check
-          git -C /tmp/fandogh-restore-check fsck --full
-          cd backup
-          sha256sum FANDOGH_ULTIMATE_AI_SOURCE.tar.gz FANDOGH_ULTIMATE_AI_FULL_HISTORY.bundle RECENT_GIT_HISTORY.txt GIT_BUNDLE_REFS.txt BACKUP_MANIFEST.txt > SHA256SUMS.txt
-          sha256sum --check SHA256SUMS.txt
-          cd ..
+          printf 'backup/BACKUP_MANIFEST.txt\0' >> /tmp/fandogh-source-files.list
+          tar --null -T /tmp/fandogh-source-files.list -czf backup/FANDOGH_ULTIMATE_AI_SOURCE.tar.gz
+          mkdir -p /tmp/fandogh-source-scan
+          tar -xzf backup/FANDOGH_ULTIMATE_AI_SOURCE.tar.gz -C /tmp/fandogh-source-scan
 
-      - name: Upload backup artifact
+      - name: Scan the exact source snapshot for secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:/repo" -v "/tmp/fandogh-source-scan:/scan:ro" zricethezav/gitleaks@sha256:b5918eb91b8d2473cec722f066abb4352e4ffdc4ec9f4283ec143aba9ec9ebc detect \
+            --source=/scan \
+            --no-git \
+            --redact=100 \
+            --report-format=json \
+            --report-path=/repo/gitleaks-current-report.json \
+            --exit-code=1
+          test -f gitleaks-current-report.json
+
+      - name: Upload redacted current-source findings
+        if: always() && hashFiles('gitleaks-current-report.json') != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: FANDOGH_ULTIMATE_AI_BACKUP_2026-12-30
+          name: gitleaks-current-source-findings-${{ github.run_id }}
+          path: gitleaks-current-report.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Verify source archive and create checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s backup/FANDOGH_ULTIMATE_AI_SOURCE.tar.gz
+          tar -tzf backup/FANDOGH_ULTIMATE_AI_SOURCE.tar.gz >/dev/null
+          cd backup
+          sha256sum FANDOGH_ULTIMATE_AI_SOURCE.tar.gz BACKUP_MANIFEST.txt > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+
+      - name: Upload sanitized source backup
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: FANDOGH_ULTIMATE_AI_SOURCE_BACKUP_${{ github.run_id }}
           path: backup/
+          if-no-files-found: error
+          retention-days: 90
+
+  full-history:
+    name: Scan full Git history and publish verified history bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout complete Git history
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Scan all refs and Git history for secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:/repo" zricethezav/gitleaks@sha256:b5918eb91b8d2473cec722f066abb4352e4ffdc4ec9f4283ec143aba9ec9ebc detect \
+            --source=/repo \
+            --log-opts="--all" \
+            --redact=100 \
+            --report-format=json \
+            --report-path=/repo/gitleaks-history-report.json \
+            --exit-code=1
+          test -f gitleaks-history-report.json
+
+      - name: Upload redacted full-history findings
+        if: always() && hashFiles('gitleaks-history-report.json') != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gitleaks-full-history-findings-${{ github.run_id }}
+          path: gitleaks-history-report.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Build and verify full-history Git bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p history-backup
+          git bundle create history-backup/FANDOGH_ULTIMATE_AI_FULL_HISTORY.bundle --all
+          git bundle verify history-backup/FANDOGH_ULTIMATE_AI_FULL_HISTORY.bundle
+          git bundle list-heads history-backup/FANDOGH_ULTIMATE_AI_FULL_HISTORY.bundle > history-backup/GIT_BUNDLE_REFS.txt
+          test -s history-backup/GIT_BUNDLE_REFS.txt
+          git clone --mirror history-backup/FANDOGH_ULTIMATE_AI_FULL_HISTORY.bundle /tmp/fandogh-restore-check
+          git -C /tmp/fandogh-restore-check fsck --full
+          printf 'Full-history bundle verified after a clean Gitleaks scan.\nCommit: %s\n' "$GITHUB_SHA" > history-backup/HISTORY_BACKUP_MANIFEST.txt
+          cd history-backup
+          sha256sum FANDOGH_ULTIMATE_AI_FULL_HISTORY.bundle GIT_BUNDLE_REFS.txt HISTORY_BACKUP_MANIFEST.txt > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+
+      - name: Upload verified full-history backup
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: FANDOGH_ULTIMATE_AI_FULL_HISTORY_BACKUP_${{ github.run_id }}
+          path: history-backup/
           if-no-files-found: error
           retention-days: 90
