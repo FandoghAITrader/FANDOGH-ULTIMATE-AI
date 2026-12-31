@@ -182,7 +182,7 @@ def fetch_previous_notification_state(runs, repository, token, current_run_id=No
 
 
 def apply_orderbook_quality(checks, report):
-    """Downgrade a green archive workflow when its actual coverage artifact is weak."""
+    """Downgrade the actual collection check when its coverage artifact is weak."""
     item = next(
         (check for check in checks
          if check.get("name") == "Toobit Perpetual Order Book Collection"),
