@@ -181,7 +181,8 @@ class LifecycleCandleBackfillTests(unittest.TestCase):
             {
                 "id": 15,
                 "market": "BTC/USD",
-                "status": "PARTIAL",
+                "status": "OPEN",
+                "highest_target_hit": 1,
                 "last_evaluated_candle_time": newer_start - 60_000,
             },
         ]
