@@ -190,6 +190,52 @@ class PerformanceTimeframeLifecycleTests(unittest.TestCase):
             position["first_missing_candle_time"], entry_candle_time
         )
 
+    def test_gaps_wholly_before_entry_do_not_quarantine_the_new_position(self):
+        position = self.register_position("1m")
+        created_ms = PerformanceEngine.timestamp_ms(position["created_at"])
+        entry_candle_time = (created_ms // 60_000) * 60_000
+        position["created_at"] = datetime.fromtimestamp(
+            (entry_candle_time + 20_000) / 1000, tz=timezone.utc
+        ).isoformat()
+        position["last_evaluated_candle_time"] = None
+        self.engine.save()
+
+        events = self.engine.evaluate_open_signals(
+            "BTC/USD",
+            [
+                {
+                    "time": entry_candle_time - 120_000,
+                    "open": 100.0,
+                    "high": 106.0,
+                    "low": 94.0,
+                },
+                {
+                    "time": entry_candle_time,
+                    "open": 100.0,
+                    "high": 102.0,
+                    "low": 99.0,
+                },
+                {
+                    "time": entry_candle_time + 60_000,
+                    "open": 102.0,
+                    "high": 106.0,
+                    "low": 101.0,
+                },
+            ],
+            interval_ms=60_000,
+            timeframe="1m",
+            strict_initial_checkpoint=True,
+        )
+
+        self.assertEqual(position["status"], "OPEN")
+        self.assertEqual(position["highest_target_hit"], 1)
+        self.assertEqual(
+            position["last_evaluated_candle_time"],
+            entry_candle_time + 60_000,
+        )
+        self.assertEqual([event.get("level") for event in events], ["TP1"])
+        self.assertNotEqual(position["evaluation_status"], "DATA_GAP_UNVERIFIED")
+
     def test_multiple_contiguous_new_candles_do_not_create_false_gap(self):
         position = self.register_position("1m")
         checkpoint = PerformanceEngine.timestamp_ms(position["created_at"])
