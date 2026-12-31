@@ -1904,16 +1904,29 @@ class PerformanceEngine:
                     continue
 
                 gap_interval_ms = effective_interval_ms
+                entry_checkpoint = self.timestamp_ms(
+                    record.get("entry_candle_time")
+                )
+                entry_checkpoint_valid = (
+                    entry_checkpoint is not None
+                    and entry_checkpoint % gap_interval_ms == 0
+                    and (
+                        created_ms is None
+                        or entry_checkpoint <= created_ms
+                        < entry_checkpoint + gap_interval_ms
+                    )
+                )
+                initial_checkpoint = (
+                    entry_checkpoint if entry_checkpoint_valid
+                    else (
+                        (created_ms // gap_interval_ms) * gap_interval_ms
+                        if strict_initial_checkpoint and created_ms is not None
+                        else None
+                    )
+                )
                 expected_next_candle_time = (
                     last_seen + gap_interval_ms
-                    if last_seen >= 0
-                    else (
-                        (
-                            self.timestamp_ms(record.get("entry_candle_time"))
-                            or (created_ms // gap_interval_ms) * gap_interval_ms
-                        )
-                        if strict_initial_checkpoint else None
-                    )
+                    if last_seen >= 0 else initial_checkpoint
                 )
                 for candle_time, candle_open, high, low in parsed:
                     if candle_time <= last_seen:
