@@ -1547,7 +1547,7 @@ class PerformanceEngine:
     @_synchronized
     def evaluate_open_signals(
         self, market, candles, interval_ms=300000, timeframe=None,
-        instrument_context=None,
+        instrument_context=None, strict_initial_checkpoint=False,
     ):
         if not isinstance(market, str) or not market.strip():
             raise ValueError("Invalid market")
@@ -1570,6 +1570,8 @@ class PerformanceEngine:
 
         if instrument_context is not None and not isinstance(instrument_context, dict):
             raise ValueError("Instrument context must be a dictionary")
+        if not isinstance(strict_initial_checkpoint, bool):
+            raise ValueError("strict_initial_checkpoint must be a boolean")
 
         expected_symbols = {
             "BTC/USD": "BTC-SWAP-USDT",
@@ -1882,11 +1884,11 @@ class PerformanceEngine:
                     continue
 
                 last_seen_raw = record.get("last_evaluated_candle_time")
-                last_seen = (
-                    int(last_seen_raw)
-                    if self.valid_number(last_seen_raw)
-                    else -1
-                )
+                # Persisted lifecycle timestamps may come from older state
+                # snapshots using seconds or ISO-8601; normalize them exactly
+                # like entry/exit timestamps before computing the next candle.
+                last_seen_ms = self.timestamp_ms(last_seen_raw)
+                last_seen = last_seen_ms if last_seen_ms is not None else -1
 
                 direction = record["direction"]
                 stop = float(record["stop_loss"])
@@ -1902,11 +1904,42 @@ class PerformanceEngine:
                     continue
 
                 gap_interval_ms = effective_interval_ms
+                entry_checkpoint = self.timestamp_ms(
+                    record.get("entry_candle_time")
+                )
+                entry_checkpoint_valid = (
+                    entry_checkpoint is not None
+                    and entry_checkpoint % gap_interval_ms == 0
+                    and (
+                        created_ms is None
+                        or entry_checkpoint <= created_ms
+                        < entry_checkpoint + gap_interval_ms
+                    )
+                )
+                initial_checkpoint = (
+                    entry_checkpoint if entry_checkpoint_valid
+                    else (
+                        (created_ms // gap_interval_ms) * gap_interval_ms
+                        if strict_initial_checkpoint and created_ms is not None
+                        else None
+                    )
+                )
                 expected_next_candle_time = (
-                    last_seen + gap_interval_ms if last_seen >= 0 else None
+                    last_seen + gap_interval_ms
+                    if last_seen >= 0 else initial_checkpoint
                 )
                 for candle_time, candle_open, high, low in parsed:
                     if candle_time <= last_seen:
+                        continue
+                    if (
+                        strict_initial_checkpoint
+                        and last_seen < 0
+                        and expected_next_candle_time is not None
+                        and candle_time < expected_next_candle_time
+                    ):
+                        # Ignore historical candles wholly before this
+                        # position's entry checkpoint; pre-entry gaps cannot
+                        # contaminate its lifecycle evidence.
                         continue
                     if (
                         expected_next_candle_time is not None
