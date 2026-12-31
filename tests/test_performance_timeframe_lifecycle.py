@@ -144,7 +144,14 @@ class PerformanceTimeframeLifecycleTests(unittest.TestCase):
             "BTC/USD", candles, interval_ms=60_000, timeframe="1m"
         )
 
-        self.assertEqual([event.get("level") for event in events], ["TP1", "TP2", "TP3"])
+        self.assertEqual(
+            [event.get("level") for event in events],
+            ["TP1", "TP2", "TP3", "TP3"],
+        )
+        self.assertEqual(
+            [event.get("event") for event in events],
+            ["TARGET_HIT", "TARGET_HIT", "TARGET_HIT", "WIN"],
+        )
         self.assertEqual(position["status"], "CLOSED")
         self.assertEqual(position["evaluation_status"], "TP3_TOUCHED")
         self.assertNotEqual(position["evaluation_status"], "DATA_GAP_UNVERIFIED")
