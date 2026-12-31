@@ -281,5 +281,36 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
         ))
 
 
+    def test_backup_workflow_scans_decrypted_paper_state_without_scanning_ciphertext_as_plaintext(self):
+        root = Path(__file__).resolve().parents[1]
+        workflow = (
+            root / ".github" / "workflows" / "create-full-backup.yml"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn("ref: paper-state", workflow)
+        self.assertIn("path: paper-state", workflow)
+        self.assertIn(
+            "PAPER_STATE_ENCRYPTION_KEY: ${{ secrets.PAPER_STATE_ENCRYPTION_KEY }}",
+            workflow,
+        )
+        self.assertIn(
+            'python "$GITHUB_WORKSPACE/state_store.py" restore --encrypted-dir "$GITHUB_WORKSPACE/paper-state"',
+            workflow,
+        )
+        self.assertIn("--exclude-path=opportunities.json.enc", workflow)
+        self.assertIn("--exclude-path=performance.json.enc", workflow)
+        self.assertIn("--exclude-path=report_state.json.enc", workflow)
+        self.assertIn("--report-path=/repo/gitleaks-decrypted-paper-state-report.json", workflow)
+        self.assertIn("--source=/scan", workflow)
+        self.assertIn("--no-git", workflow)
+        self.assertIn("--redact=100", workflow)
+        self.assertIn("gitleaks-decrypted-paper-state-findings-${{ github.run_id }}", workflow)
+        self.assertIn('rm -rf "$RUNNER_TEMP/fandogh-decrypted-paper-state"', workflow)
+        self.assertNotIn("--baseline-path", workflow)
+        self.assertNotIn("--exit-code=0", workflow)
+        self.assertNotIn("continue-on-error: true", workflow)
+
+
+
 if __name__ == "__main__":
     unittest.main()
