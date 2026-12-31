@@ -512,6 +512,54 @@ class PerformanceLifecycleTests(unittest.TestCase):
             )
         self.assertEqual(len(self.engine.records[0]["exit_quote_observations"]), 3)
 
+    def test_tp1_then_stop_uses_exact_lot_valid_residual_quantity(self):
+        from unittest.mock import patch
+
+        self._configure_perpetual_position()
+        base_time = PerformanceEngine.timestamp_ms(self.record["created_at"])
+        first_candle = base_time + 300_000
+        second_candle = base_time + 600_000
+        interval_ms = 60_000
+
+        def quote_context(book_time):
+            return {
+                "data_source": "TOOBIT_PERPETUAL",
+                "contract_symbol": "BTC-SWAP-USDT",
+                "instrument_type": "USDT_PERPETUAL",
+                "contract_multiplier": 0.001,
+                "best_bid": 99.0,
+                "best_ask": 101.0,
+                "book_mid_price": 100.0,
+                "book_time": book_time,
+                "book_source": "TOOBIT_USDT_PERPETUAL_ORDER_BOOK",
+            }
+
+        first_quote_time = first_candle + interval_ms + 2_000
+        with patch("execution_cost_engine.time.time", return_value=first_quote_time / 1000):
+            self.engine.evaluate_open_signals(
+                "BTC/USD",
+                [{"time": first_candle, "open": 100, "high": 106, "low": 99}],
+                interval_ms=interval_ms,
+                instrument_context=quote_context(first_quote_time),
+            )
+
+        second_quote_time = second_candle + interval_ms + 2_000
+        with patch("execution_cost_engine.time.time", return_value=second_quote_time / 1000):
+            self.engine.evaluate_open_signals(
+                "BTC/USD",
+                [{"time": second_candle, "open": 100, "high": 103, "low": 94}],
+                interval_ms=interval_ms,
+                instrument_context=quote_context(second_quote_time),
+            )
+
+        observations = self.record["exit_quote_observations"]
+        self.assertEqual([item["level"] for item in observations], ["TP1", "STOP_LOSS"])
+        self.assertEqual(
+            [item["quantity_underlying"] for item in observations],
+            [0.0333, 0.0667],
+        )
+        self.assertTrue(all(item["status"] == "QUOTE_OBSERVED" for item in observations))
+
     def test_review_required_ambiguous_candle_never_captures_exit_quote(self):
         self._configure_perpetual_position()
         candle_time = (
