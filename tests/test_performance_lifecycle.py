@@ -554,10 +554,8 @@ class PerformanceLifecycleTests(unittest.TestCase):
 
         observations = self.record["exit_quote_observations"]
         self.assertEqual([item["level"] for item in observations], ["TP1", "STOP_LOSS"])
-        self.assertEqual(
-            [item["quantity_underlying"] for item in observations],
-            [0.0333, 0.0667],
-        )
+        self.assertAlmostEqual(observations[0]["quantity_underlying"], 0.0333, places=10)
+        self.assertAlmostEqual(observations[1]["quantity_underlying"], 0.0667, places=10)
         self.assertTrue(all(item["status"] == "QUOTE_OBSERVED" for item in observations))
 
     def test_review_required_ambiguous_candle_never_captures_exit_quote(self):
