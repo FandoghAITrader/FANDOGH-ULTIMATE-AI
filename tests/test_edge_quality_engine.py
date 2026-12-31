@@ -1,6 +1,7 @@
 import unittest
 
 from edge_quality_engine import evaluate_edge_quality
+from paper_metrics import PaperMetrics
 
 
 def trade(net, day, market="BTC/USD", strategy="TREND", regime="TRENDING", timeframe="1h", funding=True):
@@ -10,6 +11,30 @@ def trade(net, day, market="BTC/USD", strategy="TREND", regime="TRENDING", timef
         "entry_candle_time": day * 86_400_000,
         "risk_budget": 10,
         "costs": {"funding_included": funding, "net_pnl": net},
+    }
+
+
+def canonical_edge_trade(index, funding=True):
+    stopped = index % 4 == 0
+    return {
+        "market": "BTC/USD", "direction": "LONG", "mode": "PAPER_ONLY",
+        "status": "CLOSED",
+        "evaluation_status": "STOP_LOSS_TOUCHED" if stopped else "TP3_TOUCHED",
+        "entry": 100.0, "stop_loss": 95.0,
+        "take_profits": [105.0, 110.0, 115.0],
+        "highest_target_hit": 0 if stopped else 3,
+        "exit_price": 95.0 if stopped else 115.0,
+        "entry_candle_time": 1_800_000_000_000 + index * 86_400_000,
+        "position_size": {
+            "quantity": 3000.0, "quantity_unit": "CONTRACTS",
+            "underlying_quantity": 3.0, "contract_multiplier": 0.001,
+            "symbol": "BTC-SWAP-USDT", "instrument_type": "USDT_PERPETUAL",
+            "contract_quantity_step": 1.0, "underlying_step_size": 0.01,
+            "min_underlying_quantity": 0.01, "estimated_stop_loss": 15.0,
+        },
+        "cost_model": {"fee_rate": 0.001, "slippage_bps": 10.0, "source": "TEST"},
+        "funding_included": funding,
+        "funding_pnl": 0.0 if funding else None,
     }
 
 
@@ -79,6 +104,13 @@ class EdgeQualityEngineTests(unittest.TestCase):
     def test_rejects_bad_minimum(self):
         with self.assertRaises(ValueError):
             evaluate_edge_quality([], minimum_group_trades=1)
+
+    def test_real_toobit_records_are_measured_by_canonical_paper_metrics(self):
+        rows = [canonical_edge_trade(i) for i in range(3)]
+        result = evaluate_edge_quality(rows, minimum_group_trades=2)
+        self.assertEqual(result["eligible_net_trade_count"], 3)
+        expected = sum(PaperMetrics.trade_net_metrics(row)["net_r"] for row in rows) / len(rows)
+        self.assertAlmostEqual(result["segments"][0]["net_expectancy_r"], expected)
 
 
 if __name__ == "__main__":

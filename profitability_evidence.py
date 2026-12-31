@@ -6,9 +6,29 @@ complete fees, slippage, funding, risk-budget, and timestamp data.
 import math
 
 from backtest_statistics import evaluate_trade_sample
+from paper_metrics import PaperMetrics
 
 MINIMUM_CLOSED_TRADES = 30
 MINIMUM_INDEPENDENT_UTC_DAYS = 10
+
+
+def trade_net_values(trade):
+    """Return canonical measured PAPER net PnL/R, with legacy-fixture fallback."""
+    measured = PaperMetrics.trade_net_metrics(trade)
+    if measured is not None:
+        return measured["net_pnl"], measured["net_r"], None
+
+    costs = trade.get("costs") if isinstance(trade, dict) else None
+    if not isinstance(costs, dict) or costs.get("funding_included") is not True:
+        return None, None, "NET_COST_FUNDING_COVERAGE_INCOMPLETE"
+    try:
+        net_pnl = float(costs.get("net_pnl"))
+        risk_budget = float(trade.get("risk_budget"))
+    except (TypeError, ValueError, OverflowError):
+        return None, None, "NET_COST_OR_RISK_BUDGET_MISSING"
+    if not math.isfinite(net_pnl) or not math.isfinite(risk_budget) or risk_budget <= 0:
+        return None, None, "NET_COST_OR_RISK_BUDGET_MISSING"
+    return net_pnl, net_pnl / risk_budget, None
 
 
 def _finite_positive(value):
@@ -50,25 +70,17 @@ def evaluate_profitability_evidence(trades):
     net_r = []
     timestamps = []
     for trade in closed:
-        costs = trade.get("costs")
-        risk_budget = trade.get("risk_budget")
         timestamp = trade.get("entry_candle_time")
-        if (
-            not isinstance(costs, dict)
-            or costs.get("funding_included") is not True
-            or not _finite_positive(risk_budget)
-            or timestamp is None
-            or isinstance(timestamp, bool)
-        ):
+        if timestamp is None or isinstance(timestamp, bool):
             return {**base, "status": "NET_COST_FUNDING_COVERAGE_INCOMPLETE"}
         try:
-            net_pnl = float(costs.get("net_pnl"))
             stamp = int(timestamp)
         except (TypeError, ValueError, OverflowError):
             return {**base, "status": "NET_COST_FUNDING_COVERAGE_INCOMPLETE"}
-        if not math.isfinite(net_pnl) or stamp <= 0:
+        _, trade_r, reason = trade_net_values(trade)
+        if reason is not None or trade_r is None or stamp <= 0:
             return {**base, "status": "NET_COST_FUNDING_COVERAGE_INCOMPLETE"}
-        net_r.append(net_pnl / float(risk_budget))
+        net_r.append(trade_r)
         timestamps.append(stamp)
 
     base["net_cost_and_funding_complete"] = True
