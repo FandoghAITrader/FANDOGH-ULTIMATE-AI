@@ -223,25 +223,26 @@ class PaperWatchdogTests(unittest.TestCase):
         self.assertNotEqual(first["alert_key"], second["alert_key"])
 
     def test_expiring_older_gap_does_not_reissue_alert_for_newest_gap(self):
-        older = [
-            {"id": 50, "event": "schedule", "status": "completed",
-             "conclusion": "success",
-             "created_at": (self.now - timedelta(hours=5, minutes=40)).isoformat()},
-            {"id": 51, "event": "schedule", "status": "completed",
-             "conclusion": "success",
-             "created_at": (self.now - timedelta(hours=5, minutes=10)).isoformat()},
-        ]
-        newest = [
-            {"id": 52, "event": "schedule", "status": "completed",
-             "conclusion": "success",
-             "created_at": (self.now - timedelta(hours=2)).isoformat()},
-            {"id": 53, "event": "schedule", "status": "completed",
-             "conclusion": "success",
-             "created_at": (self.now - timedelta(hours=1, minutes=30)).isoformat()},
-        ]
-        first = evaluate_schedule_health(older + newest, now=self.now)
+        def run(run_id, minutes_ago):
+            return {
+                "id": run_id, "event": "schedule", "status": "completed",
+                "conclusion": "success",
+                "created_at": (self.now - timedelta(minutes=minutes_ago)).isoformat(),
+            }
+
+        # One older 30-minute gap, then regular five-minute heartbeats, then
+        # a second 30-minute gap. The first gap later leaves the six-hour
+        # window while the newest gap remains visible.
+        runs = [run(50, 340), run(51, 310)]
+        runs.extend(
+            run(52 + index, minutes_ago)
+            for index, minutes_ago in enumerate(range(305, 119, -5))
+        )
+        runs.extend([run(90, 120), run(91, 90)])
+
+        first = evaluate_schedule_health(runs, now=self.now)
         later = evaluate_schedule_health(
-            older + newest, now=self.now + timedelta(hours=2)
+            runs, now=self.now + timedelta(hours=2)
         )
         self.assertTrue(first["stale"])
         self.assertTrue(later["stale"])
