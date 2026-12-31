@@ -17,6 +17,11 @@ from scripts.audit_market_history_archive import (
 
 
 class ArchiveIntegrityAuditTests(unittest.TestCase):
+    def test_pull_request_archive_audit_checks_candidate_revision(self):
+        workflow = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "toobit-archive-integrity-audit.yml"
+        content = workflow.read_text(encoding="utf-8")
+        self.assertIn("github.event.pull_request.head.sha || 'main'", content)
+
     def test_candle_archive_schedule_is_staggered_off_quarter_hours(self):
         workflow = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "archive-toobit-history.yml"
         content = workflow.read_text(encoding="utf-8")
