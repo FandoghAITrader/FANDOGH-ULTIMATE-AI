@@ -1192,23 +1192,23 @@ def _send_watch_only_candidate(bot, candidate, reason, slot_key=None):
         return False
 
     message = (
-        "👀 WATCH ONLY — فرصت برتر بازار\\n"
-        "⛔ فقط اطلاع‌رسانی؛ هیچ معامله یا ریسک PAPER ثبت نمی‌شود.\\n\\n"
-        f"📊 بازار: {candidate.get('market', 'نامشخص')}\\n"
-        f"⏱ تایم‌فریم: {candidate.get('timeframe', 'نامشخص')}\\n"
-        f"🧭 جهت: {candidate.get('signal', 'نامشخص')}\\n"
-        f"⭐ امتیاز کیفیت: {score_value:.1f}/100\\n"
-        f"🎯 ورود پیشنهادی: {float(entry):,.4f}\\n"
-        f"🛑 حد ضرر: {float(stop_loss):,.4f}\\n"
-        f"🥇 TP1: {float(targets[0]):,.4f}\\n"
-        f"🥈 TP2: {float(targets[1]):,.4f}\\n"
-        f"🥉 TP3: {float(targets[2]):,.4f}\\n\\n"
-        f"علت: {reason}\\n"
+        "👀 WATCH ONLY — فرصت برتر بازار\n"
+        "⛔ فقط اطلاع‌رسانی؛ هیچ معامله یا ریسک PAPER ثبت نمی‌شود.\n\n"
+        f"📊 بازار: {candidate.get('market', 'نامشخص')}\n"
+        f"⏱ تایم‌فریم: {candidate.get('timeframe', 'نامشخص')}\n"
+        f"🧭 جهت: {candidate.get('signal', 'نامشخص')}\n"
+        f"⭐ امتیاز کیفیت: {score_value:.1f}/100\n"
+        f"🎯 ورود پیشنهادی: {float(entry):,.4f}\n"
+        f"🛑 حد ضرر: {float(stop_loss):,.4f}\n"
+        f"🥇 TP1: {float(targets[0]):,.4f}\n"
+        f"🥈 TP2: {float(targets[1]):,.4f}\n"
+        f"🥉 TP3: {float(targets[2]):,.4f}\n\n"
+        f"علت: {reason}\n"
         "این سطوح صرفاً برای پایش‌اند؛ ورود خودکار یا رزرو بودجه انجام نشده است."
     )
     if os.getenv("PAPER_DEFER_TELEGRAM_DELIVERY", "").strip() == "1":
         import hashlib
-        stable_identity = "\\x1f".join(identity)
+        stable_identity = "\x1f".join(identity)
         notification_id = "WATCH_ONLY:" + hashlib.sha256(stable_identity.encode("utf-8")).hexdigest()
         try:
             # False means an identical notification is already durably queued.
