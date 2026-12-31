@@ -1022,6 +1022,7 @@ class PerformanceEngineTests(unittest.TestCase):
             ("LONG", "register_long", 94.0, 106.0),
             ("SHORT", "register_short", 94.0, 106.0),
         )
+        expected_review_count = 0
         for direction, register_name, low, high in cases:
             with self.subTest(direction=direction):
                 signal_id = getattr(self, register_name)()
@@ -1069,7 +1070,11 @@ class PerformanceEngineTests(unittest.TestCase):
                     updated["evaluation_status"],
                     "ENTRY_CANDLE_OVERLAP_UNVERIFIABLE",
                 )
-                self.assertEqual(self.engine.statistics()["review_required"], 1)
+                expected_review_count += 1
+                self.assertEqual(
+                    self.engine.statistics()["review_required"],
+                    expected_review_count,
+                )
 
 
 
