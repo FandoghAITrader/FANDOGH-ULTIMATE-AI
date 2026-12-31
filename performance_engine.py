@@ -1463,6 +1463,19 @@ class PerformanceEngine:
                     )
                 )
                 or not self.valid_number(net_after_funding)
+                or not isinstance(costs.get("cost_model_source"), str)
+                or not costs.get("cost_model_source", "").strip()
+                or not isinstance(costs.get("funding_source"), str)
+                or not costs.get("funding_source", "").strip()
+                or costs.get("funding_source") != result.get("funding_source")
+                or not math.isclose(
+                    float(costs["net_pnl_before_funding"]),
+                    float(costs["gross_pnl"])
+                    - float(costs["fees"])
+                    - float(costs["slippage_cost"]),
+                    rel_tol=1e-9,
+                    abs_tol=1e-7,
+                )
                 or not math.isclose(
                     float(costs["net_pnl"]),
                     float(net_after_funding),
