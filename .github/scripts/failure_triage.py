@@ -111,7 +111,7 @@ def is_expected_security_review_block(run, log_excerpt):
             and all(
                 isinstance(path, str) and path and path == path.strip()
                 and not path.startswith("/")
-                and "\\\\" not in path
+                and "\\" not in path
                 and ".." not in path.split("/")
                 for path in changed_files
             )
