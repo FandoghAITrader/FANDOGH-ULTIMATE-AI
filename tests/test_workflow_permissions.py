@@ -45,6 +45,9 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
         self.assertIn("permissions:\n      actions: write", paper_watchdog)
         self.assertIn("permissions:\n      actions: write", execution_watchdog)
         self.assertIn("issues: write", execution_watchdog)
+        self.assertIn("if: ${{ github.event_name != 'workflow_run' || (github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.pull_requests[0] == null) }}", execution_watchdog)
+        self.assertIn("workflow_run.pull_requests[0] == null", execution_watchdog)
+        self.assertIn("workflow_run.head_branch == 'main'", execution_watchdog)
 
     def test_schedule_watchdog_can_only_dispatch_guarded_recovery(self):
         self.assertIn("permissions:\n  contents: read", self.watchdog)
