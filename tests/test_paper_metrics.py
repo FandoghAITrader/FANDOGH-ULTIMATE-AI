@@ -72,6 +72,17 @@ class PaperMetricsTests(unittest.TestCase):
         record["stop_gap_filled"] = True
         self.assertEqual(PaperMetrics.trade_r_multiple(record), -2.0)
 
+    def test_short_stop_gap_uses_adverse_fill_for_gross_r(self):
+        record = make_record(
+            direction="SHORT",
+            result="LOSS",
+            evaluation="STOP_LOSS_TOUCHED",
+            highest=0,
+        )
+        record["exit_price"] = 110.0
+        record["stop_gap_filled"] = True
+        self.assertEqual(PaperMetrics.trade_r_multiple(record), -2.0)
+
     def test_mixed_stop_gap_uses_adverse_fill_for_remaining_quantity(self):
         record = make_record(
             result="MIXED",
