@@ -289,5 +289,66 @@ class SentinelSupervisorTests(unittest.TestCase):
         self.assertEqual(checks[0]["status"], "failed")
         self.assertEqual(checks[0]["severity"], "critical")
 
+
+    def test_collector_uses_recent_manual_recovery_for_read_only_archives(self):
+        runs = [
+            {
+                "name": "Toobit Perpetual Order Book Archive", "event": "schedule",
+                "head_branch": "main", "status": "completed", "conclusion": "success",
+                "created_at": (self.now - timedelta(minutes=30)).isoformat(), "id": 50,
+            },
+            {
+                "name": "Toobit Perpetual Order Book Archive", "event": "workflow_dispatch",
+                "head_branch": "main", "status": "completed", "conclusion": "success",
+                "created_at": (self.now - timedelta(minutes=2)).isoformat(), "id": 51,
+            },
+            {
+                "name": "Toobit Low-Timeframe Candle Archive", "event": "schedule",
+                "head_branch": "main", "status": "completed", "conclusion": "success",
+                "created_at": (self.now - timedelta(minutes=40)).isoformat(), "id": 52,
+            },
+            {
+                "name": "Toobit Low-Timeframe Candle Archive", "event": "workflow_dispatch",
+                "head_branch": "main", "status": "completed", "conclusion": "success",
+                "created_at": (self.now - timedelta(minutes=1)).isoformat(), "id": 53,
+            },
+            {
+                "name": "Toobit Low-Timeframe Candle Archive", "event": "workflow_dispatch",
+                "head_branch": "feature/test", "status": "completed", "conclusion": "success",
+                "created_at": self.now.isoformat(), "id": 54,
+            },
+        ]
+        checks = build_checks(runs, self.now)
+        orderbook = next(item for item in checks
+                         if item["name"] == "Toobit Perpetual Order Book Archive")
+        candles = next(item for item in checks
+                       if item["name"] == "Toobit Low-Timeframe Candle Archive")
+        self.assertEqual(orderbook["status"], "healthy")
+        self.assertIn("run_id=51", orderbook["detail"])
+        self.assertEqual(candles["status"], "healthy")
+        self.assertIn("run_id=53", candles["detail"])
+
+    def test_manual_recovery_does_not_replace_paper_scheduled_health(self):
+        runs = [
+            {
+                "name": "FANDOGH ULTIMATE AI", "event": "schedule",
+                "head_branch": "main", "status": "completed", "conclusion": "success",
+                "created_at": (self.now - timedelta(minutes=30)).isoformat(), "id": 55,
+            },
+            {
+                "name": "FANDOGH ULTIMATE AI", "event": "workflow_dispatch",
+                "head_branch": "main", "status": "completed", "conclusion": "success",
+                "created_at": self.now.isoformat(), "id": 56,
+            },
+        ]
+        checks = build_checks(runs, self.now)
+        paper = next(item for item in checks if item["name"] == "FANDOGH ULTIMATE AI")
+        # build_checks records the latest qualifying scheduled run; freshness
+        # is evaluated by the supervisor layer, not by the collector itself.
+        evaluated = evaluate_component(paper, self.now)
+        self.assertEqual(evaluated["status"], "degraded")
+        self.assertTrue(evaluated["stale"])
+        self.assertIn("run_id=55", paper["detail"])
+
 if __name__ == "__main__":
     unittest.main()
