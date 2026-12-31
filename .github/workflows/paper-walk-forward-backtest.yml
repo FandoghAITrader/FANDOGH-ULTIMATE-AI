@@ -107,14 +107,22 @@ jobs:
           BACKTEST_MARKET: ${{ github.event_name != 'workflow_dispatch' && 'ALL' || inputs.market }}
           BACKTEST_TIMEFRAME: ${{ github.event_name != 'workflow_dispatch' && '1h' || inputs.timeframe }}
           BACKTEST_DAYS: ${{ github.event_name != 'workflow_dispatch' && '21' || inputs.days }}
-        run: >-
-          python scripts/check_backtest_archive_readiness.py
-          --market "$BACKTEST_MARKET"
-          --timeframe "$BACKTEST_TIMEFRAME"
-          --days "$BACKTEST_DAYS"
-          --output archive_integrity_report.json
-
+        id: archive_readiness
+        run: |
+          set +e
+          python scripts/check_backtest_archive_readiness.py --market "$BACKTEST_MARKET" --timeframe "$BACKTEST_TIMEFRAME" --days "$BACKTEST_DAYS" --output archive_integrity_report.json
+          readiness_status=$?
+          set -e
+          if [ "$readiness_status" -eq 0 ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          elif [ "$readiness_status" -eq 2 ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::PAPER backtest deferred: archive is healthy but does not yet contain enough verified history. No shortened or synthetic data will be used."
+          else
+            exit "$readiness_status"
+          fi
       - name: Run production-pipeline walk-forward backtest
+        if: steps.archive_readiness.outputs.ready == 'true'
         env:
           PAPER_BTC_FEE_RATE: ${{ vars.PAPER_BTC_FEE_RATE }}
           PAPER_BTC_SLIPPAGE_BPS: ${{ vars.PAPER_BTC_SLIPPAGE_BPS }}
