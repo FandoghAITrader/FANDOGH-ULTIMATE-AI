@@ -201,5 +201,32 @@ class RiskEngineTests(unittest.TestCase):
         self.assertGreater(result["take_profits"][1], result["take_profits"][2])
 
 
+    def test_fractional_cent_balance_never_rounds_risk_budget_above_cap(self):
+        balance = 999.99
+        result = self.engine.calculate(
+            "LONG", 100, 2, account_balance=balance
+        )
+        exact_cap = balance * 0.01 / 100
+        self.assertEqual(result["account_balance"], balance)
+        self.assertLessEqual(result["risk_amount"], exact_cap)
+        self.assertAlmostEqual(result["risk_amount"], 9.9999)
+        self.assertLessEqual(
+            result["risk_amount"] / result["account_balance"] * 100,
+            1.0,
+        )
+
+    def test_fractional_cent_risk_override_is_not_rounded_up(self):
+        balance = 999.99
+        requested = 9.9998
+        result = self.engine.calculate(
+            "LONG", 100, 2,
+            account_balance=balance,
+            risk_amount=requested,
+        )
+        self.assertEqual(result["risk_amount"], requested)
+        self.assertLessEqual(result["risk_amount"], balance * 0.01 / 100)
+
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
