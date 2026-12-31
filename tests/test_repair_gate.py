@@ -2,9 +2,10 @@ import os
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import call, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".github", "scripts"))
-from repair_gate import inspect_candidate
+from repair_gate import collect_candidate, inspect_candidate
 
 
 class RepairGateTests(unittest.TestCase):
@@ -12,7 +13,6 @@ class RepairGateTests(unittest.TestCase):
         report = inspect_candidate(
             ["src/engine.py", "tests/test_engine.py"],
             "+ add bounded read-only calculation\n",
-            True,
         )
         self.assertEqual(report["status"], "passed")
         self.assertFalse(report["automatic_merge"])
@@ -24,7 +24,7 @@ class RepairGateTests(unittest.TestCase):
                      ".aws/credentials", "keys/private_keys/live.jks",
                      "../outside.py", "C:\\Windows\\system32"):
             with self.subTest(path=path):
-                report = inspect_candidate([path], "+ safe\n", True)
+                report = inspect_candidate([path], "+ safe\n")
                 self.assertEqual(report["status"], "blocked")
 
     def test_secret_material_and_write_permissions_are_blocked(self):
@@ -39,14 +39,13 @@ class RepairGateTests(unittest.TestCase):
         )
         for diff in diffs:
             with self.subTest(diff=diff):
-                report = inspect_candidate(["src/engine.py"], diff, True)
+                report = inspect_candidate(["src/engine.py"], diff)
                 self.assertEqual(report["status"], "blocked")
 
     def test_read_only_permissions_are_allowed(self):
         report = inspect_candidate(
             [".github/workflows/check.yml"],
             "+ permissions:\n+   actions: read\n+   contents: read\n",
-            True,
         )
         self.assertEqual(report["status"], "passed")
 
@@ -54,47 +53,68 @@ class RepairGateTests(unittest.TestCase):
         mutable = inspect_candidate(
             [".github/workflows/check.yml"],
             "+        uses: actions/checkout@v4\n",
-            True,
         )
         self.assertEqual(mutable["status"], "blocked")
         pinned = inspect_candidate(
             [".github/workflows/check.yml"],
             "+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262\n",
-            True,
         )
         self.assertEqual(pinned["status"], "passed")
 
     def test_binary_symlink_and_submodule_changes_are_blocked(self):
-        binary = inspect_candidate(["assets/model.bin"], "Binary files a/b and c/d differ", True)
-        symlink = inspect_candidate(["scripts/link"], "+ safe\n", True, diff_summary="create mode 120000 scripts/link")
-        submodule = inspect_candidate(["vendor/library"], "+ safe\n", True, diff_summary="create mode 160000 vendor/library")
+        binary = inspect_candidate(["assets/model.bin"], "Binary files a/b and c/d differ")
+        symlink = inspect_candidate(
+            ["scripts/link"], "+ safe\n", diff_summary=" create mode 120000 scripts/link"
+        )
+        submodule = inspect_candidate(
+            ["vendor/library"], "+ safe\n", diff_summary=" create mode 160000 vendor/library"
+        )
+        ordinary_name = inspect_candidate(
+            ["notes/120000.txt"], "+ safe\n", diff_summary=" create mode 100644 notes/120000.txt"
+        )
         self.assertEqual(binary["status"], "blocked")
         self.assertEqual(symlink["status"], "blocked")
         self.assertEqual(submodule["status"], "blocked")
+        self.assertEqual(ordinary_name["status"], "passed")
 
-    def test_missing_tests_large_diff_and_non_main_base_are_blocked(self):
-        self.assertEqual(inspect_candidate(["src/a.py"], "+ safe\n", False)["status"], "blocked")
-        self.assertEqual(inspect_candidate(["src/a.py"], "+ safe\n", True, base_ref="develop")["status"], "blocked")
-        self.assertEqual(inspect_candidate(["src/a.py"], "x" * 500001, True)["status"], "blocked")
+    def test_empty_diff_and_non_main_base_are_blocked(self):
+        self.assertEqual(inspect_candidate([], "", "main")["status"], "blocked")
+        self.assertEqual(inspect_candidate(["src/a.py"], "+ safe\n", "develop")["status"], "blocked")
 
-    def test_binary_marker_text_inside_reviewable_source_diff_is_not_a_binary_patch(self):
-        diff = (
-            '+ example = "Binary files a/b and c/d differ"\\n'
-            '+ note = "GIT binary patch is a git format marker"\\n'
+    def test_collect_candidate_fetches_only_the_pr_ref_and_checks_exact_head(self):
+        head = "a" * 40
+        with patch("repair_gate._git", side_effect=[
+            "", "", head + "\n", "src/engine.py\0tests/test_engine.py\0",
+            "+ safe change\n", "",
+        ]) as git:
+            changed, diff, summary = collect_candidate(123, "main", head)
+        self.assertEqual(changed, ["src/engine.py", "tests/test_engine.py"])
+        self.assertEqual(diff, "+ safe change\n")
+        self.assertEqual(summary, "")
+        self.assertEqual(git.call_args_list[0], call("fetch", "--no-tags", "origin", "main"))
+        self.assertEqual(
+            git.call_args_list[1],
+            call("fetch", "--no-tags", "origin",
+                 "refs/pull/123/head:refs/remotes/origin/pr/123"),
         )
-        report = inspect_candidate(["src/engine.py"], diff, True)
-        self.assertEqual(report["status"], "passed")
 
-    def test_empty_diff_and_no_files_are_blocked(self):
-        self.assertEqual(inspect_candidate([], "", True)["status"], "blocked")
+    def test_collect_candidate_fails_closed_on_head_race_or_invalid_pr(self):
+        with self.assertRaises(ValueError):
+            collect_candidate("0", "main", "a" * 40)
+        with self.assertRaises(ValueError):
+            collect_candidate(123, "develop", "a" * 40)
+        with patch("repair_gate._git", side_effect=["", "", "b" * 40 + "\n"]):
+            with self.assertRaises(RuntimeError):
+                collect_candidate(123, "main", "a" * 40)
 
-    def test_workflow_runs_gate_with_read_only_permissions_and_pinned_actions(self):
+    def test_workflow_uses_trusted_pull_request_target_and_read_only_permissions(self):
         root = Path(__file__).resolve().parents[1]
-        workflow = (root / ".github" / "workflows" / "repair-lifecycle.yml").read_text(encoding="utf-8")
-        self.assertIn("python .github/scripts/repair_gate.py", workflow)
-        self.assertIn("permissions:\n  actions: read\n  contents: read", workflow)
+        workflow = (root / ".github" / "workflows" / "pr-security-gate.yml").read_text(encoding="utf-8")
+        self.assertIn("pull_request_target:", workflow)
+        self.assertIn("permissions:\n  contents: read", workflow)
+        self.assertIn("ref: " + "$" + "{{ github.event.pull_request.base.sha }}", workflow)
         self.assertIn("persist-credentials: false", workflow)
-        self.assertIn("repair-validation-report.json", workflow)
+        self.assertIn("python .github/scripts/repair_gate.py", workflow)
         self.assertNotIn("actions: write", workflow)
 
 
