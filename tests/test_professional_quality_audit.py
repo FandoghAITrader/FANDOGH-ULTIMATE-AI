@@ -70,6 +70,23 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(value, encoding="utf-8")
 
+    def test_backup_workflow_uses_immutable_action_shas(self):
+        root = Path(__file__).resolve().parents[1]
+        workflow = (
+            root / ".github" / "workflows" / "create-full-backup.yml"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn(
+            "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+            workflow,
+        )
+        self.assertIn(
+            "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+            workflow,
+        )
+        self.assertNotIn("actions/checkout@v4", workflow)
+        self.assertNotIn("actions/upload-artifact@v4", workflow)
+
     def test_audit_reports_all_seven_pillars_and_preserves_safety(self):
         with tempfile.TemporaryDirectory() as temp:
             self.make_repo(temp)
