@@ -120,12 +120,47 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Decrypt and authenticate every historical PAPER state version
+        env:
+          PAPER_STATE_ENCRYPTION_KEY: ${{ secrets.PAPER_STATE_ENCRYPTION_KEY }}
+        run: |
+          set -euo pipefail
+          python scripts/scan_encrypted_state_history.py \
+            --repo . \
+            --output-dir /tmp/fandogh-decrypted-state-history
+
+      - name: Scan decrypted historical PAPER state for secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "/tmp/fandogh-decrypted-state-history:/decrypted:ro" \
+            -v "$PWD:/repo" \
+            zricethezav/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f detect \
+              --source=/decrypted \
+              --no-git \
+              --redact=100 \
+              --report-format=json \
+              --report-path=/repo/gitleaks-decrypted-state-report.json \
+              --exit-code=1
+          test -f gitleaks-decrypted-state-report.json
+
+      - name: Upload redacted decrypted-state findings
+        if: always() && hashFiles('gitleaks-decrypted-state-report.json') != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gitleaks-decrypted-state-findings-${{ github.run_id }}
+          path: gitleaks-decrypted-state-report.json
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Scan all refs and Git history for secrets
         shell: bash
         run: |
           set -euo pipefail
           docker run --rm -v "$PWD:/repo" zricethezav/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f detect \
             --source=/repo \
+            --config=/repo/.github/gitleaks-history.toml \
             --log-opts="--all" \
             --redact=100 \
             --report-format=json \
