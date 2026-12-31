@@ -433,6 +433,33 @@ class PerformanceLifecycleTests(unittest.TestCase):
         self.assertIsNone(self.record.get("exit_price"))
         self.assertTrue(any(event["event"] == "REVIEW_REQUIRED" for event in events))
 
+    def test_short_stop_gap_uses_adverse_candle_open_fill(self):
+        self.record["status"] = "CLOSED"
+        self.engine.save()
+        signal_id = self.engine.register_signal({
+            "market": "BTC/USD",
+            "direction": "SHORT",
+            "entry": 100,
+            "stop_loss": 105,
+            "take_profits": [95, 90, 85],
+            "confidence": 85,
+        })
+        record = next(item for item in self.engine.records if item["id"] == signal_id)
+        candle_time = PerformanceEngine.timestamp_ms(record["created_at"]) + 300_000
+        events = self.engine.evaluate_open_signals(
+            market="BTC/USD",
+            candles=[{"time": candle_time, "open": 110, "high": 111, "low": 106}],
+            interval_ms=300_000,
+        )
+        self.assertEqual(record["status"], "CLOSED")
+        self.assertEqual(record["result"], "LOSS")
+        self.assertEqual(record["exit_price"], 110.0)
+        self.assertTrue(record["stop_gap_filled"])
+        self.assertEqual(PaperMetrics.trade_r_multiple(record), -2.0)
+        stop_event = next(event for event in events if event["level"] == "STOP_LOSS")
+        self.assertEqual(stop_event["trigger_price"], 105.0)
+        self.assertTrue(stop_event["gap_fill"])
+
     def test_short_stop_without_candle_open_requires_review(self):
         self.record["status"] = "CLOSED"
         self.engine.save()
