@@ -744,6 +744,7 @@ class WalkForwardBacktesterTests(unittest.TestCase):
             },
         }
         result = self.engine._summarize([complete, incomplete])
+        # A partial quote sample must never be presented as an aggregate PnL.
         self.assertEqual(result["quote_crossing_scenario_status"], "INCOMPLETE_COVERAGE")
         self.assertEqual(result["quote_crossing_scenario_trades"], 1)
         self.assertEqual(result["quote_crossing_scenario_missing_trades"], 1)
