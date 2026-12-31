@@ -109,7 +109,7 @@ class EdgeQualityEngineTests(unittest.TestCase):
         rows = [canonical_edge_trade(i) for i in range(3)]
         result = evaluate_edge_quality(rows, minimum_group_trades=2)
         self.assertEqual(result["eligible_net_trade_count"], 3)
-        expected = PaperMetrics.trade_net_metrics(rows[0])["net_r"]
+        expected = sum(PaperMetrics.trade_net_metrics(row)["net_r"] for row in rows) / len(rows)
         self.assertAlmostEqual(result["segments"][0]["net_expectancy_r"], expected)
 
 
