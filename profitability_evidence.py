@@ -23,12 +23,24 @@ def trade_net_values(trade):
         return None, None, "NET_COST_FUNDING_COVERAGE_INCOMPLETE"
     try:
         net_pnl = float(costs.get("net_pnl"))
-        risk_budget = float(trade.get("risk_budget"))
     except (TypeError, ValueError, OverflowError):
         return None, None, "NET_COST_OR_RISK_BUDGET_MISSING"
-    if not math.isfinite(net_pnl) or not math.isfinite(risk_budget) or risk_budget <= 0:
+    position = trade.get("position_size")
+    risk_budget = None
+    if isinstance(position, dict) and _finite_positive(
+        position.get("estimated_stop_loss")
+    ):
+        risk_budget = position.get("estimated_stop_loss")
+    if not _finite_positive(risk_budget):
+        risk_budget = trade.get("risk_budget")
+    if not _finite_positive(risk_budget) and isinstance(position, dict):
+        risk_budget = position.get("risk_budget")
+    if (
+        not math.isfinite(net_pnl)
+        or not _finite_positive(risk_budget)
+    ):
         return None, None, "NET_COST_OR_RISK_BUDGET_MISSING"
-    return net_pnl, net_pnl / risk_budget, None
+    return net_pnl, net_pnl / float(risk_budget), None
 
 
 def _finite_positive(value):
