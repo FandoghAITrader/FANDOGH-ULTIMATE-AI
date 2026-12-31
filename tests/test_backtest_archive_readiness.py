@@ -8,8 +8,8 @@ def report_with_feeds():
         "feeds": [
             {"market": "BTC_USDT_PERPETUAL", "interval": "5m", "status": "INTEGRITY_OK", "freshness_status": "FRESH", "coverage_days": 12.0},
             {"market": "BTC_USDT_PERPETUAL", "interval": "15m", "status": "INTEGRITY_OK", "freshness_status": "FRESH", "coverage_days": 45.0},
-            {"market": "XAU_USDT_PERPETUAL", "interval": "5m", "status": "INTEGRITY_OK", "freshness_status": "FRESH", "coverage_days": 8.0},
-            {"market": "XAU_USDT_PERPETUAL", "interval": "15m", "status": "INTEGRITY_OK", "freshness_status": "FRESH", "coverage_days": 30.0},
+            {"market": "XAU_USDT_PERPETUAL", "interval": "5m", "status": "INTEGRITY_OK", "freshness_status": "FRESH", "coverage_days": 12.0},
+            {"market": "XAU_USDT_PERPETUAL", "interval": "15m", "status": "INTEGRITY_OK", "freshness_status": "FRESH", "coverage_days": 45.0},
         ]
     }
 
@@ -35,7 +35,7 @@ class BacktestArchiveReadinessTests(unittest.TestCase):
     def test_stale_feed_blocks_even_when_coverage_is_sufficient(self):
         report = report_with_feeds()
         report["feeds"][0]["freshness_status"] = "STALE"
-        result = evaluate_archive_readiness(report, "BTC/USD", "1h", 16)
+        result = evaluate_archive_readiness(report, "BTC/USD", "1h", 21)
         self.assertFalse(result["ready"])
         self.assertIn("STALE", result["failures"][0])
 
