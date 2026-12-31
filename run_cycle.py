@@ -2240,6 +2240,7 @@ def run_cycle():
                     bot.evaluate_market_performance(
                         market, [], timeframe=lifecycle_timeframe,
                         interval_ms=INTERVALS["1m"],
+                        require_entry_candle=True,
                     )
                 market_status.append(
                     f"❌ {market}: داده معتبر در دسترس نیست؛ ارزیابی خروج معاملات باز متوقف شد."
@@ -2280,6 +2281,7 @@ def run_cycle():
                         bot.evaluate_market_performance(
                             market, [], timeframe=lifecycle_timeframe,
                             interval_ms=INTERVALS["1m"],
+                        require_entry_candle=True,
                         )
                     market_status.append(
                         f"⚠️ {market}: داده تایم‌فریم‌ها موجود نیست؛ خروج معاملات باز تا دریافت کندل ۱ دقیقه‌ای متوقف شد."
@@ -2305,6 +2307,7 @@ def run_cycle():
                                 timeframe=lifecycle_timeframe,
                                 instrument_context=instrument_context,
                                 interval_ms=INTERVALS["1m"],
+                        require_entry_candle=True,
                             )
                         lifecycle_1m_available = True
                     except Exception:
@@ -2322,6 +2325,7 @@ def run_cycle():
                         bot.evaluate_market_performance(
                             market, [], timeframe=lifecycle_timeframe,
                             interval_ms=INTERVALS["1m"],
+                        require_entry_candle=True,
                         )
                     market_status.append(
                         f"⚠️ {market}: کندل ۱ دقیقه‌ای معتبر نیست؛ ارزیابی خروج معاملات باز موقتاً متوقف شد."
