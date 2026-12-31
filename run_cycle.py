@@ -7,7 +7,8 @@ import tempfile
 from datetime import datetime, timezone
 
 from ultimate_ai import UltimateAI, fetch_market_data
-from market_data import INTERVALS, TIMEFRAME_MAX_AGE_MINUTES
+from market_data import INTERVALS, TIMEFRAME_MAX_AGE_MINUTES, fetch_historical_toobit
+from performance_engine import PerformanceEngine
 from indicators import TechnicalIndicators
 from opportunity_engine import OpportunityEngine
 from paper_report import PaperPerformanceReporter
@@ -1795,6 +1796,174 @@ def capture_forward_opportunity_audit(
             result.get("completed", 0),
             result.get("pending", 0),
         )
+
+
+MAX_LIFECYCLE_BACKFILL_CANDLES = 10_000
+
+
+def recover_lifecycle_candle_history(
+    bot, market, candles, history_fetcher=None
+):
+    """Backfill missing 1m Toobit perpetual lifecycle candles before evaluation.
+
+    Only active OPEN PAPER positions can trigger a bounded history request.
+    A failed or incomplete backfill returns the original feed; the lifecycle
+    engine then quarantines the unverified gap without advancing its checkpoint.
+    """
+    interval_ms = INTERVALS["1m"]
+    if market not in ("BTC/USD", "XAU/USD"):
+        return candles
+
+    if hasattr(candles, "to_dict"):
+        candle_rows = candles.to_dict("records")
+    elif isinstance(candles, (list, tuple)):
+        candle_rows = list(candles)
+    else:
+        return candles
+
+    current_times = sorted({
+        timestamp
+        for row in candle_rows
+        if isinstance(row, dict)
+        for timestamp in (PerformanceEngine.timestamp_ms(row.get("time")),)
+        if timestamp is not None and timestamp > 0
+    })
+    if not current_times:
+        return candles
+
+    performance = getattr(bot, "performance", None)
+    snapshot = getattr(performance, "records_snapshot", None)
+    if not callable(snapshot):
+        logger.error(
+            "%s: lifecycle backfill skipped; PAPER record snapshot is unavailable",
+            market,
+        )
+        return candles
+
+    try:
+        records = snapshot()
+    except Exception:
+        logger.exception(
+            "%s: lifecycle backfill skipped; PAPER record snapshot failed",
+            market,
+        )
+        return candles
+
+    required_starts = []
+    for record in records:
+        if (
+            not isinstance(record, dict)
+            or record.get("market") != market
+            or record.get("status") != "OPEN"
+        ):
+            continue
+
+        checkpoint = PerformanceEngine.timestamp_ms(
+            record.get("last_evaluated_candle_time")
+        )
+        if checkpoint is not None and checkpoint > 0:
+            required_start = checkpoint + interval_ms
+        else:
+            created_ms = PerformanceEngine.timestamp_ms(
+                record.get("created_at")
+            )
+            if created_ms is None or created_ms <= 0:
+                continue
+            required_start = (
+                created_ms // interval_ms
+            ) * interval_ms
+
+        if required_start <= current_times[-1]:
+            required_starts.append(required_start)
+
+    if not required_starts:
+        return candles
+
+    start_time_ms = min(required_starts)
+    relevant_times = [
+        timestamp for timestamp in current_times
+        if timestamp >= start_time_ms
+    ]
+    if current_times[-1] < start_time_ms:
+        return candles
+
+    has_gap = (
+        not relevant_times
+        or relevant_times[0] != start_time_ms
+        or any(
+            later - earlier != interval_ms
+            for earlier, later in zip(relevant_times, relevant_times[1:])
+        )
+    )
+    if not has_gap:
+        return candles
+
+    end_time_ms = current_times[-1] + interval_ms
+    requested_candles = (
+        (end_time_ms - start_time_ms) // interval_ms
+    )
+    if (
+        requested_candles <= 0
+        or requested_candles > MAX_LIFECYCLE_BACKFILL_CANDLES
+    ):
+        logger.error(
+            "%s: lifecycle history gap exceeds bounded recovery window "
+            "(%s candles); current feed will be quarantined if incomplete",
+            market,
+            requested_candles,
+        )
+        return candles
+
+    fetcher = history_fetcher or fetch_historical_toobit
+    try:
+        recovered = fetcher(
+            market,
+            "1m",
+            start_time_ms,
+            end_time_ms,
+            limit=1000,
+            max_pages=10,
+        )
+        if hasattr(recovered, "to_dict"):
+            recovered_rows = recovered.to_dict("records")
+        elif isinstance(recovered, (list, tuple)):
+            recovered_rows = list(recovered)
+        else:
+            raise ValueError("Historical backfill returned an invalid collection")
+
+        recovered_times = [
+            PerformanceEngine.timestamp_ms(row.get("time"))
+            for row in recovered_rows
+            if isinstance(row, dict)
+        ]
+        if (
+            not recovered_times
+            or recovered_times[0] != start_time_ms
+            or recovered_times[-1] != current_times[-1]
+            or len(recovered_times) != requested_candles
+            or any(
+                later - earlier != interval_ms
+                for earlier, later in zip(recovered_times, recovered_times[1:])
+            )
+        ):
+            raise ValueError(
+                "Historical backfill did not provide exact contiguous lifecycle coverage"
+            )
+
+        normalized = bot.normalize_candles(recovered)
+        logger.info(
+            "%s: recovered %s contiguous Toobit perpetual 1m lifecycle candles",
+            market,
+            len(recovered_times),
+        )
+        return normalized
+    except Exception:
+        logger.exception(
+            "%s: Toobit perpetual lifecycle backfill failed; "
+            "unverified candle gap will remain quarantined",
+            market,
+        )
+        return candles
 
 
 def assess_global_crisis_context(bot):
