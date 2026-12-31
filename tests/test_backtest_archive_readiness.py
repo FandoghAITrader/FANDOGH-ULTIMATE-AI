@@ -29,7 +29,9 @@ class BacktestArchiveReadinessTests(unittest.TestCase):
     def test_90d_target_is_blocked_when_history_is_short(self):
         result = evaluate_archive_readiness(report_with_feeds(), "ALL", "4h", 90)
         self.assertFalse(result["ready"])
-        self.assertEqual(result["status"], "BLOCKED")
+        self.assertEqual(result["status"], "WAITING_FOR_HISTORY")
+        self.assertTrue(result["deferred"])
+        self.assertEqual(readiness_exit_code(result), 2)
         self.assertTrue(result["failures"])
 
     def test_stale_feed_blocks_even_when_coverage_is_sufficient(self):
