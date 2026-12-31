@@ -269,6 +269,23 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
                 )
                 self.assertNotIn("fetch origin paper-state", content)
 
+        for filename in (
+            "monthly_paper_summary.yml",
+            "paper-edge-review.yml",
+            "two_hour_status_report.yml",
+            "opportunity_audit_report.yml",
+        ):
+            content = (root / ".github" / "workflows" / filename).read_text(encoding="utf-8")
+            with self.subTest(workflow=filename):
+                self.assertIn("fetch-depth: 1", content)
+                self.assertNotIn("fetch-depth: 0", content)
+                self.assertIn(
+                    "fetch --depth=1 origin +refs/heads/paper-state:refs/remotes/origin/paper-state",
+                    content,
+                )
+                self.assertNotIn("git fetch origin paper-state", content)
+                self.assertIn("persist-credentials: false", content)
+
         dispatch = (root / "durable_notification_dispatch.py").read_text(encoding="utf-8")
         self.assertIn(
             'run_git(["fetch", "--depth=1", "origin", "+refs/heads/paper-state:refs/remotes/origin/paper-state"])',
