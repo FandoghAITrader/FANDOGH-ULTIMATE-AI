@@ -69,7 +69,7 @@ class MarketSummaryTimeframeLabelTests(unittest.TestCase):
     def test_market_summary_rejects_spot_data(self):
         item = {
             "status": "OK",
-            "candles": candles if False else [],
+            "candles": [],
             "data_source": "TOOBIT_SPOT",
             "source_symbol": "BTCUSDT",
         }
