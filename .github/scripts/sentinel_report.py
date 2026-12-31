@@ -298,7 +298,8 @@ def build_collection_checks(runs, now=None):
     for display_name, (workflow_name, max_age) in COLLECTION_WATCHED.items():
         candidates = [
             run for run in runs
-            if run.get("name") == workflow_name
+            if isinstance(run, dict)
+            and run.get("name") == workflow_name
             and run.get("head_branch") == "main"
             and run.get("event") in COLLECTION_EVENTS
         ]
