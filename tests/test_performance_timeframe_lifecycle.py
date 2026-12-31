@@ -115,8 +115,9 @@ class PerformanceTimeframeLifecycleTests(unittest.TestCase):
             ["TP1"],
         )
         self.assertEqual(
-            [event["level"] for event in second_events],
+            [event.get("level") for event in second_events],
             ["TP2"],
+            msg=f"second_events={second_events!r}; record={position!r}",
         )
         self.assertEqual(replay_events, [])
         self.assertEqual(position["highest_target_hit"], 2)
