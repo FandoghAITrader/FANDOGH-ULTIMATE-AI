@@ -89,7 +89,7 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
         self.assertNotIn("actions/upload-artifact@v4", workflow)
 
         image_refs = re.findall(r"zricethezav/gitleaks@sha256:([0-9a-f]+)", workflow)
-        self.assertEqual(len(image_refs), 2)
+        self.assertEqual(len(image_refs), 3)
         self.assertTrue(all(len(digest) == 64 for digest in image_refs))
         self.assertEqual(len(set(image_refs)), 1)
 
