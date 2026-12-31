@@ -61,12 +61,11 @@ def _lifecycle_timestamp_ms(value):
 def recover_lifecycle_candle_history(
     market, candles, performance, fetcher=None
 ):
-    """Backfill missing 1m Toobit Futures candles before lifecycle evaluation.
+    """Return a fully verified 1m Futures history for every active PAPER position.
 
-    Only complete, contiguous history is returned. If the historical request
-    fails, exceeds the bounded recovery window, or contains any missing candle,
-    the original live feed is retained so the lifecycle engine can quarantine
-    the position without advancing its checkpoint.
+    If the live window omits any required candle, fetch the complete bounded
+    interval from Toobit. A failed or partial backfill is discarded so the
+    performance engine can quarantine the original gap without guessing.
     """
     if hasattr(candles, "to_dict"):
         current = candles.to_dict("records")
@@ -78,6 +77,7 @@ def recover_lifecycle_candle_history(
     if not current:
         return current
 
+    interval_ms = LIFECYCLE_CANDLE_INTERVAL_MS
     current_times = []
     for candle in current:
         if not isinstance(candle, dict):
@@ -85,11 +85,14 @@ def recover_lifecycle_candle_history(
         stamp = _lifecycle_timestamp_ms(
             candle.get("time", candle.get("timestamp"))
         )
-        if stamp is None:
+        if stamp is None or stamp % interval_ms:
             return current
         current_times.append(stamp)
 
-    first_current_time = min(current_times)
+    current_times = sorted(set(current_times))
+    if not current_times:
+        return current
+
     snapshot_method = getattr(performance, "records_snapshot", None)
     try:
         records = (
@@ -108,61 +111,78 @@ def recover_lifecycle_candle_history(
     if not isinstance(records, (list, tuple)):
         return current
 
-    expected_starts = []
-    interval_ms = LIFECYCLE_CANDLE_INTERVAL_MS
+    required_starts = []
     for record in records:
         if (
             not isinstance(record, dict)
             or record.get("market") != market
-            or record.get("status") != "OPEN"
+            or record.get("status") not in ("OPEN", "PARTIAL")
         ):
             continue
 
-        checkpoint = record.get("last_evaluated_candle_time")
-        checkpoint_ms = _lifecycle_timestamp_ms(checkpoint)
+        checkpoint_ms = _lifecycle_timestamp_ms(
+            record.get("last_evaluated_candle_time")
+        )
         if checkpoint_ms is not None:
             expected_start = checkpoint_ms + interval_ms
         else:
-            created_ms = _lifecycle_timestamp_ms(record.get("created_at"))
-            if created_ms is None:
-                continue
-            # The candle containing creation/entry must be available so the
-            # engine can apply its explicit entry-candle overlap policy.
-            expected_start = (created_ms // interval_ms) * interval_ms
+            entry_ms = _lifecycle_timestamp_ms(record.get("entry_candle_time"))
+            if entry_ms is not None:
+                expected_start = entry_ms
+            else:
+                created_ms = _lifecycle_timestamp_ms(record.get("created_at"))
+                if created_ms is None:
+                    continue
+                # Include the candle containing entry so the engine can apply
+                # its explicit entry-candle overlap policy.
+                expected_start = (created_ms // interval_ms) * interval_ms
 
-        if expected_start < first_current_time:
-            expected_starts.append(expected_start)
+        if expected_start <= current_times[-1]:
+            required_starts.append(expected_start)
 
-    if not expected_starts:
+    if not required_starts:
         return current
 
-    start_time_ms = min(expected_starts)
-    delta_ms = first_current_time - start_time_ms
-    if delta_ms <= 0 or delta_ms % interval_ms:
+    start_time_ms = min(required_starts)
+    end_time_ms = current_times[-1] + interval_ms
+    if (
+        start_time_ms <= 0
+        or end_time_ms <= start_time_ms
+        or start_time_ms % interval_ms
+        or end_time_ms % interval_ms
+    ):
         logger.warning(
-            "%s: lifecycle backfill range is off the 1m candle grid; "
-            "leaving gap handling to the conservative lifecycle engine",
+            "%s: lifecycle backfill bounds are invalid or off-grid; "
+            "leaving conservative gap handling to the performance engine",
             market,
         )
         return current
 
-    missing_count = delta_ms // interval_ms
-    if missing_count > MAX_LIFECYCLE_BACKFILL_CANDLES:
+    expected_count = (end_time_ms - start_time_ms) // interval_ms
+    if expected_count <= 0 or expected_count > MAX_LIFECYCLE_BACKFILL_CANDLES:
         logger.warning(
-            "%s: lifecycle gap requires %s candles, above bounded recovery "
-            "limit %s; position will remain subject to gap review",
-            market, missing_count, MAX_LIFECYCLE_BACKFILL_CANDLES,
+            "%s: lifecycle history requires %s candles, above bounded "
+            "recovery limit %s; position remains subject to gap review",
+            market, expected_count, MAX_LIFECYCLE_BACKFILL_CANDLES,
         )
         return current
 
+    expected_times = list(range(start_time_ms, end_time_ms, interval_ms))
+    current_relevant_times = [
+        stamp for stamp in current_times
+        if start_time_ms <= stamp < end_time_ms
+    ]
+    if current_relevant_times == expected_times:
+        return current
+
     historical_fetcher = fetcher or fetch_historical_toobit
-    max_pages = max(1, math.ceil(missing_count / 999))
+    max_pages = max(1, math.ceil(expected_count / 1000))
     try:
         historical = historical_fetcher(
             market,
             "1m",
             start_time_ms,
-            first_current_time,
+            end_time_ms,
             limit=1000,
             max_pages=max_pages,
         )
@@ -179,7 +199,10 @@ def recover_lifecycle_candle_history(
     elif isinstance(historical, (list, tuple)):
         backfill = list(historical)
     else:
-        logger.error("%s: Toobit lifecycle backfill returned an invalid shape", market)
+        logger.error(
+            "%s: Toobit lifecycle backfill returned an invalid collection",
+            market,
+        )
         return current
 
     actual_times = []
@@ -193,22 +216,20 @@ def recover_lifecycle_candle_history(
             return current
         actual_times.append(stamp)
 
-    expected_times = list(range(
-        start_time_ms, first_current_time, interval_ms
-    ))
     if actual_times != expected_times:
         logger.error(
-            "%s: Toobit lifecycle backfill is incomplete or unordered "
-            "(expected %s candles, received %s); refusing partial recovery",
+            "%s: Toobit lifecycle backfill is incomplete, duplicated, or "
+            "unordered (expected %s candles, received %s); refusing recovery",
             market, len(expected_times), len(actual_times),
         )
         return current
 
     logger.info(
-        "%s: recovered %s missing Toobit 1m Futures lifecycle candles",
+        "%s: recovered and verified %s contiguous Toobit 1m Futures "
+        "lifecycle candles",
         market, len(backfill),
     )
-    return backfill + current
+    return backfill
 
 
 def load_report_state():
