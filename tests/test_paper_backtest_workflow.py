@@ -27,6 +27,8 @@ class PaperBacktestWorkflowTests(unittest.TestCase):
                 timeframe: {
                     "mode": "PAPER_BACKTEST_ONLY",
                     "summary": {"closed_trades": 3},
+                    "test_window_complete": True,
+                    "test_window_status": "COMPLETE",
                 }
                 for timeframe in SIGNAL_TIMEFRAMES
             },
@@ -121,6 +123,21 @@ class PaperBacktestWorkflowTests(unittest.TestCase):
         partial = self.successful_market()
         del partial["timeframes"]["1h"]
         self.assertFalse(all_requested_backtests_succeeded({"BTC/USD": partial}, ("BTC/USD",)))
+
+    def test_partial_out_of_sample_window_makes_overall_backtest_fail(self):
+        partial = self.successful_market()
+        partial["timeframes"]["1h"]["test_window_complete"] = False
+        partial["timeframes"]["1h"]["test_window_status"] = "PARTIAL"
+        self.assertFalse(
+            all_requested_backtests_succeeded({"BTC/USD": partial}, ("BTC/USD",))
+        )
+
+    def test_missing_out_of_sample_coverage_is_not_reported_as_success(self):
+        incomplete = self.successful_market()
+        del incomplete["timeframes"]["1h"]["test_window_complete"]
+        self.assertFalse(
+            all_requested_backtests_succeeded({"BTC/USD": incomplete}, ("BTC/USD",))
+        )
 
     def test_backtest_covers_both_production_signal_timeframes(self):
         self.assertEqual(SIGNAL_TIMEFRAMES, ("4h", "1h"))
