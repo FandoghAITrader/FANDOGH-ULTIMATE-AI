@@ -48,7 +48,7 @@ class ExecutionWatchdogTests(unittest.TestCase):
             "-----BEGIN RSA " + "PRIVATE KEY-----\nprivate-material\n-----END RSA " + "PRIVATE KEY-----",
         ]
         excerpt = redact_log_excerpt(" ".join(values))
-        for secret in ("two words secret", "abc.def.ghi", "AKIAABCDEFGHIJKLMNOP",
+        for secret in ("two words secret", "abc.def.ghi", "AKIA" + "ABCDEFGHIJKLMNOP",
                        "eyJabcdefghijk.abcdefghijk.abcdefghijk", "private-material"):
             self.assertNotIn(secret, excerpt)
         self.assertNotIn("xox" + "b-" + "123456789012" + "-" + "abcdefghijklmnop", excerpt)
