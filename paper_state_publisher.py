@@ -1,9 +1,10 @@
 """Publish encrypted PAPER state with backup-gated history compaction.
 
 Until an operator verifies an external backup and sets
-PAPER_STATE_HISTORY_COMPACTION_APPROVED=true, updates remain fast-forward
-commits. Once approved, the branch is replaced by one root commit. Every push
-uses force-with-lease against the exact remote SHA observed before publishing.
+PAPER_STATE_HISTORY_BACKUP_SHA to the exact backed-up paper-state SHA, updates
+remain fast-forward commits. That approval is one-shot: it only applies while
+the remote branch still equals the backed-up SHA. Every push uses
+force-with-lease against the exact remote SHA observed before publishing.
 """
 import argparse
 import logging
@@ -20,7 +21,7 @@ STATE_FILES = (
     "opportunities.json.enc",
 )
 BRANCH = "paper-state"
-COMPACTION_APPROVAL_ENV = "PAPER_STATE_HISTORY_COMPACTION_APPROVED"
+BACKUP_SHA_APPROVAL_ENV = "PAPER_STATE_HISTORY_BACKUP_SHA"
 logger = logging.getLogger("FANDOGH_PAPER_STATE_PUBLISHER")
 
 
@@ -49,9 +50,7 @@ def publish_encrypted_state(encrypted_dir, message, repository="."):
                 f"Required encrypted PAPER-state file is missing or empty: {filename}"
             )
 
-    compact_approved = (
-        os.environ.get(COMPACTION_APPROVAL_ENV, "").strip().lower() == "true"
-    )
+    approved_backup_sha = os.environ.get(BACKUP_SHA_APPROVAL_ENV, "").strip().lower()
     _git(repository, "config", "user.name", "github-actions[bot]")
     _git(
         repository,
@@ -107,6 +106,7 @@ def publish_encrypted_state(encrypted_dir, message, repository="."):
 
             # First publication must create a state-only orphan branch. Existing
             # history is compacted only after a separately verified backup is approved.
+            compact_approved = bool(expected_sha) and bool(approved_backup_sha) and expected_sha.lower() == approved_backup_sha
             rewrite_history = (not expected_sha) or compact_approved
             if rewrite_history:
                 _git(worktree, "switch", "--orphan", snapshot_branch)
@@ -138,9 +138,15 @@ def publish_encrypted_state(encrypted_dir, message, repository="."):
                     "Compacted PAPER-state history after explicit backup approval."
                 )
             elif expected_sha:
-                logger.info(
-                    "Published fast-forward PAPER-state update; history compaction remains disabled."
-                )
+                if approved_backup_sha and not compact_approved:
+                    logger.warning(
+                        "Backup approval SHA does not match the current remote branch; "
+                        "refusing to compact and publishing a fast-forward update."
+                    )
+                else:
+                    logger.info(
+                        "Published fast-forward PAPER-state update; no matching one-shot backup approval."
+                    )
             else:
                 logger.info("Initialized encrypted PAPER-state branch.")
             logger.info("Published encrypted PAPER-state snapshot: %s", new_sha)
