@@ -163,16 +163,39 @@ class PerformanceEngineTests(unittest.TestCase):
             "slippage_cost": 0.1, "net_pnl_before_funding": 1.7,
             "funding_pnl": -0.2, "funding_included": True,
             "net_pnl": 1.5, "cost_model_source": "TEST",
+            "funding_source": "TEST_FUNDING",
         }
         self.assertTrue(self.engine.update_funding_reconciliation(signal_id, {
             "funding_included": True, "funding_pnl": -0.2,
             "funding_payments": [], "funding_status": "FUNDING_APPLIED",
             "funding_base_costs_available": True,
+            "funding_source": "TEST_FUNDING",
             "net_pnl_after_funding": 1.5, "costs": costs,
         }))
         reloaded = PerformanceEngine(self.filename)
         record = next(item for item in reloaded.records if item["id"] == signal_id)
         self.assertEqual(record["costs"], costs)
+
+    def test_inconsistent_base_cost_arithmetic_is_rejected(self):
+        signal_id = self.register_long()
+        self.engine.records[0]["status"] = "CLOSED"
+        self.engine.records[0]["funding_included"] = False
+        self.engine.save()
+        costs = {
+            "gross_pnl": 2.0, "fees": 0.2, "slippage_bps": 5.0,
+            "slippage_cost": 0.1, "net_pnl_before_funding": 1.8,
+            "funding_pnl": -0.2, "funding_included": True,
+            "net_pnl": 1.6, "cost_model_source": "TEST",
+            "funding_source": "TEST_FUNDING",
+        }
+        with self.assertRaisesRegex(ValueError, "Complete net costs"):
+            self.engine.update_funding_reconciliation(signal_id, {
+                "funding_included": True, "funding_pnl": -0.2,
+                "funding_payments": [], "funding_status": "FUNDING_APPLIED",
+                "funding_base_costs_available": True,
+                "funding_source": "TEST_FUNDING",
+                "net_pnl_after_funding": 1.6, "costs": costs,
+            })
 
     def test_funding_only_result_cannot_be_saved_as_net_costs(self):
         signal_id = self.register_long()
