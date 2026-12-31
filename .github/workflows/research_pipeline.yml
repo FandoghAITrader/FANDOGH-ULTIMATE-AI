@@ -19,7 +19,19 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  require-main:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - name: Reject non-main execution before accessing PAPER secrets or privileged APIs
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "Privileged workflow is restricted to refs/heads/main." >&2
+            exit 1
+          fi
+
   research:
+    needs: require-main
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
