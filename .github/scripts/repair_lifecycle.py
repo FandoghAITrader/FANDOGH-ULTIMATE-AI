@@ -13,8 +13,19 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
-BLOCKED_PATH_PARTS = {".env", "secrets", "credentials", "live_trading", "exchange_orders", "spot", "spot_" + "data"}
-BLOCKED_SUFFIXES = {".pem", ".key", ".p12", ".pfx"}
+BLOCKED_PATH_PARTS = {
+    ".env", "secrets", "credentials", "live_trading", "exchange_orders",
+    "spot", "spot_" + "data", ".ssh", ".aws", "private_keys",
+}
+BLOCKED_SUFFIXES = {
+    ".pem", ".key", ".p12", ".pfx", ".p7b", ".p7c", ".der", ".jks", ".keystore",
+}
+SENSITIVE_CONFIG_SUFFIXES = {".json", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".txt"}
+SENSITIVE_STEM_PATTERNS = (
+    re.compile(r"^secrets?$"),
+    re.compile(r"^credentials?$"),
+    re.compile(r"^(?:private[-_.]?(?:key|token|credential)|(?:access|refresh)[-_.]?token|api[-_.]?key)$"),
+)
 UNSAFE_DIFF_PATTERNS = (
     ("order_api_call", re.compile(r"\b(?:create|place|cancel|modify)_order\s*\(")),
     ("enable_live_" + "trading", re.compile(r"\benable_live_" + "trading" + r"\b")),
@@ -23,6 +34,10 @@ UNSAFE_DIFF_PATTERNS = (
     ("order_api_endpoint", re.compile("/api/v1/" + "order")),
     ("spot_" + "market", re.compile(r"(?<![a-z0-9_])" + "spot" + "_" + "market" + r"(?![a-z0-9_])")),
     ("spot_" + "data", re.compile(r"(?<![a-z0-9_])" + "spot" + "_" + "data" + r"(?![a-z0-9_])")),
+    ("private_key_material_detected", re.compile(r"-----begin (?:rsa |ec |openssh )?private key-----")),
+    ("github_token_like_secret_detected", re.compile(r"(?<![a-z0-9])(?:gh[pousr]_[a-z0-9]{20,}|github_pat_[a-z0-9_]{20,})(?![a-z0-9])")),
+    ("aws_access_key_like_secret_detected", re.compile(r"(?<![a-z0-9])(?:akia|asia)[a-z0-9]{16}(?![a-z0-9])")),
+    ("workflow_permission_escalation", re.compile(r"(?m)^\\+\\s*(?:permissions:\\s*write-all|(?:actions|attestations|checks|contents|deployments|discussions|id-token|issues|packages|pages|pull-requests|repository-projects|security-events|statuses):\\s*write)\\b")),
 )
 REQUIRED_TESTS = ("focused", "regression", "full_suite", "security")
 MAX_DIFF_CHARS = 500_000
@@ -74,6 +89,10 @@ def _safe_paths(paths):
             reasons.append("credential_file:" + path[:200])
         if any(part == ".env" or part.startswith(".env.") for part in parts):
             reasons.append("environment_file:" + path[:200])
+        parsed = PurePosixPath(lowered)
+        if (parsed.suffix in SENSITIVE_CONFIG_SUFFIXES
+                and any(pattern.fullmatch(parsed.stem) for pattern in SENSITIVE_STEM_PATTERNS)):
+            reasons.append("sensitive_config_file:" + path[:200])
     return normalized, reasons
 def build_repair_lifecycle(diagnosis=None, proposal=None, validation=None,
                            pull_request=None, post_merge=None, now=None):
