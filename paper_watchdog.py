@@ -89,6 +89,7 @@ def evaluate_schedule_health(runs, now=None, stale_after_seconds=DEFAULT_STALE_A
                 "to_at": right_time.isoformat(),
                 "gap_minutes": round(gap_seconds / 60.0, 2),
                 "from_epoch": int(left_time.timestamp()),
+                "to_epoch": int(right_time.timestamp()),
             })
 
     latest = scheduled[0] if scheduled else None
@@ -101,8 +102,11 @@ def evaluate_schedule_health(runs, now=None, stale_after_seconds=DEFAULT_STALE_A
     if cadence_gaps:
         import hashlib
         first_gap = cadence_gaps[0]
-        bucket = int(now.timestamp() // ALERT_BUCKET_SECONDS)
-        digest = hashlib.sha256(f"{first_gap['from_epoch']}:{bucket}".encode("utf-8")).hexdigest()[:12]
+        # A cadence gap is one historical event, not a new alert every
+        # 30-minute reminder bucket. Key it by both immutable run boundaries.
+        digest = hashlib.sha256(
+            f"{first_gap['from_epoch']}:{first_gap['to_epoch']}".encode("utf-8")
+        ).hexdigest()[:12]
         return {
             "stale": True,
             "reason": "missed scheduled-run interval",
