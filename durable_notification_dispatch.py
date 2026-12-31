@@ -1,6 +1,4 @@
 import logging
-import shutil
-import subprocess
 from pathlib import Path
 
 from performance_engine import PerformanceEngine
@@ -10,6 +8,7 @@ from run_cycle import (
     load_report_state,
     save_report_state,
 )
+from paper_state_publisher import publish_encrypted_state as publish_state_snapshot
 from state_store import encrypt_state
 from telegram_bot import TelegramBot
 from ultimate_ai import UltimateAI
@@ -23,54 +22,10 @@ STATE_FILES = (
 )
 
 
-def run_git(args, check=True):
-    return subprocess.run(
-        ["git", *args],
-        check=check,
-        capture_output=True,
-        text=True,
-    )
-
-
 def publish_encrypted_state(message):
-    """Commit encrypted state to paper-state; caller must do this before network I/O."""
+    """Encrypt and publish the latest snapshot before any Telegram network I/O."""
     encrypt_state(".paper-state")
-    run_git(["config", "user.name", "github-actions[bot]"])
-    run_git(["config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com"])
-
-    worktree = Path("../paper-state")
-    if worktree.exists():
-        run_git(["worktree", "remove", "--force", str(worktree)], check=False)
-
-    remote = run_git(
-        ["ls-remote", "--heads", "origin", "refs/heads/paper-state"],
-        check=True,
-    ).stdout.strip()
-
-    if remote:
-        run_git(["fetch", "--depth=1", "origin", "+refs/heads/paper-state:refs/remotes/origin/paper-state"])
-        run_git(["worktree", "add", "--detach", str(worktree), "origin/paper-state"])
-        run_git(["-C", str(worktree), "switch", "-C", "paper-state", "--no-track", "origin/paper-state"])
-    else:
-        run_git(["worktree", "add", "--detach", str(worktree), "HEAD"])
-        run_git(["-C", str(worktree), "switch", "--orphan", "paper-state"])
-        run_git(["-C", str(worktree), "rm", "-rf", "--ignore-unmatch", "."])
-
-    try:
-        for filename in STATE_FILES:
-            shutil.copy2(Path(".paper-state") / filename, worktree / filename)
-        run_git(["-C", str(worktree), "add", "-f", *STATE_FILES])
-        changed = run_git(["-C", str(worktree), "diff", "--cached", "--quiet"], check=False)
-        if changed.returncode == 0:
-            logger.info("Encrypted PAPER state is unchanged; no branch update needed.")
-            return False
-        run_git(["-C", str(worktree), "commit", "-m", message])
-        # A failed push aborts dispatch; no Telegram message is sent before this succeeds.
-        run_git(["-C", str(worktree), "push", "origin", "paper-state"])
-        logger.info("Published encrypted PAPER state checkpoint: %s", message)
-        return True
-    finally:
-        run_git(["worktree", "remove", "--force", str(worktree)], check=False)
+    return publish_state_snapshot(".paper-state", message)
 
 
 def main():
