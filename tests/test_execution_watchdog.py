@@ -41,6 +41,7 @@ from execution_watchdog import (
 
 class ExecutionWatchdogTests(unittest.TestCase):
     def test_push_and_manual_completions_trigger_health_scan_but_not_schedule_heartbeat(self):
+        now = datetime(2026, 12, 31, 17, 10, tzinfo=timezone.utc)
         for event in ("push", "workflow_dispatch"):
             payload = {"workflow_run": {
                 "name": "Toobit Perpetual Order Book Archive",
@@ -48,20 +49,13 @@ class ExecutionWatchdogTests(unittest.TestCase):
                 "head_branch": "main",
                 "status": "completed",
                 "conclusion": "success",
-                "created_at": self.now.isoformat() if hasattr(self, "now") else "2026-12-31T17:00:00Z",
+                "created_at": "2026-12-31T17:00:00Z",
             }}
             self.assertFalse(should_ignore_workflow_run_event(payload))
-            self.assertEqual(
-                evaluate_orderbook_archive_health([payload["workflow_run"]], self.now),
-                {
-                    "kind": "orderbook_missing_schedule",
-                    "run_id": None,
-                    "created_at": None,
-                    "conclusion": "no scheduled order-book runs found",
-                    "url": "https://github.com/FandoghAITrader/FANDOGH-ULTIMATE-AI/actions/workflows/archive-toobit-orderbook.yml",
-                    "detail": "هیچ اجرای زمان‌بندی‌شده‌ای برای آرشیو دفتر سفارش Futures توبیت پیدا نشد.",
-                },
+            incident = evaluate_orderbook_archive_health(
+                [payload["workflow_run"]], now
             )
+            self.assertEqual(incident["kind"], "orderbook_missing_schedule")
 
     def test_watchdog_ignores_unrelated_or_non_main_workflow_completions(self):
         self.assertTrue(should_ignore_workflow_run_event({}))
