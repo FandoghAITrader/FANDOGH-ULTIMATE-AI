@@ -60,7 +60,7 @@ class ExecutionWatchdogTests(unittest.TestCase):
         now = datetime(2026, 12, 31, 17, 10, tzinfo=timezone.utc)
         for event in ("push", "workflow_dispatch"):
             payload = {"workflow_run": {
-                "name": "Toobit Perpetual Order Book Archive",
+                "name": "FANDOGH ULTIMATE AI",
                 "event": event,
                 "head_branch": "main",
                 "status": "completed",
@@ -68,10 +68,10 @@ class ExecutionWatchdogTests(unittest.TestCase):
                 "created_at": "2026-12-31T17:00:00Z",
             }}
             self.assertFalse(should_ignore_workflow_run_event(payload))
-            incident = evaluate_orderbook_archive_health(
-                [payload["workflow_run"]], now
+            incident = evaluate_event(
+                "schedule", {}, [payload["workflow_run"]], now
             )
-            self.assertEqual(incident["kind"], "orderbook_missing_schedule")
+            self.assertEqual(incident["kind"], "missing_schedule")
 
     def test_watchdog_ignores_unrelated_or_non_main_workflow_completions(self):
         self.assertTrue(should_ignore_workflow_run_event({}))
