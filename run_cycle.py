@@ -1848,6 +1848,12 @@ def recover_lifecycle_candle_history(
             market,
         )
         return candles
+    if not isinstance(records, (list, tuple)):
+        logger.error(
+            "%s: lifecycle backfill skipped; PAPER record snapshot has invalid type",
+            market,
+        )
+        return candles
 
     required_starts = []
     for record in records:
@@ -1937,7 +1943,12 @@ def recover_lifecycle_candle_history(
             if isinstance(row, dict)
         ]
         if (
-            not recovered_times
+            len(recovered_times) != len(recovered_rows)
+            or any(
+                timestamp is None or timestamp <= 0
+                for timestamp in recovered_times
+            )
+            or not recovered_times
             or recovered_times[0] != start_time_ms
             or recovered_times[-1] != current_times[-1]
             or len(recovered_times) != requested_candles
@@ -1950,7 +1961,11 @@ def recover_lifecycle_candle_history(
                 "Historical backfill did not provide exact contiguous lifecycle coverage"
             )
 
-        normalized = bot.normalize_candles(recovered)
+        normalizer = getattr(bot, "normalize_candles", None)
+        normalized = (
+            normalizer(recovered)
+            if callable(normalizer) else recovered
+        )
         logger.info(
             "%s: recovered %s contiguous Toobit perpetual 1m lifecycle candles",
             market,
