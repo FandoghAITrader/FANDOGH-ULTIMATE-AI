@@ -79,6 +79,71 @@ def select_failed_runs(runs, now=None):
     return selected
 
 
+
+def is_expected_security_review_block(run, log_excerpt):
+    """Recognize only a complete, log-proven manual security-review policy block."""
+    if not (
+        isinstance(run, dict)
+        and run.get("name") == "FANDOGH Pull Request Security Gate"
+        and run.get("event") == "workflow_run"
+        and run.get("head_branch") == "main"
+        and run.get("status") == "completed"
+        and run.get("conclusion") == "failure"
+        and isinstance(log_excerpt, str)
+        and log_excerpt
+    ):
+        return None
+
+    for line in log_excerpt.splitlines():
+        start = line.find("{")
+        if start < 0:
+            continue
+        try:
+            report = json.loads(line[start:])
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(report, dict):
+            continue
+        changed_files = report.get("changed_files")
+        valid_paths = (
+            isinstance(changed_files, list)
+            and bool(changed_files)
+            and all(
+                isinstance(path, str) and path and path == path.strip()
+                and not path.startswith("/")
+                and "\\\\" not in path
+                and ".." not in path.split("/")
+                for path in changed_files
+            )
+        )
+        reasons = report.get("reasons")
+        valid_reasons = (
+            isinstance(reasons, list)
+            and bool(reasons)
+            and valid_paths
+            and all(
+                isinstance(reason, str)
+                and reason.startswith("manual_security_review_required:")
+                and reason.partition(":")[2] in changed_files
+                for reason in reasons
+            )
+        )
+        digest = report.get("diff_sha256")
+        if (
+            report.get("status") == "blocked"
+            and report.get("base_ref") == "main"
+            and valid_reasons
+            and report.get("automatic_merge") is False
+            and report.get("paper_only") is True
+            and report.get("exchange_orders") is False
+            and isinstance(digest, str)
+            and len(digest) == 64
+            and all(char in "0123456789abcdef" for char in digest.lower())
+        ):
+            return report
+    return None
+
+
 def failed_job_summary(jobs_payload):
     """Normalize untrusted API data; malformed jobs/steps are ignored safely."""
     if not isinstance(jobs_payload, dict):
@@ -305,6 +370,7 @@ def triage_failures(repo, token, now=None):
     }
     created = []
     skipped = []
+    policy_blocks = []
     for run in failed:
         title = issue_title(run)
         if title in existing_titles:
@@ -315,6 +381,15 @@ def triage_failures(repo, token, now=None):
         )
         jobs = failed_job_summary(jobs_payload)
         log_excerpt = fetch_failed_job_log_excerpt(repo, jobs, token)
+        policy_report = is_expected_security_review_block(run, log_excerpt)
+        if policy_report:
+            # Keep the required PR check blocked; suppress only the duplicate
+            # operational triage issue after complete trusted-log verification.
+            policy_blocks.append({
+                "run_id": run.get("id"),
+                "diff_sha256": policy_report["diff_sha256"],
+            })
+            continue
         diagnosis = diagnose_failure(run, jobs, log_excerpt)
         issue = api_request(
             "POST", f"/repos/{repo}/issues", token,
@@ -331,7 +406,12 @@ def triage_failures(repo, token, now=None):
             "repair_status": "PROPOSAL_ONLY",
         })
         existing_titles.add(title)
-    return {"selected": len(failed), "created": created, "already_reported": skipped}
+    return {
+        "selected": len(failed),
+        "created": created,
+        "already_reported": skipped,
+        "policy_blocks": policy_blocks,
+    }
 
 
 def main():
@@ -344,6 +424,7 @@ def main():
         "selected_failures": result["selected"],
         "prepared": result["created"],
         "already_reported_run_ids": result["already_reported"],
+        "verified_security_policy_block_run_ids": [item["run_id"] for item in result["policy_blocks"]],
         "source_changes_created": False,
         "pull_requests_created": False,
         "merges_performed": False,
