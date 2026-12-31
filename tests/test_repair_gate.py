@@ -209,12 +209,17 @@ class RepairGateTests(unittest.TestCase):
     def test_workflow_uses_trusted_workflow_run_and_limited_check_write_permission(self):
         root = Path(__file__).resolve().parents[1]
         workflow = (root / ".github" / "workflows" / "pr-security-gate.yml").read_text(encoding="utf-8")
-        self.assertIn("pull_request_target:", workflow)
-        self.assertIn("permissions:\n  contents: read", workflow)
+        self.assertIn("workflow_run:", workflow)
+        self.assertIn('workflows: ["Full Project Test Suite"]', workflow)
+        self.assertIn("permissions:\n  checks: write\n  contents: read", workflow)
         self.assertIn("ref: main", workflow)
         self.assertIn("persist-credentials: false", workflow)
+        self.assertIn("workflow_run.pull_requests[0].head.sha", workflow)
+        self.assertIn("GITHUB_TOKEN: " + "$" + "{{ github.token }}", workflow)
         self.assertIn("python .github/scripts/repair_gate.py", workflow)
+        self.assertNotIn("pull_request_target:", workflow)
         self.assertNotIn("actions: write", workflow)
+        self.assertNotIn("contents: write", workflow)
 
 
 if __name__ == "__main__":
