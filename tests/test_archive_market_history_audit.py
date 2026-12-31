@@ -187,7 +187,7 @@ class ArchiveIntegrityAuditTests(unittest.TestCase):
                 "interval": interval,
                 "status": "INTEGRITY_OK",
                 "freshness_status": "FRESH",
-                "coverage_days": 8.0 if interval == "5m" else 30.0,
+                "coverage_days": 12.0 if interval == "5m" else 45.0,
                 "last_closed_candle_utc": last_closed,
             }
 
