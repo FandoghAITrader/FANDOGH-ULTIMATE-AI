@@ -77,6 +77,8 @@ class PaperStatePublisherTests(unittest.TestCase):
 
     def test_stale_backup_sha_never_compacts_current_branch(self):
         publish_encrypted_state(self.state, "snapshot one", self.repo)
+        for name in STATE_FILES:
+            (self.state / name).write_bytes((name + "-v2").encode())
         with patch.dict(os.environ, {"PAPER_STATE_HISTORY_BACKUP_SHA": "0" * 40}):
             publish_encrypted_state(self.state, "snapshot with stale approval", self.repo)
         self.assertEqual(self.remote_count(), "2")
