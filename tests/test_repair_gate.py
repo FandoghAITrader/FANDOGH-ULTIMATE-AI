@@ -221,6 +221,7 @@ class RepairGateTests(unittest.TestCase):
         self.assertNotIn('FANDOGH regression tests', workflow)
         self.assertIn("fetch-depth: 1", workflow)
         self.assertIn("pull_requests[0].head.sha", workflow)
+        self.assertIn("workflow_run.conclusion == 'success'", workflow)
         self.assertIn("permissions:\n  checks: write\n  contents: read", workflow)
         self.assertIn("ref: main", workflow)
         self.assertIn("persist-credentials: false", workflow)
