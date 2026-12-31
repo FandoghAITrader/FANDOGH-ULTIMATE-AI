@@ -12,7 +12,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from watchdog_intelligence import diagnose_failure, assess_operational_risk, collect_independent_incidents, is_expected_synthetic_failure, is_expected_security_review_block
+from watchdog_intelligence import diagnose_failure, assess_operational_risk, collect_independent_incidents, is_expected_synthetic_failure, is_expected_security_review_block, select_recent_security_review_runs
 from sentinel_report import apply_orderbook_quality, build_checks, build_collection_checks, fetch_orderbook_quality_report
 from watchdog_supervisor import build_supervisor_report
 
@@ -527,7 +527,7 @@ def fetch_failed_job_log_excerpt(repo, jobs, token):
 def collect_security_review_gate_blocks(recent_runs, token, repo):
     """Collect only log-proven manual-review policy blocks, with bounded API work."""
     blocks = []
-    for run in recent_runs[:50]:
+    for run in select_recent_security_review_runs(recent_runs, limit=2):
         if not (
             isinstance(run, dict)
             and run.get("name") == "FANDOGH Pull Request Security Gate"
