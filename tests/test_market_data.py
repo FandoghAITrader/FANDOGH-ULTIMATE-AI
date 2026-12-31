@@ -6,6 +6,23 @@ from market_data import INTERVALS, TIMEFRAME_MIN_CANDLES, validate_data
 
 
 class MarketDataValidationTests(unittest.TestCase):
+    def test_daily_context_uses_sufficient_bounded_history_for_newer_contracts(self):
+        from unittest.mock import patch
+        from market_data import fetch_timeframes
+
+        main = pd.DataFrame({
+            "time": [1], "open": [100.0], "high": [101.0],
+            "low": [99.0], "close": [100.5], "volume": [1.0],
+        })
+        daily = main.copy()
+        with patch("market_data.fetch_interval", return_value=daily) as fetch:
+            result = fetch_timeframes("XAU/USD", main)
+
+        self.assertEqual(len(result["1d"]), 1)
+        self.assertEqual(fetch.call_args_list[-1].args, ("XAU/USD", "1d"))
+        self.assertEqual(fetch.call_args_list[-1].kwargs, {"limit": 150})
+        self.assertEqual(TIMEFRAME_MIN_CANDLES["1d"], 60)
+
     def make_frame(self, interval, now_ms, count=None):
         step = INTERVALS[interval]
         count = count or TIMEFRAME_MIN_CANDLES[interval]
