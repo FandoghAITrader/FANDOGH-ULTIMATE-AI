@@ -622,7 +622,7 @@ class ExecutionWatchdogTests(unittest.TestCase):
     def test_missing_scheduled_archive_run_creates_incident(self):
         self.assertEqual(evaluate_archive_health([], self.now)["kind"], "archive_missing_schedule")
 
-    def test_recent_manual_candle_recovery_clears_stale_archive_incident(self):
+    def test_recent_manual_candle_recovery_does_not_hide_stale_schedule(self):
         runs = [
             {"name": "Toobit Low-Timeframe Candle Archive", "event": "schedule",
              "head_branch": "main", "status": "completed", "conclusion": "success",
@@ -634,16 +634,18 @@ class ExecutionWatchdogTests(unittest.TestCase):
              "head_branch": "main", "status": "completed", "conclusion": "success",
              "created_at": self.now.isoformat(), "id": 703},
         ]
-        self.assertIsNone(evaluate_archive_health(runs, self.now))
+        incident = evaluate_archive_health(runs, self.now)
+        self.assertEqual(incident["kind"], "archive_stale_schedule")
+        self.assertEqual(incident["run_id"], 701)
 
-    def test_failed_manual_candle_recovery_remains_actionable(self):
+    def test_failed_manual_candle_recovery_does_not_fabricate_schedule_failure(self):
         runs = [{
             "name": "Toobit Low-Timeframe Candle Archive", "event": "workflow_dispatch",
             "head_branch": "main", "status": "completed", "conclusion": "failure",
             "created_at": (self.now - timedelta(minutes=2)).isoformat(), "id": 704,
         }]
         incident = evaluate_archive_health(runs, self.now)
-        self.assertEqual(incident["kind"], "archive_failed_run")
+        self.assertEqual(incident["kind"], "archive_missing_schedule")
         self.assertFalse(should_dispatch_archive_recovery(runs, self.now))
 
     def test_non_main_manual_candle_recovery_is_ignored(self):
@@ -690,17 +692,17 @@ class ExecutionWatchdogTests(unittest.TestCase):
         incident = evaluate_orderbook_archive_health([], self.now)
         self.assertEqual(incident["kind"], "orderbook_missing_schedule")
 
-    def test_recent_manual_orderbook_recovery_clears_archive_incident(self):
+    def test_manual_orderbook_recovery_does_not_count_as_scheduled_heartbeat(self):
         runs = [{
             "name": "Toobit Perpetual Order Book Archive",
             "event": "workflow_dispatch", "head_branch": "main",
             "status": "completed", "conclusion": "success",
             "created_at": (self.now - timedelta(minutes=3)).isoformat(),
         }]
-        self.assertIsNone(evaluate_orderbook_archive_health(runs, self.now))
+        self.assertEqual(evaluate_orderbook_archive_health(runs, self.now)["kind"], "orderbook_missing_schedule")
         self.assertFalse(should_dispatch_orderbook_recovery(runs, self.now))
 
-    def test_recent_manual_recovery_clears_stale_archive_incident(self):
+    def test_recent_manual_recovery_does_not_hide_stale_orderbook_schedule(self):
         runs = [
             {
                 "name": "Toobit Perpetual Order Book Archive",
@@ -715,7 +717,9 @@ class ExecutionWatchdogTests(unittest.TestCase):
                 "id": 404,
             },
         ]
-        self.assertIsNone(evaluate_orderbook_archive_health(runs, self.now))
+        incident = evaluate_orderbook_archive_health(runs, self.now)
+        self.assertEqual(incident["kind"], "orderbook_stale_schedule")
+        self.assertEqual(incident["run_id"], 404)
         self.assertFalse(should_dispatch_orderbook_recovery(runs, self.now))
 
     def test_orderbook_recovery_dispatches_when_archive_is_stale(self):
