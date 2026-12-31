@@ -13,7 +13,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from watchdog_intelligence import diagnose_failure, assess_operational_risk, collect_independent_incidents, is_expected_synthetic_failure
-from sentinel_report import apply_orderbook_quality, build_checks, fetch_orderbook_quality_report
+from sentinel_report import apply_orderbook_quality, build_checks, build_collection_checks, fetch_orderbook_quality_report
 from watchdog_supervisor import build_supervisor_report
 
 WORKFLOW_NAME = "FANDOGH ULTIMATE AI"
@@ -672,10 +672,10 @@ def telegram_send(message, token, chat_id):
 
 def build_sentinel_health_report(recent_runs, incidents, token, repo, now=None):
     """Connect SENTINEL X evidence aggregation to the live execution watchdog."""
-    checks = build_checks(recent_runs, now=now)
+    checks = build_checks(recent_runs, now=now) + build_collection_checks(recent_runs, now=now)
     orderbook = next(
         (item for item in checks
-         if item.get("name") == ORDERBOOK_WORKFLOW_NAME),
+         if item.get("name") == "Toobit Perpetual Order Book Collection"),
         None,
     )
     if orderbook and orderbook.get("run_id"):
