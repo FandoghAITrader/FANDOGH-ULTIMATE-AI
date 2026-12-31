@@ -115,8 +115,9 @@ class PerformanceTimeframeLifecycleTests(unittest.TestCase):
             ["TP1"],
         )
         self.assertEqual(
-            [event["level"] for event in second_events],
+            [event.get("level") for event in second_events],
             ["TP2"],
+            msg=f"second_events={second_events!r}; record={position!r}",
         )
         self.assertEqual(replay_events, [])
         self.assertEqual(position["highest_target_hit"], 2)
@@ -127,6 +128,62 @@ class PerformanceTimeframeLifecycleTests(unittest.TestCase):
             ["TP1", "TP2"],
         )
 
+
+    def test_four_hour_entry_candle_uses_four_hour_overlap_window(self):
+        position = self.register_position("4h")
+        created_ms = PerformanceEngine.timestamp_ms(position["created_at"])
+        candle_start = (created_ms // 14_400_000) * 14_400_000
+        position["created_at"] = datetime.fromtimestamp(
+            (candle_start + 3_600_000) / 1000, tz=timezone.utc
+        ).isoformat()
+        position["last_evaluated_candle_time"] = None
+        self.engine.save()
+
+        events = self.engine.evaluate_open_signals(
+            "BTC/USD",
+            [{
+                "time": candle_start,
+                "open": 100.0,
+                "high": 106.0,
+                "low": 99.0,
+            }],
+            timeframe="4h",
+        )
+
+        self.assertEqual(events, [])
+        self.assertEqual(position["status"], "OPEN")
+        self.assertEqual(
+            position["evaluation_status"], "ENTRY_CANDLE_TARGET_IGNORED"
+        )
+        self.assertEqual(position["entry_candle_time"], candle_start)
+        self.assertEqual(position["candle_interval_ms"], 14_400_000)
+
+    def test_multiple_contiguous_new_candles_do_not_create_false_gap(self):
+        position = self.register_position("1m")
+        checkpoint = PerformanceEngine.timestamp_ms(position["created_at"])
+        position["last_evaluated_candle_time"] = checkpoint
+        self.engine.save()
+
+        candles = [
+            {"time": checkpoint + 60_000, "open": 100.0, "high": 106.0, "low": 99.0},
+            {"time": checkpoint + 120_000, "open": 106.0, "high": 111.0, "low": 105.0},
+            {"time": checkpoint + 180_000, "open": 111.0, "high": 116.0, "low": 110.0},
+        ]
+        events = self.engine.evaluate_open_signals(
+            "BTC/USD", candles, interval_ms=60_000, timeframe="1m"
+        )
+
+        self.assertEqual(
+            [event.get("level") for event in events],
+            ["TP1", "TP2", "TP3", "TP3"],
+        )
+        self.assertEqual(
+            [event.get("event") for event in events],
+            ["TARGET_HIT", "TARGET_HIT", "TARGET_HIT", "WIN"],
+        )
+        self.assertEqual(position["status"], "CLOSED")
+        self.assertEqual(position["evaluation_status"], "TP3_TOUCHED")
+        self.assertNotEqual(position["evaluation_status"], "DATA_GAP_UNVERIFIED")
 
     def test_futures_exit_quote_observation_is_persisted_once(self):
         self.engine.now = lambda: (
