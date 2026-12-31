@@ -16,10 +16,10 @@ class ToobitArchiveConcurrencyTests(unittest.TestCase):
         history = text(HISTORY_WORKFLOW)
         orderbook = text(ORDERBOOK_WORKFLOW)
 
-        history_header = history.split("\\njobs:\\n", 1)[0]
-        history_validate = history.split("\\n  validate:\\n", 1)[1].split("\\n  archive:\\n", 1)[0]
-        history_writer = history.split("\\n  archive:\\n", 1)[1]
-        orderbook_header = orderbook.split("\\njobs:\\n", 1)[0]
+        history_header = history.split("\njobs:\n", 1)[0]
+        history_validate = history.split("\n  validate:\n", 1)[1].split("\n  archive:\n", 1)[0]
+        history_writer = history.split("\n  archive:\n", 1)[1]
+        orderbook_header = orderbook.split("\njobs:\n", 1)[0]
 
         self.assertNotIn("concurrency:", history_header)
         self.assertNotIn("concurrency:", history_validate)
