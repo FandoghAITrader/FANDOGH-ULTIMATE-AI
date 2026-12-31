@@ -201,6 +201,23 @@ class LifecycleCandleBackfillTests(unittest.TestCase):
             limit=1000, max_pages=1,
         )
 
+    def test_short_exit_only_live_window_does_not_require_strategy_250_rows(self):
+        start = (1_700_000_000_000 // 60_000) * 60_000
+        self.performance.records_snapshot.return_value = []
+        current = [
+            self.candle(start + index * 60_000)
+            for index in range(120)
+        ]
+        fetcher = Mock()
+
+        recovered = recover_lifecycle_candle_history(
+            "BTC/USD", current, self.performance, fetcher=fetcher
+        )
+
+        self.assertEqual(len(recovered), 120)
+        self.assertEqual(recovered, current)
+        fetcher.assert_not_called()
+
     def test_contiguous_current_history_does_not_make_network_request(self):
         start = (1_700_000_000_000 // 60_000) * 60_000
         self.performance.records_snapshot.return_value = [{
