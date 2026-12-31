@@ -453,7 +453,7 @@ def _failed_step_labels(job):
     ]
 
 
-def fetch_failed_job_log_excerpt(repo, jobs, token):
+def fetch_failed_job_log_excerpt(repo, jobs, token, timeout=20):
     """Fetch failed-job logs under strict download, file-count and aggregate byte caps."""
     excerpts = []
     total_bytes = 0
@@ -489,7 +489,7 @@ def fetch_failed_job_log_excerpt(repo, jobs, token):
         try:
             remaining_archive_bytes = MAX_TOTAL_LOG_ARCHIVE_BYTES - total_archive_bytes
             read_limit = min(MAX_LOG_ARCHIVE_BYTES, remaining_archive_bytes)
-            with urlopen(request, timeout=20) as response:
+            with urlopen(request, timeout=timeout) as response:
                 archive_bytes = response.read(read_limit + 1)
             total_archive_bytes += len(archive_bytes)
             if len(archive_bytes) > read_limit:
@@ -527,7 +527,7 @@ def fetch_failed_job_log_excerpt(repo, jobs, token):
 def collect_security_review_gate_blocks(recent_runs, token, repo):
     """Collect only log-proven manual-review policy blocks, with bounded API work."""
     blocks = []
-    for run in select_recent_security_review_runs(recent_runs, limit=2):
+    for run in select_recent_security_review_runs(recent_runs, limit=10):
         if not (
             isinstance(run, dict)
             and run.get("name") == "FANDOGH Pull Request Security Gate"
@@ -542,11 +542,11 @@ def collect_security_review_gate_blocks(recent_runs, token, repo):
             continue
         try:
             jobs_data = api_request(
-                "GET", f"/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100", token
+                "GET", f"/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100", token, timeout=5
             )
             jobs = jobs_data.get("jobs", []) if isinstance(jobs_data, dict) else []
             jobs = jobs if isinstance(jobs, list) else []
-            excerpt = fetch_failed_job_log_excerpt(repo, jobs, token)
+            excerpt = fetch_failed_job_log_excerpt(repo, jobs, token, timeout=5)
             report = is_expected_security_review_block(run, excerpt)
         except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError):
             continue
@@ -650,7 +650,7 @@ def write_repair_evidence_envelope(incidents, recent_runs, output_path="sentinel
     return True
 
 
-def api_request(method, path, token, payload=None):
+def api_request(method, path, token, payload=None, timeout=15):
     body = json.dumps(payload).encode("utf-8") if payload is not None else None
     request = Request(
         API_ROOT + path, data=body, method=method,
@@ -662,7 +662,7 @@ def api_request(method, path, token, payload=None):
             "User-Agent": "FANDOGH-execution-watchdog",
         },
     )
-    with urlopen(request, timeout=15) as response:
+    with urlopen(request, timeout=timeout) as response:
         raw = response.read()
     return json.loads(raw.decode("utf-8")) if raw else {}
 
