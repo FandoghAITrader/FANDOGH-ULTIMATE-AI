@@ -96,7 +96,7 @@ class ProfessionalQualityAuditTests(unittest.TestCase):
         self.assertIn("--redact=100", workflow)
         self.assertIn("--report-format=json", workflow)
         self.assertIn("--report-path=/repo/gitleaks-report.json", workflow)
-        self.assertIn('if: always() && hashFiles("gitleaks-report.json") != ""', workflow)
+        self.assertIn('if: always() && hashFiles('gitleaks-report.json') != ''', workflow)
         self.assertIn("gitleaks-redacted-findings-${{ github.run_id }}", workflow)
         self.assertNotIn("--baseline-path", workflow)
 
