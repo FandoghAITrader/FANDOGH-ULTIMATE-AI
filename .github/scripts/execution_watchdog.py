@@ -855,7 +855,11 @@ def main():
             {"ref": "main"},
         )
         print("FANDOGH watchdog: dispatched read-only Toobit low-timeframe candle archive recovery.")
-    orderbook_query = urlencode({"branch": "main", "per_page": 20})
+    # Keep the scheduled heartbeat isolated from the recovery guard. The
+    # heartbeat query is the only source for schedule freshness; the recovery
+    # query must include schedule, workflow_dispatch, and push runs so an
+    # active/manual/recently completed collector prevents duplicate dispatch.
+    orderbook_query = urlencode({"event": "schedule", "branch": "main", "per_page": 20})
     orderbook_data = api_request(
         "GET",
         f"/repos/{repo}/actions/workflows/{ORDERBOOK_WORKFLOW_FILE}/runs?{orderbook_query}",
@@ -863,6 +867,13 @@ def main():
     )
     orderbook_runs = _workflow_runs(orderbook_data)
     orderbook_incident = evaluate_orderbook_archive_health(orderbook_runs)
+    orderbook_recovery_query = urlencode({"branch": "main", "per_page": 20})
+    orderbook_recovery_data = api_request(
+        "GET",
+        f"/repos/{repo}/actions/workflows/{ORDERBOOK_WORKFLOW_FILE}/runs?{orderbook_recovery_query}",
+        token,
+    )
+    orderbook_recovery_runs = _workflow_runs(orderbook_recovery_data)
     latest_orderbook_run = max(
         (item for item in orderbook_runs
          if item.get("name") == ORDERBOOK_WORKFLOW_NAME
@@ -874,7 +885,7 @@ def main():
     if latest_orderbook_run and maybe_retry_archive_run(latest_orderbook_run, token, repo):
         print("FANDOGH watchdog: order-book retry requested; awaiting workflow_run confirmation.")
     if orderbook_incident and should_dispatch_orderbook_recovery(
-        orderbook_runs
+        orderbook_recovery_runs
     ):
         api_request(
             "POST",
