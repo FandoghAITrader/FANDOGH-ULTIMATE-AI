@@ -37,7 +37,7 @@ UNSAFE_DIFF_PATTERNS = (
     ("private_key_material_detected", re.compile(r"-----begin (?:rsa |ec |openssh )?private key-----")),
     ("github_token_like_secret_detected", re.compile(r"(?<![a-z0-9])(?:gh[pousr]_[a-z0-9]{20,}|github_pat_[a-z0-9_]{20,})(?![a-z0-9])")),
     ("aws_access_key_like_secret_detected", re.compile(r"(?<![a-z0-9])(?:akia|asia)[a-z0-9]{16}(?![a-z0-9])")),
-    ("workflow_permission_escalation", re.compile(r"(?m)^\\+\\s*(?:permissions:\\s*write-all|(?:actions|attestations|checks|contents|deployments|discussions|id-token|issues|packages|pages|pull-requests|repository-projects|security-events|statuses):\\s*write)\\b")),
+    ("workflow_permission_escalation", re.compile(r"(?m)^\+\s*(?:permissions:\s*write-all|(?:actions|attestations|checks|contents|deployments|discussions|id-token|issues|packages|pages|pull-requests|repository-projects|security-events|statuses):\s*write)\b")),
 )
 REQUIRED_TESTS = ("focused", "regression", "full_suite", "security")
 MAX_DIFF_CHARS = 500_000
