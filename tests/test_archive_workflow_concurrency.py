@@ -16,7 +16,7 @@ class ToobitArchiveConcurrencyTests(unittest.TestCase):
         for path in ARCHIVE_WORKFLOWS:
             workflow = path.read_text(encoding="utf-8")
             match = re.search(
-                r"(?m)^concurrency:\\n(?P<body>(?:^[ \\t]+.*\\n?)*)",
+                r"(?ms)^concurrency:\n(?P<body>(?:^[ \\t]+.*\\n?)*)",
                 workflow,
             )
             self.assertIsNotNone(match, f"Missing concurrency configuration: {path.name}")
