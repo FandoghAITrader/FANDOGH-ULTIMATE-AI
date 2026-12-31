@@ -271,6 +271,14 @@ class WalkForwardBacktester:
             max_drawdown = max(max_drawdown, peak - equity)
 
         closed = [item for item in trades if item.get("status") == "CLOSED"]
+        quote_scenarios = [
+            item.get("quote_crossing_cost_scenario")
+            for item in closed
+            if isinstance(item.get("quote_crossing_cost_scenario"), dict)
+            and item["quote_crossing_cost_scenario"].get("status")
+            == "COMPLETE_QUOTE_CROSSING_ESTIMATE_BEFORE_FUNDING"
+        ]
+        quote_scenario_complete = bool(closed) and len(quote_scenarios) == len(closed)
         cost_records = [
             item["costs"] for item in closed
             if isinstance(item.get("costs"), dict)
@@ -315,6 +323,17 @@ class WalkForwardBacktester:
                 round(sum(item["net_pnl_before_funding"] for item in cost_records), 8)
                 if complete_cost_coverage else None
             ),
+            "quote_crossing_scenario_status": (
+                "COMPLETE_BEFORE_FUNDING" if quote_scenario_complete
+                else ("INCOMPLETE_COVERAGE" if closed else "NO_CLOSED_TRADES")
+            ),
+            "quote_crossing_scenario_trades": len(quote_scenarios),
+            "quote_crossing_scenario_missing_trades": len(closed) - len(quote_scenarios),
+            "quote_crossing_pnl_before_funding_usdt": (
+                round(sum(item["pnl_before_funding_usdt"] for item in quote_scenarios), 8)
+                if quote_scenario_complete else None
+            ),
+            "quote_crossing_net_pnl_usdt": None,
             "statistical_evaluation": evaluate_trade_sample(measured, measured_timestamps),
             "funding_excluded_trades": sum(
                 item.get("net_pnl") is None
@@ -1041,6 +1060,11 @@ class WalkForwardBacktester:
                     )
                 elif orderbook_archive_root is not None:
                     trade["exit_execution_observations"] = []
+
+                if orderbook_archive_root is not None and trade.get("status") == "CLOSED":
+                    trade["quote_crossing_cost_scenario"] = (
+                        self._quote_crossing_cost_scenario(trade, cost_model)
+                    )
 
                 trade.update({
                     "market": market,
