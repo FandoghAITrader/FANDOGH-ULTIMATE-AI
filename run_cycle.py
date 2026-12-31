@@ -1797,6 +1797,158 @@ def capture_forward_opportunity_audit(
         )
 
 
+def assess_global_crisis_context(bot):
+    """Assess the crisis-news radar once per live cycle; never assume missing means normal."""
+    monitor = getattr(bot, "global_crisis_monitor", None)
+    assess = getattr(monitor, "assess", None)
+    if not callable(assess):
+        logger.error("Global crisis radar is unavailable in the live PAPER cycle")
+        return {
+            "status": "UNKNOWN",
+            "risk_multiplier": 0.9,
+            "events": [],
+            "successful_sources": [],
+            "failed_sources": ["MONITOR_UNAVAILABLE"],
+            "mode": "PAPER_ONLY",
+        }
+
+    try:
+        context = assess()
+        if not isinstance(context, dict):
+            raise ValueError("Global crisis radar returned a non-dictionary result")
+        result = dict(context)
+        multiplier = result.get("risk_multiplier")
+        try:
+            multiplier = float(multiplier)
+        except (TypeError, ValueError, OverflowError):
+            multiplier = float("nan")
+        if not math.isfinite(multiplier) or not 0.0 <= multiplier <= 1.0:
+            logger.error("Global crisis radar returned an invalid risk multiplier")
+            result.update({
+                "status": "DEGRADED",
+                "risk_multiplier": 0.9,
+                "failed_sources": list(result.get("failed_sources") or [])
+                + ["INVALID_RISK_MULTIPLIER"],
+            })
+        result["mode"] = "PAPER_ONLY"
+        return result
+    except Exception:
+        logger.exception("Global crisis news monitor failed in live PAPER cycle")
+        return {
+            "status": "UNKNOWN",
+            "risk_multiplier": 0.9,
+            "events": [],
+            "successful_sources": [],
+            "failed_sources": ["MONITOR_EXCEPTION"],
+            "mode": "PAPER_ONLY",
+        }
+
+
+def assess_global_macro_context(bot):
+    """Assess official macro-policy events with a conservative UNKNOWN fallback."""
+    monitor = getattr(bot, "global_macro_monitor", None)
+    assess = getattr(monitor, "assess", None)
+    if not callable(assess):
+        logger.error("Global macro radar is unavailable in the live PAPER cycle")
+        return {
+            "status": "UNKNOWN", "risk_multiplier": 0.75, "events": [],
+            "successful_sources": [], "failed_sources": ["MONITOR_UNAVAILABLE"],
+            "mode": "PAPER_ONLY",
+        }
+    try:
+        context = assess()
+        if not isinstance(context, dict):
+            raise ValueError("Global macro radar returned a non-dictionary result")
+        result = dict(context)
+        try:
+            multiplier = float(result.get("risk_multiplier"))
+        except (TypeError, ValueError, OverflowError):
+            multiplier = float("nan")
+        if not math.isfinite(multiplier) or not 0.0 <= multiplier <= 1.0:
+            result.update({
+                "status": "DEGRADED", "risk_multiplier": 0.75,
+                "failed_sources": list(result.get("failed_sources") or [])
+                + ["INVALID_RISK_MULTIPLIER"],
+            })
+        result["mode"] = "PAPER_ONLY"
+        return result
+    except Exception:
+        logger.exception("Global macro event monitor failed in live PAPER cycle")
+        return {
+            "status": "UNKNOWN", "risk_multiplier": 0.75, "events": [],
+            "successful_sources": [], "failed_sources": ["MONITOR_EXCEPTION"],
+            "mode": "PAPER_ONLY",
+        }
+
+
+def assess_cross_market_stress_context(bot, market_results):
+    """Compare only the configured Toobit perpetual market payloads."""
+    engine = getattr(bot, "cross_market_stress_engine", None)
+    analyze = getattr(engine, "analyze", None)
+    if not callable(analyze):
+        logger.error("Cross-market stress engine is unavailable in the live PAPER cycle")
+        return {
+            "status": "UNKNOWN", "risk_multiplier": 0.75,
+            "reasons": ["MONITOR_UNAVAILABLE"], "metrics": {},
+            "mode": "PAPER_ONLY",
+        }
+    payloads = {
+        market: market_results.get(market)
+        for market in getattr(bot, "MARKETS", ("BTC/USD", "XAU/USD"))
+    }
+    try:
+        context = analyze(payloads)
+        if not isinstance(context, dict):
+            raise ValueError("Cross-market stress engine returned a non-dictionary result")
+        result = dict(context)
+        try:
+            multiplier = float(result.get("risk_multiplier"))
+        except (TypeError, ValueError, OverflowError):
+            multiplier = float("nan")
+        if not math.isfinite(multiplier) or not 0.0 <= multiplier <= 1.0:
+            reasons = result.get("reasons")
+            reasons = list(reasons) if isinstance(reasons, (list, tuple)) else []
+            if str(result.get("status") or "").upper() == "HALT":
+                result.update({
+                    "status": "HALT",
+                    "risk_multiplier": 0.0,
+                    "reasons": reasons + ["INVALID_RISK_MULTIPLIER_HALT_PRESERVED"],
+                })
+            else:
+                result.update({
+                    "status": "UNKNOWN", "risk_multiplier": 0.75,
+                    "reasons": reasons + ["INVALID_RISK_MULTIPLIER"],
+                })
+        result["mode"] = "PAPER_ONLY"
+        return result
+    except Exception:
+        logger.exception("Cross-market stress monitor failed in live PAPER cycle")
+        return {
+            "status": "UNKNOWN", "risk_multiplier": 0.75,
+            "reasons": ["MONITOR_EXCEPTION"], "metrics": {},
+            "mode": "PAPER_ONLY",
+        }
+
+
+def assess_and_attach_environment_contexts(bot, market_results):
+    """Assess shared environment context once and attach it only to healthy markets."""
+    global_crisis = assess_global_crisis_context(bot)
+    global_macro = assess_global_macro_context(bot)
+    cross_market = assess_cross_market_stress_context(bot, market_results)
+    markets = getattr(bot, "MARKETS", ("BTC/USD", "XAU/USD"))
+    for market in markets:
+        item = market_results.get(market) if isinstance(market_results, dict) else None
+        if isinstance(item, dict) and item.get("status") == "OK":
+            item["global_crisis"] = global_crisis
+            item["global_macro"] = global_macro
+            item["cross_market_stress"] = cross_market
+    return {
+        "global_crisis": global_crisis,
+        "global_macro": global_macro,
+        "cross_market_stress": cross_market,
+    }
+
+
 def run_cycle():
     bot = UltimateAI()
     performance_saved_before_report = False
@@ -1834,6 +1986,38 @@ def run_cycle():
                 }
                 for market in bot.MARKETS
             }
+
+        # The live run_cycle path is independent of UltimateAI.run(); assess
+        # the crisis radar here and attach one shared result to every market.
+        environment_contexts = assess_and_attach_environment_contexts(
+            bot, market_results
+        )
+        global_crisis_context = environment_contexts["global_crisis"]
+        global_macro_context = environment_contexts["global_macro"]
+        cross_market_context = environment_contexts["cross_market_stress"]
+        logger.info(
+            "GLOBAL CRISIS RADAR | status=%s risk_multiplier=%s "
+            "corroborated=%s single_source=%s successful=%s failed=%s",
+            global_crisis_context.get("status"),
+            global_crisis_context.get("risk_multiplier"),
+            global_crisis_context.get("corroborated_event_count"),
+            global_crisis_context.get("single_source_event_count"),
+            global_crisis_context.get("successful_sources"),
+            global_crisis_context.get("failed_sources"),
+        )
+        logger.info(
+            "GLOBAL MACRO RADAR | status=%s risk_multiplier=%s high=%s medium=%s",
+            global_macro_context.get("status"),
+            global_macro_context.get("risk_multiplier"),
+            global_macro_context.get("high_impact_count"),
+            global_macro_context.get("medium_impact_count"),
+        )
+        logger.info(
+            "CROSS-MARKET SYSTEMIC STRESS | status=%s risk_multiplier=%s reasons=%s",
+            cross_market_context.get("status"),
+            cross_market_context.get("risk_multiplier"),
+            cross_market_context.get("reasons"),
+        )
 
         # Revalidate feed identity at the cycle boundary. Never trust an upstream
         # status flag without exact Toobit USDT perpetual metadata.
