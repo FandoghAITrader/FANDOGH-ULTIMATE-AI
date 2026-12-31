@@ -795,5 +795,28 @@ class ExecutionWatchdogTests(unittest.TestCase):
         self.assertFalse(report["paper_state_mutation"])
         self.assertFalse(report["exchange_order_access"])
 
+
+    def test_telegram_send_retries_transient_connection_reset(self):
+        from urllib.error import URLError
+        success = io.BytesIO(json.dumps({"ok": True}).encode("utf-8"))
+        with patch("execution_watchdog.urlopen",
+                   side_effect=[URLError("connection reset"), success]) as mocked, \
+             patch("execution_watchdog.time.sleep") as sleep:
+            from execution_watchdog import telegram_send
+            telegram_send("watchdog test", "test-token", "123")
+        self.assertEqual(mocked.call_count, 2)
+        sleep.assert_called_once_with(0.5)
+
+    def test_telegram_send_stops_after_bounded_transient_retries(self):
+        from urllib.error import URLError
+        with patch("execution_watchdog.urlopen",
+                   side_effect=URLError("connection reset")) as mocked, \
+             patch("execution_watchdog.time.sleep") as sleep:
+            from execution_watchdog import telegram_send
+            with self.assertRaises(URLError):
+                telegram_send("watchdog test", "test-token", "123")
+        self.assertEqual(mocked.call_count, 3)
+        self.assertEqual(sleep.call_count, 2)
+
 if __name__ == "__main__":
     unittest.main()
