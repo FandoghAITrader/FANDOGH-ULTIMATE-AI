@@ -187,6 +187,12 @@ export class OrderbookDispatchLedger {
       await this.pollOutstanding();
       return Response.json({ ok: true });
     }
+    if (request.method === "POST" && url.pathname === "/shadow") {
+      const body = await request.json().catch(() => ({}));
+      const slot = utcSlot(Number(body.scheduledTime));
+      const record = await this.recordShadowSlot(slot);
+      return Response.json({ mode: "shadow", ...record });
+    }
     if (request.method !== "POST" || url.pathname !== "/tick") {
       return new Response("not_found", { status: 404 });
     }
@@ -215,6 +221,27 @@ export class OrderbookDispatchLedger {
   async readLedger() {
     return (await this.state.storage.get(LEDGER_KEY) || [])
       .filter((item) => item && typeof item.slot === "number");
+  }
+
+  async recordShadowSlot(slot) {
+    // Shadow observations are terminal ledger entries: they prove the timer
+    // fired without contacting GitHub or dispatching the archive workflow.
+    return this.state.storage.transaction(async (txn) => {
+      const records = (await txn.get(LEDGER_KEY) || [])
+        .filter((item) => item && typeof item.slot === "number");
+      const existing = records.find((item) => item.slot === slot);
+      if (existing) return { duplicate: true, record: existing };
+      const record = {
+        slot,
+        workflow: WORKFLOW,
+        mode: "shadow",
+        state: "shadow_observed",
+        createdAt: new Date().toISOString(),
+      };
+      records.push(record);
+      await txn.put(LEDGER_KEY, this.pruneLedger(records));
+      return { duplicate: false, record };
+    });
   }
 
   async claimSlot(slot) {
@@ -491,24 +518,41 @@ export default {
     // GitHub dispatch. It must also advance when a slot is blocked or duplicate.
     if (env.HEALTHCHECKS_WORKER_URL) await healthcheck(env, "/start", "worker");
     try {
-      const required = [
-        "GITHUB_APP_ID", "GITHUB_APP_INSTALLATION_ID", "GITHUB_APP_PRIVATE_KEY",
-        "GITHUB_REPOSITORY", "HEALTHCHECKS_WORKER_URL", "HEALTHCHECKS_RUN_URL",
-      ];
-      const missing = required.filter((key) => !String(env[key] || "").trim());
-      if (missing.length) throw new Error(`missing_required_configuration:${missing.join(",")}`);
+      const mode = String(env.DISPATCH_MODE || "shadow").trim().toLowerCase();
+      if (!String(env.HEALTHCHECKS_WORKER_URL || "").trim()) {
+        throw new Error("missing_required_configuration:HEALTHCHECKS_WORKER_URL");
+      }
       const id = env.ORDERBOOK_LEDGER.idFromName("toobit-orderbook-main-v1");
       const stub = env.ORDERBOOK_LEDGER.get(id);
-      // Reconcile completed runs before claiming the next slot; otherwise a
-      // run that completed between Cron ticks would cause a needless skipped slot.
-      const pollResponse = await stub.fetch("https://ledger/poll", { method: "POST" });
-      if (!pollResponse.ok) throw new Error(`ledger_poll_http_${pollResponse.status}`);
-      const tickResponse = await stub.fetch("https://ledger/tick", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ scheduledTime: event.scheduledTime }),
-      });
-      if (!tickResponse.ok) throw new Error(`ledger_tick_http_${tickResponse.status}`);
+      if (mode === "shadow") {
+        // Safe default: record the expected UTC slot and heartbeat only.
+        // No GitHub credentials, GitHub API calls, or archive dispatch occur.
+        const shadowResponse = await stub.fetch("https://ledger/shadow", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ scheduledTime: event.scheduledTime }),
+        });
+        if (!shadowResponse.ok) throw new Error(`ledger_shadow_http_${shadowResponse.status}`);
+      } else if (mode === "dispatch") {
+        const required = [
+          "GITHUB_APP_ID", "GITHUB_APP_INSTALLATION_ID", "GITHUB_APP_PRIVATE_KEY",
+          "GITHUB_REPOSITORY", "HEALTHCHECKS_RUN_URL",
+        ];
+        const missing = required.filter((key) => !String(env[key] || "").trim());
+        if (missing.length) throw new Error(`missing_required_configuration:${missing.join(",")}`);
+        // Reconcile completed runs before claiming the next slot; otherwise a
+        // run that completed between Cron ticks would cause a needless skipped slot.
+        const pollResponse = await stub.fetch("https://ledger/poll", { method: "POST" });
+        if (!pollResponse.ok) throw new Error(`ledger_poll_http_${pollResponse.status}`);
+        const tickResponse = await stub.fetch("https://ledger/tick", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ scheduledTime: event.scheduledTime }),
+        });
+        if (!tickResponse.ok) throw new Error(`ledger_tick_http_${tickResponse.status}`);
+      } else {
+        throw new Error(`invalid_dispatch_mode:${mode}`);
+      }
       await healthcheck(env, "", "worker");
     } catch (error) {
       if (env.HEALTHCHECKS_WORKER_URL) await healthcheck(env, "/fail", "worker");
