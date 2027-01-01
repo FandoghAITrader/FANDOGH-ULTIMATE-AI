@@ -1,0 +1,286 @@
+const API = "https://api.github.com";
+const WORKFLOW = ".github/workflows/archive-toobit-orderbook.yml";
+const FIVE_MINUTES = 5 * 60 * 1000;
+const LEDGER_KEY = "dispatch-ledger-v1";
+
+function base64url(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+}
+
+function pemToBytes(pem) {
+  const clean = pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\\s/g, "");
+  const binary = atob(clean);
+  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+}
+
+export function utcSlot(timestamp) {
+  if (!Number.isFinite(timestamp) || timestamp < 0) throw new Error("invalid_schedule_time");
+  return Math.floor(timestamp / FIVE_MINUTES) * FIVE_MINUTES;
+}
+
+export function classifyDispatchResponse(status, headers = new Headers()) {
+  if (status >= 200 && status < 300) return { kind: "accepted" };
+  const retryAfter = Number(headers.get("retry-after"));
+  const remaining = headers.get("x-ratelimit-remaining");
+  if (status === 429 || (status === 403 && remaining === "0")) {
+    return { kind: "retryable_rate_limit", retryAfterSeconds: Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter, 900) : 60 };
+  }
+  if (status === 403) return { kind: "permission_denied" };
+  if (status === 422) return { kind: "invalid_dispatch" };
+  return { kind: "ambiguous_or_failed" };
+}
+
+export function identifyWorkflow(run, expectedPath = WORKFLOW) {
+  if (!run || typeof run !== "object") return false;
+  const path = String(run.path || "").split("@", 1)[0];
+  return path === expectedPath;
+}
+
+function encodeJson(value) {
+  return new TextEncoder().encode(JSON.stringify(value));
+}
+
+async function signJwt(appId, privateKeyPem, nowSeconds = Math.floor(Date.now() / 1000)) {
+  const header = base64url(encodeJson({ alg: "RS256", typ: "JWT" }));
+  const payload = base64url(encodeJson({ iat: nowSeconds - 30, exp: nowSeconds + 8 * 60, iss: appId }));
+  const unsigned = `${header}.${payload}`;
+  const key = await crypto.subtle.importKey(
+    "pkcs8", pemToBytes(privateKeyPem),
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"],
+  );
+  const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(unsigned));
+  return `${unsigned}.${base64url(new Uint8Array(signature))}`;
+}
+
+async function githubInstallationToken(env) {
+  const jwt = await signJwt(env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY);
+  const response = await fetch(`${API}/app/installations/${env.GITHUB_APP_INSTALLATION_ID}/access_tokens`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${jwt}`,
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+      "User-Agent": "fandogh-timer",
+    },
+  });
+  if (!response.ok) throw new Error(`installation_token_http_${response.status}`);
+  const data = await response.json();
+  if (!data.token) throw new Error("installation_token_missing");
+  return data.token;
+}
+
+async function githubRequest(path, token, options = {}) {
+  return fetch(`${API}${path}`, {
+    ...options,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+      "User-Agent": "fandogh-timer",
+      ...(options.headers || {}),
+    },
+  });
+}
+
+async function healthcheck(env, suffix = "") {
+  if (!env.HEALTHCHECKS_URL) return;
+  const base = env.HEALTHCHECKS_URL.replace(/\\/$/, "");
+  const response = await fetch(`${base}${suffix}`, { method: "GET" });
+  if (!response.ok) throw new Error(`healthcheck_http_${response.status}`);
+}
+
+export class OrderbookDispatchLedger {
+  constructor(state, env) {
+    this.state = state;
+    this.env = env;
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (request.method === "GET" && url.pathname === "/health") {
+      const ledger = await this.state.storage.get(LEDGER_KEY) || [];
+      return Response.json({
+        ok: true,
+        workflow: WORKFLOW,
+        records: ledger.length,
+        latest: ledger.at(-1) || null,
+      });
+    }
+    if (request.method !== "POST" || url.pathname !== "/tick") {
+      return new Response("not_found", { status: 404 });
+    }
+    const body = await request.json().catch(() => ({}));
+    const scheduledTime = Number(body.scheduledTime);
+    const slot = utcSlot(scheduledTime);
+    return this.state.blockConcurrencyWhile(async () => this.processSlot(slot));
+  }
+
+  async readLedger() {
+    return (await this.state.storage.get(LEDGER_KEY) || []).filter((item) => item && typeof item.slot === "number");
+  }
+
+  async writeLedger(records) {
+    const cutoff = Date.now() - 3 * 24 * 60 * 60 * 1000;
+    await this.state.storage.put(LEDGER_KEY, records.filter((item) => item.slot >= cutoff).slice(-1000));
+  }
+
+  async processSlot(slot) {
+    const records = await this.readLedger();
+    const existing = records.find((item) => item.slot === slot);
+    if (existing) return Response.json({ duplicate: true, record: existing });
+
+    const record = {
+      slot,
+      workflow: WORKFLOW,
+      state: "dispatching",
+      createdAt: new Date().toISOString(),
+      dispatchAttempt: 1,
+    };
+    records.push(record);
+    await this.writeLedger(records);
+
+    try {
+      await healthcheck(this.env, "/start");
+      const token = await githubInstallationToken(this.env);
+      const path = `/repos/${this.env.GITHUB_REPOSITORY}/actions/workflows/archive-toobit-orderbook.yml/dispatches?return_run_details=true`;
+      const response = await githubRequest(path, token, {
+        method: "POST",
+        body: JSON.stringify({ ref: "main" }),
+        headers: { "Content-Type": "application/json" },
+      });
+      const classification = classifyDispatchResponse(response.status, response.headers);
+      if (classification.kind === "retryable_rate_limit") {
+        record.state = "retry_scheduled";
+        record.retryAt = Date.now() + classification.retryAfterSeconds * 1000;
+        record.error = `http_${response.status}`;
+        await this.writeLedger(records);
+        await this.state.storage.setAlarm(record.retryAt);
+        return Response.json({ accepted: false, retryScheduled: true, record });
+      }
+      if (!response.ok) {
+        record.state = classification.kind;
+        record.error = `http_${response.status}`;
+        await this.writeLedger(records);
+        await healthcheck(this.env, "/fail");
+        return Response.json({ accepted: false, record }, { status: 502 });
+      }
+      const payload = await response.json().catch(() => ({}));
+      const runId = payload.workflow_run_id || payload.run_id || payload.id;
+      if (!Number.isSafeInteger(runId) || runId <= 0) {
+        record.state = "accepted_untracked";
+        record.error = "dispatch_accepted_without_run_id";
+        await this.writeLedger(records);
+        return Response.json({ accepted: true, tracked: false, record }, { status: 202 });
+      }
+      record.runId = runId;
+      record.runUrl = payload.html_url || null;
+      record.state = "dispatched";
+      record.dispatchedAt = new Date().toISOString();
+      await this.writeLedger(records);
+      return Response.json({ accepted: true, tracked: true, record });
+    } catch (error) {
+      // Network failures are ambiguous: never retry a dispatch that may have reached GitHub.
+      record.state = "dispatch_unknown";
+      record.error = String(error).slice(0, 240);
+      await this.writeLedger(records);
+      try { await healthcheck(this.env, "/fail"); } catch {}
+      return Response.json({ accepted: false, ambiguous: true, record }, { status: 502 });
+    }
+  }
+
+  async alarm() {
+    const records = await this.readLedger();
+    const due = records.find((item) => item.state === "retry_scheduled" && item.retryAt <= Date.now());
+    if (!due) return;
+    // Explicit 429/rate-limit responses mean GitHub rejected the request, so one
+    // bounded retry is safe. Ambiguous network/5xx outcomes are never retried.
+    due.state = "retry_dispatching";
+    due.dispatchAttempt += 1;
+    await this.writeLedger(records);
+    const token = await githubInstallationToken(this.env);
+    const path = `/repos/${this.env.GITHUB_REPOSITORY}/actions/workflows/archive-toobit-orderbook.yml/dispatches?return_run_details=true`;
+    const response = await githubRequest(path, token, {
+      method: "POST",
+      body: JSON.stringify({ ref: "main" }),
+      headers: { "Content-Type": "application/json" },
+    });
+    if (!response.ok) {
+      due.state = "retry_failed";
+      due.error = `http_${response.status}`;
+      await this.writeLedger(records);
+      await healthcheck(this.env, "/fail");
+      return;
+    }
+    const payload = await response.json().catch(() => ({}));
+    const runId = payload.workflow_run_id || payload.run_id || payload.id;
+    due.state = Number.isSafeInteger(runId) ? "dispatched" : "accepted_untracked";
+    if (Number.isSafeInteger(runId)) {
+      due.runId = runId;
+      due.runUrl = payload.html_url || null;
+      due.dispatchedAt = new Date().toISOString();
+    }
+    await this.writeLedger(records);
+  }
+}
+
+async function pollOutstanding(env, ledger) {
+  const records = await ledger.readLedger();
+  const token = await githubInstallationToken(env);
+  for (const record of records) {
+    if (!record.runId || !["dispatched", "running"].includes(record.state)) continue;
+    const response = await githubRequest(
+      `/repos/${env.GITHUB_REPOSITORY}/actions/runs/${record.runId}`, token,
+    );
+    if (!response.ok) {
+      if (response.status === 404) record.state = "run_not_visible";
+      continue;
+    }
+    const run = await response.json();
+    if (!identifyWorkflow(run)) {
+      record.state = "workflow_identity_mismatch";
+      continue;
+    }
+    record.runState = run.status;
+    if (run.status === "completed") {
+      record.state = run.conclusion === "success" ? "completed_success" : "completed_failure";
+      record.conclusion = run.conclusion;
+      record.completedAt = new Date().toISOString();
+      try {
+        await healthcheck(env, run.conclusion === "success" ? "" : "/fail");
+      } catch {}
+    } else {
+      record.state = "running";
+    }
+  }
+  await ledger.writeLedger(records);
+}
+
+export default {
+  async scheduled(event, env) {
+    const id = env.ORDERBOOK_LEDGER.idFromName("toobit-orderbook-main-v1");
+    const stub = env.ORDERBOOK_LEDGER.get(id);
+    const tick = stub.fetch("https://ledger/tick", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scheduledTime: event.scheduledTime }),
+    });
+    const ledger = {
+      readLedger: async () => {
+        const response = await stub.fetch("https://ledger/health");
+        const data = await response.json();
+        return data.records ? [data.latest].filter(Boolean) : [];
+      },
+      writeLedger: async () => {},
+    };
+    await tick;
+    await pollOutstanding(env, ledger);
+  },
+
+  async fetch(request, env) {
+    if (new URL(request.url).pathname !== "/health") return new Response("not_found", { status: 404 });
+    const id = env.ORDERBOOK_LEDGER.idFromName("toobit-orderbook-main-v1");
+    return env.ORDERBOOK_LEDGER.get(id).fetch("https://ledger/health");
+  },
+};
