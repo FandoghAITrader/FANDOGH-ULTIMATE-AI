@@ -52,7 +52,7 @@ class ToobitOrderBookArchiveTests(unittest.TestCase):
                     main()
                 collect_mock.assert_called_once()
                 self.assertEqual(collect_mock.call_args.kwargs, {
-                    "sample_count": 1, "interval_seconds": 0,
+                    "sample_count": 6, "interval_seconds": 30.0,
                 })
                 report = json.loads(Path("orderbook_collection_run.json").read_text(encoding="utf-8"))
                 self.assertEqual(report["run_id"], "12345")
@@ -60,9 +60,9 @@ class ToobitOrderBookArchiveTests(unittest.TestCase):
                 self.assertEqual(report["event_name"], "schedule")
                 self.assertEqual(report["head_sha"], "abc123")
                 self.assertLessEqual(report["collector_started_at"], report["collector_finished_at"])
-                self.assertEqual(report["samples_per_market_target"], 1)
-                self.assertIsNone(report["sample_interval_seconds"])
-                self.assertEqual(report["sample_cadence"], "ONE_PER_WORKFLOW_RUN")
+                self.assertEqual(report["samples_per_market_target"], 6)
+                self.assertEqual(report["sample_interval_seconds"], 30.0)
+                self.assertEqual(report["sample_cadence"], "BOUNDED_30_SECOND_SAMPLES")
                 self.assertEqual(report["results"], [sample])
                 self.assertEqual(report["errors"], [])
                 self.assertTrue(report["read_only"])
@@ -280,6 +280,36 @@ class ToobitOrderBookArchiveTests(unittest.TestCase):
                 archive_files = list((Path(directory) / market_key / "5m").glob("*.csv"))
                 self.assertEqual(len(archive_files), 1)
                 self.assertEqual(len(archive_files[0].read_text().splitlines()), 2)
+
+    def test_collect_snapshots_samples_both_markets_at_configured_interval(self):
+        calls, sleeps = [], []
+        clock = iter(self.now + index * 30_000 for index in range(4))
+
+        def fake_fetch(session, market, symbol, now_ms):
+            calls.append((market, symbol, now_ms))
+            payload = self.payload if market == "BTC/USD" else {
+                "t": now_ms - 1_000,
+                "b": [[str(2500 - i), "1.25"] for i in range(20)],
+                "a": [[str(2502 + i), "1.50"] for i in range(20)],
+            }
+            return normalize_snapshot(
+                dict(payload, t=now_ms - 1_000), market, symbol, now_ms
+            )
+
+        with tempfile.TemporaryDirectory() as directory:
+            with patch("scripts.archive_toobit_orderbook.fetch_snapshot", side_effect=fake_fetch):
+                results, errors = collect_snapshots(
+                    session=object(), root=Path(directory), sample_count=2,
+                    interval_seconds=30, sleep_fn=sleeps.append,
+                    clock_fn=lambda: next(clock),
+                )
+        self.assertEqual(len(results), 4)
+        self.assertEqual(errors, [])
+        self.assertEqual(len(calls), 4)
+        self.assertEqual(sleeps, [30.0])
+        self.assertEqual([call[0] for call in calls], [
+            "BTC/USD", "XAU/USD", "BTC/USD", "XAU/USD",
+        ])
 
     def test_collect_snapshots_rejects_invalid_sampling_configuration(self):
         with self.assertRaisesRegex(ValueError, "sample_count"):
