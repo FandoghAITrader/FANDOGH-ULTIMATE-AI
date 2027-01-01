@@ -524,6 +524,25 @@ export class OrderbookDispatchLedger {
   }
 
   async alarm() {
+    // Durable Object alarms survive independently of Cron invocations. A retry
+    // created in dispatch mode must not dispatch after rollback to shadow mode.
+    const mode = String(this.env.DISPATCH_MODE || "shadow").trim().toLowerCase();
+    if (mode !== "dispatch") {
+      await this.state.storage.transaction(async (txn) => {
+        const records = (await txn.get(LEDGER_KEY) || [])
+          .filter((item) => item && typeof item.slot === "number");
+        const record = records.find((item) =>
+          ["retry_scheduled", "retry_dispatching"].includes(item.state)
+        );
+        if (!record) return;
+        record.state = "retry_cancelled_mode_change";
+        record.cancelledAt = new Date().toISOString();
+        record.cancellationReason = "dispatch_mode_not_dispatch";
+        await txn.put(LEDGER_KEY, this.pruneLedger(records));
+      });
+      return;
+    }
+
     // Claim the one permitted retry atomically, then release the DO before I/O.
     const due = await this.state.storage.transaction(async (txn) => {
       const records = (await txn.get(LEDGER_KEY) || [])
