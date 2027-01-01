@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classifyDispatchResponse, identifyWorkflow, utcSlot } from "../src/index.js";
+import { generateKeyPairSync } from "node:crypto";
+import { OrderbookDispatchLedger, classifyDispatchResponse, identifyWorkflow, utcSlot } from "../src/index.js";
 
 test("UTC slot is stable within a five-minute interval", () => {
   assert.equal(utcSlot(Date.parse("2027-01-01T00:04:59.999Z")), Date.parse("2027-01-01T00:00:00Z"));
@@ -37,3 +38,110 @@ test("workflow identity uses path, not display name", () => {
   assert.equal(identifyWorkflow({ name: "Toobit Perpetual Order Book Archive" }), false);
 });
 
+function fakeState() {
+  const values = new Map();
+  return {
+    storage: {
+      get: async (key) => values.get(key),
+      put: async (key, value) => values.set(key, structuredClone(value)),
+      setAlarm: async (timestamp) => values.set("alarm", timestamp),
+      getAlarm: async () => values.get("alarm") || null,
+    },
+    blockConcurrencyWhile: async (callback) => callback(),
+  };
+}
+
+function testEnv(privateKey) {
+  return {
+    GITHUB_APP_ID: "123",
+    GITHUB_APP_INSTALLATION_ID: "456",
+    GITHUB_APP_PRIVATE_KEY: privateKey,
+    GITHUB_REPOSITORY: "FandoghAITrader/FANDOGH-ULTIMATE-AI",
+    HEALTHCHECKS_URL: "https://hc.example/secret-check-id",
+  };
+}
+
+test("same UTC slot dispatches at most once and run completion is persisted", async () => {
+  const { privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    publicKeyEncoding: { type: "spki", format: "pem" },
+  });
+  const state = fakeState();
+  const env = testEnv(privateKey);
+  const calls = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init = {}) => {
+    const url = String(input);
+    calls.push({ url, init });
+    if (url.startsWith("https://hc.example/")) return new Response("ok", { status: 200 });
+    if (url.endsWith("/access_tokens")) return Response.json({ token: "installation-token" });
+    if (url.includes("/dispatches?return_run_details=true")) {
+      return Response.json({ workflow_run_id: 987, html_url: "https://github.com/example/run/987" });
+    }
+    if (url.endsWith("/actions/runs/987")) {
+      return Response.json({
+        id: 987, name: "Arbitrary display name",
+        path: ".github/workflows/archive-toobit-orderbook.yml@main",
+        status: "completed", conclusion: "success",
+      });
+    }
+    throw new Error(`unexpected_fetch:${url}`);
+  };
+  try {
+    const ledger = new OrderbookDispatchLedger(state, env);
+    const scheduledTime = Date.parse("2027-01-01T00:05:00Z");
+    const request = () => new Request("https://ledger/tick", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scheduledTime }),
+    });
+    const first = await ledger.fetch(request());
+    assert.equal(first.status, 200);
+    const second = await ledger.fetch(request());
+    assert.equal((await second.json()).duplicate, true);
+    assert.equal(calls.filter((call) => call.url.includes("/dispatches?")).length, 1);
+
+    const polled = await ledger.fetch(new Request("https://ledger/poll", { method: "POST" }));
+    assert.equal(polled.status, 200);
+    const health = await ledger.fetch(new Request("https://ledger/health"));
+    const snapshot = await health.json();
+    assert.equal(snapshot.latest.runId, 987);
+    assert.equal(snapshot.latest.state, "completed_success");
+    assert.equal(snapshot.latest.conclusion, "success");
+    assert.equal(calls.filter((call) => call.url.endsWith("/actions/runs/987")).length, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("workflow dispatch does not send undeclared inputs", async () => {
+  const { privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    publicKeyEncoding: { type: "spki", format: "pem" },
+  });
+  const state = fakeState();
+  const calls = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init = {}) => {
+    const url = String(input);
+    calls.push({ url, init });
+    if (url.startsWith("https://hc.example/")) return new Response("ok", { status: 200 });
+    if (url.endsWith("/access_tokens")) return Response.json({ token: "installation-token" });
+    if (url.includes("/dispatches?return_run_details=true")) {
+      return Response.json({ workflow_run_id: 988 });
+    }
+    throw new Error(`unexpected_fetch:${url}`);
+  };
+  try {
+    const ledger = new OrderbookDispatchLedger(state, testEnv(privateKey));
+    await ledger.fetch(new Request("https://ledger/tick", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scheduledTime: Date.parse("2027-01-01T00:10:00Z") }),
+    }));
+    const dispatch = calls.find((call) => call.url.includes("/dispatches?"));
+    assert.deepEqual(JSON.parse(dispatch.init.body), { ref: "main" });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
