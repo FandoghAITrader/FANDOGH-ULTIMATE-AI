@@ -41,6 +41,8 @@ from decision_engine import DecisionEngine
 from signal_policy import (
     MIN_SIGNAL_SCORE as SHARED_MIN_SIGNAL_SCORE,
     FOUR_HOUR_MIN_SIGNAL_SCORE,
+    ONE_HOUR_MIN_VALID_TIMEFRAMES,
+    FOUR_HOUR_MIN_VALID_TIMEFRAMES,
 )
 from telegram_bot import TelegramBot
 from opportunity_audit import OpportunityAudit
@@ -71,6 +73,8 @@ class UltimateAI:
     TIMEFRAME_ENTRY_MAP = {"4h": "1h", "1h": "15m", "15m": "15m"}
     TIMEFRAME_TRIGGER_MAP = {"4h": "15m", "1h": "5m", "15m": "5m"}
     FOUR_HOUR_MIN_SIGNAL_SCORE = FOUR_HOUR_MIN_SIGNAL_SCORE
+    ONE_HOUR_MIN_VALID_TIMEFRAMES = ONE_HOUR_MIN_VALID_TIMEFRAMES
+    FOUR_HOUR_MIN_VALID_TIMEFRAMES = FOUR_HOUR_MIN_VALID_TIMEFRAMES
 
     MAX_DATA_AGE_MINUTES = 20.0
 
@@ -1359,21 +1363,27 @@ class UltimateAI:
             0,
         )
 
+        required_directional_timeframes = (
+            self.FOUR_HOUR_MIN_VALID_TIMEFRAMES
+            if signal_timeframe == "4h"
+            else self.ONE_HOUR_MIN_VALID_TIMEFRAMES
+        )
+
         if (
             isinstance(directional_valid_timeframes, bool)
             or not isinstance(directional_valid_timeframes, int)
-            or directional_valid_timeframes < self.MIN_VALID_TIMEFRAMES
+            or directional_valid_timeframes < required_directional_timeframes
         ):
             logger.info(
                 "%s: insufficient directional timeframes | received=%s required=%s",
                 market,
                 directional_valid_timeframes,
-                self.MIN_VALID_TIMEFRAMES,
+                required_directional_timeframes,
             )
             self.record_opportunity(
                 market, proposed_direction, item, "REJECTED_TIMEFRAME_SUPPORT",
                 "Directional timeframes received=%s required=%s" % (
-                    directional_valid_timeframes, self.MIN_VALID_TIMEFRAMES,
+                    directional_valid_timeframes, required_directional_timeframes,
                 ),
                 indicators=indicators, strategy=strategy,
                 timeframe_results=mtf.get("timeframes"),
@@ -1500,6 +1510,11 @@ class UltimateAI:
             order_blocks=order_blocks,
             multi_timeframe=mtf,
             market_regime=market_regime,
+            minimum_timeframe_votes=(
+                self.FOUR_HOUR_MIN_VALID_TIMEFRAMES
+                if signal_timeframe == "4h"
+                else self.ONE_HOUR_MIN_VALID_TIMEFRAMES
+            ),
         )
 
         if not isinstance(decision, dict):
