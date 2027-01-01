@@ -859,7 +859,7 @@ test("active workflow run on page two is found before dispatch", async () => {
     if (url.endsWith("/access_tokens")) return Response.json({ token: "installation-token" });
     if (url.includes("/actions/workflows/archive-toobit-orderbook.yml/runs?")) {
       pageCount += 1;
-      if (url.includes("page=1")) {
+      if (new URL(url).searchParams.get("page") === "1") {
         const completed = Array.from({ length: 100 }, (_, index) => ({
           id: 8000 + index,
           name: "Arbitrary historical name",
@@ -873,7 +873,7 @@ test("active workflow run on page two is found before dispatch", async () => {
           },
         });
       }
-      if (url.includes("page=2")) {
+      if (new URL(url).searchParams.get("page") === "2") {
         return Response.json({ workflow_runs: [{
           id: 99999,
           name: "Unexpected workflow display name",
