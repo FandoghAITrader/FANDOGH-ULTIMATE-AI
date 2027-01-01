@@ -44,7 +44,9 @@ class EncryptedPaperStateHistoryScanTests(unittest.TestCase):
                 continue
             encrypted = self.cipher.encrypt(plaintext)
             if not legacy:
-                encrypted = ENCRYPTED_PAYLOAD_PREFIX + encrypted.hex().encode("ascii")
+                hex_bytes = encrypted.hex()
+                delimited_hex = ".".join(hex_bytes[index:index + 2] for index in range(0, len(hex_bytes), 2))
+                encrypted = ENCRYPTED_PAYLOAD_PREFIX + delimited_hex.encode("ascii")
             if invalid and name == "opportunities.json.enc":
                 encrypted = b"not-a-valid-fernet-token"
             path.write_bytes(encrypted)
