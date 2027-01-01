@@ -52,6 +52,10 @@ function fakeState() {
       put: async (key, value) => values.set(key, structuredClone(value)),
       setAlarm: async (timestamp) => values.set("alarm", timestamp),
       getAlarm: async () => values.get("alarm") || null,
+      transaction: async (callback) => callback({
+        get: async (key) => values.get(key),
+        put: async (key, value) => values.set(key, structuredClone(value)),
+      }),
     },
     blockConcurrencyWhile: async (callback) => callback(),
   };
