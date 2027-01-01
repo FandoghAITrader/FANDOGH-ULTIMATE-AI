@@ -34,7 +34,7 @@ Never commit secret values or paste them into chat.
 
 ## Health semantics
 
-The Durable Object ledger distinguishes `dispatching`, `dispatched`, `running`, `skipped_overlap`, `completed_success`, `completed_failure`, `accepted_untracked`, `dispatch_unknown`, and retry failures. A new slot is not dispatched while any prior run is unresolved, including an ambiguous dispatch with no run ID; those cases fail closed until reconciled. Only `completed_success` is a successful timer execution. A temporary GitHub run lookup 404 remains pollable and is not treated as success. Worker invocation and completed-run healthchecks use separate endpoints; an outage in the monitoring service never blocks dispatch.
+The Durable Object ledger distinguishes `dispatching`, `dispatched`, `running`, `skipped_overlap`, `completed_success`, `completed_failure`, `accepted_untracked`, `dispatch_unknown`, and retry failures. A new slot is not dispatched while any prior run is unresolved, including an ambiguous dispatch with no run ID; those cases fail closed until reconciled. Only `completed_success` is a successful timer execution. A temporary GitHub run lookup 404 remains pollable and is not treated as success. Worker invocation and completed-run healthchecks use separate endpoints. Each Cron invocation emits its own Worker start/success/failure heartbeat, even if a slot is blocked or duplicate; a completed-run heartbeat is emitted once per resolved run. An outage in the monitoring service never blocks dispatch.
 
 ## Tests
 
