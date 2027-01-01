@@ -600,7 +600,7 @@ test("active manual or push workflow runs block a new Worker dispatch", async ()
     assert.equal(snapshot.latest.state, "dispatched");
     assert.equal(snapshot.latest.runId, 7002);
     assert.equal(dispatchCount, 1);
-    assert.equal(activeLookupCount, 4); // in-progress and queued checks on first and third slots
+    assert.equal(activeLookupCount, 2); // one active-run lookup on first and third slots
   } finally {
     globalThis.fetch = originalFetch;
   }
