@@ -1363,11 +1363,14 @@ class UltimateAI:
             0,
         )
 
-        required_directional_timeframes = (
-            self.FOUR_HOUR_MIN_VALID_TIMEFRAMES
-            if signal_timeframe == "4h"
-            else self.ONE_HOUR_MIN_VALID_TIMEFRAMES
-        )
+        # Keep the legacy 15m pipeline unchanged. Only the dedicated
+        # 1h signal horizon gets the relaxed directional-context minimum.
+        if signal_timeframe == "4h":
+            required_directional_timeframes = self.FOUR_HOUR_MIN_VALID_TIMEFRAMES
+        elif signal_timeframe == "1h":
+            required_directional_timeframes = self.ONE_HOUR_MIN_VALID_TIMEFRAMES
+        else:
+            required_directional_timeframes = self.MIN_VALID_TIMEFRAMES
 
         if (
             isinstance(directional_valid_timeframes, bool)
@@ -1514,6 +1517,8 @@ class UltimateAI:
                 self.FOUR_HOUR_MIN_VALID_TIMEFRAMES
                 if signal_timeframe == "4h"
                 else self.ONE_HOUR_MIN_VALID_TIMEFRAMES
+                if signal_timeframe == "1h"
+                else self.MIN_VALID_TIMEFRAMES
             ),
         )
 
