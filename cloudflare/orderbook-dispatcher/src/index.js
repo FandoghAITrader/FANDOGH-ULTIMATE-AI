@@ -315,8 +315,6 @@ export class OrderbookDispatchLedger {
       }
       if (!response.ok) {
         const patch = { state: classification.kind, error: `http_${response.status}` };
-        const workerHealthError = await healthcheck(this.env, "/fail", "worker");
-        if (workerHealthError) patch.healthcheckError = workerHealthError;
         const runHealthError = await healthcheck(this.env, "/fail", "run");
         if (runHealthError) patch.runHealthcheckError = runHealthError;
         const updated = await this.updateRecord(slot, patch);
