@@ -15,3 +15,4 @@ new_sqlite_classes = ["OrderbookDispatchLedger"]
 
 [vars]
 GITHUB_REPOSITORY = "FandoghAITrader/FANDOGH-ULTIMATE-AI"
+DISPATCH_MODE = "shadow"
