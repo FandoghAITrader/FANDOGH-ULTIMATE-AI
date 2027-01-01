@@ -636,105 +636,6 @@ def api_request(method, path, token, payload=None):
     return json.loads(raw.decode("utf-8")) if raw else {}
 
 
-PR_SECURITY_GATE_WORKFLOW = "FANDOGH Pull Request Security Gate"
-PR_SECURITY_GATE_MAX_RECONCILIATIONS = 5
-
-
-def is_superseded_pr_security_gate_failure(repo, run, log_excerpt, token):
-    """Ignore an old PR gate failure only after that PR's current head passed the same gate."""
-    if (
-        not isinstance(run, dict)
-        or run.get("name") != PR_SECURITY_GATE_WORKFLOW
-        or run.get("status") != "completed"
-        or run.get("conclusion") not in ACTIONABLE_FAILURE_CONCLUSIONS
-        or not isinstance(log_excerpt, str)
-    ):
-        return False
-
-    pr_match = re.search(r"(?m)^\s*PR_NUMBER:\s*(\d+)\s*$", log_excerpt)
-    sha_match = re.search(r"(?m)^\s*PR_HEAD_SHA:\s*([0-9a-f]{40})\s*$", log_excerpt, re.IGNORECASE)
-    if not pr_match or not sha_match:
-        return False
-
-    pr_number = int(pr_match.group(1))
-    failed_head_sha = sha_match.group(1).lower()
-    try:
-        pull_request = api_request(
-            "GET", f"/repos/{repo}/pulls/{pr_number}", token
-        )
-        current_head_sha = (
-            pull_request.get("head", {}).get("sha")
-            if isinstance(pull_request, dict)
-            and isinstance(pull_request.get("head"), dict)
-            else None
-        )
-        if (
-            not isinstance(current_head_sha, str)
-            or not re.fullmatch(r"[0-9a-f]{40}", current_head_sha, re.IGNORECASE)
-            or current_head_sha.lower() == failed_head_sha
-        ):
-            return False
-
-        query = urlencode({
-            "check_name": PR_SECURITY_GATE_WORKFLOW,
-            "per_page": 100,
-        })
-        check_data = api_request(
-            "GET",
-            f"/repos/{repo}/commits/{current_head_sha}/check-runs?{query}",
-            token,
-        )
-        check_runs = check_data.get("check_runs", []) if isinstance(check_data, dict) else []
-        if not isinstance(check_runs, list):
-            return False
-        expected_external_id = (
-            f"fandogh-pr-security:{pr_number}:{current_head_sha}"
-        )
-        return any(
-            isinstance(check, dict)
-            and check.get("name") == PR_SECURITY_GATE_WORKFLOW
-            and isinstance(check.get("head_sha"), str)
-            and check.get("head_sha").lower() == current_head_sha.lower()
-            and check.get("external_id") == expected_external_id
-            and check.get("status") == "completed"
-            and check.get("conclusion") == "success"
-            for check in check_runs
-        )
-    except (HTTPError, URLError, OSError, ValueError, TypeError, KeyError):
-        # Reconciliation is fail-closed: unavailable evidence never suppresses a failure.
-        return False
-
-
-def reconcile_superseded_pr_security_gate_failures(repo, runs, token):
-    """Mark only PR gate failures whose newer exact PR head has a successful gate check."""
-    reconciled = []
-    attempts = 0
-    for run in runs if isinstance(runs, list) else []:
-        if attempts >= PR_SECURITY_GATE_MAX_RECONCILIATIONS:
-            break
-        if not is_actionable_workflow_failure(run) or run.get("name") != PR_SECURITY_GATE_WORKFLOW:
-            continue
-        run_id = run.get("id")
-        if not isinstance(run_id, int) or isinstance(run_id, bool) or run_id <= 0:
-            continue
-        attempts += 1
-        try:
-            jobs_data = api_request(
-                "GET", f"/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100", token
-            )
-            jobs = jobs_data.get("jobs", []) if isinstance(jobs_data, dict) else []
-            excerpt = fetch_failed_job_log_excerpt(
-                repo, jobs if isinstance(jobs, list) else [], token
-            )
-            if is_superseded_pr_security_gate_failure(repo, run, excerpt, token):
-                run["_superseded_pr_security_gate"] = True
-                reconciled.append(run_id)
-        except (HTTPError, URLError, OSError, ValueError, TypeError, KeyError):
-            # Preserve the incident whenever reconciliation evidence is incomplete.
-            continue
-    return reconciled
-
-
 def telegram_send(message, token, chat_id):
     """Send a Telegram alert with bounded retries for transient transport/API failures."""
     if not token or not chat_id:
@@ -1011,14 +912,6 @@ def main():
         "GET", f"/repos/{repo}/actions/runs?branch=main&per_page=50", token
     )
     recent_runs = _workflow_runs(recent_data)
-    superseded_security_runs = reconcile_superseded_pr_security_gate_failures(
-        repo, recent_runs, token
-    )
-    if superseded_security_runs:
-        print(
-            "FANDOGH watchdog: ignored superseded PR security-gate failures "
-            f"after exact newer-head checks passed: {superseded_security_runs}"
-        )
     risk = assess_operational_risk(recent_runs)
 
     # Include other failed workflows independently, not only the three heartbeat monitors.
@@ -1029,7 +922,6 @@ def main():
         if (run_is_recent
                 and run.get("status") == "completed"
                 and is_actionable_workflow_failure(run)
-                and not run.get("_superseded_pr_security_gate")
                 and run.get("id") not in known_run_ids
                 and run.get("head_branch", "main") == "main"):
             incidents.append({
