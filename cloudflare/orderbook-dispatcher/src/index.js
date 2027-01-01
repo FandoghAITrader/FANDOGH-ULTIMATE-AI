@@ -6,11 +6,11 @@ const LEDGER_KEY = "dispatch-ledger-v1";
 function base64url(bytes) {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+  return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
 }
 
 function pemToBytes(pem) {
-  const clean = pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\\s/g, "");
+  const clean = pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g, "");
   const binary = atob(clean);
   return Uint8Array.from(binary, (char) => char.charCodeAt(0));
 }
@@ -86,7 +86,7 @@ async function githubRequest(path, token, options = {}) {
 
 async function healthcheck(env, suffix = "") {
   if (!env.HEALTHCHECKS_URL) return;
-  const base = env.HEALTHCHECKS_URL.replace(/\\/$/, "");
+  const base = env.HEALTHCHECKS_URL.replace(/\/$/, "");
   const response = await fetch(`${base}${suffix}`, { method: "GET" });
   if (!response.ok) throw new Error(`healthcheck_http_${response.status}`);
 }
