@@ -167,7 +167,7 @@ async function findActiveWorkflowRuns(token, repository) {
     }
 
     const link = response.headers.get("link") || "";
-    const match = link.match(/<([^>]+)>\\s*;\\s*rel="next"/i);
+    const match = link.match(/<([^>]+)>\s*;\s*rel="next"/i);
     if (!match) {
       nextPath = null;
       break;
