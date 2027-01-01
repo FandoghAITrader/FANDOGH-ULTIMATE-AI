@@ -1498,21 +1498,26 @@ def _same_candle_time(left, right):
     )
 
 
-def filter_four_hour_candidates(candidates):
+def filter_best_timeframe_candidates(candidates, timeframe):
     """
-    Keep the complete 4h candidate pool for the existing global dispatcher.
-
-    Do not pre-select a single item here: register_approved_candidates applies
-    the shared quality, slot, duplicate, and WATCH ONLY fallback rules. Keeping
-    the ranked pool intact lets it move to the next valid candidate when the
-    top-ranked one cannot be registered as a PAPER position.
+    Keep the complete candidate pool for one explicitly scheduled timeframe.
+    The shared dispatcher ranks candidates and applies quality, slot, duplicate,
+    and WATCH ONLY fallback rules; never pre-select or fabricate a signal here.
     """
+    timeframe = str(timeframe or "").strip().lower()
+    if timeframe not in ("1h", "4h"):
+        raise ValueError("Best-signal timeframe must be 1h or 4h")
     return [
         candidate
         for candidate in (candidates or [])
         if isinstance(candidate, dict)
-        and str(candidate.get("timeframe") or "").strip().lower() == "4h"
+        and str(candidate.get("timeframe") or "").strip().lower() == timeframe
     ]
+
+
+def filter_four_hour_candidates(candidates):
+    """Backward-compatible 4h candidate filter."""
+    return filter_best_timeframe_candidates(candidates, "4h")
 
 
 
@@ -2498,21 +2503,26 @@ def run_cycle():
                 "marking the workflow failed instead of reporting a false green run."
             )
 
-        # The four-hour scheduled workflow asks for exactly one global winner.
-        # Only the already-approved 4h stream competes; the normal cycle remains
-        # unchanged when this explicit environment flag is absent.
+        # Scheduled hourly and four-hour workflows each select only their
+        # own timeframe. The shared dispatcher chooses the global winner.
         if os.getenv("FANDOGH_BEST_SIGNAL_ONLY", "").strip() == "1":
-            candidates = filter_four_hour_candidates(candidates)
+            best_timeframe = os.getenv(
+                "FANDOGH_BEST_SIGNAL_TIMEFRAME", "4h"
+            ).strip().lower()
+            candidates = filter_best_timeframe_candidates(
+                candidates, best_timeframe
+            )
             if not candidates:
                 logger.info(
-                    "FOUR_HOUR_BEST_SIGNAL | no 4h candidate; "
-                    "no Telegram signal will be fabricated."
+                    "BEST_TIMEFRAME_SIGNAL | timeframe=%s | no eligible candidate; "
+                    "no Telegram signal will be fabricated.",
+                    best_timeframe,
                 )
             else:
                 logger.info(
-                    "FOUR_HOUR_BEST_SIGNAL | passing %d 4h candidates to "
-                    "the global quality/slot selector with WATCH ONLY fallback.",
-                    len(candidates),
+                    "BEST_TIMEFRAME_SIGNAL | timeframe=%s | passing %d candidates "
+                    "to the global quality/slot selector with WATCH ONLY fallback.",
+                    best_timeframe, len(candidates),
                 )
 
         # Each market is independent: deliver every approved candidate.
