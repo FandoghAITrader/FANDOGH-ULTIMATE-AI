@@ -70,7 +70,7 @@ def _git(repository, *args, check=True):
         detail = _redact_git_diagnostics(result.stderr or result.stdout)
         if not detail:
             detail = "Git returned no diagnostic output."
-        safe_command = " ".join(str(part) for part in command)
+        safe_command = _redact_git_diagnostics(" ".join(str(part) for part in command))
         logger.error(
             "Git command failed (exit=%s): %s; stderr=%s",
             result.returncode,
