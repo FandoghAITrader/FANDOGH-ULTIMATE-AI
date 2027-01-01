@@ -428,3 +428,49 @@ test("scheduled handler sends a failure heartbeat when ledger processing fails",
     globalThis.fetch = originalFetch;
   }
 });
+
+test("known GitHub App authentication failure does not become an ambiguous stuck dispatch", async () => {
+  const { privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    publicKeyEncoding: { type: "spki", format: "pem" },
+  });
+  const state = fakeState();
+  let tokenAttempts = 0;
+  let dispatchCount = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url.startsWith("https://hc.example/")) return new Response("ok", { status: 200 });
+    if (url.endsWith("/access_tokens")) {
+      tokenAttempts += 1;
+      if (tokenAttempts === 1) return new Response("unauthorized", { status: 401 });
+      return Response.json({ token: "installation-token" });
+    }
+    if (url.includes("/dispatches?return_run_details=true")) {
+      dispatchCount += 1;
+      return Response.json({ workflow_run_id: 993 });
+    }
+    throw new Error(`unexpected_fetch:${url}`);
+  };
+  try {
+    const ledger = new OrderbookDispatchLedger(state, testEnv(privateKey));
+    const tick = (time) => new Request("https://ledger/tick", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scheduledTime: time }),
+    });
+    const first = await ledger.fetch(tick(Date.parse("2027-01-01T00:40:00Z")));
+    assert.equal(first.status, 502);
+    const firstSnapshot = await (await ledger.fetch(new Request("https://ledger/health"))).json();
+    assert.equal(firstSnapshot.latest.state, "preflight_failed");
+    const second = await ledger.fetch(tick(Date.parse("2027-01-01T00:45:00Z")));
+    assert.equal(second.status, 200);
+    const secondSnapshot = await (await ledger.fetch(new Request("https://ledger/health"))).json();
+    assert.equal(secondSnapshot.latest.state, "dispatched");
+    assert.equal(dispatchCount, 1);
+    assert.equal(tokenAttempts, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
