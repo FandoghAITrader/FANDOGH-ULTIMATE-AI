@@ -246,7 +246,7 @@ def main():
     try:
         session = requests.Session()
         session.headers.update({"User-Agent": "FANDOGH-ULTIMATE-AI/2.1"})
-        results, errors = collect_snapshots(session, sample_count=3, interval_seconds=60)
+        results, errors = collect_snapshots(session, sample_count=1, interval_seconds=0)
     except Exception as error:
         # Distinguish collector-wide failures (session setup, orchestration,
         # filesystem, or unexpected exceptions) from per-market fetch errors.
@@ -284,8 +284,8 @@ def main():
         )
     print(json.dumps({
         "archive": "TOOBIT_USDT_PERPETUAL_ORDER_BOOK",
-        "read_only": True, "samples_per_market_target": 3,
-        "sample_interval_seconds": 60, "snapshots_archived": len(results),
+        "read_only": True, "samples_per_market_target": 1,
+        "sample_interval_seconds": 0, "snapshots_archived": len(results),
         "feeds_failed": len(errors), "quantity_unit": QUANTITY_UNIT,
         "run_report": "orderbook_collection_run.json",
     }, sort_keys=True))
