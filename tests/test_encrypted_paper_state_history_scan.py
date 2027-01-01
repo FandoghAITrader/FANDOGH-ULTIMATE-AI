@@ -9,6 +9,9 @@ from cryptography.fernet import Fernet
 from scripts.scan_encrypted_paper_state_history import scan_history
 
 
+ENCRYPTED_PAYLOAD_PREFIX = b"FANDOGH-HEX1:"
+
+
 class EncryptedPaperStateHistoryScanTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -29,7 +32,7 @@ class EncryptedPaperStateHistoryScanTests(unittest.TestCase):
         self.cipher = Fernet(self.key.encode("ascii"))
         self.output = self.root / "decrypted"
 
-    def commit_state(self, opportunities, invalid=False):
+    def commit_state(self, opportunities, invalid=False, legacy=False):
         payloads = {
             "performance.json.enc": json.dumps([]).encode(),
             "report_state.json.enc": json.dumps({}).encode(),
@@ -40,6 +43,8 @@ class EncryptedPaperStateHistoryScanTests(unittest.TestCase):
             if name != "opportunities.json.enc" and path.exists():
                 continue
             encrypted = self.cipher.encrypt(plaintext)
+            if not legacy:
+                encrypted = ENCRYPTED_PAYLOAD_PREFIX + encrypted.hex().encode("ascii")
             if invalid and name == "opportunities.json.enc":
                 encrypted = b"not-a-valid-fernet-token"
             path.write_bytes(encrypted)
@@ -61,6 +66,17 @@ class EncryptedPaperStateHistoryScanTests(unittest.TestCase):
         decoded = [json.loads(path.read_text(encoding="utf-8")) for path in files]
         self.assertIn([{"event": "old"}], decoded)
         self.assertIn([{"event": "new"}], decoded)
+
+    def test_scans_legacy_and_hex_wrapped_ciphertext_together(self):
+        self.commit_state([{"event": "legacy"}], legacy=True)
+        self.commit_state([{"event": "hex"}])
+
+        count = scan_history(self.repo, self.output, self.key)
+
+        self.assertEqual(count, 5)
+        decoded = [json.loads(path.read_text(encoding="utf-8")) for path in self.output.iterdir()]
+        self.assertIn([{"event": "legacy"}], decoded)
+        self.assertIn([{"event": "hex"}], decoded)
 
     def test_fails_closed_when_any_historical_blob_cannot_be_decrypted(self):
         self.commit_state([{"event": "valid"}])
