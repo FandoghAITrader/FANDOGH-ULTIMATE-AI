@@ -20,12 +20,19 @@ export function utcSlot(timestamp) {
   return Math.floor(timestamp / FIVE_MINUTES) * FIVE_MINUTES;
 }
 
-export function classifyDispatchResponse(status, headers = new Headers()) {
+export function classifyDispatchResponse(status, headers = new Headers(), nowMs = Date.now()) {
   if (status >= 200 && status < 300) return { kind: "accepted" };
-  const retryAfter = Number(headers.get("retry-after"));
+  const rawRetryAfter = headers.get("retry-after");
+  const numericRetryAfter = Number(rawRetryAfter);
+  const retryDate = rawRetryAfter && !Number.isFinite(numericRetryAfter) ? Date.parse(rawRetryAfter) : NaN;
+  const retryAfter = Number.isFinite(numericRetryAfter) && numericRetryAfter > 0
+    ? numericRetryAfter
+    : Number.isFinite(retryDate) && retryDate > nowMs
+      ? Math.ceil((retryDate - nowMs) / 1000)
+      : 60;
   const remaining = headers.get("x-ratelimit-remaining");
-  if (status === 429 || (status === 403 && remaining === "0")) {
-    return { kind: "retryable_rate_limit", retryAfterSeconds: Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter, 900) : 60 };
+  if (status === 429 || (status === 403 && (remaining === "0" || Boolean(rawRetryAfter)))) {
+    return { kind: "retryable_rate_limit", retryAfterSeconds: Math.min(retryAfter, 900) };
   }
   if (status === 403) return { kind: "permission_denied" };
   if (status === 422) return { kind: "invalid_dispatch" };
@@ -238,7 +245,7 @@ export class OrderbookDispatchLedger {
     if (latest?.state === "completed_success") {
       const healthError = await healthcheck(this.env);
       if (healthError) latest.healthcheckError = healthError;
-    } else if (latest && ["completed_failure", "workflow_identity_mismatch", "permission_denied", "invalid_dispatch", "ambiguous_or_failed", "dispatch_unknown", "retry_failed"].includes(latest.state)) {
+    } else if (latest && ["completed_failure", "workflow_identity_mismatch", "permission_denied", "invalid_dispatch", "ambiguous_or_failed", "dispatch_unknown", "retry_failed", "retry_unknown"].includes(latest.state)) {
       const healthError = await healthcheck(this.env, "/fail");
       if (healthError) latest.healthcheckError = healthError;
     }
@@ -255,30 +262,37 @@ export class OrderbookDispatchLedger {
     due.state = "retry_dispatching";
     due.dispatchAttempt += 1;
     await this.writeLedger(records);
-    const token = await githubInstallationToken(this.env);
-    const path = `/repos/${this.env.GITHUB_REPOSITORY}/actions/workflows/archive-toobit-orderbook.yml/dispatches?return_run_details=true`;
-    const response = await githubRequest(path, token, {
-      method: "POST",
-      body: JSON.stringify({ ref: "main" }),
-      headers: { "Content-Type": "application/json" },
-    });
-    if (!response.ok) {
-      due.state = "retry_failed";
-      due.error = `http_${response.status}`;
-      await this.writeLedger(records);
-      const healthError = await healthcheck(this.env, "/fail");
-      if (healthError) due.healthcheckError = healthError;
-      return;
-    }
-    const payload = await response.json().catch(() => ({}));
-    const runId = payload.workflow_run_id || payload.run_id || payload.id;
-    due.state = Number.isSafeInteger(runId) ? "dispatched" : "accepted_untracked";
-    if (Number.isSafeInteger(runId)) {
-      due.runId = runId;
-      due.runUrl = payload.html_url || null;
-      due.dispatchedAt = new Date().toISOString();
+    try {
+      const token = await githubInstallationToken(this.env);
+      const path = `/repos/${this.env.GITHUB_REPOSITORY}/actions/workflows/archive-toobit-orderbook.yml/dispatches?return_run_details=true`;
+      const response = await githubRequest(path, token, {
+        method: "POST",
+        body: JSON.stringify({ ref: "main" }),
+        headers: { "Content-Type": "application/json" },
+      });
+      if (!response.ok) {
+        due.state = "retry_failed";
+        due.error = `http_${response.status}`;
+      } else {
+        const payload = await response.json().catch(() => ({}));
+        const runId = payload.workflow_run_id || payload.run_id || payload.id;
+        due.state = Number.isSafeInteger(runId) ? "dispatched" : "accepted_untracked";
+        if (Number.isSafeInteger(runId)) {
+          due.runId = runId;
+          due.runUrl = payload.html_url || null;
+          due.dispatchedAt = new Date().toISOString();
+        }
+      }
+    } catch (error) {
+      due.state = "retry_unknown";
+      due.error = String(error).slice(0, 240);
     }
     await this.writeLedger(records);
+    if (["retry_failed", "retry_unknown"].includes(due.state)) {
+      const healthError = await healthcheck(this.env, "/fail");
+      if (healthError) due.healthcheckError = healthError;
+      await this.writeLedger(records);
+    }
     });
   }
 }
