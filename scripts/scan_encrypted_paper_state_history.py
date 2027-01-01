@@ -6,6 +6,7 @@ never logs decrypted data or the encryption key.
 import argparse
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -18,6 +19,20 @@ STATE_FILES = {
     "opportunities.json.enc": list,
 }
 KEY_ENV = "PAPER_STATE_ENCRYPTION_KEY"
+ENCRYPTED_PAYLOAD_PREFIX = b"FANDOGH-HEX1:"
+
+
+def decode_encrypted_payload(payload):
+    """Decode hex-wrapped Fernet tokens while retaining legacy compatibility."""
+    if not payload.startswith(ENCRYPTED_PAYLOAD_PREFIX):
+        return payload
+    encoded = payload[len(ENCRYPTED_PAYLOAD_PREFIX):]
+    if len(encoded) % 2 or not re.fullmatch(rb"[0-9a-fA-F]+", encoded):
+        raise RuntimeError("Historical PAPER-state payload encoding is invalid.")
+    try:
+        return bytes.fromhex(encoded.decode("ascii"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise RuntimeError("Historical PAPER-state payload encoding is invalid.") from exc
 
 
 def _git(repository, *args):
@@ -73,7 +88,7 @@ def scan_history(repository, output_dir, key):
 
             encrypted = _git(repository, "cat-file", "blob", blob_sha)
             try:
-                plaintext = cipher.decrypt(encrypted)
+                plaintext = cipher.decrypt(decode_encrypted_payload(encrypted))
                 parsed = json.loads(plaintext.decode("utf-8"))
             except InvalidToken as exc:
                 raise RuntimeError(
