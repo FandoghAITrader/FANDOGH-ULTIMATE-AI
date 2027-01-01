@@ -898,7 +898,7 @@ test("active workflow run on page two is found before dispatch", async () => {
       body: JSON.stringify({ scheduledTime: Date.parse("2027-01-01T03:10:00Z") }),
     }));
     const result = await response.json();
-    assert.equal(result.blockedByExternalRun, true);
+    assert.equal(result.blockedByExternalRun, true, JSON.stringify({ result, pageCount, dispatchCount }));
     assert.equal(result.record.runId, 99999);
     assert.equal(result.record.runState, "queued");
     assert.equal(pageCount, 2);
