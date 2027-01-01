@@ -45,9 +45,9 @@ function concatBytes(...arrays) {
 }
 
 function pemToBytes(pem) {
-  const match = String(pem).match(/-----BEGIN ([A-Z ]+)-----([\\s\\S]+?)-----END \\1-----/);
+  const match = String(pem).match(/-----BEGIN ([A-Z ]+)-----([\s\S]+?)-----END \1-----/);
   if (!match) throw new Error("invalid_private_key_pem");
-  const binary = atob(match[2].replace(/\\s/g, ""));
+  const binary = atob(match[2].replace(/\s/g, ""));
   const keyBytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
   if (match[1] === "PRIVATE KEY") return keyBytes; // PKCS#8
   if (match[1] !== "RSA PRIVATE KEY") throw new Error("unsupported_private_key_pem_type");
@@ -59,8 +59,7 @@ function pemToBytes(pem) {
   );
   const version = Uint8Array.of(0x02, 0x01, 0x00);
   return der(0x30, concatBytes(version, rsaEncryptionOid, der(0x04, keyBytes)));
-}
-export function utcSlot(timestamp) {
+}export function utcSlot(timestamp) {
   if (!Number.isFinite(timestamp) || timestamp < 0) throw new Error("invalid_schedule_time");
   return Math.floor(timestamp / FIVE_MINUTES) * FIVE_MINUTES;
 }
