@@ -1,11 +1,9 @@
-name = "fandogh-orderbook-dispatcher"
+name = "fandogh-ultimate-ai"
 main = "src/index.js"
 compatibility_date = "2026-12-01"
 
-# Initial deployment is intentionally unscheduled.
-# Add HEALTHCHECKS_WORKER_URL as a Worker Secret first, then enable the
-# five-minute Cron in a separately reviewed change.
-# Keep DISPATCH_MODE=shadow until the documented observation and cutover gates pass.
+# Five-minute heartbeat schedule. Keep DISPATCH_MODE=shadow:
+# this records shadow observations only and does not dispatch GitHub workflows.
 [[durable_objects.bindings]]
 name = "ORDERBOOK_LEDGER"
 class_name = "OrderbookDispatchLedger"
@@ -19,4 +17,4 @@ GITHUB_REPOSITORY = "FandoghAITrader/FANDOGH-ULTIMATE-AI"
 DISPATCH_MODE = "shadow"
 
 [triggers]
-crons = []
+crons = ["*/5 * * * *"]
