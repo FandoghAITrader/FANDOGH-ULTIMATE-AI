@@ -236,6 +236,23 @@ def parse_time(value):
         return None
 
 
+WORKFLOW_PATHS = {
+    "Toobit Perpetual Order Book Archive": ".github/workflows/archive-toobit-orderbook.yml",
+    "Toobit Low-Timeframe Candle Archive": ".github/workflows/archive-toobit-history.yml",
+}
+
+
+def run_matches_workflow(run, workflow_name):
+    """Match archive runs by immutable workflow path; use name only for legacy payloads."""
+    if not isinstance(run, dict):
+        return False
+    expected_path = WORKFLOW_PATHS.get(workflow_name)
+    actual_path = run.get("path")
+    if expected_path and isinstance(actual_path, str) and actual_path:
+        return actual_path.split("@", 1)[0] == expected_path
+    return run.get("name") == workflow_name
+
+
 def build_checks(runs, now=None):
     """Build one freshness-aware component check per allowlisted workflow."""
     now = now or datetime.now(timezone.utc)
@@ -243,7 +260,7 @@ def build_checks(runs, now=None):
     for name, max_age in WATCHED.items():
         candidates = [
             run for run in runs
-            if run.get("name") == name
+            if run_matches_workflow(run, name)
             and run.get("head_branch") == "main"
             and run.get("event") in WORKFLOW_EVENTS.get(name, {"schedule"})
         ]
@@ -299,7 +316,7 @@ def build_collection_checks(runs, now=None):
         candidates = [
             run for run in runs
             if isinstance(run, dict)
-            and run.get("name") == workflow_name
+            and run_matches_workflow(run, workflow_name)
             and run.get("head_branch") == "main"
             and run.get("event") in COLLECTION_EVENTS
         ]
