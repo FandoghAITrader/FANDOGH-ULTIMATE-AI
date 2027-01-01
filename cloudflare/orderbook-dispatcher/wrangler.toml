@@ -2,9 +2,10 @@ name = "fandogh-orderbook-dispatcher"
 main = "src/index.js"
 compatibility_date = "2026-12-01"
 
-# Intentionally no [triggers] block in this staged PR.
-# Add the five-minute Cron only in a separate reviewed cutover after
-# the native GitHub schedule has been disabled.
+# The Worker Cron is safe to run alongside native GitHub schedule ONLY while
+# DISPATCH_MODE remains shadow (the default): shadow mode cannot call GitHub.
+# Dispatch mode requires a separate reviewed cutover that first removes the
+# native GitHub schedule; never run two dispatch-capable schedulers together.
 [[durable_objects.bindings]]
 name = "ORDERBOOK_LEDGER"
 class_name = "OrderbookDispatchLedger"
@@ -16,3 +17,6 @@ new_sqlite_classes = ["OrderbookDispatchLedger"]
 [vars]
 GITHUB_REPOSITORY = "FandoghAITrader/FANDOGH-ULTIMATE-AI"
 DISPATCH_MODE = "shadow"
+
+[triggers]
+crons = ["*/5 * * * *"]
