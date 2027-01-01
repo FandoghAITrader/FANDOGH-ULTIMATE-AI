@@ -605,3 +605,51 @@ test("active manual or push workflow runs block a new Worker dispatch", async ()
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("ambiguous 5xx on the one permitted retry remains fail-closed", async () => {
+  const { privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    publicKeyEncoding: { type: "spki", format: "pem" },
+  });
+  const state = fakeState();
+  let dispatchCount = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url.startsWith("https://hc.example/")) return new Response("ok", { status: 200 });
+    if (url.endsWith("/access_tokens")) return Response.json({ token: "installation-token" });
+    if (url.includes("/actions/workflows/archive-toobit-orderbook.yml/runs?")) return Response.json({ workflow_runs: [] });
+    if (url.includes("/dispatches?return_run_details=true")) {
+      dispatchCount += 1;
+      return dispatchCount === 1
+        ? new Response("rate limited", { status: 429, headers: { "retry-after": "1" } })
+        : new Response("upstream error", { status: 503 });
+    }
+    throw new Error(`unexpected_fetch:${url}`);
+  };
+  try {
+    const ledger = new OrderbookDispatchLedger(state, testEnv(privateKey));
+    const tick = (time) => new Request("https://ledger/tick", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scheduledTime: time }),
+    });
+    const first = await ledger.fetch(tick(Date.parse("2027-01-01T01:10:00Z")));
+    assert.equal((await first.json()).retryScheduled, true);
+    const rows = await state.storage.get("dispatch-ledger-v1");
+    rows[0].retryAt = Date.now() - 1;
+    await state.storage.put("dispatch-ledger-v1", rows);
+
+    await ledger.alarm();
+    const snapshot = await (await ledger.fetch(new Request("https://ledger/health"))).json();
+    assert.equal(snapshot.latest.state, "retry_unknown");
+    const next = await ledger.fetch(tick(Date.parse("2027-01-01T01:15:00Z")));
+    const nextResult = await next.json();
+    assert.equal(nextResult.blockedByOutstandingRun, true);
+    assert.equal(dispatchCount, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
