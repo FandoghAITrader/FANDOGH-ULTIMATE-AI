@@ -1,0 +1,17 @@
+name = "fandogh-orderbook-dispatcher"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+[[durable_objects.bindings]]
+name = "ORDERBOOK_LEDGER"
+class_name = "OrderbookDispatchLedger"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["OrderbookDispatchLedger"]
+
+[vars]
+GITHUB_REPOSITORY = "FandoghAITrader/FANDOGH-ULTIMATE-AI"
