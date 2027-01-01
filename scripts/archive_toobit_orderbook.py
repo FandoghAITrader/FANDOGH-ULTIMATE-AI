@@ -204,10 +204,10 @@ def append_snapshot(root, snapshot):
 
 
 def collect_snapshots(
-    session, root=ROOT, sample_count=3, interval_seconds=60,
+    session, root=ROOT, sample_count=1, interval_seconds=0,
     sleep_fn=time.sleep, clock_fn=None,
 ):
-    """Collect multiple fresh read-only depth snapshots per scheduled run."""
+    """Collect one fresh read-only depth snapshot per market per scheduled run."""
     if isinstance(sample_count, bool) or int(sample_count) < 1:
         raise ValueError("sample_count must be a positive integer")
     if isinstance(interval_seconds, bool) or float(interval_seconds) < 0:
@@ -270,8 +270,8 @@ def main():
             "head_sha": os.environ.get("GITHUB_SHA"),
             "collector_started_at": collector_started_at.isoformat(),
             "collector_finished_at": datetime.now(timezone.utc).isoformat(),
-            "samples_per_market_target": 3,
-            "sample_interval_seconds": 60,
+            "samples_per_market_target": 1,
+            "sample_interval_seconds": 0,
             "snapshots_archived": len(results),
             "feeds_failed": len(errors),
             "quantity_unit": QUANTITY_UNIT,
