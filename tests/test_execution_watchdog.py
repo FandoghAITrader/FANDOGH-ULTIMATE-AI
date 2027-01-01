@@ -669,6 +669,25 @@ class ExecutionWatchdogTests(unittest.TestCase):
         }]
         self.assertIsNone(evaluate_orderbook_archive_health(runs, self.now))
 
+    def test_orderbook_run_within_three_schedule_intervals_is_healthy(self):
+        runs = [{
+            "name": "Toobit Perpetual Order Book Archive", "event": "schedule",
+            "head_branch": "main", "status": "completed", "conclusion": "success",
+            "created_at": (self.now - timedelta(minutes=11)).isoformat(), "id": 405,
+        }]
+        self.assertIsNone(evaluate_orderbook_archive_health(runs, self.now))
+        self.assertFalse(should_dispatch_orderbook_recovery(runs, self.now))
+
+    def test_orderbook_run_older_than_fifteen_minutes_is_stale(self):
+        runs = [{
+            "name": "Toobit Perpetual Order Book Archive", "event": "schedule",
+            "head_branch": "main", "status": "completed", "conclusion": "success",
+            "created_at": (self.now - timedelta(minutes=16)).isoformat(), "id": 406,
+        }]
+        incident = evaluate_orderbook_archive_health(runs, self.now)
+        self.assertEqual(incident["kind"], "orderbook_stale_schedule")
+        self.assertEqual(incident["run_id"], 406)
+
     def test_stale_orderbook_archive_run_creates_incident(self):
         runs = [{
             "name": "Toobit Perpetual Order Book Archive", "event": "schedule",
