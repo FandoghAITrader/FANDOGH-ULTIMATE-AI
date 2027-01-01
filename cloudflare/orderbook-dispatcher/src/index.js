@@ -206,7 +206,9 @@ export class OrderbookDispatchLedger {
         `/repos/${this.env.GITHUB_REPOSITORY}/actions/runs/${record.runId}`, token,
       );
       if (!response.ok) {
-        if (response.status === 404) record.state = "run_not_visible";
+        // GitHub may briefly return 404 before the new run becomes visible.
+        // Keep it pollable; do not convert temporary visibility lag into success.
+        record.lastPollError = `http_${response.status}`;
         continue;
       }
       const run = await response.json();
@@ -232,6 +234,7 @@ export class OrderbookDispatchLedger {
   }
 
   async alarm() {
+    return this.state.blockConcurrencyWhile(async () => {
     const records = await this.readLedger();
     const due = records.find((item) => item.state === "retry_scheduled" && item.retryAt <= Date.now());
     if (!due) return;
@@ -263,6 +266,7 @@ export class OrderbookDispatchLedger {
       due.dispatchedAt = new Date().toISOString();
     }
     await this.writeLedger(records);
+    });
   }
 }
 
@@ -271,12 +275,14 @@ export default {
   async scheduled(event, env) {
     const id = env.ORDERBOOK_LEDGER.idFromName("toobit-orderbook-main-v1");
     const stub = env.ORDERBOOK_LEDGER.get(id);
-    await stub.fetch("https://ledger/tick", {
+    const tickResponse = await stub.fetch("https://ledger/tick", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ scheduledTime: event.scheduledTime }),
     });
-    await stub.fetch("https://ledger/poll", { method: "POST" });
+    if (!tickResponse.ok) throw new Error(`ledger_tick_http_${tickResponse.status}`);
+    const pollResponse = await stub.fetch("https://ledger/poll", { method: "POST" });
+    if (!pollResponse.ok) throw new Error(`ledger_poll_http_${pollResponse.status}`);
   },
 
   async fetch(request, env) {
