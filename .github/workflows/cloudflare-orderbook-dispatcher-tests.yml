@@ -5,12 +5,10 @@ on:
   pull_request:
     paths:
       - "cloudflare/orderbook-dispatcher/**"
-      - ".github/workflows/cloudflare-orderbook-dispatcher-tests.yml"
   push:
     branches: [main]
     paths:
       - "cloudflare/orderbook-dispatcher/**"
-      - ".github/workflows/cloudflare-orderbook-dispatcher-tests.yml"
 
 permissions:
   contents: read
