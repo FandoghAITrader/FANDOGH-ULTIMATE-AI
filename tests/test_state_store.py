@@ -347,11 +347,11 @@ class EncryptedStateRegressionTests(unittest.TestCase):
 
         self.assertFalse((encrypted_directory / ".fandogh-state-transaction.json").exists())
         self.assertEqual(
-            json.loads(self.cipher.decrypt((encrypted_directory / "performance.json.enc").read_bytes())),
+            json.loads(self.cipher.decrypt(state_store.decode_encrypted_payload((encrypted_directory / "performance.json.enc").read_bytes()))),
             [{"id": 222}],
         )
         self.assertEqual(
-            json.loads(self.cipher.decrypt((encrypted_directory / "report_state.json.enc").read_bytes())),
+            json.loads(self.cipher.decrypt(state_store.decode_encrypted_payload((encrypted_directory / "report_state.json.enc").read_bytes()))),
             {"current": True},
         )
         self.assertEqual(list(encrypted_directory.glob("*.backup")), [])
