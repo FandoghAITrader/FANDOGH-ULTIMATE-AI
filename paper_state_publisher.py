@@ -9,6 +9,7 @@ force-with-lease against the exact remote SHA observed before publishing.
 import argparse
 import logging
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -25,13 +26,62 @@ BACKUP_SHA_APPROVAL_ENV = "PAPER_STATE_HISTORY_BACKUP_SHA"
 logger = logging.getLogger("FANDOGH_PAPER_STATE_PUBLISHER")
 
 
-def _git(repository, *args, check=True):
-    return subprocess.run(
-        ["git", "-C", str(repository), *args],
-        check=check,
-        capture_output=True,
-        text=True,
+def _redact_git_diagnostics(value):
+    """Remove credentials before exposing Git's stderr in Actions logs."""
+    diagnostic = str(value or "")
+    for name in (
+        "GITHUB_TOKEN",
+        "GH_TOKEN",
+        "BOT_TOKEN",
+        "CHAT_ID",
+        "PAPER_STATE_ENCRYPTION_KEY",
+        "ACTIONS_RUNTIME_TOKEN",
+    ):
+        secret = os.environ.get(name)
+        if secret:
+            diagnostic = diagnostic.replace(secret, "[REDACTED]")
+    diagnostic = re.sub(
+        r"(?i)(authorization:\\s*bearer\\s+)[^\\s]+",
+        r"\\1[REDACTED]",
+        diagnostic,
     )
+    diagnostic = re.sub(
+        r"https://[^/\\s@]+@github\\.com",
+        "https://github.com",
+        diagnostic,
+        flags=re.IGNORECASE,
+    )
+    return diagnostic[:3000]
+
+
+def _git(repository, *args, check=True):
+    command = ["git", "-C", str(repository), *args]
+    try:
+        result = subprocess.run(
+            command,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    except OSError as exc:
+        raise RuntimeError(f"Unable to execute Git command: {exc}") from exc
+
+    if check and result.returncode:
+        detail = _redact_git_diagnostics(result.stderr or result.stdout)
+        if not detail:
+            detail = "Git returned no diagnostic output."
+        safe_command = " ".join(str(part) for part in command)
+        logger.error(
+            "Git command failed (exit=%s): %s; stderr=%s",
+            result.returncode,
+            safe_command,
+            detail,
+        )
+        raise RuntimeError(
+            f"Git command failed with exit code {result.returncode}: "
+            f"{safe_command}; {detail}"
+        )
+    return result
 
 
 def publish_encrypted_state(encrypted_dir, message, repository="."):
