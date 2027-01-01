@@ -1,0 +1,17 @@
+name = "fandogh-orderbook-dispatcher"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+# Intentionally no [triggers] block in this staged PR.
+# Add the five-minute Cron only in a separate reviewed cutover after
+# the native GitHub schedule has been disabled.
+[[durable_objects.bindings]]
+name = "ORDERBOOK_LEDGER"
+class_name = "OrderbookDispatchLedger"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["OrderbookDispatchLedger"]
+
+[vars]
+GITHUB_REPOSITORY = "FandoghAITrader/FANDOGH-ULTIMATE-AI"
