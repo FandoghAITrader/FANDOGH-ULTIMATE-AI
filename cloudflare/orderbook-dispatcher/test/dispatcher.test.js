@@ -68,15 +68,9 @@ function testEnv(privateKey) {
     GITHUB_APP_PRIVATE_KEY: privateKey,
     GITHUB_REPOSITORY: "FandoghAITrader/FANDOGH-ULTIMATE-AI",
     HEALTHCHECKS_WORKER_URL: "https://hc.example/worker-check-id",
-    GITHUB_APP_ID: "123",
-    GITHUB_APP_INSTALLATION_ID: "456",
-    GITHUB_APP_PRIVATE_KEY: "test-key-not-used",
-    GITHUB_REPOSITORY: "FandoghAITrader/FANDOGH-ULTIMATE-AI",
-    HEALTHCHECKS_RUN_URL: "https://hc.example/run-check-id",
     HEALTHCHECKS_RUN_URL: "https://hc.example/run-check-id",
   };
 }
-
 test("same UTC slot dispatches at most once and run completion is persisted", async () => {
   const { privateKey } = generateKeyPairSync("rsa", {
     modulusLength: 2048,
@@ -423,6 +417,11 @@ test("scheduled handler sends a failure heartbeat when ledger processing fails",
       }),
     },
     HEALTHCHECKS_WORKER_URL: "https://hc.example/worker-check-id",
+    GITHUB_APP_ID: "123",
+    GITHUB_APP_INSTALLATION_ID: "456",
+    GITHUB_APP_PRIVATE_KEY: "test-key-not-used",
+    GITHUB_REPOSITORY: "FandoghAITrader/FANDOGH-ULTIMATE-AI",
+    HEALTHCHECKS_RUN_URL: "https://hc.example/run-check-id",
   };
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (input) => {
