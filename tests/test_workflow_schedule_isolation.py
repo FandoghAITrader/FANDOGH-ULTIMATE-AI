@@ -10,6 +10,19 @@ class WorkflowScheduleIsolationTests(unittest.TestCase):
     def read_workflow(self, name):
         return (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
 
+    def test_best_paper_signal_workflow_runs_hourly_and_four_hourly(self):
+        workflow = self.read_workflow("four_hour_best_paper_signal.yml")
+        self.assertIn('    - cron: "17 */4 * * *"', workflow)
+        self.assertIn('    - cron: "37 * * * *"', workflow)
+        self.assertIn('group: fandogh-paper-state', workflow)
+        self.assertIn('"37 * * * *") echo "timeframe=1h"', workflow)
+        self.assertIn('"17 */4 * * *") echo "timeframe=4h"', workflow)
+        self.assertIn(
+            "FANDOGH_BEST_SIGNAL_TIMEFRAME: ${{ steps.signal-timeframe.outputs.timeframe }}",
+            workflow,
+        )
+        self.assertIn("run: python durable_notification_dispatch.py", workflow)
+
     def test_candle_archive_writer_lock_does_not_block_pr_validation(self):
         workflow = self.read_workflow("archive-toobit-history.yml")
         header = workflow.split("\njobs:\n", 1)[0]
