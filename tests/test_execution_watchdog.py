@@ -513,7 +513,7 @@ class ExecutionWatchdogTests(unittest.TestCase):
         primary_runs = [{
             "name": "FANDOGH ULTIMATE AI", "event": "schedule",
             "head_branch": "main", "status": "completed", "conclusion": "success",
-            "created_at": "2026-12-28T15:20:00Z", "id": 223,
+            "created_at": "2026-12-28T14:59:00Z", "id": 223,
         }]
         incident = evaluate_event("workflow_run", payload, primary_runs, self.now)
         self.assertEqual(incident["kind"], "stale_schedule")
