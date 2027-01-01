@@ -580,7 +580,7 @@ test("active manual or push workflow runs block a new Worker dispatch", async ()
     assert.equal(dispatchCount, 0);
     const second = await ledger.fetch(tick(Date.parse("2027-01-01T01:00:00Z")));
     const blockedByTrackedRun = await second.json();
-    assert.equal(blockedByTrackedRun.blocked, true);
+    assert.equal(blockedByTrackedRun.blockedByOutstandingRun, true);
     assert.equal(dispatchCount, 0);
     await ledger.fetch(new Request("https://ledger/poll", { method: "POST" }));
     const third = await ledger.fetch(tick(Date.parse("2027-01-01T01:05:00Z")));
