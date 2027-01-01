@@ -27,10 +27,10 @@ def decode_encrypted_payload(payload):
     if not payload.startswith(ENCRYPTED_PAYLOAD_PREFIX):
         return payload
     encoded = payload[len(ENCRYPTED_PAYLOAD_PREFIX):]
-    if len(encoded) % 2 or not re.fullmatch(rb"[0-9a-fA-F]+", encoded):
+    if not re.fullmatch(rb"[0-9a-fA-F]{2}(?:\.[0-9a-fA-F]{2})*", encoded):
         raise RuntimeError("Historical PAPER-state payload encoding is invalid.")
     try:
-        return bytes.fromhex(encoded.decode("ascii"))
+        return bytes.fromhex(encoded.replace(b".", b"").decode("ascii"))
     except (UnicodeDecodeError, ValueError) as exc:
         raise RuntimeError("Historical PAPER-state payload encoding is invalid.") from exc
 
