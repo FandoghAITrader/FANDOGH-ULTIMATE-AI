@@ -756,3 +756,45 @@ test("GitHub App token creation rejects repositories outside the hard-coded allo
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("public health endpoint returns only a sanitized cadence summary", async () => {
+  const internal = {
+    ok: true,
+    workflow: ".github/workflows/archive-toobit-orderbook.yml",
+    records: 1,
+    latest: {
+      slot: Date.parse("2027-01-01T00:30:00Z"),
+      mode: "dispatch",
+      state: "completed_success",
+      createdAt: "2027-01-01T00:30:01.000Z",
+      runId: 12345,
+      runUrl: "https://github.com/FandoghAITrader/FANDOGH-ULTIMATE-AI/actions/runs/12345",
+      error: "private-internal-diagnostic",
+      completedAt: "2027-01-01T00:31:00.000Z",
+    },
+  };
+  const env = {
+    ORDERBOOK_LEDGER: {
+      idFromName: (name) => {
+        assert.equal(name, "toobit-orderbook-main-v1");
+        return "ledger-id";
+      },
+      get: () => ({
+        fetch: async (url) => {
+          assert.equal(url, "https://ledger/health");
+          return Response.json(internal);
+        },
+      }),
+    },
+  };
+  const response = await worker.fetch(new Request("https://worker.example/health"), env);
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.latest.state, "completed_success");
+  assert.equal(body.latest.runId, undefined);
+  assert.equal(body.latest.runUrl, undefined);
+  assert.equal(body.latest.error, undefined);
+  assert.equal((await worker.fetch(new Request("https://worker.example/health", { method: "POST" }), env)).status, 404);
+});
