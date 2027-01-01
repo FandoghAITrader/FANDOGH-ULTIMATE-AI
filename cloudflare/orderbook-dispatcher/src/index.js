@@ -271,8 +271,6 @@ export class OrderbookDispatchLedger {
           retryAt,
           error: `http_${response.status}`,
         };
-        const workerHealthError = await healthcheck(this.env, "/fail", "worker");
-        if (workerHealthError) patch.healthcheckError = workerHealthError;
         const runHealthError = await healthcheck(this.env, "/fail", "run");
         if (runHealthError) patch.runHealthcheckError = runHealthError;
         const updated = await this.updateRecord(slot, patch);
@@ -301,8 +299,6 @@ export class OrderbookDispatchLedger {
             state: "accepted_untracked",
             error: "dispatch_accepted_without_run_id",
           };
-      const workerHealthError = await healthcheck(this.env, "", "worker");
-      if (workerHealthError) patch.healthcheckError = workerHealthError;
       if (!record.hadOutstandingRun) {
         const runStartError = await healthcheck(this.env, "/start", "run");
         if (runStartError) patch.runHealthcheckError = runStartError;
@@ -319,8 +315,6 @@ export class OrderbookDispatchLedger {
         state: "dispatch_unknown",
         error: String(error).slice(0, 240),
       };
-      const workerHealthError = await healthcheck(this.env, "/fail", "worker");
-      if (workerHealthError) patch.healthcheckError = workerHealthError;
       const runHealthError = await healthcheck(this.env, "/fail", "run");
       if (runHealthError) patch.runHealthcheckError = runHealthError;
       const updated = await this.updateRecord(slot, patch);
@@ -363,13 +357,16 @@ export class OrderbookDispatchLedger {
 
     const records = await this.readLedger();
     const outstanding = records.some((item) => OUTSTANDING_STATES.has(item.state));
-    const latest = records.reduce((current, item) => !current || item.slot > current.slot ? item : current, null);
-    if (!outstanding && latest?.state === "completed_success") {
-      const healthError = await healthcheck(this.env, "", "run");
-      if (healthError) await this.updateRecord(latest.slot, { runHealthcheckError: healthError });
-    } else if (latest && ["completed_failure", "workflow_identity_mismatch", "permission_denied", "invalid_dispatch", "ambiguous_or_failed", "dispatch_unknown", "retry_failed", "retry_unknown"].includes(latest.state)) {
-      const healthError = await healthcheck(this.env, "/fail", "run");
-      if (healthError) await this.updateRecord(latest.slot, { runHealthcheckError: healthError });
+    const latestRun = records
+      .filter((item) => item.runId && ["completed_success", "completed_failure"].includes(item.state))
+      .sort((a, b) => b.slot - a.slot)[0];
+    if (!outstanding && latestRun && !latestRun.runHealthcheckAt) {
+      const isSuccess = latestRun.state === "completed_success";
+      const healthError = await healthcheck(this.env, isSuccess ? "" : "/fail", "run");
+      const patch = healthError
+        ? { runHealthcheckError: healthError }
+        : { runHealthcheckAt: new Date().toISOString(), runHealthcheckError: null };
+      await this.updateRecord(latestRun.slot, patch);
     }
   }
 
@@ -409,8 +406,6 @@ export class OrderbookDispatchLedger {
               dispatchedAt: new Date().toISOString(),
             }
           : { state: "accepted_untracked", error: "retry_accepted_without_run_id" };
-        const workerHealthError = await healthcheck(this.env, "", "worker");
-        if (workerHealthError) patch.healthcheckError = workerHealthError;
         if (!due.hadOutstandingRun) {
           const runStartError = await healthcheck(this.env, "/start", "run");
           if (runStartError) patch.runHealthcheckError = runStartError;
@@ -421,8 +416,6 @@ export class OrderbookDispatchLedger {
     }
 
     if (["retry_failed", "retry_unknown"].includes(patch.state)) {
-      const workerHealthError = await healthcheck(this.env, "/fail", "worker");
-      if (workerHealthError) patch.healthcheckError = workerHealthError;
       const runHealthError = await healthcheck(this.env, "/fail", "run");
       if (runHealthError) patch.runHealthcheckError = runHealthError;
     }
@@ -432,16 +425,27 @@ export class OrderbookDispatchLedger {
 
 export default {
   async scheduled(event, env) {
-    const id = env.ORDERBOOK_LEDGER.idFromName("toobit-orderbook-main-v1");
-    const stub = env.ORDERBOOK_LEDGER.get(id);
-    const tickResponse = await stub.fetch("https://ledger/tick", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ scheduledTime: event.scheduledTime }),
-    });
-    if (!tickResponse.ok) throw new Error(`ledger_tick_http_${tickResponse.status}`);
-    const pollResponse = await stub.fetch("https://ledger/poll", { method: "POST" });
-    if (!pollResponse.ok) throw new Error(`ledger_poll_http_${pollResponse.status}`);
+    // This heartbeat represents the Cron invocation itself, not a successful
+    // GitHub dispatch. It must also advance when a slot is blocked or duplicate.
+    await healthcheck(env, "/start", "worker");
+    try {
+      const id = env.ORDERBOOK_LEDGER.idFromName("toobit-orderbook-main-v1");
+      const stub = env.ORDERBOOK_LEDGER.get(id);
+      // Reconcile completed runs before claiming the next slot; otherwise a
+      // run that completed between Cron ticks would cause a needless skipped slot.
+      const pollResponse = await stub.fetch("https://ledger/poll", { method: "POST" });
+      if (!pollResponse.ok) throw new Error(`ledger_poll_http_${pollResponse.status}`);
+      const tickResponse = await stub.fetch("https://ledger/tick", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scheduledTime: event.scheduledTime }),
+      });
+      if (!tickResponse.ok) throw new Error(`ledger_tick_http_${tickResponse.status}`);
+      await healthcheck(env, "", "worker");
+    } catch (error) {
+      await healthcheck(env, "/fail", "worker");
+      throw error;
+    }
   },
 
   async fetch(request, env) {
