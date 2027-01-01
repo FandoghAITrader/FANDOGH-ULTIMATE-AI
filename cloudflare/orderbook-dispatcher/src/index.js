@@ -356,11 +356,11 @@ export class OrderbookDispatchLedger {
         if (runStartError) await this.updateRecord(slot, { runHealthcheckError: runStartError });
         return Response.json({ accepted: false, blockedByExternalRun: true, record: updated });
       }
-      const path = `/repos/${this.env.GITHUB_REPOSITORY}/actions/workflows/archive-toobit-orderbook.yml/dispatches?return_run_details=true`;
+      const path = `/repos/${this.env.GITHUB_REPOSITORY}/actions/workflows/archive-toobit-orderbook.yml/dispatches`;
       dispatchRequestStarted = true;
       const response = await githubRequest(path, token, {
         method: "POST",
-        body: JSON.stringify({ ref: "main" }),
+        body: JSON.stringify({ ref: "main", return_run_details: true }),
         headers: { "Content-Type": "application/json" },
       });
       const classification = classifyDispatchResponse(response.status, response.headers);
@@ -584,11 +584,11 @@ export class OrderbookDispatchLedger {
         const runStartError = await healthcheck(this.env, "/start", "run");
         if (runStartError) patch.runHealthcheckError = runStartError;
       } else {
-        const path = `/repos/${this.env.GITHUB_REPOSITORY}/actions/workflows/archive-toobit-orderbook.yml/dispatches?return_run_details=true`;
+        const path = `/repos/${this.env.GITHUB_REPOSITORY}/actions/workflows/archive-toobit-orderbook.yml/dispatches`;
         retryDispatchRequestStarted = true;
         const response = await githubRequest(path, token, {
         method: "POST",
-        body: JSON.stringify({ ref: "main" }),
+        body: JSON.stringify({ ref: "main", return_run_details: true }),
         headers: { "Content-Type": "application/json" },
       });
         if (!response.ok) {
