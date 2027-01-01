@@ -69,6 +69,7 @@ function testEnv(privateKey) {
     GITHUB_REPOSITORY: "FandoghAITrader/FANDOGH-ULTIMATE-AI",
     HEALTHCHECKS_WORKER_URL: "https://hc.example/worker-check-id",
     HEALTHCHECKS_RUN_URL: "https://hc.example/run-check-id",
+    DISPATCH_MODE: "dispatch",
   };
 }
 test("same UTC slot dispatches at most once and run completion is persisted", async () => {
@@ -664,6 +665,58 @@ test("ambiguous 5xx on the one permitted retry remains fail-closed", async () =>
   }
 });
 
+
+
+test("pending rate-limit retry is cancelled when dispatcher returns to shadow mode", async () => {
+  const { privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    publicKeyEncoding: { type: "spki", format: "pem" },
+  });
+  const state = fakeState();
+  const env = testEnv(privateKey);
+  let dispatchCount = 0;
+  let tokenCount = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url.startsWith("https://hc.example/")) return new Response("ok", { status: 200 });
+    if (url.endsWith("/access_tokens")) {
+      tokenCount += 1;
+      return Response.json({ token: "installation-token" });
+    }
+    if (url.includes("/actions/workflows/archive-toobit-orderbook.yml/runs?")) {
+      return Response.json({ workflow_runs: [] });
+    }
+    if (url.includes("/dispatches?return_run_details=true")) {
+      dispatchCount += 1;
+      return new Response("rate limited", { status: 429, headers: { "retry-after": "60" } });
+    }
+    throw new Error(`unexpected_fetch:${url}`);
+  };
+  try {
+    const ledger = new OrderbookDispatchLedger(state, env);
+    const first = await ledger.fetch(new Request("https://ledger/tick", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scheduledTime: Date.parse("2027-01-01T01:12:00Z") }),
+    }));
+    assert.equal((await first.json()).retryScheduled, true);
+    assert.equal(dispatchCount, 1);
+
+    // Simulate rollback/disablement before the independently scheduled DO alarm fires.
+    env.DISPATCH_MODE = "shadow";
+    await ledger.alarm();
+
+    const snapshot = await (await ledger.fetch(new Request("https://ledger/health"))).json();
+    assert.equal(snapshot.latest.state, "retry_cancelled_mode_change");
+    assert.equal(snapshot.latest.cancellationReason, "dispatch_mode_not_dispatch");
+    assert.equal(dispatchCount, 1);
+    assert.equal(tokenCount, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
 
 test("shadow ledger records UTC slots without dispatching and deduplicates repeats", async () => {
   const state = fakeState();
