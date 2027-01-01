@@ -255,9 +255,11 @@ export class OrderbookDispatchLedger {
 
   async processSlot(record) {
     const slot = record.slot;
+    let dispatchRequestStarted = false;
     try {
       const token = await githubInstallationToken(this.env);
       const path = `/repos/${this.env.GITHUB_REPOSITORY}/actions/workflows/archive-toobit-orderbook.yml/dispatches?return_run_details=true`;
+      dispatchRequestStarted = true;
       const response = await githubRequest(path, token, {
         method: "POST",
         body: JSON.stringify({ ref: "main" }),
@@ -312,7 +314,10 @@ export class OrderbookDispatchLedger {
     } catch (error) {
       // Network failures are ambiguous: never retry a dispatch that may have reached GitHub.
       const patch = {
-        state: "dispatch_unknown",
+        // Token/JWT failures happen before the dispatch request is sent and
+        // are known failures, not ambiguous delivery. Only a failure after
+        // starting the dispatch request must fail closed as unknown.
+        state: dispatchRequestStarted ? "dispatch_unknown" : "preflight_failed",
         error: String(error).slice(0, 240),
       };
       const runHealthError = await healthcheck(this.env, "/fail", "run");
@@ -385,9 +390,11 @@ export class OrderbookDispatchLedger {
     if (!due) return;
 
     let patch;
+    let retryDispatchRequestStarted = false;
     try {
       const token = await githubInstallationToken(this.env);
       const path = `/repos/${this.env.GITHUB_REPOSITORY}/actions/workflows/archive-toobit-orderbook.yml/dispatches?return_run_details=true`;
+      retryDispatchRequestStarted = true;
       const response = await githubRequest(path, token, {
         method: "POST",
         body: JSON.stringify({ ref: "main" }),
@@ -412,10 +419,13 @@ export class OrderbookDispatchLedger {
         }
       }
     } catch (error) {
-      patch = { state: "retry_unknown", error: String(error).slice(0, 240) };
+      patch = {
+        state: retryDispatchRequestStarted ? "retry_unknown" : "retry_preflight_failed",
+        error: String(error).slice(0, 240),
+      };
     }
 
-    if (["retry_failed", "retry_unknown"].includes(patch.state)) {
+    if (["retry_failed", "retry_unknown", "retry_preflight_failed"].includes(patch.state)) {
       const runHealthError = await healthcheck(this.env, "/fail", "run");
       if (runHealthError) patch.runHealthcheckError = runHealthError;
     }
