@@ -8,6 +8,56 @@ from watchdog_supervisor import build_supervisor_report
 
 
 class SentinelIncidentEvidenceTests(unittest.TestCase):
+    def test_hourly_and_four_hour_best_signal_schedules_are_monitored_separately(self):
+        from datetime import datetime, timedelta, timezone
+
+        now = datetime(2027, 1, 1, 8, 45, tzinfo=timezone.utc)
+        runs = [
+            {
+                "name": "FANDOGH Best 1H and 4H PAPER Signals",
+                "display_title": "FANDOGH Best PAPER Signal | 37 * * * *",
+                "head_branch": "main", "event": "schedule",
+                "status": "completed", "conclusion": "success",
+                "created_at": (now - timedelta(minutes=30)).isoformat(), "id": 101,
+            },
+            {
+                "name": "FANDOGH Best 1H and 4H PAPER Signals",
+                "display_title": "FANDOGH Best PAPER Signal | 17 */4 * * *",
+                "head_branch": "main", "event": "schedule",
+                "status": "completed", "conclusion": "success",
+                "created_at": (now - timedelta(hours=4, minutes=30)).isoformat(), "id": 102,
+            },
+            {
+                "name": "FANDOGH Best 1H and 4H PAPER Signals",
+                "display_title": "FANDOGH Best PAPER Signal | ",
+                "head_branch": "main", "event": "workflow_dispatch",
+                "status": "completed", "conclusion": "success",
+                "created_at": now.isoformat(), "id": 103,
+            },
+        ]
+        checks = build_checks(runs, now)
+        hourly = next(c for c in checks if c["name"] == "FANDOGH Best PAPER Signal 1H")
+        four_hour = next(c for c in checks if c["name"] == "FANDOGH Best PAPER Signal 4H")
+        self.assertEqual(hourly["status"], "healthy")
+        self.assertIn("run_id=101", hourly["detail"])
+        self.assertEqual(four_hour["status"], "healthy")
+        self.assertIn("run_id=102", four_hour["detail"])
+
+    def test_missing_best_signal_schedule_is_unknown_not_hidden_by_manual_run(self):
+        from datetime import datetime, timezone
+
+        now = datetime(2027, 1, 1, 8, 45, tzinfo=timezone.utc)
+        checks = build_checks([{
+            "name": "FANDOGH Best 1H and 4H PAPER Signals",
+            "display_title": "FANDOGH Best PAPER Signal | ",
+            "head_branch": "main", "event": "workflow_dispatch",
+            "status": "completed", "conclusion": "success",
+            "created_at": now.isoformat(), "id": 104,
+        }], now)
+        for name in ("FANDOGH Best PAPER Signal 1H", "FANDOGH Best PAPER Signal 4H"):
+            check = next(c for c in checks if c["name"] == name)
+            self.assertEqual(check["status"], "unknown")
+
     def test_completed_failure_becomes_evidence_backed_incident(self):
         checks = [{
             "name": "FANDOGH PAPER Schedule Watchdog",
