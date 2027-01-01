@@ -180,7 +180,11 @@ def assess_operational_risk(runs, now=None):
     recent = []
     runs = runs if isinstance(runs, (list, tuple)) else []
     for run in runs:
-        if not isinstance(run, dict) or is_expected_synthetic_failure(run):
+        if (
+            not isinstance(run, dict)
+            or is_expected_synthetic_failure(run)
+            or run.get("_superseded_pr_security_gate") is True
+        ):
             continue
         try:
             stamp = datetime.fromisoformat(str(run.get("created_at")).replace("Z", "+00:00"))
