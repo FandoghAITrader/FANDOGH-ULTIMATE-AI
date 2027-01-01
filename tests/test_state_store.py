@@ -87,7 +87,7 @@ class EncryptedStateRegressionTests(unittest.TestCase):
             payload = (encrypted_directory / encrypted_name).read_bytes()
             self.assertTrue(payload.startswith(state_store.ENCRYPTED_PAYLOAD_PREFIX))
             encoded = payload[len(state_store.ENCRYPTED_PAYLOAD_PREFIX):]
-            self.assertRegex(encoded.decode("ascii"), r"^[0-9a-f]{2}(?:\\.[0-9a-f]{2})*$")
+            self.assertRegex(encoded.decode("ascii"), r"^[0-9a-f]{2}(?:\.[0-9a-f]{2})*$")
 
 
         Path("performance.json").write_text("[]", encoding="utf-8")
