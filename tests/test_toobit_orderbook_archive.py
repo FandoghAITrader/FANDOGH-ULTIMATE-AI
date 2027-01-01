@@ -52,7 +52,7 @@ class ToobitOrderBookArchiveTests(unittest.TestCase):
                     main()
                 collect_mock.assert_called_once()
                 self.assertEqual(collect_mock.call_args.kwargs, {
-                    "sample_count": 8, "interval_seconds": 30.0,
+                    "sample_count": 6, "interval_seconds": 30.0,
                 })
                 report = json.loads(Path("orderbook_collection_run.json").read_text(encoding="utf-8"))
                 self.assertEqual(report["run_id"], "12345")
@@ -60,7 +60,7 @@ class ToobitOrderBookArchiveTests(unittest.TestCase):
                 self.assertEqual(report["event_name"], "schedule")
                 self.assertEqual(report["head_sha"], "abc123")
                 self.assertLessEqual(report["collector_started_at"], report["collector_finished_at"])
-                self.assertEqual(report["samples_per_market_target"], 8)
+                self.assertEqual(report["samples_per_market_target"], 6)
                 self.assertEqual(report["sample_interval_seconds"], 30.0)
                 self.assertEqual(report["sample_cadence"], "BOUNDED_30_SECOND_SAMPLES")
                 self.assertEqual(report["results"], [sample])
