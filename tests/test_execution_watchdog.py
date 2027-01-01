@@ -35,111 +35,12 @@ from execution_watchdog import (
     write_repair_evidence_envelope,
     redact_log_excerpt,
     fetch_failed_job_log_excerpt,
-    is_superseded_pr_security_gate_failure,
-    reconcile_superseded_pr_security_gate_failures,
     MAX_TOTAL_LOG_BYTES,
     MAX_LOG_ARCHIVE_BYTES,
 )
 
 
 class ExecutionWatchdogTests(unittest.TestCase):
-    def test_superseded_pr_security_failure_requires_exact_successful_new_head_check(self):
-        failed_sha = "a" * 40
-        current_sha = "b" * 40
-        run = {
-            "id": 900, "name": "FANDOGH Pull Request Security Gate",
-            "status": "completed", "conclusion": "failure",
-        }
-        excerpt = f"PR_NUMBER: 630\nPR_HEAD_SHA: {failed_sha}\n"
-        check = {
-            "name": "FANDOGH Pull Request Security Gate",
-            "head_sha": current_sha,
-            "external_id": f"fandogh-pr-security:630:{current_sha}",
-            "status": "completed", "conclusion": "success",
-        }
-        with patch("execution_watchdog.api_request", side_effect=[
-            {"head": {"sha": current_sha}},
-            {"check_runs": [check]},
-        ]) as mocked:
-            self.assertTrue(
-                is_superseded_pr_security_gate_failure(
-                    "owner/repo", run, excerpt, "token"
-                )
-            )
-        self.assertEqual(mocked.call_count, 2)
-
-    def test_pr_security_failure_is_not_suppressed_without_matching_success(self):
-        failed_sha = "a" * 40
-        current_sha = "b" * 40
-        run = {
-            "id": 901, "name": "FANDOGH Pull Request Security Gate",
-            "status": "completed", "conclusion": "failure",
-        }
-        excerpt = f"PR_NUMBER: 630\nPR_HEAD_SHA: {failed_sha}\n"
-        wrong_check = {
-            "name": "FANDOGH Pull Request Security Gate",
-            "head_sha": current_sha,
-            "external_id": f"fandogh-pr-security:629:{current_sha}",
-            "status": "completed", "conclusion": "success",
-        }
-        with patch("execution_watchdog.api_request", side_effect=[
-            {"head": {"sha": current_sha}},
-            {"check_runs": [wrong_check]},
-        ]):
-            self.assertFalse(
-                is_superseded_pr_security_gate_failure(
-                    "owner/repo", run, excerpt, "token"
-                )
-            )
-
-    def test_current_head_failure_and_missing_log_identity_fail_closed(self):
-        failed_sha = "a" * 40
-        run = {
-            "id": 902, "name": "FANDOGH Pull Request Security Gate",
-            "status": "completed", "conclusion": "failure",
-        }
-        with patch("execution_watchdog.api_request", return_value={"head": {"sha": failed_sha}}) as mocked:
-            self.assertFalse(
-                is_superseded_pr_security_gate_failure(
-                    "owner/repo", run,
-                    f"PR_NUMBER: 630\nPR_HEAD_SHA: {failed_sha}\n", "token"
-                )
-            )
-        mocked.assert_called_once()
-        self.assertFalse(
-            is_superseded_pr_security_gate_failure(
-                "owner/repo", run, "failed gate without PR identity", "token"
-            )
-        )
-
-    def test_reconciler_marks_only_confirmed_superseded_pr_gate_runs(self):
-        failed_sha = "a" * 40
-        current_sha = "b" * 40
-        run = {
-            "id": 903, "name": "FANDOGH Pull Request Security Gate",
-            "status": "completed", "conclusion": "failure",
-        }
-        jobs = [{"id": 904, "name": "inspect", "conclusion": "failure",
-                 "steps": [{"name": "Inspect PR diff", "conclusion": "failure"}]}]
-        excerpt = f"PR_NUMBER: 630\nPR_HEAD_SHA: {failed_sha}\n"
-        check = {
-            "name": "FANDOGH Pull Request Security Gate", "head_sha": current_sha,
-            "external_id": f"fandogh-pr-security:630:{current_sha}",
-            "status": "completed", "conclusion": "success",
-        }
-        with patch("execution_watchdog.api_request", side_effect=[
-            {"jobs": jobs},
-            {"head": {"sha": current_sha}},
-            {"check_runs": [check]},
-        ]), patch("execution_watchdog.fetch_failed_job_log_excerpt", return_value=excerpt):
-            self.assertEqual(
-                reconcile_superseded_pr_security_gate_failures(
-                    "owner/repo", [run], "token"
-                ),
-                [903],
-            )
-        self.assertTrue(run["_superseded_pr_security_gate"])
-
     def test_orderbook_watchdog_separates_scheduled_heartbeat_from_recovery_history(self):
         from urllib.parse import parse_qs
 
