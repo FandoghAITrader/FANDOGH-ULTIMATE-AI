@@ -352,7 +352,7 @@ export class OrderbookDispatchLedger {
       const runHealthError = await healthcheck(this.env, "/fail", "run");
       if (runHealthError) patch.runHealthcheckError = runHealthError;
       const updated = await this.updateRecord(slot, patch);
-      return Response.json({ accepted: false, ambiguous: true, record: updated }, { status: 502 });
+      return Response.json({ accepted: false, ambiguous: dispatchRequestStarted, record: updated }, { status: 502 });
     }
   }
 
