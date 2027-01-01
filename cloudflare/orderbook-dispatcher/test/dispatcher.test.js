@@ -21,6 +21,12 @@ test("429 and rate-limit 403 are retryable with bounded delay", () => {
   const headers = new Headers({ "retry-after": "3600" });
   assert.deepEqual(classifyDispatchResponse(429, headers), { kind: "retryable_rate_limit", retryAfterSeconds: 900 });
   assert.equal(classifyDispatchResponse(403, new Headers({ "x-ratelimit-remaining": "0" })).kind, "retryable_rate_limit");
+  const now = Date.parse("2027-01-01T00:00:00Z");
+  const httpDate = new Date(now + 120000).toUTCString();
+  assert.deepEqual(
+    classifyDispatchResponse(429, new Headers({ "retry-after": httpDate }), now),
+    { kind: "retryable_rate_limit", retryAfterSeconds: 120 },
+  );
 });
 
 test("permission and workflow validation failures are not retried", () => {
@@ -141,6 +147,39 @@ test("workflow dispatch does not send undeclared inputs", async () => {
     }));
     const dispatch = calls.find((call) => call.url.includes("/dispatches?"));
     assert.deepEqual(JSON.parse(dispatch.init.body), { ref: "main" });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Healthchecks outage never prevents the GitHub workflow dispatch", async () => {
+  const { privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    publicKeyEncoding: { type: "spki", format: "pem" },
+  });
+  const state = fakeState();
+  const calls = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init = {}) => {
+    const url = String(input);
+    calls.push({ url, init });
+    if (url.startsWith("https://hc.example/")) return new Response("monitor unavailable", { status: 503 });
+    if (url.endsWith("/access_tokens")) return Response.json({ token: "installation-token" });
+    if (url.includes("/dispatches?return_run_details=true")) return Response.json({ workflow_run_id: 989 });
+    throw new Error(`unexpected_fetch:${url}`);
+  };
+  try {
+    const ledger = new OrderbookDispatchLedger(state, testEnv(privateKey));
+    const response = await ledger.fetch(new Request("https://ledger/tick", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scheduledTime: Date.parse("2027-01-01T00:15:00Z") }),
+    }));
+    assert.equal(response.status, 200);
+    const snapshot = await (await ledger.fetch(new Request("https://ledger/health"))).json();
+    assert.equal(snapshot.latest.state, "dispatched");
+    assert.match(snapshot.latest.healthcheckError, /healthcheck_http_503/);
+    assert.equal(calls.filter((call) => call.url.includes("/dispatches?")).length, 1);
   } finally {
     globalThis.fetch = originalFetch;
   }
