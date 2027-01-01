@@ -569,8 +569,28 @@ export default {
   },
 
   async fetch(request, env) {
-    if (new URL(request.url).pathname !== "/health") return new Response("not_found", { status: 404 });
+    if (request.method !== "GET" || new URL(request.url).pathname !== "/health") {
+      return new Response("not_found", { status: 404 });
+    }
     const id = env.ORDERBOOK_LEDGER.idFromName("toobit-orderbook-main-v1");
-    return env.ORDERBOOK_LEDGER.get(id).fetch("https://ledger/health");
+    const response = await env.ORDERBOOK_LEDGER.get(id).fetch("https://ledger/health");
+    if (!response.ok) return new Response("health_unavailable", { status: 503 });
+    const snapshot = await response.json();
+    const latest = snapshot.latest;
+    // The public health endpoint exposes cadence/status only, never run URLs,
+    // run IDs, API errors, or other detailed ledger fields.
+    return Response.json({
+      ok: snapshot.ok === true,
+      workflow: WORKFLOW,
+      records: Number(snapshot.records) || 0,
+      latest: latest ? {
+        slot: latest.slot,
+        mode: latest.mode || "dispatch",
+        state: latest.state,
+        createdAt: latest.createdAt || null,
+        dispatchedAt: latest.dispatchedAt || null,
+        completedAt: latest.completedAt || null,
+      } : null,
+    });
   },
 };
