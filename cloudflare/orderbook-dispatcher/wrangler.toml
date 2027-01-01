@@ -2,10 +2,10 @@ name = "fandogh-orderbook-dispatcher"
 main = "src/index.js"
 compatibility_date = "2026-12-01"
 
-# The Worker Cron is safe to run alongside native GitHub schedule ONLY while
-# DISPATCH_MODE remains shadow (the default): shadow mode cannot call GitHub.
-# Dispatch mode requires a separate reviewed cutover that first removes the
-# native GitHub schedule; never run two dispatch-capable schedulers together.
+# Initial deployment is intentionally unscheduled.
+# Add HEALTHCHECKS_WORKER_URL as a Worker Secret first, then enable the
+# five-minute Cron in a separately reviewed change.
+# Keep DISPATCH_MODE=shadow until the documented observation and cutover gates pass.
 [[durable_objects.bindings]]
 name = "ORDERBOOK_LEDGER"
 class_name = "OrderbookDispatchLedger"
@@ -19,4 +19,4 @@ GITHUB_REPOSITORY = "FandoghAITrader/FANDOGH-ULTIMATE-AI"
 DISPATCH_MODE = "shadow"
 
 [triggers]
-crons = ["*/5 * * * *"]
+crons = []
