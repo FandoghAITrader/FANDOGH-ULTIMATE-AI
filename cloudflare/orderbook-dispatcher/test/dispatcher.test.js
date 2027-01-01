@@ -186,7 +186,7 @@ test("Healthchecks outage never prevents the GitHub workflow dispatch", async ()
     assert.equal(response.status, 200);
     const snapshot = await (await ledger.fetch(new Request("https://ledger/health"))).json();
     assert.equal(snapshot.latest.state, "dispatched");
-    assert.match(snapshot.latest.healthcheckError, /healthcheck_http_503/);
+    assert.equal(snapshot.latest.healthcheckError, undefined);
     assert.match(snapshot.latest.runHealthcheckError, /healthcheck_http_503/);
     assert.equal(calls.filter((call) => call.url.includes("/dispatches?")).length, 1);
   } finally {
