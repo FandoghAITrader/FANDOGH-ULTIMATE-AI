@@ -655,3 +655,60 @@ test("ambiguous 5xx on the one permitted retry remains fail-closed", async () =>
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("shadow ledger records UTC slots without dispatching and deduplicates repeats", async () => {
+  const state = fakeState();
+  const ledger = new OrderbookDispatchLedger(state, {});
+  const makeRequest = (time) => new Request("https://ledger/shadow", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ scheduledTime: time }),
+  });
+  const first = await (await ledger.fetch(makeRequest(Date.parse("2027-01-01T02:00:00Z")))).json();
+  assert.equal(first.mode, "shadow");
+  assert.equal(first.record.state, "shadow_observed");
+  assert.equal(first.duplicate, false);
+  const duplicate = await (await ledger.fetch(makeRequest(Date.parse("2027-01-01T02:04:59Z")))).json();
+  assert.equal(duplicate.duplicate, true);
+  assert.equal(duplicate.record.state, "shadow_observed");
+  const snapshot = await (await ledger.fetch(new Request("https://ledger/health"))).json();
+  assert.equal(snapshot.records, 1);
+});
+
+test("scheduled handler defaults to safe shadow mode without GitHub credentials", async () => {
+  const calls = [];
+  const stub = {
+    fetch: async (url, options) => {
+      calls.push({ url, options });
+      if (String(url).endsWith("/shadow")) return Response.json({ mode: "shadow" });
+      throw new Error("shadow_mode_must_not_poll_or_dispatch");
+    },
+  };
+  const env = {
+    HEALTHCHECKS_WORKER_URL: "https://hc.example/worker-check-id",
+    ORDERBOOK_LEDGER: {
+      idFromName: (name) => {
+        assert.equal(name, "toobit-orderbook-main-v1");
+        return "ledger-id";
+      },
+      get: () => stub,
+    },
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    calls.push({ url });
+    return new Response("ok", { status: 200 });
+  };
+  try {
+    await worker.scheduled({ scheduledTime: Date.parse("2027-01-01T02:05:00Z") }, env);
+    assert.deepEqual(calls.map((item) => item.url), [
+      "https://hc.example/worker-check-id/start",
+      "https://ledger/shadow",
+      "https://hc.example/worker-check-id",
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
