@@ -178,6 +178,10 @@ export class OrderbookDispatchLedger {
         record.state = "retry_scheduled";
         record.retryAt = Date.now() + classification.retryAfterSeconds * 1000;
         record.error = `http_${response.status}`;
+        const workerHealthError = await healthcheck(this.env, "/fail", "worker");
+        if (workerHealthError) record.healthcheckError = workerHealthError;
+        const runHealthError = await healthcheck(this.env, "/fail", "run");
+        if (runHealthError) record.runHealthcheckError = runHealthError;
         await this.writeLedger(records);
         await this.state.storage.setAlarm(record.retryAt);
         return Response.json({ accepted: false, retryScheduled: true, record });
@@ -298,6 +302,12 @@ export class OrderbookDispatchLedger {
           due.runId = runId;
           due.runUrl = payload.html_url || null;
           due.dispatchedAt = new Date().toISOString();
+        }
+        const workerHealthError = await healthcheck(this.env, "", "worker");
+        if (workerHealthError) due.healthcheckError = workerHealthError;
+        if (!due.hadOutstandingRun) {
+          const runStartError = await healthcheck(this.env, "/start", "run");
+          if (runStartError) due.runHealthcheckError = runStartError;
         }
       }
     } catch (error) {
