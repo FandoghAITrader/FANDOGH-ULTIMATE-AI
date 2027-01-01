@@ -368,6 +368,7 @@ test("scheduled handler polls before claiming a slot and heartbeats every invoca
     },
   };
   const env = {
+    DISPATCH_MODE: "dispatch",
     ORDERBOOK_LEDGER: {
       idFromName: (name) => {
         assert.equal(name, "toobit-orderbook-main-v1");
@@ -407,6 +408,7 @@ test("scheduled handler polls before claiming a slot and heartbeats every invoca
 test("scheduled handler sends a failure heartbeat when ledger processing fails", async () => {
   const calls = [];
   const env = {
+    DISPATCH_MODE: "dispatch",
     ORDERBOOK_LEDGER: {
       idFromName: () => "ledger-id",
       get: () => ({
@@ -496,6 +498,7 @@ test("known GitHub App authentication failure does not become an ambiguous stuck
 test("scheduled handler refuses to dispatch when required monitoring secrets are missing", async () => {
   const calls = [];
   const env = {
+    DISPATCH_MODE: "dispatch",
     GITHUB_APP_ID: "123",
     GITHUB_APP_INSTALLATION_ID: "456",
     GITHUB_APP_PRIVATE_KEY: "not-used-in-this-test",
