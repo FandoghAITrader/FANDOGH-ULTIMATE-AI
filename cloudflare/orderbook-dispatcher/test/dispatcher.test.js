@@ -478,6 +478,8 @@ test("known GitHub App authentication failure does not become an ambiguous stuck
     });
     const first = await ledger.fetch(tick(Date.parse("2027-01-01T00:40:00Z")));
     assert.equal(first.status, 502);
+    const firstBody = await first.json();
+    assert.equal(firstBody.ambiguous, false);
     const firstSnapshot = await (await ledger.fetch(new Request("https://ledger/health"))).json();
     assert.equal(firstSnapshot.latest.state, "preflight_failed");
     const second = await ledger.fetch(tick(Date.parse("2027-01-01T00:45:00Z")));
