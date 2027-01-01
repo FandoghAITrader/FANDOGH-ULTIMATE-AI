@@ -843,6 +843,112 @@ test("ambiguous initial 5xx dispatch remains outstanding and blocks later slots"
 });
 
 
+test("all overlapping active workflow runs stay locked until every run completes", async () => {
+  const { privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    publicKeyEncoding: { type: "spki", format: "pem" },
+  });
+  const state = fakeState();
+  let activeLookupCount = 0;
+  let dispatchCount = 0;
+  const pollCounts = new Map();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url.startsWith("https://hc.example/")) return new Response("ok", { status: 200 });
+    if (url.endsWith("/access_tokens")) return Response.json({ token: "installation-token" });
+    if (url.includes("/actions/workflows/archive-toobit-orderbook.yml/runs?")) {
+      activeLookupCount += 1;
+      if (activeLookupCount === 1) {
+        return Response.json({ workflow_runs: [
+          {
+            id: 7101,
+            name: "Unexpected first display name",
+            path: ".github/workflows/archive-toobit-orderbook.yml@refs/heads/main",
+            head_branch: "main",
+            event: "push",
+            status: "in_progress",
+            html_url: "https://github.com/example/run/7101",
+          },
+          {
+            id: 7102,
+            name: "Unexpected second display name",
+            path: ".github/workflows/archive-toobit-orderbook.yml@refs/heads/main",
+            head_branch: "main",
+            event: "workflow_dispatch",
+            status: "queued",
+            html_url: "https://github.com/example/run/7102",
+          },
+        ] });
+      }
+      return Response.json({ workflow_runs: [] });
+    }
+    const match = url.match(/\/actions\/runs\/(7101|7102)$/);
+    if (match) {
+      const id = Number(match[1]);
+      const count = (pollCounts.get(id) || 0) + 1;
+      pollCounts.set(id, count);
+      const completed = id === 7101 || count >= 2;
+      return Response.json({
+        id,
+        path: ".github/workflows/archive-toobit-orderbook.yml@refs/heads/main",
+        status: completed ? "completed" : "in_progress",
+        conclusion: completed ? (id === 7101 ? "success" : "failure") : null,
+        html_url: `https://github.com/example/run/${id}`,
+      });
+    }
+    if (url.includes("/dispatches?return_run_details=true")) {
+      dispatchCount += 1;
+      return Response.json({ workflow_run_id: 7103 });
+    }
+    throw new Error(`unexpected_fetch:${url}`);
+  };
+  try {
+    const ledger = new OrderbookDispatchLedger(state, testEnv(privateKey));
+    const tick = (time) => new Request("https://ledger/tick", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scheduledTime: time }),
+    });
+    const first = await ledger.fetch(tick(Date.parse("2027-01-01T04:00:00Z")));
+    const firstResult = await first.json();
+    assert.equal(firstResult.blockedByExternalRun, true);
+    assert.deepEqual(firstResult.record.externalRunIds, [7101, 7102]);
+    assert.deepEqual(firstResult.record.trackedRuns.map((run) => run.id), [7101, 7102]);
+    assert.equal(dispatchCount, 0);
+
+    await ledger.fetch(new Request("https://ledger/poll", { method: "POST" }));
+    let snapshot = await (await ledger.fetch(new Request("https://ledger/health"))).json();
+    assert.equal(snapshot.latest.state, "running");
+    assert.equal(snapshot.latest.trackedRuns.find((run) => run.id === 7101).status, "completed");
+    assert.equal(snapshot.latest.trackedRuns.find((run) => run.id === 7102).status, "in_progress");
+
+    const blocked = await ledger.fetch(tick(Date.parse("2027-01-01T04:05:00Z")));
+    assert.equal((await blocked.json()).blockedByOutstandingRun, true);
+    assert.equal(dispatchCount, 0);
+
+    await ledger.fetch(new Request("https://ledger/poll", { method: "POST" }));
+    snapshot = await (await ledger.fetch(new Request("https://ledger/health"))).json();
+    assert.equal(snapshot.latest.state, "completed_failure");
+    assert.equal(snapshot.latest.conclusion, "failure");
+    assert.equal(snapshot.latest.trackedRuns.every((run) => run.status === "completed"), true);
+
+    const next = await ledger.fetch(tick(Date.parse("2027-01-01T04:10:00Z")));
+    assert.equal(next.status, 200);
+    snapshot = await (await ledger.fetch(new Request("https://ledger/health"))).json();
+    assert.equal(snapshot.latest.state, "dispatched");
+    assert.equal(snapshot.latest.runId, 7103);
+    assert.equal(dispatchCount, 1);
+    assert.equal(activeLookupCount, 2);
+    assert.equal(pollCounts.get(7101), 2);
+    assert.equal(pollCounts.get(7102), 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+
 test("active workflow run on page two is found before dispatch", async () => {
   const { privateKey } = generateKeyPairSync("rsa", {
     modulusLength: 2048,
