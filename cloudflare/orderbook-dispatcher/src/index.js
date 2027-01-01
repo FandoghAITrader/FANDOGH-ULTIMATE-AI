@@ -137,6 +137,23 @@ async function githubRequest(path, token, options = {}) {
   });
 }
 
+async function findActiveWorkflowRuns(token, repository) {
+  const base = `/repos/${repository}/actions/workflows/archive-toobit-orderbook.yml/runs?branch=main&per_page=100`;
+  const active = [];
+  for (const status of ["in_progress", "queued"]) {
+    const response = await githubRequest(`${base}&status=${status}`, token);
+    if (!response.ok) throw new Error(`active_run_lookup_http_${response.status}`);
+    const payload = await response.json();
+    if (!Array.isArray(payload.workflow_runs)) throw new Error("active_run_lookup_invalid_payload");
+    active.push(...payload.workflow_runs.filter((run) =>
+      identifyWorkflow(run)
+      && run.head_branch === "main"
+      && ["queued", "in_progress"].includes(run.status)
+    ));
+  }
+  return active;
+}
+
 async function healthcheck(env, suffix = "", kind = "worker") {
   const configuredUrl = kind === "run" ? env.HEALTHCHECKS_RUN_URL : env.HEALTHCHECKS_WORKER_URL;
   if (!configuredUrl) return null;
@@ -258,6 +275,16 @@ export class OrderbookDispatchLedger {
     let dispatchRequestStarted = false;
     try {
       const token = await githubInstallationToken(this.env);
+      const activeRuns = await findActiveWorkflowRuns(token, this.env.GITHUB_REPOSITORY);
+      if (activeRuns.length) {
+        const updated = await this.updateRecord(slot, {
+          state: "skipped_external_overlap",
+          externalRunIds: activeRuns.map((run) => run.id).filter(Number.isSafeInteger),
+          externalRunUrls: activeRuns.map((run) => run.html_url).filter((value) => typeof value === "string"),
+          externalOverlapCheckedAt: new Date().toISOString(),
+        });
+        return Response.json({ accepted: false, blockedByExternalRun: true, record: updated });
+      }
       const path = `/repos/${this.env.GITHUB_REPOSITORY}/actions/workflows/archive-toobit-orderbook.yml/dispatches?return_run_details=true`;
       dispatchRequestStarted = true;
       const response = await githubRequest(path, token, {
@@ -393,29 +420,39 @@ export class OrderbookDispatchLedger {
     let retryDispatchRequestStarted = false;
     try {
       const token = await githubInstallationToken(this.env);
-      const path = `/repos/${this.env.GITHUB_REPOSITORY}/actions/workflows/archive-toobit-orderbook.yml/dispatches?return_run_details=true`;
-      retryDispatchRequestStarted = true;
-      const response = await githubRequest(path, token, {
+      const activeRuns = await findActiveWorkflowRuns(token, this.env.GITHUB_REPOSITORY);
+      if (activeRuns.length) {
+        patch = {
+          state: "retry_external_overlap",
+          externalRunIds: activeRuns.map((run) => run.id).filter(Number.isSafeInteger),
+          externalRunUrls: activeRuns.map((run) => run.html_url).filter((value) => typeof value === "string"),
+          externalOverlapCheckedAt: new Date().toISOString(),
+        };
+      } else {
+        const path = `/repos/${this.env.GITHUB_REPOSITORY}/actions/workflows/archive-toobit-orderbook.yml/dispatches?return_run_details=true`;
+        retryDispatchRequestStarted = true;
+        const response = await githubRequest(path, token, {
         method: "POST",
         body: JSON.stringify({ ref: "main" }),
         headers: { "Content-Type": "application/json" },
       });
-      if (!response.ok) {
-        patch = { state: "retry_failed", error: `http_${response.status}` };
-      } else {
-        const payload = await response.json().catch(() => ({}));
-        const runId = payload.workflow_run_id || payload.run_id || payload.id;
-        patch = Number.isSafeInteger(runId) && runId > 0
-          ? {
-              state: "dispatched",
-              runId,
-              runUrl: payload.html_url || null,
-              dispatchedAt: new Date().toISOString(),
-            }
-          : { state: "accepted_untracked", error: "retry_accepted_without_run_id" };
-        if (!due.hadOutstandingRun) {
-          const runStartError = await healthcheck(this.env, "/start", "run");
-          if (runStartError) patch.runHealthcheckError = runStartError;
+        if (!response.ok) {
+          patch = { state: "retry_failed", error: `http_${response.status}` };
+        } else {
+          const payload = await response.json().catch(() => ({}));
+          const runId = payload.workflow_run_id || payload.run_id || payload.id;
+          patch = Number.isSafeInteger(runId) && runId > 0
+            ? {
+                state: "dispatched",
+                runId,
+                runUrl: payload.html_url || null,
+                dispatchedAt: new Date().toISOString(),
+              }
+            : { state: "accepted_untracked", error: "retry_accepted_without_run_id" };
+          if (!due.hadOutstandingRun) {
+            const runStartError = await healthcheck(this.env, "/start", "run");
+            if (runStartError) patch.runHealthcheckError = runStartError;
+          }
         }
       }
     } catch (error) {
