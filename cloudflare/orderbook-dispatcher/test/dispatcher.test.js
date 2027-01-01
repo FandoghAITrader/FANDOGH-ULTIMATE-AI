@@ -88,7 +88,7 @@ test("same UTC slot dispatches at most once and run completion is persisted", as
     if (url.startsWith("https://hc.example/")) return new Response("ok", { status: 200 });
     if (url.endsWith("/access_tokens")) return Response.json({ token: "installation-token" });
     if (url.includes("/actions/workflows/archive-toobit-orderbook.yml/runs?")) return Response.json({ workflow_runs: [] });
-    if (url.includes("/dispatches?return_run_details=true")) {
+    if (url.includes("/dispatches")) {
       return Response.json({ workflow_run_id: 987, html_url: "https://github.com/example/run/987" });
     }
     if (url.endsWith("/actions/runs/987")) {
@@ -129,7 +129,7 @@ test("same UTC slot dispatches at most once and run completion is persisted", as
   }
 });
 
-test("workflow dispatch does not send undeclared inputs", async () => {
+test("workflow dispatch requests run details in the JSON body without undeclared workflow inputs", async () => {
   const { privateKey } = generateKeyPairSync("rsa", {
     modulusLength: 2048,
     privateKeyEncoding: { type: "pkcs8", format: "pem" },
@@ -144,7 +144,7 @@ test("workflow dispatch does not send undeclared inputs", async () => {
     if (url.startsWith("https://hc.example/")) return new Response("ok", { status: 200 });
     if (url.endsWith("/access_tokens")) return Response.json({ token: "installation-token" });
     if (url.includes("/actions/workflows/archive-toobit-orderbook.yml/runs?")) return Response.json({ workflow_runs: [] });
-    if (url.includes("/dispatches?return_run_details=true")) {
+    if (url.includes("/dispatches")) {
       return Response.json({ workflow_run_id: 988 });
     }
     throw new Error(`unexpected_fetch:${url}`);
@@ -155,8 +155,9 @@ test("workflow dispatch does not send undeclared inputs", async () => {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ scheduledTime: Date.parse("2027-01-01T00:10:00Z") }),
     }));
-    const dispatch = calls.find((call) => call.url.includes("/dispatches?"));
-    assert.deepEqual(JSON.parse(dispatch.init.body), { ref: "main" });
+    const dispatch = calls.find((call) => call.url.includes("/dispatches"));
+    assert.equal(new URL(dispatch.url).searchParams.has("return_run_details"), false);
+    assert.deepEqual(JSON.parse(dispatch.init.body), { ref: "main", return_run_details: true });
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -177,7 +178,7 @@ test("Healthchecks outage never prevents the GitHub workflow dispatch", async ()
     if (url.startsWith("https://hc.example/")) return new Response("monitor unavailable", { status: 503 });
     if (url.endsWith("/access_tokens")) return Response.json({ token: "installation-token" });
     if (url.includes("/actions/workflows/archive-toobit-orderbook.yml/runs?")) return Response.json({ workflow_runs: [] });
-    if (url.includes("/dispatches?return_run_details=true")) return Response.json({ workflow_run_id: 989 });
+    if (url.includes("/dispatches")) return Response.json({ workflow_run_id: 989 });
     throw new Error(`unexpected_fetch:${url}`);
   };
   try {
@@ -213,7 +214,7 @@ test("an explicit 429 is retried once by the Durable Object alarm", async () => 
     if (url.startsWith("https://hc.example/")) return new Response("ok", { status: 200 });
     if (url.endsWith("/access_tokens")) return Response.json({ token: "installation-token" });
     if (url.includes("/actions/workflows/archive-toobit-orderbook.yml/runs?")) return Response.json({ workflow_runs: [] });
-    if (url.includes("/dispatches?return_run_details=true")) {
+    if (url.includes("/dispatches")) {
       dispatchCount += 1;
       if (dispatchCount === 1) return new Response("rate limited", { status: 429, headers: { "Retry-After": "1" } });
       return Response.json({ workflow_run_id: 990 });
@@ -263,7 +264,7 @@ test("a new slot is blocked while a previous run is unresolved", async () => {
     if (url.startsWith("https://hc.example/")) return new Response("ok", { status: 200 });
     if (url.endsWith("/access_tokens")) return Response.json({ token: "installation-token" });
     if (url.includes("/actions/workflows/archive-toobit-orderbook.yml/runs?")) return Response.json({ workflow_runs: [] });
-    if (url.includes("/dispatches?return_run_details=true")) {
+    if (url.includes("/dispatches")) {
       dispatchCount += 1;
       return Response.json({ workflow_run_id: 991 });
     }
@@ -310,7 +311,7 @@ test("GitHub App PKCS1 RSA private keys can sign installation JWTs", async () =>
       return Response.json({ token: "installation-token" });
     }
     if (url.includes("/actions/workflows/archive-toobit-orderbook.yml/runs?")) return Response.json({ workflow_runs: [] });
-    if (url.includes("/dispatches?return_run_details=true")) return Response.json({ workflow_run_id: 992 });
+    if (url.includes("/dispatches")) return Response.json({ workflow_run_id: 992 });
     throw new Error(`unexpected_fetch:${url}`);
   };
   try {
@@ -471,7 +472,7 @@ test("known GitHub App authentication failure does not become an ambiguous stuck
       return Response.json({ token: "installation-token" });
     }
     if (url.includes("/actions/workflows/archive-toobit-orderbook.yml/runs?")) return Response.json({ workflow_runs: [] });
-    if (url.includes("/dispatches?return_run_details=true")) {
+    if (url.includes("/dispatches")) {
       dispatchCount += 1;
       return Response.json({ workflow_run_id: 993 });
     }
@@ -580,7 +581,7 @@ test("active manual or push workflow runs block a new Worker dispatch", async ()
         conclusion: "success",
       });
     }
-    if (url.includes("/dispatches?return_run_details=true")) {
+    if (url.includes("/dispatches")) {
       dispatchCount += 1;
       return Response.json({ workflow_run_id: 7002 });
     }
@@ -632,7 +633,7 @@ test("ambiguous 5xx on the one permitted retry remains fail-closed", async () =>
     if (url.startsWith("https://hc.example/")) return new Response("ok", { status: 200 });
     if (url.endsWith("/access_tokens")) return Response.json({ token: "installation-token" });
     if (url.includes("/actions/workflows/archive-toobit-orderbook.yml/runs?")) return Response.json({ workflow_runs: [] });
-    if (url.includes("/dispatches?return_run_details=true")) {
+    if (url.includes("/dispatches")) {
       dispatchCount += 1;
       return dispatchCount === 1
         ? new Response("rate limited", { status: 429, headers: { "retry-after": "1" } })
@@ -688,7 +689,7 @@ test("pending rate-limit retry is cancelled when dispatcher returns to shadow mo
     if (url.includes("/actions/workflows/archive-toobit-orderbook.yml/runs?")) {
       return Response.json({ workflow_runs: [] });
     }
-    if (url.includes("/dispatches?return_run_details=true")) {
+    if (url.includes("/dispatches")) {
       dispatchCount += 1;
       return new Response("rate limited", { status: 429, headers: { "retry-after": "60" } });
     }
@@ -868,7 +869,7 @@ test("ambiguous initial 5xx dispatch remains outstanding and blocks later slots"
     if (url.startsWith("https://hc.example/")) return new Response("ok", { status: 200 });
     if (url.endsWith("/access_tokens")) return Response.json({ token: "installation-token" });
     if (url.includes("/actions/workflows/archive-toobit-orderbook.yml/runs?")) return Response.json({ workflow_runs: [] });
-    if (url.includes("/dispatches?return_run_details=true")) {
+    if (url.includes("/dispatches")) {
       dispatchCount += 1;
       return new Response("gateway timeout", { status: 503 });
     }
@@ -951,7 +952,7 @@ test("all overlapping active workflow runs stay locked until every run completes
         html_url: `https://github.com/example/run/${id}`,
       });
     }
-    if (url.includes("/dispatches?return_run_details=true")) {
+    if (url.includes("/dispatches")) {
       dispatchCount += 1;
       return Response.json({ workflow_run_id: 7103 });
     }
@@ -1056,7 +1057,7 @@ test("active workflow run on page two is found before dispatch", async () => {
         }] });
       }
     }
-    if (url.includes("/dispatches?return_run_details=true")) {
+    if (url.includes("/dispatches")) {
       dispatchCount += 1;
       return Response.json({ workflow_run_id: 100000 });
     }
@@ -1097,7 +1098,7 @@ test("active-run pagination failure fails closed without dispatch", async () => 
     if (url.includes("/actions/workflows/archive-toobit-orderbook.yml/runs?")) {
       return new Response("GitHub unavailable", { status: 503 });
     }
-    if (url.includes("/dispatches?return_run_details=true")) {
+    if (url.includes("/dispatches")) {
       dispatchCount += 1;
       return Response.json({ workflow_run_id: 100001 });
     }
