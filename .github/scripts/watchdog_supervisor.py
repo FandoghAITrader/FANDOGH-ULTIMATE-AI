@@ -17,10 +17,7 @@ SAFE_ARCHIVE_WORKFLOWS = {
     "Toobit Low-Timeframe Candle Archive",
     "Toobit Perpetual Order Book Archive",
 }
-PROTECTED_WORKFLOWS = {
-    "FANDOGH ULTIMATE AI",
-    "FANDOGH Best 1H and 4H PAPER Signals",
-}
+PROTECTED_WORKFLOWS = {"FANDOGH ULTIMATE AI"}
 FORBIDDEN_ACTIONS = {
     "place_order", "cancel_order", "modify_order", "enable_live_trading",
     "ingest_spot_data", "release_quarantined_risk", "reopen_quarantined_trade",
