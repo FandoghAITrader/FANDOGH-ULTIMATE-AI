@@ -555,6 +555,37 @@ class ExecutionWatchdogTests(unittest.TestCase):
         self.assertIn("Read-only", body)
         self.assertIn("does not dispatch", body)
 
+    def test_schedule_alerts_do_not_fire_at_exact_grace_boundaries(self):
+        cases = (
+            (
+                "FANDOGH ULTIMATE AI",
+                45,
+                lambda run: evaluate_event("schedule", {}, [run], self.now),
+            ),
+            (
+                "Toobit Low-Timeframe Candle Archive",
+                60,
+                lambda run: evaluate_archive_health([run], self.now),
+            ),
+            (
+                "Toobit Perpetual Order Book Archive",
+                25,
+                lambda run: evaluate_orderbook_archive_health([run], self.now),
+            ),
+        )
+        for workflow_name, grace_minutes, evaluate in cases:
+            with self.subTest(workflow=workflow_name):
+                run = {
+                    "name": workflow_name,
+                    "event": "schedule",
+                    "head_branch": "main",
+                    "status": "completed",
+                    "conclusion": "success",
+                    "created_at": (self.now - timedelta(minutes=grace_minutes)).isoformat(),
+                    "id": 900 + grace_minutes,
+                }
+                self.assertIsNone(evaluate(run))
+
     def test_recent_scheduled_archive_run_is_healthy(self):
         runs = [{"name": "Toobit Low-Timeframe Candle Archive", "event": "schedule", "head_branch": "main", "status": "completed", "conclusion": "success", "created_at": (self.now - timedelta(minutes=20)).isoformat(), "id": 301}]
         self.assertIsNone(evaluate_archive_health(runs, self.now))
