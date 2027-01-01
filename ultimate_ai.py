@@ -2677,7 +2677,11 @@ class UltimateAI:
             if instrument_context is not None:
                 exit_context = dict(instrument_context)
                 try:
-                    current_indicators = TechnicalIndicators.calculate(candles)
+                    # Lifecycle recovery returns validated candle records as a list;
+                    # normalize to the DataFrame contract required by indicators.py.
+                    current_indicators = TechnicalIndicators.calculate(
+                        self.normalize_candles(candles)
+                    )
                     exit_context["atr"] = (
                         current_indicators.get("atr")
                         if isinstance(current_indicators, dict) else None
