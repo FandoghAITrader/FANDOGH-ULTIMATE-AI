@@ -287,11 +287,10 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
                 self.assertIn("persist-credentials: false", content)
 
         dispatch = (root / "durable_notification_dispatch.py").read_text(encoding="utf-8")
-        self.assertIn(
-            'run_git(["fetch", "--depth=1", "origin", "+refs/heads/paper-state:refs/remotes/origin/paper-state"])',
-            dispatch,
-        )
-        self.assertIn('"--no-track", "origin/paper-state"', dispatch)
+        state_publisher = (root / "paper_state_publisher.py").read_text(encoding="utf-8")
+        self.assertIn("publish_encrypted_state as publish_state_snapshot", dispatch)
+        self.assertIn('"_git(repository, \"fetch\", \"--depth=1\", \"origin\",', state_publisher)
+        self.assertIn('f"+refs/heads/{BRANCH}:refs/remotes/origin/{BRANCH}"', state_publisher)
         self.assertIn("switch -C paper-state --no-track origin/paper-state", self.workflow)
 
 
