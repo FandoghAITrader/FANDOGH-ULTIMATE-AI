@@ -304,7 +304,7 @@ class ExecutionWatchdogTests(unittest.TestCase):
         self.assertFalse(telegram_alert_delivered({"body": "marker"}))
 
     def test_paper_recovery_dispatches_only_for_confirmed_stale_schedule(self):
-        old = (self.now - timedelta(minutes=26)).isoformat()
+        old = (self.now - timedelta(minutes=46)).isoformat()
         incident = {"kind": "stale_schedule", "run_id": 301}
         runs = [{
             "name": "FANDOGH ULTIMATE AI", "event": "schedule",
@@ -713,7 +713,7 @@ class ExecutionWatchdogTests(unittest.TestCase):
             {
                 "name": "Toobit Perpetual Order Book Archive", "event": "schedule",
                 "head_branch": "main", "status": "completed", "conclusion": "success",
-                "created_at": (self.now - timedelta(minutes=25)).isoformat(),
+                "created_at": (self.now - timedelta(minutes=26)).isoformat(),
                 "id": 404,
             },
         ]
@@ -765,7 +765,7 @@ class ExecutionWatchdogTests(unittest.TestCase):
         }]
         self.assertFalse(should_dispatch_orderbook_recovery(runs, self.now))
 
-    def test_orderbook_schedule_alerts_after_eight_minutes(self):
+    def test_orderbook_schedule_alerts_after_twenty_five_minutes(self):
         runs = [{
             "name": "Toobit Perpetual Order Book Archive",
             "event": "schedule", "head_branch": "main",
@@ -786,7 +786,7 @@ class ExecutionWatchdogTests(unittest.TestCase):
         # A successful run remains fresh through the 25-minute stale threshold.
         self.assertFalse(should_dispatch_orderbook_recovery(runs, self.now))
         # Once stale, the five-minute recovery cooldown has already elapsed.
-        runs[0]["created_at"] = (self.now - timedelta(minutes=9)).isoformat()
+        runs[0]["created_at"] = (self.now - timedelta(minutes=26)).isoformat()
         self.assertTrue(should_dispatch_orderbook_recovery(runs, self.now))
 
     def test_manual_or_non_main_orderbook_runs_do_not_count(self):
