@@ -146,18 +146,42 @@ async function githubRequest(path, token, options = {}) {
 }
 
 async function findActiveWorkflowRuns(token, repository) {
-  const path = `/repos/${repository}/actions/workflows/archive-toobit-orderbook.yml/runs?branch=main&per_page=100`;
-  const response = await githubRequest(path, token);
-  if (!response.ok) throw new Error(`active_run_lookup_http_${response.status}`);
-  const payload = await response.json();
-  if (!Array.isArray(payload.workflow_runs)) throw new Error("active_run_lookup_invalid_payload");
+  const endpoint = `/repos/${repository}/actions/workflows/archive-toobit-orderbook.yml/runs`;
   const activeStatuses = new Set(["queued", "in_progress", "waiting", "pending", "requested"]);
-  const active = payload.workflow_runs.filter((run) =>
-    identifyWorkflow(run)
-    && run.head_branch === "main"
-    && activeStatuses.has(run.status)
-  );
-  return [...new Map(active.map((run) => [run.id, run])).values()];
+  const active = new Map();
+  let nextPath = `${endpoint}?branch=main&per_page=100&page=1`;
+  // Fail closed rather than treating an incomplete scan as "no active run".
+  // The hard cap protects the Worker from unbounded API pagination.
+  for (let page = 1; nextPath && page <= 20; page += 1) {
+    const response = await githubRequest(nextPath, token);
+    if (!response.ok) throw new Error(`active_run_lookup_http_${response.status}`);
+    const payload = await response.json();
+    if (!Array.isArray(payload.workflow_runs)) throw new Error("active_run_lookup_invalid_payload");
+    for (const run of payload.workflow_runs) {
+      if (
+        identifyWorkflow(run)
+        && run.head_branch === "main"
+        && activeStatuses.has(run.status)
+        && Number.isSafeInteger(run.id)
+      ) active.set(run.id, run);
+    }
+
+    const link = response.headers.get("link") || "";
+    const match = link.match(/<([^>]+)>\\s*;\\s*rel="next"/i);
+    if (!match) {
+      nextPath = null;
+      break;
+    }
+    const nextUrl = new URL(match[1]);
+    if (
+      nextUrl.origin !== API
+      || nextUrl.pathname !== endpoint
+      || nextUrl.searchParams.get("branch") !== "main"
+    ) throw new Error("active_run_lookup_invalid_next_link");
+    nextPath = `${nextUrl.pathname}${nextUrl.search}`;
+    if (page === 20) throw new Error("active_run_lookup_pagination_limit");
+  }
+  return [...active.values()];
 }
 async function healthcheck(env, suffix = "", kind = "worker") {
   const configuredUrl = kind === "run" ? env.HEALTHCHECKS_RUN_URL : env.HEALTHCHECKS_WORKER_URL;
@@ -346,7 +370,13 @@ export class OrderbookDispatchLedger {
         return Response.json({ accepted: false, retryScheduled: true, record: updated });
       }
       if (!response.ok) {
-        const patch = { state: classification.kind, error: `http_${response.status}` };
+        // An ambiguous response can mean GitHub accepted the dispatch before
+        // the gateway failed. Persist it as unresolved so later slots cannot
+        // dispatch a duplicate while the outcome is unknown.
+        const patch = {
+          state: classification.kind === "ambiguous_or_failed" ? "dispatch_unknown" : classification.kind,
+          error: `http_${response.status}`,
+        };
         const runHealthError = await healthcheck(this.env, "/fail", "run");
         if (runHealthError) patch.runHealthcheckError = runHealthError;
         const updated = await this.updateRecord(slot, patch);
