@@ -241,3 +241,46 @@ test("an explicit 429 is retried once by the Durable Object alarm", async () => 
     globalThis.fetch = originalFetch;
   }
 });
+
+test("a new slot is blocked while a previous run is unresolved", async () => {
+  const { privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    publicKeyEncoding: { type: "spki", format: "pem" },
+  });
+  const state = fakeState();
+  let dispatchCount = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url.startsWith("https://hc.example/")) return new Response("ok", { status: 200 });
+    if (url.endsWith("/access_tokens")) return Response.json({ token: "installation-token" });
+    if (url.includes("/dispatches?return_run_details=true")) {
+      dispatchCount += 1;
+      return Response.json({ workflow_run_id: 991 });
+    }
+    throw new Error(`unexpected_fetch:${url}`);
+  };
+  try {
+    const ledger = new OrderbookDispatchLedger(state, testEnv(privateKey));
+    const tick = (time) => new Request("https://ledger/tick", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scheduledTime: time }),
+    });
+    const first = await ledger.fetch(tick(Date.parse("2027-01-01T00:00:00Z")));
+    assert.equal(first.status, 200);
+    const second = await ledger.fetch(tick(Date.parse("2027-01-01T00:05:00Z")));
+    const blocked = await second.json();
+    assert.equal(blocked.dispatched, false);
+    assert.equal(blocked.blockedByOutstandingRun, true);
+    assert.equal(blocked.record.state, "skipped_overlap");
+    assert.equal(blocked.record.blockedBySlot, Date.parse("2027-01-01T00:00:00Z"));
+    assert.equal(dispatchCount, 1);
+    const snapshot = await (await ledger.fetch(new Request("https://ledger/health"))).json();
+    assert.equal(snapshot.records, 2);
+    assert.equal(snapshot.latest.state, "skipped_overlap");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
