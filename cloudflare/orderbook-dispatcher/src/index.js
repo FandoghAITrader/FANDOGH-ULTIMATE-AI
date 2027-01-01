@@ -91,10 +91,11 @@ async function githubRequest(path, token, options = {}) {
   });
 }
 
-async function healthcheck(env, suffix = "") {
-  if (!env.HEALTHCHECKS_URL) return null;
+async function healthcheck(env, suffix = "", kind = "worker") {
+  const configuredUrl = kind === "run" ? env.HEALTHCHECKS_RUN_URL : env.HEALTHCHECKS_WORKER_URL;
+  if (!configuredUrl) return null;
   try {
-    const base = env.HEALTHCHECKS_URL.replace(/\/$/, "");
+    const base = configuredUrl.replace(/\/$/, "");
     const response = await fetch(`${base}${suffix}`, { method: "GET" });
     if (!response.ok) return `healthcheck_http_${response.status}`;
     return null;
@@ -149,8 +150,12 @@ export class OrderbookDispatchLedger {
     const records = await this.readLedger();
     const existing = records.find((item) => item.slot === slot);
     if (existing) return Response.json({ duplicate: true, record: existing });
+    const hadOutstandingRun = records.some((item) =>
+      ["dispatching", "dispatched", "running", "retry_scheduled", "retry_dispatching"].includes(item.state)
+    );
 
     const record = {
+      hadOutstandingRun,
       slot,
       workflow: WORKFLOW,
       state: "dispatching",
@@ -161,8 +166,6 @@ export class OrderbookDispatchLedger {
     await this.writeLedger(records);
 
     try {
-      const startHealthError = await healthcheck(this.env, "/start");
-      if (startHealthError) record.healthcheckError = startHealthError;
       const token = await githubInstallationToken(this.env);
       const path = `/repos/${this.env.GITHUB_REPOSITORY}/actions/workflows/archive-toobit-orderbook.yml/dispatches?return_run_details=true`;
       const response = await githubRequest(path, token, {
@@ -183,8 +186,10 @@ export class OrderbookDispatchLedger {
         record.state = classification.kind;
         record.error = `http_${response.status}`;
         await this.writeLedger(records);
-        const failHealthError = await healthcheck(this.env, "/fail");
+        const failHealthError = await healthcheck(this.env, "/fail", "worker");
         if (failHealthError) record.healthcheckError = failHealthError;
+        const runFailHealthError = await healthcheck(this.env, "/fail", "run");
+        if (runFailHealthError) record.runHealthcheckError = runFailHealthError;
         return Response.json({ accepted: false, record }, { status: 502 });
       }
       const payload = await response.json().catch(() => ({}));
@@ -199,6 +204,12 @@ export class OrderbookDispatchLedger {
       record.runUrl = payload.html_url || null;
       record.state = "dispatched";
       record.dispatchedAt = new Date().toISOString();
+      const workerHealthError = await healthcheck(this.env, "", "worker");
+      if (workerHealthError) record.healthcheckError = workerHealthError;
+      if (!hadOutstandingRun) {
+        const runStartError = await healthcheck(this.env, "/start", "run");
+        if (runStartError) record.runHealthcheckError = runStartError;
+      }
       await this.writeLedger(records);
       return Response.json({ accepted: true, tracked: true, record });
     } catch (error) {
@@ -206,7 +217,10 @@ export class OrderbookDispatchLedger {
       record.state = "dispatch_unknown";
       record.error = String(error).slice(0, 240);
       await this.writeLedger(records);
-      try { await healthcheck(this.env, "/fail"); } catch {}
+      const workerHealthError = await healthcheck(this.env, "/fail", "worker");
+      if (workerHealthError) record.healthcheckError = workerHealthError;
+      const runHealthError = await healthcheck(this.env, "/fail", "run");
+      if (runHealthError) record.runHealthcheckError = runHealthError;
       return Response.json({ accepted: false, ambiguous: true, record }, { status: 502 });
     }
   }
@@ -241,13 +255,16 @@ export class OrderbookDispatchLedger {
       }
     }
     await this.writeLedger(records);
+    const outstanding = records.some((item) =>
+      ["dispatching", "dispatched", "running", "retry_scheduled", "retry_dispatching"].includes(item.state)
+    );
     const latest = records.reduce((current, item) => !current || item.slot > current.slot ? item : current, null);
-    if (latest?.state === "completed_success") {
-      const healthError = await healthcheck(this.env);
-      if (healthError) latest.healthcheckError = healthError;
+    if (!outstanding && latest?.state === "completed_success") {
+      const healthError = await healthcheck(this.env, "", "run");
+      if (healthError) latest.runHealthcheckError = healthError;
     } else if (latest && ["completed_failure", "workflow_identity_mismatch", "permission_denied", "invalid_dispatch", "ambiguous_or_failed", "dispatch_unknown", "retry_failed", "retry_unknown"].includes(latest.state)) {
-      const healthError = await healthcheck(this.env, "/fail");
-      if (healthError) latest.healthcheckError = healthError;
+      const healthError = await healthcheck(this.env, "/fail", "run");
+      if (healthError) latest.runHealthcheckError = healthError;
     }
     await this.writeLedger(records);
   }
@@ -289,8 +306,10 @@ export class OrderbookDispatchLedger {
     }
     await this.writeLedger(records);
     if (["retry_failed", "retry_unknown"].includes(due.state)) {
-      const healthError = await healthcheck(this.env, "/fail");
+      const healthError = await healthcheck(this.env, "/fail", "worker");
       if (healthError) due.healthcheckError = healthError;
+      const runHealthError = await healthcheck(this.env, "/fail", "run");
+      if (runHealthError) due.runHealthcheckError = runHealthError;
       await this.writeLedger(records);
     }
     });
