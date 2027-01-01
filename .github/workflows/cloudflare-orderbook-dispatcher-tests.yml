@@ -1,0 +1,35 @@
+name: Cloudflare Orderbook Dispatcher Tests
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "cloudflare/orderbook-dispatcher/**"
+      - ".github/workflows/cloudflare-orderbook-dispatcher-tests.yml"
+  push:
+    branches: [main]
+    paths:
+      - "cloudflare/orderbook-dispatcher/**"
+      - ".github/workflows/cloudflare-orderbook-dispatcher-tests.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-orderbook-dispatcher-tests-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "20"
+      - name: Run isolated Worker tests
+        working-directory: cloudflare/orderbook-dispatcher
+        run: node --test test/*.test.js
