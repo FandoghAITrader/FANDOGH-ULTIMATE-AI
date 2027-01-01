@@ -63,7 +63,8 @@ function testEnv(privateKey) {
     GITHUB_APP_INSTALLATION_ID: "456",
     GITHUB_APP_PRIVATE_KEY: privateKey,
     GITHUB_REPOSITORY: "FandoghAITrader/FANDOGH-ULTIMATE-AI",
-    HEALTHCHECKS_URL: "https://hc.example/secret-check-id",
+    HEALTHCHECKS_WORKER_URL: "https://hc.example/worker-check-id",
+    HEALTHCHECKS_RUN_URL: "https://hc.example/run-check-id",
   };
 }
 
@@ -179,6 +180,7 @@ test("Healthchecks outage never prevents the GitHub workflow dispatch", async ()
     const snapshot = await (await ledger.fetch(new Request("https://ledger/health"))).json();
     assert.equal(snapshot.latest.state, "dispatched");
     assert.match(snapshot.latest.healthcheckError, /healthcheck_http_503/);
+    assert.match(snapshot.latest.runHealthcheckError, /healthcheck_http_503/);
     assert.equal(calls.filter((call) => call.url.includes("/dispatches?")).length, 1);
   } finally {
     globalThis.fetch = originalFetch;
