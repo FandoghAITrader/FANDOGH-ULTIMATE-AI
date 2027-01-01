@@ -284,3 +284,69 @@ test("a new slot is blocked while a previous run is unresolved", async () => {
     globalThis.fetch = originalFetch;
   }
 });
+
+test("GitHub App PKCS1 RSA private keys can sign installation JWTs", async () => {
+  const { privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: "pkcs1", format: "pem" },
+    publicKeyEncoding: { type: "spki", format: "pem" },
+  });
+  const state = fakeState();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url.startsWith("https://hc.example/")) return new Response("ok", { status: 200 });
+    if (url.endsWith("/access_tokens")) return Response.json({ token: "installation-token" });
+    if (url.includes("/dispatches?return_run_details=true")) return Response.json({ workflow_run_id: 992 });
+    throw new Error(`unexpected_fetch:${url}`);
+  };
+  try {
+    const ledger = new OrderbookDispatchLedger(state, testEnv(privateKey));
+    const response = await ledger.fetch(new Request("https://ledger/tick", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scheduledTime: Date.parse("2027-01-01T00:25:00Z") }),
+    }));
+    assert.equal(response.status, 200);
+    const snapshot = await (await ledger.fetch(new Request("https://ledger/health"))).json();
+    assert.equal(snapshot.latest.runId, 992);
+    assert.equal(snapshot.latest.state, "dispatched");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("stale unresolved dispatch records are retained and keep the scheduler fail-closed", async () => {
+  const { privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    publicKeyEncoding: { type: "spki", format: "pem" },
+  });
+  const state = fakeState();
+  const staleSlot = Date.now() - 4 * 24 * 60 * 60 * 1000;
+  await state.storage.put("dispatch-ledger-v1", [{
+    slot: staleSlot,
+    workflow: ".github/workflows/archive-toobit-orderbook.yml",
+    state: "dispatch_unknown",
+  }]);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => {
+    throw new Error("dispatch_must_not_be_attempted");
+  };
+  try {
+    const ledger = new OrderbookDispatchLedger(state, testEnv(privateKey));
+    const response = await ledger.fetch(new Request("https://ledger/tick", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scheduledTime: Date.now() }),
+    }));
+    const result = await response.json();
+    assert.equal(result.blockedByOutstandingRun, true);
+    assert.equal(result.record.state, "skipped_overlap");
+    const snapshot = await (await ledger.fetch(new Request("https://ledger/health"))).json();
+    assert.ok(snapshot.records >= 2);
+    assert.equal(snapshot.latest.state, "skipped_overlap");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
