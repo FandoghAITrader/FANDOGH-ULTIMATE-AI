@@ -111,7 +111,7 @@ test("same UTC slot dispatches at most once and run completion is persisted", as
     assert.equal(first.status, 200, JSON.stringify(await first.clone().json()));
     const second = await ledger.fetch(request());
     assert.equal((await second.json()).duplicate, true);
-    assert.equal(calls.filter((call) => call.url.includes("/dispatches?")).length, 1);
+    assert.equal(calls.filter((call) => call.url.includes("/dispatches")).length, 1);
 
     const polled = await ledger.fetch(new Request("https://ledger/poll", { method: "POST" }));
     assert.equal(polled.status, 200);
@@ -192,7 +192,7 @@ test("Healthchecks outage never prevents the GitHub workflow dispatch", async ()
     assert.equal(snapshot.latest.state, "dispatched");
     assert.equal(snapshot.latest.healthcheckError, undefined);
     assert.match(snapshot.latest.runHealthcheckError, /healthcheck_http_503/);
-    assert.equal(calls.filter((call) => call.url.includes("/dispatches?")).length, 1);
+    assert.equal(calls.filter((call) => call.url.includes("/dispatches")).length, 1);
   } finally {
     globalThis.fetch = originalFetch;
   }
