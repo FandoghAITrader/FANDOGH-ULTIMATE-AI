@@ -8,6 +8,8 @@ from datetime import datetime, timedelta, timezone
 
 FAILED_CONCLUSIONS = {"failure", "timed_out", "action_required"}
 EXPECTED_SYNTHETIC_FAILURE_WORKFLOW = "FANDOGH Sentinel Failure Handoff E2E"
+# PR diff security checks are code-review gates, not runtime PAPER operations.
+NON_OPERATIONAL_WORKFLOWS = {"FANDOGH Pull Request Security Gate"}
 
 # Deliberately specific signatures. Generic tokens like "403", "pytest", or
 # "timeout" alone must not establish a root cause.
@@ -180,7 +182,11 @@ def assess_operational_risk(runs, now=None):
     recent = []
     runs = runs if isinstance(runs, (list, tuple)) else []
     for run in runs:
-        if not isinstance(run, dict) or is_expected_synthetic_failure(run):
+        if (
+            not isinstance(run, dict)
+            or is_expected_synthetic_failure(run)
+            or run.get("name") in NON_OPERATIONAL_WORKFLOWS
+        ):
             continue
         try:
             stamp = datetime.fromisoformat(str(run.get("created_at")).replace("Z", "+00:00"))
@@ -238,6 +244,12 @@ def collect_independent_incidents(incidents):
         if not isinstance(incident, dict):
             continue
         kind = incident.get("kind")
+        if (
+            kind == "workflow_failure"
+            and incident.get("workflow_name") in NON_OPERATIONAL_WORKFLOWS
+        ):
+            # PR gate status remains visible on the PR; it is not runtime health.
+            continue
         run_id = incident.get("run_id")
         if not isinstance(kind, str) or (
             run_id is not None

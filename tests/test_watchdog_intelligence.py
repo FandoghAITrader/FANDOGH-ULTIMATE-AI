@@ -66,6 +66,40 @@ class WatchdogIntelligenceTests(unittest.TestCase):
         self.assertEqual(result["score"], 0)
         self.assertEqual(result["completed_runs"], 1)
 
+    def test_pr_security_gate_failures_are_not_runtime_operational_risk(self):
+        failed_gate = {
+            "name": "FANDOGH Pull Request Security Gate",
+            "event": "workflow_run",
+            "status": "completed",
+            "conclusion": "failure",
+            "created_at": (self.now - timedelta(minutes=5)).isoformat(),
+        }
+        healthy = {
+            "name": "FANDOGH Failure Triage",
+            "event": "schedule",
+            "status": "completed",
+            "conclusion": "success",
+            "created_at": (self.now - timedelta(minutes=4)).isoformat(),
+        }
+        result = assess_operational_risk([failed_gate, healthy], self.now)
+        self.assertEqual(result["failed_runs"], 0)
+        self.assertEqual(result["recent_3h_failures"], 0)
+        self.assertEqual(result["score"], 0)
+
+    def test_pr_security_gate_failures_are_excluded_from_runtime_incident_ledger(self):
+        gate_incident = {
+            "kind": "workflow_failure",
+            "workflow_name": "FANDOGH Pull Request Security Gate",
+            "run_id": 990,
+        }
+        runtime_incident = {
+            "kind": "workflow_failure",
+            "workflow_name": "FANDOGH ULTIMATE AI",
+            "run_id": 991,
+        }
+        result = collect_independent_incidents([gate_incident, runtime_incident])
+        self.assertEqual([item["run_id"] for item in result], [991])
+
     def test_unrelated_or_scheduled_failures_are_not_suppressed(self):
         base = {
             "name": "FANDOGH Sentinel Failure Handoff E2E",
