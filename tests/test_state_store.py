@@ -83,6 +83,13 @@ class EncryptedStateRegressionTests(unittest.TestCase):
         encrypted_directory = self.root / "encrypted"
         self.encrypt_valid_state(encrypted_directory)
 
+        for encrypted_name in state_store.STATE_FILES.values():
+            payload = (encrypted_directory / encrypted_name).read_bytes()
+            self.assertTrue(payload.startswith(state_store.ENCRYPTED_PAYLOAD_PREFIX))
+            encoded = payload[len(state_store.ENCRYPTED_PAYLOAD_PREFIX):]
+            self.assertRegex(encoded.decode("ascii"), r"^[0-9a-f]+$")
+
+
         Path("performance.json").write_text("[]", encoding="utf-8")
         Path("report_state.json").write_text("{}", encoding="utf-8")
         Path("opportunities.json").write_text('[{"market": "BTC/USD"}]', encoding="utf-8")
@@ -102,6 +109,42 @@ class EncryptedStateRegressionTests(unittest.TestCase):
             json.loads(Path("opportunities.json").read_text(encoding="utf-8")),
             [],
         )
+
+    def test_restore_accepts_legacy_raw_fernet_tokens(self):
+        encrypted_directory = self.root / "encrypted"
+        encrypted_directory.mkdir()
+        legacy_payloads = {
+            "performance.json.enc": b'[{"legacy": true}]',
+            "report_state.json.enc": b'{"legacy": true}',
+            "opportunities.json.enc": b'[{"legacy": "opportunity"}]',
+        }
+        for name, plaintext in legacy_payloads.items():
+            (encrypted_directory / name).write_bytes(self.cipher.encrypt(plaintext))
+
+        with patch.dict(os.environ, {state_store.KEY_ENV: self.key.decode("ascii")}):
+            state_store.restore_state(encrypted_directory)
+
+        self.assertEqual(json.loads(Path("performance.json").read_text()), [{"legacy": True}])
+        self.assertEqual(json.loads(Path("report_state.json").read_text()), {"legacy": True})
+        self.assertEqual(json.loads(Path("opportunities.json").read_text()), [{"legacy": "opportunity"}])
+
+    def test_restore_rejects_malformed_hex_envelope_without_modifying_plaintext(self):
+        encrypted_directory = self.root / "encrypted"
+        encrypted_directory.mkdir()
+        (encrypted_directory / "performance.json.enc").write_bytes(
+            state_store.ENCRYPTED_PAYLOAD_PREFIX + b"not-hex"
+        )
+        (encrypted_directory / "report_state.json.enc").write_bytes(
+            self.cipher.encrypt(b"{}")
+        )
+        original = b'[{"keep": true}]'
+        Path("performance.json").write_bytes(original)
+
+        with patch.dict(os.environ, {state_store.KEY_ENV: self.key.decode("ascii")}):
+            with self.assertRaisesRegex(RuntimeError, "encoding is invalid"):
+                state_store.restore_state(encrypted_directory)
+
+        self.assertEqual(Path("performance.json").read_bytes(), original)
 
     def test_invalid_second_encrypted_file_does_not_modify_plaintext(self):
         encrypted_directory = self.root / "encrypted"
