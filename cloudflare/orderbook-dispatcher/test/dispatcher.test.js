@@ -257,10 +257,14 @@ test("a new slot is blocked while a previous run is unresolved", async () => {
   const state = fakeState();
   let dispatchCount = 0;
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async (input) => {
+  let tokenScope;
+  globalThis.fetch = async (input, init = {}) => {
     const url = String(input);
     if (url.startsWith("https://hc.example/")) return new Response("ok", { status: 200 });
-    if (url.endsWith("/access_tokens")) return Response.json({ token: "installation-token" });
+    if (url.endsWith("/access_tokens")) {
+      tokenScope = JSON.parse(init.body);
+      return Response.json({ token: "installation-token" });
+    }
     if (url.includes("/actions/workflows/archive-toobit-orderbook.yml/runs?")) return Response.json({ workflow_runs: [] });
     if (url.includes("/dispatches?return_run_details=true")) {
       dispatchCount += 1;
@@ -319,6 +323,7 @@ test("GitHub App PKCS1 RSA private keys can sign installation JWTs", async () =>
     const snapshot = await (await ledger.fetch(new Request("https://ledger/health"))).json();
     assert.equal(snapshot.latest.runId, 992);
     assert.equal(snapshot.latest.state, "dispatched");
+    assert.deepEqual(tokenScope, { repositories: ["FANDOGH-ULTIMATE-AI"] });
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -711,6 +716,42 @@ test("scheduled handler defaults to safe shadow mode without GitHub credentials"
       "https://ledger/shadow",
       "https://hc.example/worker-check-id",
     ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+
+test("GitHub App token creation rejects repositories outside the hard-coded allowlist", async () => {
+  const { privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    publicKeyEncoding: { type: "spki", format: "pem" },
+  });
+  const state = fakeState();
+  const env = testEnv(privateKey);
+  env.GITHUB_REPOSITORY = "some-other-owner/some-other-repo";
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    calls.push(url);
+    if (url.startsWith("https://hc.example/")) return new Response("ok", { status: 200 });
+    throw new Error("GitHub API must not be called for a non-allowlisted repository");
+  };
+  try {
+    const ledger = new OrderbookDispatchLedger(state, env);
+    const response = await ledger.fetch(new Request("https://ledger/tick", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scheduledTime: Date.parse("2027-01-01T00:27:00Z") }),
+    }));
+    assert.equal(response.status, 502);
+    const body = await response.json();
+    assert.equal(body.ambiguous, false);
+    assert.match(body.record.error, /repository_not_allowlisted/);
+    assert.equal(body.record.state, "preflight_failed");
+    assert.equal(calls.some((url) => url.startsWith("https://api.github.com/")), false);
   } finally {
     globalThis.fetch = originalFetch;
   }
