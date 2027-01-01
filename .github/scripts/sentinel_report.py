@@ -14,6 +14,9 @@ from urllib.parse import urlparse
 ROOT = "https://api.github.com"
 WATCHED = {
     "FANDOGH ULTIMATE AI": 15 * 60,
+    # The new dual-horizon signal workflow is monitored independently by cron identity.
+    "FANDOGH Best PAPER Signal 1H": 80 * 60,
+    "FANDOGH Best PAPER Signal 4H": 5 * 60 * 60,
     "FANDOGH SENTINEL X": 20 * 60,
     "FANDOGH Execution Watchdog": 30 * 60,
     # The five-minute PAPER cadence watchdog is itself a critical dependency.
@@ -24,7 +27,17 @@ WATCHED = {
     "Toobit Low-Timeframe Candle Archive": 30 * 60,
     "Toobit Archive Integrity Audit": 26 * 60 * 60,
 }
+SCHEDULED_SIGNAL_COMPONENTS = {
+    "FANDOGH Best PAPER Signal 1H": (
+        "FANDOGH Best 1H and 4H PAPER Signals", "37 * * * *"
+    ),
+    "FANDOGH Best PAPER Signal 4H": (
+        "FANDOGH Best 1H and 4H PAPER Signals", "17 */4 * * *"
+    ),
+}
 WORKFLOW_EVENTS = {
+    "FANDOGH Best PAPER Signal 1H": {"schedule"},
+    "FANDOGH Best PAPER Signal 4H": {"schedule"},
     # These entries are schedule heartbeats only. Manual recovery is tracked
     # separately by build_collection_checks and cannot hide a missed schedule.
     "Toobit Perpetual Order Book Archive": {"schedule"},
@@ -241,12 +254,23 @@ def build_checks(runs, now=None):
     now = now or datetime.now(timezone.utc)
     checks = []
     for name, max_age in WATCHED.items():
-        candidates = [
-            run for run in runs
-            if run.get("name") == name
-            and run.get("head_branch") == "main"
-            and run.get("event") in WORKFLOW_EVENTS.get(name, {"schedule"})
-        ]
+        signal_schedule = SCHEDULED_SIGNAL_COMPONENTS.get(name)
+        if signal_schedule:
+            source_workflow, expected_cron = signal_schedule
+            candidates = [
+                run for run in runs
+                if run.get("name") == source_workflow
+                and run.get("head_branch") == "main"
+                and run.get("event") == "schedule"
+                and expected_cron in str(run.get("display_title") or "")
+            ]
+        else:
+            candidates = [
+                run for run in runs
+                if run.get("name") == name
+                and run.get("head_branch") == "main"
+                and run.get("event") in WORKFLOW_EVENTS.get(name, {"schedule"})
+            ]
         latest = max(
             candidates,
             key=lambda run: parse_time(run.get("created_at")) or datetime.min.replace(tzinfo=timezone.utc),
