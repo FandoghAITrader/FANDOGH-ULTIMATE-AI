@@ -11,23 +11,26 @@ This Worker is limited to dispatching the existing Toobit **USDT perpetual** ord
 - Dispatch uses `return_run_details=true`. The returned run ID is persisted and polled; dispatch acceptance is never reported as successful execution.
 - Explicit 429 / rate-limit 403 responses may be retried once through a Durable Object alarm. Network failures after the dispatch request begins and 5xx outcomes are not blindly retried because acceptance may be ambiguous. Authentication/token failures before dispatch are recorded as known preflight failures, so they do not permanently lock the scheduler. Permission errors and 422 are not retried.
 - Workflow identity is checked using the API `path`, not display `name`.
-- External Healthchecks integration is configured by secrets only; no secrets are present in this PR. Scheduled dispatch fails closed unless both Healthchecks URLs and all GitHub App/repository credentials are configured.
+- External Healthchecks integration is configured by secrets only; no secrets are present in this PR. Shadow mode requires only `HEALTHCHECKS_WORKER_URL`. Dispatch mode additionally requires `HEALTHCHECKS_RUN_URL` and all GitHub App/repository credentials.
 - This PR adds code and tests only. It does not deploy the Worker or activate its Cron Trigger. The first deployment stage must set/retain `DISPATCH_MODE=shadow`; do not set `dispatch` before separate cutover approval.
 
-## Critical cutover rule: never run both schedulers as peers
+## Scheduler coexistence and cutover boundary
 
-The existing GitHub native `schedule` trigger remains active on `main` today. **Do not enable the Worker Cron while that native schedule remains active.** The two schedulers do not share an atomic slot-claim protocol, so enabling both can create duplicate archive runs and distort cadence evidence.
+The existing GitHub native `schedule` trigger remains active on `main` during the initial **shadow-only** observation. It is safe to run the five-minute Worker Cron at the same time ONLY because `DISPATCH_MODE=shadow` records timer slots and heartbeats but cannot poll GitHub or dispatch a workflow. Confirm the deployed Worker variable is `shadow` before enabling its Cron.
 
-Before Worker Cron activation, a separate reviewed cutover change must remove the native `schedule` trigger from the order-book workflow. Rollback must disable the Worker Cron first, then restore the native schedule. The native schedule is a rollback mode, not a simultaneous fallback. No cutover is included in this PR.
+Before switching to `DISPATCH_MODE=dispatch`, a separate reviewed cutover change must remove the native `schedule` trigger from the order-book workflow and verify that change is active on `main`. Never run two dispatch-capable schedulers concurrently. Rollback must disable the Worker Cron first, then restore the native schedule. The native schedule is a rollback mode, not a simultaneous dispatch fallback. No cutover is included in this PR.
 
 ## Required Worker secrets
 
-Set these with `wrangler secret put` or the Cloudflare dashboard:
+For the initial shadow stage, configure only:
+
+- `HEALTHCHECKS_WORKER_URL` (private ping URL for Worker invocation heartbeat)
+
+Only after the separate scheduler cutover is approved, add these dispatch-mode secrets:
 
 - `GITHUB_APP_ID`
 - `GITHUB_APP_INSTALLATION_ID`
 - `GITHUB_APP_PRIVATE_KEY` (PEM private key)
-- `HEALTHCHECKS_WORKER_URL` (private ping URL for Worker invocation heartbeat)
 - `HEALTHCHECKS_RUN_URL` (private ping URL for completed workflow-run heartbeat)
 
 Never commit secret values or paste them into chat.
