@@ -66,6 +66,27 @@ class WatchdogIntelligenceTests(unittest.TestCase):
         self.assertEqual(result["score"], 0)
         self.assertEqual(result["completed_runs"], 1)
 
+    def test_superseded_pr_security_gate_failure_is_excluded_from_operational_risk(self):
+        superseded = {
+            "name": "FANDOGH Pull Request Security Gate",
+            "event": "workflow_run",
+            "status": "completed",
+            "conclusion": "failure",
+            "_superseded_pr_security_gate": True,
+            "created_at": (self.now - timedelta(minutes=5)).isoformat(),
+        }
+        healthy = {
+            "name": "FANDOGH Failure Triage",
+            "event": "schedule",
+            "status": "completed",
+            "conclusion": "success",
+            "created_at": (self.now - timedelta(minutes=4)).isoformat(),
+        }
+        result = assess_operational_risk([superseded, healthy], self.now)
+        self.assertEqual(result["failed_runs"], 0)
+        self.assertEqual(result["recent_3h_failures"], 0)
+        self.assertEqual(result["score"], 0)
+
     def test_unrelated_or_scheduled_failures_are_not_suppressed(self):
         base = {
             "name": "FANDOGH Sentinel Failure Handoff E2E",
