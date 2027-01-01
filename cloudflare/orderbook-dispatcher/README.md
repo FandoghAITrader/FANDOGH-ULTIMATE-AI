@@ -59,10 +59,6 @@ node --test cloudflare/orderbook-dispatcher/test/*.test.js
 8. Six-hour dispatch acceptance: at least 65/72 completed-success runs; fewer than 60/72 => disable Worker and restore native schedule; 60–64 => hold and investigate.
 9. Twenty-four-hour dispatch acceptance including UTC midnight: at least 260/288 successful completions and no gap over 15 minutes.
 10. Do not claim resolution until both dispatch observation windows pass.
-6. Six-hour observation: at least 65/72 successful completed runs; fewer than 60/72 => disable Worker and restore native schedule; 60–64 => stop expansion and investigate.
-7. Twenty-four-hour observation including UTC midnight: at least 260/288 successful completed runs and no gap over 15 minutes.
-8. Deliberately disable Worker and verify external missed-heartbeat alerting.
-9. Do not claim resolution until both observation windows pass.
 
 GitHub's 60-day scheduled-workflow inactivity rule is independent of Worker dispatches. Worker `workflow_dispatch` runs do not count as default-branch activity. Normal archive commits currently provide activity; if default-branch commits stop approaching 45 days, add a separately reviewed monthly keepalive commit workflow. Do not rely on manual dispatches as keepalive activity.
 
