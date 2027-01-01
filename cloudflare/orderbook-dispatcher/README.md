@@ -4,7 +4,7 @@ This Worker is limited to dispatching the existing Toobit **USDT perpetual** ord
 
 ## Stage-1 boundary
 
-- Five-minute Cron Trigger with UTC slot identity and Durable Object serialization/idempotency.
+- Five-minute Cron Trigger with UTC slot identity and Durable Object serialization/idempotency. `DISPATCH_MODE` defaults to `shadow`; shadow mode records/deduplicates timer slots and sends only the Worker heartbeat. It requires no GitHub App credentials, does not poll GitHub, and cannot dispatch the archive. `dispatch` mode is an explicit later cutover setting.
 - A Durable Object serializes slot claims, blocks a new dispatch while a previous run is unresolved, and retains terminal history for three days (up to 1,000 records) while preserving unresolved/ambiguous records indefinitely. Skipped overlapping slots are recorded; unresolved states fail closed and require operator reconciliation rather than risking duplicate collection.
 - The dispatcher sends only `ref: main`; it intentionally sends no workflow inputs because the current order-book workflow does not declare `workflow_dispatch.inputs`.
 - GitHub App installation tokens are minted at runtime. Use a dedicated GitHub App installed only on this repository with **Actions: read/write** and **Metadata: read-only**. Do not use a personal access token.
@@ -12,7 +12,7 @@ This Worker is limited to dispatching the existing Toobit **USDT perpetual** ord
 - Explicit 429 / rate-limit 403 responses may be retried once through a Durable Object alarm. Network failures after the dispatch request begins and 5xx outcomes are not blindly retried because acceptance may be ambiguous. Authentication/token failures before dispatch are recorded as known preflight failures, so they do not permanently lock the scheduler. Permission errors and 422 are not retried.
 - Workflow identity is checked using the API `path`, not display `name`.
 - External Healthchecks integration is configured by secrets only; no secrets are present in this PR. Scheduled dispatch fails closed unless both Healthchecks URLs and all GitHub App/repository credentials are configured.
-- This PR adds code and tests only. It does not deploy the Worker or activate its Cron Trigger.
+- This PR adds code and tests only. It does not deploy the Worker or activate its Cron Trigger. The first deployment stage must set/retain `DISPATCH_MODE=shadow`; do not set `dispatch` before separate cutover approval.
 
 ## Critical cutover rule: never run both schedulers as peers
 
@@ -47,10 +47,11 @@ node --test cloudflare/orderbook-dispatcher/test/*.test.js
 ## Rollout gates
 
 1. Review and test code; no secrets or Cloudflare deployment in this stage.
-2. Configure a dedicated GitHub App with only Actions read/write and Metadata read-only on this repository; configure Worker secrets outside Git.
-3. Deploy with Cron disabled and exercise the health endpoint.
-4. Perform the separate reviewed native-to-Worker cutover; do not operate both schedulers concurrently.
-5. Enable only the order-book Cron after explicit operational approval.
+2. Deploy with Cron disabled and `DISPATCH_MODE=shadow`; configure only the Worker Healthchecks secret and exercise `/health`.
+3. Observe shadow slots for six hours and verify no GitHub workflow dispatches are created by the Worker.
+4. Configure a dedicated GitHub App with only Actions read/write and Metadata read-only on this repository; configure the dispatch-mode secrets outside Git.
+5. Perform the separate reviewed native-to-Worker cutover; do not operate both schedulers concurrently.
+6. Set `DISPATCH_MODE=dispatch` and enable only the order-book Cron after explicit operational approval.
 6. Six-hour observation: at least 65/72 successful completed runs; fewer than 60/72 => disable Worker and restore native schedule; 60–64 => stop expansion and investigate.
 7. Twenty-four-hour observation including UTC midnight: at least 260/288 successful completed runs and no gap over 15 minutes.
 8. Deliberately disable Worker and verify external missed-heartbeat alerting.
