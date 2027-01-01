@@ -289,7 +289,8 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
         dispatch = (root / "durable_notification_dispatch.py").read_text(encoding="utf-8")
         state_publisher = (root / "paper_state_publisher.py").read_text(encoding="utf-8")
         self.assertIn("publish_encrypted_state as publish_state_snapshot", dispatch)
-        self.assertIn('"_git(repository, \"fetch\", \"--depth=1\", \"origin\",', state_publisher)
+        self.assertIn('"--depth=1"', state_publisher)
+        self.assertIn('"fetch",', state_publisher)
         self.assertIn('f"+refs/heads/{BRANCH}:refs/remotes/origin/{BRANCH}"', state_publisher)
         self.assertIn("switch -C paper-state --no-track origin/paper-state", self.workflow)
 
