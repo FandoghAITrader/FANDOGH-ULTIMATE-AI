@@ -257,14 +257,10 @@ test("a new slot is blocked while a previous run is unresolved", async () => {
   const state = fakeState();
   let dispatchCount = 0;
   const originalFetch = globalThis.fetch;
-  let tokenScope;
-  globalThis.fetch = async (input, init = {}) => {
+  globalThis.fetch = async (input) => {
     const url = String(input);
     if (url.startsWith("https://hc.example/")) return new Response("ok", { status: 200 });
-    if (url.endsWith("/access_tokens")) {
-      tokenScope = JSON.parse(init.body);
-      return Response.json({ token: "installation-token" });
-    }
+    if (url.endsWith("/access_tokens")) return Response.json({ token: "installation-token" });
     if (url.includes("/actions/workflows/archive-toobit-orderbook.yml/runs?")) return Response.json({ workflow_runs: [] });
     if (url.includes("/dispatches?return_run_details=true")) {
       dispatchCount += 1;
@@ -304,10 +300,14 @@ test("GitHub App PKCS1 RSA private keys can sign installation JWTs", async () =>
   });
   const state = fakeState();
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async (input) => {
+  let tokenScope;
+  globalThis.fetch = async (input, init = {}) => {
     const url = String(input);
     if (url.startsWith("https://hc.example/")) return new Response("ok", { status: 200 });
-    if (url.endsWith("/access_tokens")) return Response.json({ token: "installation-token" });
+    if (url.endsWith("/access_tokens")) {
+      tokenScope = JSON.parse(init.body);
+      return Response.json({ token: "installation-token" });
+    }
     if (url.includes("/actions/workflows/archive-toobit-orderbook.yml/runs?")) return Response.json({ workflow_runs: [] });
     if (url.includes("/dispatches?return_run_details=true")) return Response.json({ workflow_run_id: 992 });
     throw new Error(`unexpected_fetch:${url}`);
