@@ -49,12 +49,16 @@ node --test cloudflare/orderbook-dispatcher/test/*.test.js
 
 ## Rollout gates
 
-1. Review and test code; no secrets or Cloudflare deployment in this stage.
-2. Deploy with Cron disabled and `DISPATCH_MODE=shadow`; configure only the Worker Healthchecks secret and exercise `/health`.
-3. Observe shadow slots for six hours and verify no GitHub workflow dispatches are created by the Worker.
-4. Configure a dedicated GitHub App with only Actions read/write and Metadata read-only on this repository; configure the dispatch-mode secrets outside Git.
-5. Perform the separate reviewed native-to-Worker cutover; do not operate both schedulers concurrently.
-6. Set `DISPATCH_MODE=dispatch` and enable only the order-book Cron after explicit operational approval.
+1. Review and test code; no Cloudflare deployment is performed by this PR.
+2. Deploy the Worker with its five-minute Cron enabled, `DISPATCH_MODE=shadow`, and only the Worker Healthchecks secret. The native GitHub schedule remains active and safe because shadow mode cannot dispatch.
+3. Observe shadow slots for six hours: at least 65/72 unique slot observations, no gap over 15 minutes, healthy Worker heartbeats, and zero Worker-generated GitHub workflow dispatches. Fewer than 60/72 => stop and investigate; 60–64 => hold without promotion.
+4. Verify missed-heartbeat alerting by disabling Worker Cron after the shadow observation.
+5. Configure a dedicated GitHub App with only Actions read/write and Metadata read-only; add dispatch-mode secrets outside Git.
+6. In a separate reviewed cutover, remove the native GitHub `schedule` trigger and verify it is disabled on `main` before switching Worker mode. Never run two dispatch-capable schedulers concurrently.
+7. Set `DISPATCH_MODE=dispatch` only after cutover and explicit operational approval.
+8. Six-hour dispatch acceptance: at least 65/72 completed-success runs; fewer than 60/72 => disable Worker and restore native schedule; 60–64 => hold and investigate.
+9. Twenty-four-hour dispatch acceptance including UTC midnight: at least 260/288 successful completions and no gap over 15 minutes.
+10. Do not claim resolution until both dispatch observation windows pass.
 6. Six-hour observation: at least 65/72 successful completed runs; fewer than 60/72 => disable Worker and restore native schedule; 60–64 => stop expansion and investigate.
 7. Twenty-four-hour observation including UTC midnight: at least 260/288 successful completed runs and no gap over 15 minutes.
 8. Deliberately disable Worker and verify external missed-heartbeat alerting.
