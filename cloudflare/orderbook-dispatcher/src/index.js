@@ -59,7 +59,9 @@ function pemToBytes(pem) {
   );
   const version = Uint8Array.of(0x02, 0x01, 0x00);
   return der(0x30, concatBytes(version, rsaEncryptionOid, der(0x04, keyBytes)));
-}export function utcSlot(timestamp) {
+}
+
+export function utcSlot(timestamp) {
   if (!Number.isFinite(timestamp) || timestamp < 0) throw new Error("invalid_schedule_time");
   return Math.floor(timestamp / FIVE_MINUTES) * FIVE_MINUTES;
 }
