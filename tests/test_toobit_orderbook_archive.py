@@ -48,14 +48,21 @@ class ToobitOrderBookArchiveTests(unittest.TestCase):
                     "GITHUB_EVENT_NAME": "schedule",
                     "GITHUB_WORKFLOW_REF": "owner/repo/.github/workflows/archive.yml@refs/heads/main",
                     "GITHUB_SHA": "abc123",
-                }), patch("scripts.archive_toobit_orderbook.collect_snapshots", return_value=([sample], [])):
+                }), patch("scripts.archive_toobit_orderbook.collect_snapshots", return_value=([sample], [])) as collect_mock:
                     main()
+                collect_mock.assert_called_once()
+                self.assertEqual(collect_mock.call_args.kwargs, {
+                    "sample_count": 1, "interval_seconds": 0,
+                })
                 report = json.loads(Path("orderbook_collection_run.json").read_text(encoding="utf-8"))
                 self.assertEqual(report["run_id"], "12345")
                 self.assertEqual(report["run_attempt"], "2")
                 self.assertEqual(report["event_name"], "schedule")
                 self.assertEqual(report["head_sha"], "abc123")
                 self.assertLessEqual(report["collector_started_at"], report["collector_finished_at"])
+                self.assertEqual(report["samples_per_market_target"], 1)
+                self.assertIsNone(report["sample_interval_seconds"])
+                self.assertEqual(report["sample_cadence"], "ONE_PER_WORKFLOW_RUN")
                 self.assertEqual(report["results"], [sample])
                 self.assertEqual(report["errors"], [])
                 self.assertTrue(report["read_only"])
