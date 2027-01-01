@@ -9,7 +9,7 @@ This Worker is limited to dispatching the existing Toobit **USDT perpetual** ord
 - The dispatcher sends only `ref: main`; it intentionally sends no workflow inputs because the current order-book workflow does not declare `workflow_dispatch.inputs`.
 - GitHub App installation tokens are minted at runtime. Use a dedicated GitHub App installed only on this repository with **Actions: read/write** and **Metadata: read-only**. Do not use a personal access token.
 - Dispatch uses `return_run_details=true`. The returned run ID is persisted and polled; dispatch acceptance is never reported as successful execution.
-- Explicit 429 / rate-limit 403 responses may be retried once through a Durable Object alarm. Network failures, 5xx, permission errors, and 422 are not retried because acceptance may be ambiguous or configuration is invalid.
+- Explicit 429 / rate-limit 403 responses may be retried once through a Durable Object alarm. Network failures after the dispatch request begins and 5xx outcomes are not blindly retried because acceptance may be ambiguous. Authentication/token failures before dispatch are recorded as known preflight failures, so they do not permanently lock the scheduler. Permission errors and 422 are not retried.
 - Workflow identity is checked using the API `path`, not display `name`.
 - External Healthchecks integration is configured by secrets only; no secrets are present in this PR.
 - This PR adds code and tests only. It does not deploy the Worker or activate its Cron Trigger.
@@ -34,7 +34,7 @@ Never commit secret values or paste them into chat.
 
 ## Health semantics
 
-The Durable Object ledger distinguishes `dispatching`, `dispatched`, `running`, `skipped_overlap`, `completed_success`, `completed_failure`, `accepted_untracked`, `dispatch_unknown`, and retry failures. A new slot is not dispatched while any prior run is unresolved, including an ambiguous dispatch with no run ID; those cases fail closed until reconciled. Only `completed_success` is a successful timer execution. A temporary GitHub run lookup 404 remains pollable and is not treated as success. Worker invocation and completed-run healthchecks use separate endpoints. Each Cron invocation emits its own Worker start/success/failure heartbeat, even if a slot is blocked or duplicate; a completed-run heartbeat is emitted once per resolved run. An outage in the monitoring service never blocks dispatch.
+The Durable Object ledger distinguishes `dispatching`, `dispatched`, `running`, `skipped_overlap`, `completed_success`, `completed_failure`, `accepted_untracked`, `dispatch_unknown`, `preflight_failed`, and retry failures. A new slot is not dispatched while any prior run is unresolved, including an ambiguous dispatch with no run ID; those cases fail closed until reconciled. Only `completed_success` is a successful timer execution. A temporary GitHub run lookup 404 remains pollable and is not treated as success. Worker invocation and completed-run healthchecks use separate endpoints. Each Cron invocation emits its own Worker start/success/failure heartbeat, even if a slot is blocked or duplicate; a completed-run heartbeat is emitted once per resolved run. An outage in the monitoring service never blocks dispatch.
 
 ## Tests
 
