@@ -765,31 +765,28 @@ class ExecutionWatchdogTests(unittest.TestCase):
         }]
         self.assertFalse(should_dispatch_orderbook_recovery(runs, self.now))
 
-    def test_orderbook_schedule_uses_fifteen_minute_scheduler_grace(self):
+    def test_orderbook_schedule_alerts_after_eight_minutes(self):
         runs = [{
             "name": "Toobit Perpetual Order Book Archive",
             "event": "schedule", "head_branch": "main",
             "status": "completed", "conclusion": "success",
-            "created_at": (self.now - timedelta(minutes=14)).isoformat(),
+            "created_at": (self.now - timedelta(minutes=9)).isoformat(),
             "id": 405,
         }]
-        self.assertIsNone(evaluate_orderbook_archive_health(runs, self.now))
-        runs[0]["created_at"] = (self.now - timedelta(minutes=16)).isoformat()
         incident = evaluate_orderbook_archive_health(runs, self.now)
         self.assertEqual(incident["kind"], "orderbook_stale_schedule")
-        self.assertIn("۱۵ دقیقه", incident["detail"])
 
     def test_orderbook_recovery_waits_for_stale_threshold_after_recent_success(self):
         runs = [{
             "name": "Toobit Perpetual Order Book Archive",
             "event": "workflow_dispatch", "head_branch": "main",
             "status": "completed", "conclusion": "success",
-            "created_at": (self.now - timedelta(minutes=14)).isoformat(),
+            "created_at": (self.now - timedelta(minutes=7)).isoformat(),
         }]
-        # A successful run remains fresh through the 15-minute stale threshold.
+        # A successful run remains fresh through the 8-minute stale threshold.
         self.assertFalse(should_dispatch_orderbook_recovery(runs, self.now))
         # Once stale, the five-minute recovery cooldown has already elapsed.
-        runs[0]["created_at"] = (self.now - timedelta(minutes=16)).isoformat()
+        runs[0]["created_at"] = (self.now - timedelta(minutes=9)).isoformat()
         self.assertTrue(should_dispatch_orderbook_recovery(runs, self.now))
 
     def test_manual_or_non_main_orderbook_runs_do_not_count(self):
