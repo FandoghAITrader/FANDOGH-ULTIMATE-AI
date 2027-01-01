@@ -11,7 +11,7 @@ This Worker is limited to dispatching the existing Toobit **USDT perpetual** ord
 - Dispatch uses `return_run_details=true`. The returned run ID is persisted and polled; dispatch acceptance is never reported as successful execution.
 - Explicit 429 / rate-limit 403 responses may be retried once through a Durable Object alarm. Network failures after the dispatch request begins and 5xx outcomes are not blindly retried because acceptance may be ambiguous. Authentication/token failures before dispatch are recorded as known preflight failures, so they do not permanently lock the scheduler. Permission errors and 422 are not retried.
 - Workflow identity is checked using the API `path`, not display `name`.
-- External Healthchecks integration is configured by secrets only; no secrets are present in this PR.
+- External Healthchecks integration is configured by secrets only; no secrets are present in this PR. Scheduled dispatch fails closed unless both Healthchecks URLs and all GitHub App/repository credentials are configured.
 - This PR adds code and tests only. It does not deploy the Worker or activate its Cron Trigger.
 
 ## Critical cutover rule: never run both schedulers as peers
