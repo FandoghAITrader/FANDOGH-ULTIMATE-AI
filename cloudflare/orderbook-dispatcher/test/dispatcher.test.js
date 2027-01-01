@@ -186,3 +186,47 @@ test("Healthchecks outage never prevents the GitHub workflow dispatch", async ()
     globalThis.fetch = originalFetch;
   }
 });
+
+test("an explicit 429 is retried once by the Durable Object alarm", async () => {
+  const { privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    publicKeyEncoding: { type: "spki", format: "pem" },
+  });
+  const state = fakeState();
+  const calls = [];
+  let dispatchCount = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init = {}) => {
+    const url = String(input);
+    calls.push({ url, init });
+    if (url.startsWith("https://hc.example/")) return new Response("ok", { status: 200 });
+    if (url.endsWith("/access_tokens")) return Response.json({ token: "installation-token" });
+    if (url.includes("/dispatches?return_run_details=true")) {
+      dispatchCount += 1;
+      if (dispatchCount === 1) return new Response("rate limited", { status: 429, headers: { "Retry-After": "1" } });
+      return Response.json({ workflow_run_id: 990 });
+    }
+    throw new Error(`unexpected_fetch:${url}`);
+  };
+  try {
+    const ledger = new OrderbookDispatchLedger(state, testEnv(privateKey));
+    const response = await ledger.fetch(new Request("https://ledger/tick", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scheduledTime: Date.parse("2027-01-01T00:20:00Z") }),
+    }));
+    assert.equal(response.status, 200);
+    const queued = await (await ledger.fetch(new Request("https://ledger/health"))).json();
+    assert.equal(queued.latest.state, "retry_scheduled");
+    assert.ok(await state.storage.getAlarm());
+    await ledger.alarm();
+    const retried = await (await ledger.fetch(new Request("https://ledger/health"))).json();
+    assert.equal(retried.latest.state, "dispatched");
+    assert.equal(retried.latest.runId, 990);
+    assert.equal(dispatchCount, 2);
+    await ledger.alarm();
+    assert.equal(dispatchCount, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
