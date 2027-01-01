@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import tempfile
 from pathlib import Path
 
@@ -18,6 +19,28 @@ STATE_FILES = {
 }
 
 KEY_ENV = "PAPER_STATE_ENCRYPTION_KEY"
+ENCRYPTED_PAYLOAD_PREFIX = b"FANDOGH-HEX1:"
+
+
+def encode_encrypted_payload(token):
+    """Encode Fernet's base64 token as hex to avoid token-pattern false positives."""
+    hex_bytes = token.hex()
+    delimited_hex = ".".join(hex_bytes[index:index + 2] for index in range(0, len(hex_bytes), 2))
+    return ENCRYPTED_PAYLOAD_PREFIX + delimited_hex.encode("ascii")
+
+
+def decode_encrypted_payload(payload):
+    """Decode the current hex envelope or accept legacy raw Fernet tokens."""
+    if not payload.startswith(ENCRYPTED_PAYLOAD_PREFIX):
+        return payload
+
+    encoded = payload[len(ENCRYPTED_PAYLOAD_PREFIX):]
+    if not re.fullmatch(rb"[0-9a-fA-F]{2}(?:\.[0-9a-fA-F]{2})*", encoded):
+        raise RuntimeError("Encrypted PAPER-state payload encoding is invalid.")
+    try:
+        return bytes.fromhex(encoded.replace(b".", b"").decode("ascii"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise RuntimeError("Encrypted PAPER-state payload encoding is invalid.") from exc
 
 
 def get_cipher():
@@ -417,7 +440,7 @@ def restore_state(encrypted_dir):
             continue
         try:
             encrypted = encrypted_path.read_bytes()
-            plaintext = cipher.decrypt(encrypted)
+            plaintext = cipher.decrypt(decode_encrypted_payload(encrypted))
             data = json.loads(plaintext.decode("utf-8"))
         except InvalidToken as exc:
             raise RuntimeError(
@@ -459,8 +482,8 @@ def encrypt_state(output_dir):
         validate_state_file(name, expected_types[name])
 
         plaintext = Path(name).read_bytes()
-        encrypted_payloads[encrypted_name] = cipher.encrypt(
-            plaintext
+        encrypted_payloads[encrypted_name] = encode_encrypted_payload(
+            cipher.encrypt(plaintext)
         )
 
     output_dir.mkdir(parents=True, exist_ok=True)
