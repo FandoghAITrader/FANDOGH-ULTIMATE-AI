@@ -2,6 +2,10 @@ const API = "https://api.github.com";
 const WORKFLOW = ".github/workflows/archive-toobit-orderbook.yml";
 const FIVE_MINUTES = 5 * 60 * 1000;
 const LEDGER_KEY = "dispatch-ledger-v1";
+const OUTSTANDING_STATES = new Set([
+  "dispatching", "dispatched", "running", "retry_scheduled", "retry_dispatching",
+  "accepted_untracked", "dispatch_unknown", "retry_unknown", "workflow_identity_mismatch",
+]);
 
 function base64url(bytes) {
   let binary = "";
@@ -134,6 +138,9 @@ export class OrderbookDispatchLedger {
     const slot = utcSlot(Number(body.scheduledTime));
     const claim = await this.claimSlot(slot);
     if (claim.duplicate) return Response.json({ duplicate: true, record: claim.record });
+    if (claim.blocked) {
+      return Response.json({ dispatched: false, blockedByOutstandingRun: true, record: claim.record });
+    }
     return this.processSlot(claim.record);
   }
 
@@ -148,27 +155,40 @@ export class OrderbookDispatchLedger {
   }
 
   async claimSlot(slot) {
-    // The transaction is intentionally short: never hold a Durable Object
-    // concurrency barrier while waiting on GitHub or Healthchecks network I/O.
+    // Atomically reject a new slot while any previous dispatch is unresolved.
+    // This closes the race between adjacent Cron invocations without holding
+    // a transaction open during external network requests.
     return this.state.storage.transaction(async (txn) => {
       const records = (await txn.get(LEDGER_KEY) || [])
         .filter((item) => item && typeof item.slot === "number");
       const existing = records.find((item) => item.slot === slot);
       if (existing) return { duplicate: true, record: existing };
-      const hadOutstandingRun = records.some((item) =>
-        ["dispatching", "dispatched", "running", "retry_scheduled", "retry_dispatching"].includes(item.state)
-      );
+      const outstanding = records
+        .filter((item) => OUTSTANDING_STATES.has(item.state))
+        .sort((a, b) => a.slot - b.slot)[0];
+      if (outstanding) {
+        const skipped = {
+          slot,
+          workflow: WORKFLOW,
+          state: "skipped_overlap",
+          createdAt: new Date().toISOString(),
+          blockedBySlot: outstanding.slot,
+          blockedByState: outstanding.state,
+        };
+        records.push(skipped);
+        await txn.put(LEDGER_KEY, this.pruneLedger(records));
+        return { duplicate: false, blocked: true, record: skipped };
+      }
       const record = {
         slot,
         workflow: WORKFLOW,
         state: "dispatching",
         createdAt: new Date().toISOString(),
         dispatchAttempt: 1,
-        hadOutstandingRun,
       };
       records.push(record);
       await txn.put(LEDGER_KEY, this.pruneLedger(records));
-      return { duplicate: false, record };
+      return { duplicate: false, blocked: false, record };
     });
   }
 
@@ -293,9 +313,7 @@ export class OrderbookDispatchLedger {
     }
 
     const records = await this.readLedger();
-    const outstanding = records.some((item) =>
-      ["dispatching", "dispatched", "running", "retry_scheduled", "retry_dispatching"].includes(item.state)
-    );
+    const outstanding = records.some((item) => OUTSTANDING_STATES.has(item.state));
     const latest = records.reduce((current, item) => !current || item.slot > current.slot ? item : current, null);
     if (!outstanding && latest?.state === "completed_success") {
       const healthError = await healthcheck(this.env, "", "run");
