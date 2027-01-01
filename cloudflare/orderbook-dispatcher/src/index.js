@@ -85,10 +85,16 @@ async function githubRequest(path, token, options = {}) {
 }
 
 async function healthcheck(env, suffix = "") {
-  if (!env.HEALTHCHECKS_URL) return;
-  const base = env.HEALTHCHECKS_URL.replace(/\/$/, "");
-  const response = await fetch(`${base}${suffix}`, { method: "GET" });
-  if (!response.ok) throw new Error(`healthcheck_http_${response.status}`);
+  if (!env.HEALTHCHECKS_URL) return null;
+  try {
+    const base = env.HEALTHCHECKS_URL.replace(/\/$/, "");
+    const response = await fetch(`${base}${suffix}`, { method: "GET" });
+    if (!response.ok) return `healthcheck_http_${response.status}`;
+    return null;
+  } catch (error) {
+    // Monitoring outages must never block or misclassify the GitHub dispatch.
+    return String(error).slice(0, 160);
+  }
 }
 
 export class OrderbookDispatchLedger {
@@ -148,7 +154,8 @@ export class OrderbookDispatchLedger {
     await this.writeLedger(records);
 
     try {
-      await healthcheck(this.env, "/start");
+      const startHealthError = await healthcheck(this.env, "/start");
+      if (startHealthError) record.healthcheckError = startHealthError;
       const token = await githubInstallationToken(this.env);
       const path = `/repos/${this.env.GITHUB_REPOSITORY}/actions/workflows/archive-toobit-orderbook.yml/dispatches?return_run_details=true`;
       const response = await githubRequest(path, token, {
@@ -169,7 +176,8 @@ export class OrderbookDispatchLedger {
         record.state = classification.kind;
         record.error = `http_${response.status}`;
         await this.writeLedger(records);
-        await healthcheck(this.env, "/fail");
+        const failHealthError = await healthcheck(this.env, "/fail");
+        if (failHealthError) record.healthcheckError = failHealthError;
         return Response.json({ accepted: false, record }, { status: 502 });
       }
       const payload = await response.json().catch(() => ({}));
@@ -221,14 +229,18 @@ export class OrderbookDispatchLedger {
         record.state = run.conclusion === "success" ? "completed_success" : "completed_failure";
         record.conclusion = run.conclusion;
         record.completedAt = new Date().toISOString();
-        try {
-          await healthcheck(this.env, run.conclusion === "success" ? "" : "/fail");
-        } catch (error) {
-          record.healthcheckError = String(error).slice(0, 160);
-        }
       } else {
         record.state = "running";
       }
+    }
+    await this.writeLedger(records);
+    const latest = records.reduce((current, item) => !current || item.slot > current.slot ? item : current, null);
+    if (latest?.state === "completed_success") {
+      const healthError = await healthcheck(this.env);
+      if (healthError) latest.healthcheckError = healthError;
+    } else if (latest && ["completed_failure", "workflow_identity_mismatch", "permission_denied", "invalid_dispatch", "ambiguous_or_failed", "dispatch_unknown", "retry_failed"].includes(latest.state)) {
+      const healthError = await healthcheck(this.env, "/fail");
+      if (healthError) latest.healthcheckError = healthError;
     }
     await this.writeLedger(records);
   }
@@ -254,7 +266,8 @@ export class OrderbookDispatchLedger {
       due.state = "retry_failed";
       due.error = `http_${response.status}`;
       await this.writeLedger(records);
-      await healthcheck(this.env, "/fail");
+      const healthError = await healthcheck(this.env, "/fail");
+      if (healthError) due.healthcheckError = healthError;
       return;
     }
     const payload = await response.json().catch(() => ({}));
