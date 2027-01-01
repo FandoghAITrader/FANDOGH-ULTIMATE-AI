@@ -1,5 +1,6 @@
 const API = "https://api.github.com";
 const WORKFLOW = ".github/workflows/archive-toobit-orderbook.yml";
+const ALLOWED_REPOSITORY = "FandoghAITrader/FANDOGH-ULTIMATE-AI";
 const FIVE_MINUTES = 5 * 60 * 1000;
 const LEDGER_KEY = "dispatch-ledger-v1";
 const OUTSTANDING_STATES = new Set([
@@ -108,6 +109,10 @@ async function signJwt(appId, privateKeyPem, nowSeconds = Math.floor(Date.now() 
 }
 
 async function githubInstallationToken(env) {
+  // Enforce the repository boundary in code, not only in deployment docs.
+  if (env.GITHUB_REPOSITORY !== ALLOWED_REPOSITORY) {
+    throw new Error("repository_not_allowlisted");
+  }
   const jwt = await signJwt(env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY);
   const response = await fetch(`${API}/app/installations/${env.GITHUB_APP_INSTALLATION_ID}/access_tokens`, {
     method: "POST",
@@ -117,6 +122,9 @@ async function githubInstallationToken(env) {
       "X-GitHub-Api-Version": "2022-11-28",
       "User-Agent": "fandogh-timer",
     },
+    // Even if the App installation has broader access, this token is narrowed
+    // to the single repository that this Worker is permitted to dispatch.
+    body: JSON.stringify({ repositories: [ALLOWED_REPOSITORY.split("/")[1]] }),
   });
   if (!response.ok) throw new Error(`installation_token_http_${response.status}`);
   const data = await response.json();
