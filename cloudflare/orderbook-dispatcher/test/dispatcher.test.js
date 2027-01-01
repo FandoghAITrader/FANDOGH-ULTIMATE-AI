@@ -218,14 +218,21 @@ test("an explicit 429 is retried once by the Durable Object alarm", async () => 
     assert.equal(response.status, 200);
     const queued = await (await ledger.fetch(new Request("https://ledger/health"))).json();
     assert.equal(queued.latest.state, "retry_scheduled");
-    assert.ok(await state.storage.getAlarm());
-    await ledger.alarm();
-    const retried = await (await ledger.fetch(new Request("https://ledger/health"))).json();
-    assert.equal(retried.latest.state, "dispatched");
-    assert.equal(retried.latest.runId, 990);
-    assert.equal(dispatchCount, 2);
-    await ledger.alarm();
-    assert.equal(dispatchCount, 2);
+    const retryAt = await state.storage.getAlarm();
+    assert.ok(retryAt);
+    const originalNow = Date.now;
+    Date.now = () => Math.max(originalNow(), retryAt + 1);
+    try {
+      await ledger.alarm();
+      const retried = await (await ledger.fetch(new Request("https://ledger/health"))).json();
+      assert.equal(retried.latest.state, "dispatched");
+      assert.equal(retried.latest.runId, 990);
+      assert.equal(dispatchCount, 2);
+      await ledger.alarm();
+      assert.equal(dispatchCount, 2);
+    } finally {
+      Date.now = originalNow;
+    }
   } finally {
     globalThis.fetch = originalFetch;
   }
