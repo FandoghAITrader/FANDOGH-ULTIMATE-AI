@@ -550,6 +550,14 @@ test("active manual or push workflow runs block a new Worker dispatch", async ()
       }
       return Response.json({ workflow_runs: [] });
     }
+    if (url.endsWith("/actions/runs/7001")) {
+      return Response.json({
+        id: 7001,
+        path: ".github/workflows/archive-toobit-orderbook.yml@refs/heads/main",
+        status: "completed",
+        conclusion: "success",
+      });
+    }
     if (url.includes("/dispatches?return_run_details=true")) {
       dispatchCount += 1;
       return Response.json({ workflow_run_id: 7002 });
@@ -566,16 +574,22 @@ test("active manual or push workflow runs block a new Worker dispatch", async ()
     const first = await ledger.fetch(tick(Date.parse("2027-01-01T00:55:00Z")));
     const firstResult = await first.json();
     assert.equal(firstResult.blockedByExternalRun, true);
-    assert.equal(firstResult.record.state, "skipped_external_overlap");
+    assert.equal(firstResult.record.state, "running");
+    assert.equal(firstResult.record.runId, 7001);
     assert.deepEqual(firstResult.record.externalRunIds, [7001]);
     assert.equal(dispatchCount, 0);
     const second = await ledger.fetch(tick(Date.parse("2027-01-01T01:00:00Z")));
-    assert.equal(second.status, 200);
+    const blockedByTrackedRun = await second.json();
+    assert.equal(blockedByTrackedRun.blocked, true);
+    assert.equal(dispatchCount, 0);
+    await ledger.fetch(new Request("https://ledger/poll", { method: "POST" }));
+    const third = await ledger.fetch(tick(Date.parse("2027-01-01T01:05:00Z")));
+    assert.equal(third.status, 200);
     const snapshot = await (await ledger.fetch(new Request("https://ledger/health"))).json();
     assert.equal(snapshot.latest.state, "dispatched");
     assert.equal(snapshot.latest.runId, 7002);
     assert.equal(dispatchCount, 1);
-    assert.equal(activeLookupCount, 4); // in-progress and queued checks for each slot
+    assert.equal(activeLookupCount, 4); // in-progress and queued checks on first and third slots
   } finally {
     globalThis.fetch = originalFetch;
   }
