@@ -446,7 +446,13 @@ export class OrderbookDispatchLedger {
         headers: { "Content-Type": "application/json" },
       });
         if (!response.ok) {
-          patch = { state: "retry_failed", error: `http_${response.status}` };
+          const classification = classifyDispatchResponse(response.status, response.headers);
+          // A 5xx or other ambiguous response may follow an accepted dispatch.
+          // Keep the ledger fail-closed rather than allowing a duplicate slot.
+          patch = {
+            state: classification.kind === "ambiguous_or_failed" ? "retry_unknown" : "retry_failed",
+            error: `http_${response.status}`,
+          };
         } else {
           const payload = await response.json().catch(() => ({}));
           const runId = payload.workflow_run_id || payload.run_id || payload.id;
