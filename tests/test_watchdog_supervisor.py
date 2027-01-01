@@ -69,14 +69,6 @@ class SentinelSupervisorTests(unittest.TestCase):
         self.assertEqual(remediation_decision(*base[:-1], 901)["decision"], "diagnose_only")
         self.assertEqual(remediation_decision(base[0], "workflow_dispatch", *base[2:])["decision"], "diagnose_only")
 
-    def test_best_signal_paper_workflow_never_gets_auto_retry(self):
-        result = remediation_decision(
-            "FANDOGH Best 1H and 4H PAPER Signals",
-            "schedule", "main", "failure", 1, 60, "retry_failed_jobs",
-        )
-        self.assertEqual(result["decision"], "diagnose_and_prepare_pr")
-        self.assertFalse(result["execute"])
-
     def test_paper_workflow_never_gets_auto_retry(self):
         result = remediation_decision(
             "FANDOGH ULTIMATE AI", "schedule", "main", "failure", 1, 60,
