@@ -437,8 +437,14 @@ export default {
   async scheduled(event, env) {
     // This heartbeat represents the Cron invocation itself, not a successful
     // GitHub dispatch. It must also advance when a slot is blocked or duplicate.
-    await healthcheck(env, "/start", "worker");
+    if (env.HEALTHCHECKS_WORKER_URL) await healthcheck(env, "/start", "worker");
     try {
+      const required = [
+        "GITHUB_APP_ID", "GITHUB_APP_INSTALLATION_ID", "GITHUB_APP_PRIVATE_KEY",
+        "GITHUB_REPOSITORY", "HEALTHCHECKS_WORKER_URL", "HEALTHCHECKS_RUN_URL",
+      ];
+      const missing = required.filter((key) => !String(env[key] || "").trim());
+      if (missing.length) throw new Error(`missing_required_configuration:${missing.join(",")}`);
       const id = env.ORDERBOOK_LEDGER.idFromName("toobit-orderbook-main-v1");
       const stub = env.ORDERBOOK_LEDGER.get(id);
       // Reconcile completed runs before claiming the next slot; otherwise a
@@ -453,7 +459,7 @@ export default {
       if (!tickResponse.ok) throw new Error(`ledger_tick_http_${tickResponse.status}`);
       await healthcheck(env, "", "worker");
     } catch (error) {
-      await healthcheck(env, "/fail", "worker");
+      if (env.HEALTHCHECKS_WORKER_URL) await healthcheck(env, "/fail", "worker");
       throw error;
     }
   },
