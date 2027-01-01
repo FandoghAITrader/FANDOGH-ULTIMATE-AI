@@ -151,7 +151,7 @@ async function findActiveWorkflowRuns(token, repository) {
       && ["queued", "in_progress"].includes(run.status)
     ));
   }
-  return active;
+  return [...new Map(active.map((run) => [run.id, run])).values()];
 }
 
 async function healthcheck(env, suffix = "", kind = "worker") {
