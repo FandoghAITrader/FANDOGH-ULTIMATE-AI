@@ -277,12 +277,19 @@ export class OrderbookDispatchLedger {
       const token = await githubInstallationToken(this.env);
       const activeRuns = await findActiveWorkflowRuns(token, this.env.GITHUB_REPOSITORY);
       if (activeRuns.length) {
+        const active = activeRuns[0];
         const updated = await this.updateRecord(slot, {
-          state: "skipped_external_overlap",
+          state: "running",
+          runId: active.id,
+          runUrl: active.html_url || null,
+          externalRun: true,
           externalRunIds: activeRuns.map((run) => run.id).filter(Number.isSafeInteger),
           externalRunUrls: activeRuns.map((run) => run.html_url).filter((value) => typeof value === "string"),
           externalOverlapCheckedAt: new Date().toISOString(),
+          runState: active.status,
         });
+        const runStartError = await healthcheck(this.env, "/start", "run");
+        if (runStartError) await this.updateRecord(slot, { runHealthcheckError: runStartError });
         return Response.json({ accepted: false, blockedByExternalRun: true, record: updated });
       }
       const path = `/repos/${this.env.GITHUB_REPOSITORY}/actions/workflows/archive-toobit-orderbook.yml/dispatches?return_run_details=true`;
@@ -422,12 +429,19 @@ export class OrderbookDispatchLedger {
       const token = await githubInstallationToken(this.env);
       const activeRuns = await findActiveWorkflowRuns(token, this.env.GITHUB_REPOSITORY);
       if (activeRuns.length) {
+        const active = activeRuns[0];
         patch = {
-          state: "retry_external_overlap",
+          state: "running",
+          runId: active.id,
+          runUrl: active.html_url || null,
+          externalRun: true,
           externalRunIds: activeRuns.map((run) => run.id).filter(Number.isSafeInteger),
           externalRunUrls: activeRuns.map((run) => run.html_url).filter((value) => typeof value === "string"),
           externalOverlapCheckedAt: new Date().toISOString(),
+          runState: active.status,
         };
+        const runStartError = await healthcheck(this.env, "/start", "run");
+        if (runStartError) patch.runHealthcheckError = runStartError;
       } else {
         const path = `/repos/${this.env.GITHUB_REPOSITORY}/actions/workflows/archive-toobit-orderbook.yml/dispatches?return_run_details=true`;
         retryDispatchRequestStarted = true;
