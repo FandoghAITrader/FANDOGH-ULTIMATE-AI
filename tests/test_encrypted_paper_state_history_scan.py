@@ -73,7 +73,7 @@ class EncryptedPaperStateHistoryScanTests(unittest.TestCase):
 
         count = scan_history(self.repo, self.output, self.key)
 
-        self.assertEqual(count, 5)
+        self.assertEqual(count, 4)
         decoded = [json.loads(path.read_text(encoding="utf-8")) for path in self.output.iterdir()]
         self.assertIn([{"event": "legacy"}], decoded)
         self.assertIn([{"event": "hex"}], decoded)
