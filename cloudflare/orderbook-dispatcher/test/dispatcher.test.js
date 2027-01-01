@@ -930,9 +930,22 @@ test("all overlapping active workflow runs stay locked until every run completes
 
     await ledger.fetch(new Request("https://ledger/poll", { method: "POST" }));
     snapshot = await (await ledger.fetch(new Request("https://ledger/health"))).json();
-    assert.equal(snapshot.latest.state, "completed_failure");
-    assert.equal(snapshot.latest.conclusion, "failure");
-    assert.equal(snapshot.latest.trackedRuns.every((run) => run.status === "completed"), true);
+    const ledgerRecords = await state.storage.get("dispatch-ledger-v1");
+    const completedOriginal = ledgerRecords.find((record) =>
+      record.externalRunIds?.length === 2
+      && record.externalRunIds.includes(7101)
+      && record.externalRunIds.includes(7102)
+    );
+    const skippedOverlap = ledgerRecords.find((record) =>
+      record.slot === Date.parse("2027-01-01T04:05:00Z")
+    );
+    assert.ok(completedOriginal, "original external-run record should remain in the ledger");
+    assert.equal(completedOriginal.state, "completed_failure");
+    assert.equal(completedOriginal.conclusion, "failure");
+    assert.equal(completedOriginal.trackedRuns.every((run) => run.status === "completed"), true);
+    assert.ok(skippedOverlap, "overlapping 04:05 slot should be retained separately");
+    assert.equal(skippedOverlap.state, "skipped_overlap");
+    assert.equal(snapshot.latest.state, "skipped_overlap");
 
     const next = await ledger.fetch(tick(Date.parse("2027-01-01T04:10:00Z")));
     assert.equal(next.status, 200);
