@@ -80,24 +80,10 @@ jobs:
           PAPER_STATE_ENCRYPTION_KEY: ${{ secrets.PAPER_STATE_ENCRYPTION_KEY }}
         run: python state_store.py encrypt --output-dir .paper-state
 
-      - name: Persist encrypted PAPER state
-        shell: bash
-        run: |
-          set -euo pipefail
-          git worktree add /tmp/fandogh-paper-state origin/paper-state
-          cp .paper-state/performance.json.enc /tmp/fandogh-paper-state/performance.json.enc
-          cp .paper-state/report_state.json.enc /tmp/fandogh-paper-state/report_state.json.enc
-          cp .paper-state/opportunities.json.enc /tmp/fandogh-paper-state/opportunities.json.enc
-          git -C /tmp/fandogh-paper-state config user.name "github-actions[bot]"
-          git -C /tmp/fandogh-paper-state config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git -C /tmp/fandogh-paper-state add performance.json.enc report_state.json.enc opportunities.json.enc
-          if ! git -C /tmp/fandogh-paper-state diff --cached --quiet; then
-            git -C /tmp/fandogh-paper-state commit -m "Persist four-hour PAPER cycle state"
-            git -C /tmp/fandogh-paper-state push origin HEAD:paper-state
-          else
-            echo "Encrypted PAPER state is unchanged."
-          fi
-          git worktree remove --force /tmp/fandogh-paper-state
+      - name: Persist encrypted PAPER state as a bounded snapshot
+        env:
+          PAPER_STATE_HISTORY_BACKUP_SHA: ${{ vars.PAPER_STATE_HISTORY_BACKUP_SHA }}
+        run: python paper_state_publisher.py .paper-state --message "Persist four-hour PAPER cycle state"
 
   deliver-paper-notifications:
     needs: best-paper-signal
@@ -144,4 +130,5 @@ jobs:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           CHAT_ID: ${{ secrets.CHAT_ID }}
           PAPER_STATE_ENCRYPTION_KEY: ${{ secrets.PAPER_STATE_ENCRYPTION_KEY }}
+          PAPER_STATE_HISTORY_BACKUP_SHA: ${{ vars.PAPER_STATE_HISTORY_BACKUP_SHA }}
         run: python durable_notification_dispatch.py

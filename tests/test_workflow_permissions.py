@@ -90,6 +90,15 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
         self.assertIn("fandogh-historical-paper-integrity", self.historical_audit)
         self.assertIn("retention-days: 30", self.historical_audit)
 
+    def test_state_compaction_requires_exact_backup_sha_in_all_publishers(self):
+        for workflow in (self.workflow, self.four_hour):
+            self.assertIn("PAPER_STATE_HISTORY_BACKUP_SHA", workflow)
+            self.assertIn("vars.PAPER_STATE_HISTORY_BACKUP_SHA", workflow)
+        root = Path(__file__).resolve().parents[1]
+        publisher = (root / "paper_state_publisher.py").read_text(encoding="utf-8")
+        self.assertIn('BACKUP_SHA_APPROVAL_ENV = "PAPER_STATE_HISTORY_BACKUP_SHA"', publisher)
+        self.assertIn("expected_sha.lower() == approved_backup_sha", publisher)
+
     def test_all_paper_state_secret_and_write_jobs_require_main_preflight(self):
         self.assertIn("require-main:", self.workflow)
         self.assertIn('if [ "$GITHUB_REF" != "refs/heads/main" ]', self.workflow)
@@ -120,6 +129,27 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
             self.assertIn('if [ "$GITHUB_REF" != "refs/heads/main" ]', content, filename)
             for job in jobs:
                 self.assertIn(f"{job}:\n    needs: require-main", content, f"{filename}:{job}")
+
+    def test_full_backup_contains_a_verified_paper_state_history_bundle(self):
+        content = (
+            Path(__file__).resolve().parents[1]
+            / ".github"
+            / "workflows"
+            / "create-full-backup.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn('git -C "$GITHUB_WORKSPACE/paper-state" bundle create', content)
+        self.assertIn('bundle verify', content)
+        self.assertIn('git clone --mirror', content)
+        self.assertIn('fsck --full', content)
+        self.assertIn('FANDOGH_PAPER_STATE_HISTORY.bundle', content)
+        self.assertIn('PAPER_STATE_BUNDLE_REFS.txt', content)
+        self.assertIn('retention-days: 90', content)
+        self.assertIn('secrets.FANDOGH_BACKUP_REPO_TOKEN', content)
+        self.assertIn('gh release create', content)
+        self.assertIn('gh release download', content)
+        self.assertIn('sha256sum --check SHA256SUMS.txt', content)
+        self.assertIn('fandogh-remote-paper-state-restore', content)
+        self.assertIn('fandogh-remote-full-history-restore', content)
 
     def test_failure_triage_scopes_issue_write_to_main_gated_job(self):
         content = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "failure-triage.yml").read_text(encoding="utf-8")
@@ -170,7 +200,7 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
         self.assertIn("group: fandogh-paper-state", self.four_hour)
         self.assertIn('PAPER_DEFER_TELEGRAM_DELIVERY: "1"', self.four_hour)
         self.assertIn("python durable_notification_dispatch.py", self.four_hour)
-        self.assertIn("git worktree remove --force /tmp/fandogh-paper-state", self.four_hour)
+        self.assertIn("paper_state_publisher.py .paper-state", self.four_hour)
 
     def test_only_encrypted_state_is_passed_between_jobs(self):
         self.assertIn("name: encrypted-paper-state", self.analysis)
@@ -206,14 +236,12 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
         self.assertIn('[ -n "$STATE_REF" ]', branch_check)
 
     def test_publisher_fails_closed_when_state_branch_lookup_fails(self):
-        publisher_step = self.publisher.split(
-            "name: Publish encrypted state", 1
-        )[1]
-        self.assertIn("if ! STATE_REF=$(", publisher_step)
-        self.assertIn("ls-remote --heads origin refs/heads/paper-state", publisher_step)
-        self.assertIn("Unable to check the encrypted state branch", publisher_step)
-        self.assertIn("exit 1", publisher_step)
-        self.assertIn('[ -n "$STATE_REF" ]', publisher_step)
+        root = Path(__file__).resolve().parents[1]
+        publisher = (root / "paper_state_publisher.py").read_text(encoding="utf-8")
+        self.assertIn('"ls-remote", "--heads", "origin"', publisher)
+        self.assertIn("if remote_lines", publisher)
+        self.assertIn("force-with-lease=refs/heads/", publisher)
+        self.assertIn("PAPER-state branch changed during fetch", publisher)
 
     def test_scheduled_analysis_keeps_full_test_suites_out_of_the_hot_path(self):
         commands = (
@@ -257,7 +285,7 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         four_hour = (root / ".github" / "workflows" / "four_hour_best_paper_signal.yml").read_text(encoding="utf-8")
         for filename, content, checkout_count, fetch_count in (
-            ("run.yml", self.workflow, 3, 3),
+            ("run.yml", self.workflow, 3, 2),
             ("four_hour_best_paper_signal.yml", four_hour, 2, 2),
         ):
             with self.subTest(workflow=filename):
@@ -287,12 +315,11 @@ class WorkflowPermissionBoundaryTests(unittest.TestCase):
                 self.assertIn("persist-credentials: false", content)
 
         dispatch = (root / "durable_notification_dispatch.py").read_text(encoding="utf-8")
-        self.assertIn(
-            'run_git(["fetch", "--depth=1", "origin", "+refs/heads/paper-state:refs/remotes/origin/paper-state"])',
-            dispatch,
-        )
-        self.assertIn('"--no-track", "origin/paper-state"', dispatch)
-        self.assertIn("switch -C paper-state --no-track origin/paper-state", self.workflow)
+        publisher = (root / "paper_state_publisher.py").read_text(encoding="utf-8")
+        self.assertIn("publish_state_snapshot", dispatch)
+        self.assertIn('"fetch",\n                "--depth=1",\n                "origin"', publisher)
+        self.assertIn('f"--force-with-lease=refs/heads/{BRANCH}:{expected_sha}"', publisher)
+        self.assertNotIn("switch -C paper-state --no-track origin/paper-state", self.workflow)
 
 
 if __name__ == "__main__":
