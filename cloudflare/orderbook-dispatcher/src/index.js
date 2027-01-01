@@ -13,12 +13,53 @@ function base64url(bytes) {
   return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
 }
 
-function pemToBytes(pem) {
-  const clean = pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g, "");
-  const binary = atob(clean);
-  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+function der(tag, content) {
+  const length = content.length;
+  let lengthBytes;
+  if (length < 128) {
+    lengthBytes = Uint8Array.of(length);
+  } else {
+    const octets = [];
+    let remaining = length;
+    while (remaining > 0) {
+      octets.unshift(remaining & 0xff);
+      remaining >>>= 8;
+    }
+    lengthBytes = Uint8Array.of(0x80 | octets.length, ...octets);
+  }
+  const output = new Uint8Array(1 + lengthBytes.length + length);
+  output[0] = tag;
+  output.set(lengthBytes, 1);
+  output.set(content, 1 + lengthBytes.length);
+  return output;
 }
 
+function concatBytes(...arrays) {
+  const output = new Uint8Array(arrays.reduce((total, item) => total + item.length, 0));
+  let offset = 0;
+  for (const item of arrays) {
+    output.set(item, offset);
+    offset += item.length;
+  }
+  return output;
+}
+
+function pemToBytes(pem) {
+  const match = String(pem).match(/-----BEGIN ([A-Z ]+)-----([\\s\\S]+?)-----END \\1-----/);
+  if (!match) throw new Error("invalid_private_key_pem");
+  const binary = atob(match[2].replace(/\\s/g, ""));
+  const keyBytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+  if (match[1] === "PRIVATE KEY") return keyBytes; // PKCS#8
+  if (match[1] !== "RSA PRIVATE KEY") throw new Error("unsupported_private_key_pem_type");
+  // GitHub App downloads commonly provide PKCS#1 RSA keys. WebCrypto
+  // imports PKCS#8, so wrap the PKCS#1 DER without changing the key material.
+  const rsaEncryptionOid = Uint8Array.of(
+    0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86,
+    0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00,
+  );
+  const version = Uint8Array.of(0x02, 0x01, 0x00);
+  return der(0x30, concatBytes(version, rsaEncryptionOid, der(0x04, keyBytes)));
+}
 export function utcSlot(timestamp) {
   if (!Number.isFinite(timestamp) || timestamp < 0) throw new Error("invalid_schedule_time");
   return Math.floor(timestamp / FIVE_MINUTES) * FIVE_MINUTES;
@@ -146,7 +187,14 @@ export class OrderbookDispatchLedger {
 
   pruneLedger(records) {
     const cutoff = Date.now() - 3 * 24 * 60 * 60 * 1000;
-    return records.filter((item) => item && typeof item.slot === "number" && item.slot >= cutoff).slice(-1000);
+    const valid = records.filter((item) => item && typeof item.slot === "number");
+    const unresolved = valid.filter((item) => OUTSTANDING_STATES.has(item.state));
+    const recentTerminal = valid
+      .filter((item) => !OUTSTANDING_STATES.has(item.state) && item.slot >= cutoff)
+      .slice(-1000);
+    // Never age out an unresolved dispatch: doing so could silently permit
+    // a duplicate run after an ambiguous API outcome.
+    return [...recentTerminal, ...unresolved].sort((a, b) => a.slot - b.slot);
   }
 
   async readLedger() {
