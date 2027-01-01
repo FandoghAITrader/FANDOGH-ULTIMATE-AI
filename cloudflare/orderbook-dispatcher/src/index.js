@@ -341,6 +341,14 @@ export class OrderbookDispatchLedger {
           externalRun: true,
           externalRunIds: activeRuns.map((run) => run.id).filter(Number.isSafeInteger),
           externalRunUrls: activeRuns.map((run) => run.html_url).filter((value) => typeof value === "string"),
+          trackedRuns: activeRuns
+            .filter((run) => Number.isSafeInteger(run.id))
+            .map((run) => ({
+              id: run.id,
+              status: run.status || "unknown",
+              conclusion: run.status === "completed" ? (run.conclusion || "unknown") : null,
+              html_url: run.html_url || null,
+            })),
           externalOverlapCheckedAt: new Date().toISOString(),
           runState: active.status,
         });
@@ -423,34 +431,80 @@ export class OrderbookDispatchLedger {
 
   async pollOutstanding() {
     const snapshot = await this.readLedger();
-    const pending = snapshot.filter((item) => item.runId && ["dispatched", "running"].includes(item.state));
+    const pending = snapshot.filter((item) =>
+      ["dispatched", "running"].includes(item.state)
+      && (Number.isSafeInteger(item.runId)
+        || (Array.isArray(item.externalRunIds) && item.externalRunIds.some(Number.isSafeInteger))),
+    );
     if (pending.length) {
       const token = await githubInstallationToken(this.env);
       for (const record of pending) {
-        const response = await githubRequest(
-          `/repos/${this.env.GITHUB_REPOSITORY}/actions/runs/${record.runId}`, token,
+        // A pre-existing overlap can contain several independently running
+        // Actions executions. Track every ID; the first one finishing must not
+        // release the dispatch lock while another execution is still active.
+        const runIds = [...new Set(
+          (Array.isArray(record.externalRunIds) ? record.externalRunIds : [record.runId])
+            .filter((id) => Number.isSafeInteger(id) && id > 0),
+        )];
+        const trackedRuns = new Map(
+          (Array.isArray(record.trackedRuns) ? record.trackedRuns : [])
+            .filter((item) => item && Number.isSafeInteger(item.id))
+            .map((item) => [item.id, item]),
         );
-        if (!response.ok) {
-          // GitHub may briefly return 404 before the new run becomes visible.
-          // Keep it pollable; do not convert temporary visibility lag into success.
-          await this.updateRecord(record.slot, { lastPollError: `http_${response.status}` });
-          continue;
-        }
-        const run = await response.json();
-        if (!identifyWorkflow(run)) {
-          await this.updateRecord(record.slot, { state: "workflow_identity_mismatch" });
-          continue;
-        }
-        if (run.status === "completed") {
-          await this.updateRecord(record.slot, {
-            state: run.conclusion === "success" ? "completed_success" : "completed_failure",
-            runState: run.status,
-            conclusion: run.conclusion,
-            completedAt: new Date().toISOString(),
+        let pollError = null;
+        for (const runId of runIds) {
+          const response = await githubRequest(
+            `/repos/${this.env.GITHUB_REPOSITORY}/actions/runs/${runId}`, token,
+          );
+          if (!response.ok) {
+            // A transient 404/5xx must leave this ID unresolved and block new dispatches.
+            trackedRuns.set(runId, {
+              ...(trackedRuns.get(runId) || { id: runId }),
+              pollState: "unknown",
+              lastPollError: `http_${response.status}`,
+            });
+            pollError = `http_${response.status}`;
+            continue;
+          }
+          const run = await response.json();
+          if (!identifyWorkflow(run) || run.id !== runId) {
+            trackedRuns.set(runId, {
+              id: runId,
+              pollState: "identity_mismatch",
+              lastPollError: "workflow_identity_mismatch",
+            });
+            pollError = "workflow_identity_mismatch";
+            continue;
+          }
+          trackedRuns.set(runId, {
+            id: runId,
+            status: run.status || "unknown",
+            conclusion: run.status === "completed" ? (run.conclusion || "unknown") : null,
+            html_url: run.html_url || trackedRuns.get(runId)?.html_url || null,
+            polledAt: new Date().toISOString(),
           });
-        } else {
-          await this.updateRecord(record.slot, { state: "running", runState: run.status });
         }
+
+        const allRuns = runIds.map((id) => trackedRuns.get(id) || { id, status: "unknown" });
+        const allCompleted = allRuns.length > 0 && allRuns.every((item) => item.status === "completed");
+        const anyFailure = allRuns.some((item) => item.status === "completed" && item.conclusion !== "success");
+        const patch = {
+          trackedRuns: allRuns,
+          externalRunIds: runIds,
+          lastPollError: pollError,
+        };
+        if (allCompleted) {
+          patch.state = anyFailure ? "completed_failure" : "completed_success";
+          patch.runState = "completed";
+          patch.conclusion = anyFailure ? "failure" : "success";
+          patch.completedAt = new Date().toISOString();
+        } else {
+          patch.state = "running";
+          patch.runState = allRuns.some((item) => item.status === "in_progress") ? "in_progress" : "queued";
+          // Preserve a diagnostic when at least one tracked run could not be verified.
+          if (pollError) patch.lastPollError = pollError;
+        }
+        await this.updateRecord(record.slot, patch);
       }
     }
 
@@ -497,6 +551,14 @@ export class OrderbookDispatchLedger {
           externalRun: true,
           externalRunIds: activeRuns.map((run) => run.id).filter(Number.isSafeInteger),
           externalRunUrls: activeRuns.map((run) => run.html_url).filter((value) => typeof value === "string"),
+          trackedRuns: activeRuns
+            .filter((run) => Number.isSafeInteger(run.id))
+            .map((run) => ({
+              id: run.id,
+              status: run.status || "unknown",
+              conclusion: run.status === "completed" ? (run.conclusion || "unknown") : null,
+              html_url: run.html_url || null,
+            })),
           externalOverlapCheckedAt: new Date().toISOString(),
           runState: active.status,
         };
