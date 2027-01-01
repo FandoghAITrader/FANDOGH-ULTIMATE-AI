@@ -271,7 +271,8 @@ def main():
             "collector_started_at": collector_started_at.isoformat(),
             "collector_finished_at": datetime.now(timezone.utc).isoformat(),
             "samples_per_market_target": 1,
-            "sample_interval_seconds": 0,
+            "sample_interval_seconds": None,
+            "sample_cadence": "ONE_PER_WORKFLOW_RUN",
             "snapshots_archived": len(results),
             "feeds_failed": len(errors),
             "quantity_unit": QUANTITY_UNIT,
@@ -285,7 +286,8 @@ def main():
     print(json.dumps({
         "archive": "TOOBIT_USDT_PERPETUAL_ORDER_BOOK",
         "read_only": True, "samples_per_market_target": 1,
-        "sample_interval_seconds": 0, "snapshots_archived": len(results),
+        "sample_interval_seconds": None, "sample_cadence": "ONE_PER_WORKFLOW_RUN",
+        "snapshots_archived": len(results),
         "feeds_failed": len(errors), "quantity_unit": QUANTITY_UNIT,
         "run_report": "orderbook_collection_run.json",
     }, sort_keys=True))
