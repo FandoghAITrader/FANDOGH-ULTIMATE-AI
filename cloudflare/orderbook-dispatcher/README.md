@@ -56,4 +56,6 @@ node --test cloudflare/orderbook-dispatcher/test/*.test.js
 8. Deliberately disable Worker and verify external missed-heartbeat alerting.
 9. Do not claim resolution until both observation windows pass.
 
+GitHub's 60-day scheduled-workflow inactivity rule is independent of Worker dispatches. Worker `workflow_dispatch` runs do not count as default-branch activity. Normal archive commits currently provide activity; if default-branch commits stop approaching 45 days, add a separately reviewed monthly keepalive commit workflow. Do not rely on manual dispatches as keepalive activity.
+
 Candle archive, PAPER signal workflows, `four_hour_best_paper_signal.yml`, and `paper-state-instrument-audit` remain out of scope.
