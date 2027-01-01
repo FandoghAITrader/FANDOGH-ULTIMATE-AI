@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
-import { OrderbookDispatchLedger, classifyDispatchResponse, identifyWorkflow, utcSlot } from "../src/index.js";
+import worker, { OrderbookDispatchLedger, classifyDispatchResponse, identifyWorkflow, utcSlot } from "../src/index.js";
 
 test("UTC slot is stable within a five-minute interval", () => {
   assert.equal(utcSlot(Date.parse("2027-01-01T00:04:59.999Z")), Date.parse("2027-01-01T00:00:00Z"));
@@ -114,6 +114,9 @@ test("same UTC slot dispatches at most once and run completion is persisted", as
 
     const polled = await ledger.fetch(new Request("https://ledger/poll", { method: "POST" }));
     assert.equal(polled.status, 200);
+    await ledger.fetch(new Request("https://ledger/poll", { method: "POST" }));
+    assert.equal(calls.filter((call) => call.url === "https://hc.example/run-check-id/start").length, 1);
+    assert.equal(calls.filter((call) => call.url === "https://hc.example/run-check-id").length, 1);
     const health = await ledger.fetch(new Request("https://ledger/health"));
     const snapshot = await health.json();
     assert.equal(snapshot.latest.runId, 987);
@@ -346,6 +349,81 @@ test("stale unresolved dispatch records are retained and keep the scheduler fail
     const snapshot = await (await ledger.fetch(new Request("https://ledger/health"))).json();
     assert.ok(snapshot.records >= 2);
     assert.equal(snapshot.latest.state, "skipped_overlap");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("scheduled handler polls before claiming a slot and heartbeats every invocation", async () => {
+  const calls = [];
+  const stub = {
+    fetch: async (url) => {
+      calls.push(url);
+      return new Response("ok", { status: 200 });
+    },
+  };
+  const env = {
+    ORDERBOOK_LEDGER: {
+      idFromName: (name) => {
+        assert.equal(name, "toobit-orderbook-main-v1");
+        return "ledger-id";
+      },
+      get: (id) => {
+        assert.equal(id, "ledger-id");
+        return stub;
+      },
+    },
+    HEALTHCHECKS_WORKER_URL: "https://hc.example/worker-check-id",
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    calls.push(url);
+    return new Response("ok", { status: 200 });
+  };
+  try {
+    await worker.scheduled({ scheduledTime: Date.parse("2027-01-01T00:30:00Z") }, env);
+    assert.deepEqual(calls, [
+      "https://hc.example/worker-check-id/start",
+      "https://ledger/poll",
+      "https://ledger/tick",
+      "https://hc.example/worker-check-id",
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("scheduled handler sends a failure heartbeat when ledger processing fails", async () => {
+  const calls = [];
+  const env = {
+    ORDERBOOK_LEDGER: {
+      idFromName: () => "ledger-id",
+      get: () => ({
+        fetch: async (url) => {
+          calls.push(url);
+          return new Response("failed", { status: url.endsWith("/poll") ? 503 : 200 });
+        },
+      }),
+    },
+    HEALTHCHECKS_WORKER_URL: "https://hc.example/worker-check-id",
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    calls.push(url);
+    return new Response("ok", { status: 200 });
+  };
+  try {
+    await assert.rejects(
+      worker.scheduled({ scheduledTime: Date.parse("2027-01-01T00:35:00Z") }, env),
+      /ledger_poll_http_503/,
+    );
+    assert.deepEqual(calls, [
+      "https://hc.example/worker-check-id/start",
+      "https://ledger/poll",
+      "https://hc.example/worker-check-id/fail",
+    ]);
   } finally {
     globalThis.fetch = originalFetch;
   }
