@@ -685,13 +685,16 @@ def is_superseded_pr_security_gate_failure(repo, run, log_excerpt, token):
             token,
         )
         check_runs = check_data.get("check_runs", []) if isinstance(check_data, dict) else []
+        if not isinstance(check_runs, list):
+            return False
         expected_external_id = (
             f"fandogh-pr-security:{pr_number}:{current_head_sha}"
         )
         return any(
             isinstance(check, dict)
             and check.get("name") == PR_SECURITY_GATE_WORKFLOW
-            and check.get("head_sha", "").lower() == current_head_sha.lower()
+            and isinstance(check.get("head_sha"), str)
+            and check.get("head_sha").lower() == current_head_sha.lower()
             and check.get("external_id") == expected_external_id
             and check.get("status") == "completed"
             and check.get("conclusion") == "success"
