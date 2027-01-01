@@ -113,7 +113,7 @@ test("same UTC slot dispatches at most once and run completion is persisted", as
       body: JSON.stringify({ scheduledTime }),
     });
     const first = await ledger.fetch(request());
-    assert.equal(first.status, 200);
+    assert.equal(first.status, 200, JSON.stringify(await first.clone().json()));
     const second = await ledger.fetch(request());
     assert.equal((await second.json()).duplicate, true);
     assert.equal(calls.filter((call) => call.url.includes("/dispatches?")).length, 1);
@@ -585,7 +585,7 @@ test("active manual or push workflow runs block a new Worker dispatch", async ()
     });
     const first = await ledger.fetch(tick(Date.parse("2027-01-01T00:55:00Z")));
     const firstResult = await first.json();
-    assert.equal(firstResult.blockedByExternalRun, true);
+    assert.equal(firstResult.blockedByExternalRun, true, JSON.stringify(firstResult));
     assert.equal(firstResult.record.state, "running");
     assert.equal(firstResult.record.runId, 7001);
     assert.deepEqual(firstResult.record.externalRunIds, [7001]);
