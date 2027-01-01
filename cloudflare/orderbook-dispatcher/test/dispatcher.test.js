@@ -798,3 +798,151 @@ test("public health endpoint returns only a sanitized cadence summary", async ()
   assert.equal(body.latest.error, undefined);
   assert.equal((await worker.fetch(new Request("https://worker.example/health", { method: "POST" }), env)).status, 404);
 });
+
+
+
+test("ambiguous initial 5xx dispatch remains outstanding and blocks later slots", async () => {
+  const { privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    publicKeyEncoding: { type: "spki", format: "pem" },
+  });
+  const state = fakeState();
+  let dispatchCount = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url.startsWith("https://hc.example/")) return new Response("ok", { status: 200 });
+    if (url.endsWith("/access_tokens")) return Response.json({ token: "installation-token" });
+    if (url.includes("/actions/workflows/archive-toobit-orderbook.yml/runs?")) return Response.json({ workflow_runs: [] });
+    if (url.includes("/dispatches?return_run_details=true")) {
+      dispatchCount += 1;
+      return new Response("gateway timeout", { status: 503 });
+    }
+    throw new Error(`unexpected_fetch:${url}`);
+  };
+  try {
+    const ledger = new OrderbookDispatchLedger(state, testEnv(privateKey));
+    const tick = (time) => new Request("https://ledger/tick", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scheduledTime: time }),
+    });
+    const first = await ledger.fetch(tick(Date.parse("2027-01-01T03:00:00Z")));
+    const firstResult = await first.json();
+    assert.equal(first.status, 502);
+    assert.equal(firstResult.record.state, "dispatch_unknown");
+    const second = await ledger.fetch(tick(Date.parse("2027-01-01T03:05:00Z")));
+    const secondResult = await second.json();
+    assert.equal(secondResult.blockedByOutstandingRun, true);
+    assert.equal(secondResult.record.blockedByState, "dispatch_unknown");
+    assert.equal(dispatchCount, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+
+test("active workflow run on page two is found before dispatch", async () => {
+  const { privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    publicKeyEncoding: { type: "spki", format: "pem" },
+  });
+  const state = fakeState();
+  let pageCount = 0;
+  let dispatchCount = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url.startsWith("https://hc.example/")) return new Response("ok", { status: 200 });
+    if (url.endsWith("/access_tokens")) return Response.json({ token: "installation-token" });
+    if (url.includes("/actions/workflows/archive-toobit-orderbook.yml/runs?")) {
+      pageCount += 1;
+      if (url.includes("page=1")) {
+        const completed = Array.from({ length: 100 }, (_, index) => ({
+          id: 8000 + index,
+          name: "Arbitrary historical name",
+          path: ".github/workflows/archive-toobit-orderbook.yml@refs/heads/main",
+          head_branch: "main",
+          status: "completed",
+        }));
+        return Response.json({ workflow_runs: completed }, {
+          headers: {
+            Link: '<https://api.github.com/repos/FandoghAITrader/FANDOGH-ULTIMATE-AI/actions/workflows/archive-toobit-orderbook.yml/runs?branch=main&per_page=100&page=2>; rel="next"',
+          },
+        });
+      }
+      if (url.includes("page=2")) {
+        return Response.json({ workflow_runs: [{
+          id: 99999,
+          name: "Unexpected workflow display name",
+          path: ".github/workflows/archive-toobit-orderbook.yml@refs/heads/main",
+          head_branch: "main",
+          status: "queued",
+          html_url: "https://github.com/FandoghAITrader/FANDOGH-ULTIMATE-AI/actions/runs/99999",
+        }] });
+      }
+    }
+    if (url.includes("/dispatches?return_run_details=true")) {
+      dispatchCount += 1;
+      return Response.json({ workflow_run_id: 100000 });
+    }
+    throw new Error(`unexpected_fetch:${url}`);
+  };
+  try {
+    const ledger = new OrderbookDispatchLedger(state, testEnv(privateKey));
+    const response = await ledger.fetch(new Request("https://ledger/tick", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scheduledTime: Date.parse("2027-01-01T03:10:00Z") }),
+    }));
+    const result = await response.json();
+    assert.equal(result.blockedByExternalRun, true);
+    assert.equal(result.record.runId, 99999);
+    assert.equal(result.record.runState, "queued");
+    assert.equal(pageCount, 2);
+    assert.equal(dispatchCount, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+
+test("active-run pagination failure fails closed without dispatch", async () => {
+  const { privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    publicKeyEncoding: { type: "spki", format: "pem" },
+  });
+  const state = fakeState();
+  let dispatchCount = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url.startsWith("https://hc.example/")) return new Response("ok", { status: 200 });
+    if (url.endsWith("/access_tokens")) return Response.json({ token: "installation-token" });
+    if (url.includes("/actions/workflows/archive-toobit-orderbook.yml/runs?")) {
+      return new Response("GitHub unavailable", { status: 503 });
+    }
+    if (url.includes("/dispatches?return_run_details=true")) {
+      dispatchCount += 1;
+      return Response.json({ workflow_run_id: 100001 });
+    }
+    throw new Error(`unexpected_fetch:${url}`);
+  };
+  try {
+    const ledger = new OrderbookDispatchLedger(state, testEnv(privateKey));
+    const response = await ledger.fetch(new Request("https://ledger/tick", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scheduledTime: Date.parse("2027-01-01T03:15:00Z") }),
+    }));
+    const result = await response.json();
+    assert.equal(response.status, 502);
+    assert.equal(result.record.state, "preflight_failed");
+    assert.equal(dispatchCount, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
