@@ -105,6 +105,7 @@ async function healthcheck(env, suffix = "", kind = "worker") {
   }
 }
 
+
 export class OrderbookDispatchLedger {
   constructor(state, env) {
     this.state = state;
@@ -114,7 +115,7 @@ export class OrderbookDispatchLedger {
   async fetch(request) {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/health") {
-      const ledger = await this.state.storage.get(LEDGER_KEY) || [];
+      const ledger = await this.readLedger();
       return Response.json({
         ok: true,
         workflow: WORKFLOW,
@@ -123,48 +124,68 @@ export class OrderbookDispatchLedger {
       });
     }
     if (request.method === "POST" && url.pathname === "/poll") {
-      return this.state.blockConcurrencyWhile(async () => {
-        await this.pollOutstanding();
-        return Response.json({ ok: true });
-      });
+      await this.pollOutstanding();
+      return Response.json({ ok: true });
     }
     if (request.method !== "POST" || url.pathname !== "/tick") {
       return new Response("not_found", { status: 404 });
     }
     const body = await request.json().catch(() => ({}));
-    const scheduledTime = Number(body.scheduledTime);
-    const slot = utcSlot(scheduledTime);
-    return this.state.blockConcurrencyWhile(async () => this.processSlot(slot));
+    const slot = utcSlot(Number(body.scheduledTime));
+    const claim = await this.claimSlot(slot);
+    if (claim.duplicate) return Response.json({ duplicate: true, record: claim.record });
+    return this.processSlot(claim.record);
+  }
+
+  pruneLedger(records) {
+    const cutoff = Date.now() - 3 * 24 * 60 * 60 * 1000;
+    return records.filter((item) => item && typeof item.slot === "number" && item.slot >= cutoff).slice(-1000);
   }
 
   async readLedger() {
-    return (await this.state.storage.get(LEDGER_KEY) || []).filter((item) => item && typeof item.slot === "number");
+    return (await this.state.storage.get(LEDGER_KEY) || [])
+      .filter((item) => item && typeof item.slot === "number");
   }
 
-  async writeLedger(records) {
-    const cutoff = Date.now() - 3 * 24 * 60 * 60 * 1000;
-    await this.state.storage.put(LEDGER_KEY, records.filter((item) => item.slot >= cutoff).slice(-1000));
+  async claimSlot(slot) {
+    // The transaction is intentionally short: never hold a Durable Object
+    // concurrency barrier while waiting on GitHub or Healthchecks network I/O.
+    return this.state.storage.transaction(async (txn) => {
+      const records = (await txn.get(LEDGER_KEY) || [])
+        .filter((item) => item && typeof item.slot === "number");
+      const existing = records.find((item) => item.slot === slot);
+      if (existing) return { duplicate: true, record: existing };
+      const hadOutstandingRun = records.some((item) =>
+        ["dispatching", "dispatched", "running", "retry_scheduled", "retry_dispatching"].includes(item.state)
+      );
+      const record = {
+        slot,
+        workflow: WORKFLOW,
+        state: "dispatching",
+        createdAt: new Date().toISOString(),
+        dispatchAttempt: 1,
+        hadOutstandingRun,
+      };
+      records.push(record);
+      await txn.put(LEDGER_KEY, this.pruneLedger(records));
+      return { duplicate: false, record };
+    });
   }
 
-  async processSlot(slot) {
-    const records = await this.readLedger();
-    const existing = records.find((item) => item.slot === slot);
-    if (existing) return Response.json({ duplicate: true, record: existing });
-    const hadOutstandingRun = records.some((item) =>
-      ["dispatching", "dispatched", "running", "retry_scheduled", "retry_dispatching"].includes(item.state)
-    );
+  async updateRecord(slot, patch) {
+    return this.state.storage.transaction(async (txn) => {
+      const records = (await txn.get(LEDGER_KEY) || [])
+        .filter((item) => item && typeof item.slot === "number");
+      const record = records.find((item) => item.slot === slot);
+      if (!record) return null;
+      Object.assign(record, patch);
+      await txn.put(LEDGER_KEY, this.pruneLedger(records));
+      return record;
+    });
+  }
 
-    const record = {
-      hadOutstandingRun,
-      slot,
-      workflow: WORKFLOW,
-      state: "dispatching",
-      createdAt: new Date().toISOString(),
-      dispatchAttempt: 1,
-    };
-    records.push(record);
-    await this.writeLedger(records);
-
+  async processSlot(record) {
+    const slot = record.slot;
     try {
       const token = await githubInstallationToken(this.env);
       const path = `/repos/${this.env.GITHUB_REPOSITORY}/actions/workflows/archive-toobit-orderbook.yml/dispatches?return_run_details=true`;
@@ -175,114 +196,131 @@ export class OrderbookDispatchLedger {
       });
       const classification = classifyDispatchResponse(response.status, response.headers);
       if (classification.kind === "retryable_rate_limit") {
-        record.state = "retry_scheduled";
-        record.retryAt = Date.now() + classification.retryAfterSeconds * 1000;
-        record.error = `http_${response.status}`;
+        const retryAt = Date.now() + classification.retryAfterSeconds * 1000;
+        const patch = {
+          state: "retry_scheduled",
+          retryAt,
+          error: `http_${response.status}`,
+        };
         const workerHealthError = await healthcheck(this.env, "/fail", "worker");
-        if (workerHealthError) record.healthcheckError = workerHealthError;
+        if (workerHealthError) patch.healthcheckError = workerHealthError;
         const runHealthError = await healthcheck(this.env, "/fail", "run");
-        if (runHealthError) record.runHealthcheckError = runHealthError;
-        await this.writeLedger(records);
-        await this.state.storage.setAlarm(record.retryAt);
-        return Response.json({ accepted: false, retryScheduled: true, record });
+        if (runHealthError) patch.runHealthcheckError = runHealthError;
+        const updated = await this.updateRecord(slot, patch);
+        await this.state.storage.setAlarm(retryAt);
+        return Response.json({ accepted: false, retryScheduled: true, record: updated });
       }
       if (!response.ok) {
-        record.state = classification.kind;
-        record.error = `http_${response.status}`;
-        await this.writeLedger(records);
-        const failHealthError = await healthcheck(this.env, "/fail", "worker");
-        if (failHealthError) record.healthcheckError = failHealthError;
-        const runFailHealthError = await healthcheck(this.env, "/fail", "run");
-        if (runFailHealthError) record.runHealthcheckError = runFailHealthError;
-        return Response.json({ accepted: false, record }, { status: 502 });
+        const patch = { state: classification.kind, error: `http_${response.status}` };
+        const workerHealthError = await healthcheck(this.env, "/fail", "worker");
+        if (workerHealthError) patch.healthcheckError = workerHealthError;
+        const runHealthError = await healthcheck(this.env, "/fail", "run");
+        if (runHealthError) patch.runHealthcheckError = runHealthError;
+        const updated = await this.updateRecord(slot, patch);
+        return Response.json({ accepted: false, record: updated }, { status: 502 });
       }
       const payload = await response.json().catch(() => ({}));
       const runId = payload.workflow_run_id || payload.run_id || payload.id;
-      if (!Number.isSafeInteger(runId) || runId <= 0) {
-        record.state = "accepted_untracked";
-        record.error = "dispatch_accepted_without_run_id";
-        await this.writeLedger(records);
-        return Response.json({ accepted: true, tracked: false, record }, { status: 202 });
-      }
-      record.runId = runId;
-      record.runUrl = payload.html_url || null;
-      record.state = "dispatched";
-      record.dispatchedAt = new Date().toISOString();
+      const patch = Number.isSafeInteger(runId) && runId > 0
+        ? {
+            runId,
+            runUrl: payload.html_url || null,
+            state: "dispatched",
+            dispatchedAt: new Date().toISOString(),
+          }
+        : {
+            state: "accepted_untracked",
+            error: "dispatch_accepted_without_run_id",
+          };
       const workerHealthError = await healthcheck(this.env, "", "worker");
-      if (workerHealthError) record.healthcheckError = workerHealthError;
-      if (!hadOutstandingRun) {
+      if (workerHealthError) patch.healthcheckError = workerHealthError;
+      if (!record.hadOutstandingRun) {
         const runStartError = await healthcheck(this.env, "/start", "run");
-        if (runStartError) record.runHealthcheckError = runStartError;
+        if (runStartError) patch.runHealthcheckError = runStartError;
       }
-      await this.writeLedger(records);
-      return Response.json({ accepted: true, tracked: true, record });
+      const updated = await this.updateRecord(slot, patch);
+      return Response.json({
+        accepted: true,
+        tracked: Number.isSafeInteger(runId) && runId > 0,
+        record: updated,
+      }, { status: Number.isSafeInteger(runId) && runId > 0 ? 200 : 202 });
     } catch (error) {
       // Network failures are ambiguous: never retry a dispatch that may have reached GitHub.
-      record.state = "dispatch_unknown";
-      record.error = String(error).slice(0, 240);
-      await this.writeLedger(records);
+      const patch = {
+        state: "dispatch_unknown",
+        error: String(error).slice(0, 240),
+      };
       const workerHealthError = await healthcheck(this.env, "/fail", "worker");
-      if (workerHealthError) record.healthcheckError = workerHealthError;
+      if (workerHealthError) patch.healthcheckError = workerHealthError;
       const runHealthError = await healthcheck(this.env, "/fail", "run");
-      if (runHealthError) record.runHealthcheckError = runHealthError;
-      return Response.json({ accepted: false, ambiguous: true, record }, { status: 502 });
+      if (runHealthError) patch.runHealthcheckError = runHealthError;
+      const updated = await this.updateRecord(slot, patch);
+      return Response.json({ accepted: false, ambiguous: true, record: updated }, { status: 502 });
     }
   }
 
   async pollOutstanding() {
-    const records = await this.readLedger();
-    const pending = records.filter((item) => item.runId && ["dispatched", "running"].includes(item.state));
-    if (!pending.length) return;
-    const token = await githubInstallationToken(this.env);
-    for (const record of pending) {
-      const response = await githubRequest(
-        `/repos/${this.env.GITHUB_REPOSITORY}/actions/runs/${record.runId}`, token,
-      );
-      if (!response.ok) {
-        // GitHub may briefly return 404 before the new run becomes visible.
-        // Keep it pollable; do not convert temporary visibility lag into success.
-        record.lastPollError = `http_${response.status}`;
-        continue;
-      }
-      const run = await response.json();
-      if (!identifyWorkflow(run)) {
-        record.state = "workflow_identity_mismatch";
-        continue;
-      }
-      record.runState = run.status;
-      if (run.status === "completed") {
-        record.state = run.conclusion === "success" ? "completed_success" : "completed_failure";
-        record.conclusion = run.conclusion;
-        record.completedAt = new Date().toISOString();
-      } else {
-        record.state = "running";
+    const snapshot = await this.readLedger();
+    const pending = snapshot.filter((item) => item.runId && ["dispatched", "running"].includes(item.state));
+    if (pending.length) {
+      const token = await githubInstallationToken(this.env);
+      for (const record of pending) {
+        const response = await githubRequest(
+          `/repos/${this.env.GITHUB_REPOSITORY}/actions/runs/${record.runId}`, token,
+        );
+        if (!response.ok) {
+          // GitHub may briefly return 404 before the new run becomes visible.
+          // Keep it pollable; do not convert temporary visibility lag into success.
+          await this.updateRecord(record.slot, { lastPollError: `http_${response.status}` });
+          continue;
+        }
+        const run = await response.json();
+        if (!identifyWorkflow(run)) {
+          await this.updateRecord(record.slot, { state: "workflow_identity_mismatch" });
+          continue;
+        }
+        if (run.status === "completed") {
+          await this.updateRecord(record.slot, {
+            state: run.conclusion === "success" ? "completed_success" : "completed_failure",
+            runState: run.status,
+            conclusion: run.conclusion,
+            completedAt: new Date().toISOString(),
+          });
+        } else {
+          await this.updateRecord(record.slot, { state: "running", runState: run.status });
+        }
       }
     }
-    await this.writeLedger(records);
+
+    const records = await this.readLedger();
     const outstanding = records.some((item) =>
       ["dispatching", "dispatched", "running", "retry_scheduled", "retry_dispatching"].includes(item.state)
     );
     const latest = records.reduce((current, item) => !current || item.slot > current.slot ? item : current, null);
     if (!outstanding && latest?.state === "completed_success") {
       const healthError = await healthcheck(this.env, "", "run");
-      if (healthError) latest.runHealthcheckError = healthError;
+      if (healthError) await this.updateRecord(latest.slot, { runHealthcheckError: healthError });
     } else if (latest && ["completed_failure", "workflow_identity_mismatch", "permission_denied", "invalid_dispatch", "ambiguous_or_failed", "dispatch_unknown", "retry_failed", "retry_unknown"].includes(latest.state)) {
       const healthError = await healthcheck(this.env, "/fail", "run");
-      if (healthError) latest.runHealthcheckError = healthError;
+      if (healthError) await this.updateRecord(latest.slot, { runHealthcheckError: healthError });
     }
-    await this.writeLedger(records);
   }
 
   async alarm() {
-    return this.state.blockConcurrencyWhile(async () => {
-    const records = await this.readLedger();
-    const due = records.find((item) => item.state === "retry_scheduled" && item.retryAt <= Date.now());
+    // Claim the one permitted retry atomically, then release the DO before I/O.
+    const due = await this.state.storage.transaction(async (txn) => {
+      const records = (await txn.get(LEDGER_KEY) || [])
+        .filter((item) => item && typeof item.slot === "number");
+      const record = records.find((item) => item.state === "retry_scheduled" && item.retryAt <= Date.now());
+      if (!record) return null;
+      record.state = "retry_dispatching";
+      record.dispatchAttempt += 1;
+      await txn.put(LEDGER_KEY, this.pruneLedger(records));
+      return record;
+    });
     if (!due) return;
-    // Explicit 429/rate-limit responses mean GitHub rejected the request, so one
-    // bounded retry is safe. Ambiguous network/5xx outcomes are never retried.
-    due.state = "retry_dispatching";
-    due.dispatchAttempt += 1;
-    await this.writeLedger(records);
+
+    let patch;
     try {
       const token = await githubInstallationToken(this.env);
       const path = `/repos/${this.env.GITHUB_REPOSITORY}/actions/workflows/archive-toobit-orderbook.yml/dispatches?return_run_details=true`;
@@ -292,40 +330,38 @@ export class OrderbookDispatchLedger {
         headers: { "Content-Type": "application/json" },
       });
       if (!response.ok) {
-        due.state = "retry_failed";
-        due.error = `http_${response.status}`;
+        patch = { state: "retry_failed", error: `http_${response.status}` };
       } else {
         const payload = await response.json().catch(() => ({}));
         const runId = payload.workflow_run_id || payload.run_id || payload.id;
-        due.state = Number.isSafeInteger(runId) ? "dispatched" : "accepted_untracked";
-        if (Number.isSafeInteger(runId)) {
-          due.runId = runId;
-          due.runUrl = payload.html_url || null;
-          due.dispatchedAt = new Date().toISOString();
-        }
+        patch = Number.isSafeInteger(runId) && runId > 0
+          ? {
+              state: "dispatched",
+              runId,
+              runUrl: payload.html_url || null,
+              dispatchedAt: new Date().toISOString(),
+            }
+          : { state: "accepted_untracked", error: "retry_accepted_without_run_id" };
         const workerHealthError = await healthcheck(this.env, "", "worker");
-        if (workerHealthError) due.healthcheckError = workerHealthError;
+        if (workerHealthError) patch.healthcheckError = workerHealthError;
         if (!due.hadOutstandingRun) {
           const runStartError = await healthcheck(this.env, "/start", "run");
-          if (runStartError) due.runHealthcheckError = runStartError;
+          if (runStartError) patch.runHealthcheckError = runStartError;
         }
       }
     } catch (error) {
-      due.state = "retry_unknown";
-      due.error = String(error).slice(0, 240);
+      patch = { state: "retry_unknown", error: String(error).slice(0, 240) };
     }
-    await this.writeLedger(records);
-    if (["retry_failed", "retry_unknown"].includes(due.state)) {
-      const healthError = await healthcheck(this.env, "/fail", "worker");
-      if (healthError) due.healthcheckError = healthError;
+
+    if (["retry_failed", "retry_unknown"].includes(patch.state)) {
+      const workerHealthError = await healthcheck(this.env, "/fail", "worker");
+      if (workerHealthError) patch.healthcheckError = workerHealthError;
       const runHealthError = await healthcheck(this.env, "/fail", "run");
-      if (runHealthError) due.runHealthcheckError = runHealthError;
-      await this.writeLedger(records);
+      if (runHealthError) patch.runHealthcheckError = runHealthError;
     }
-    });
+    await this.updateRecord(due.slot, patch);
   }
 }
-
 
 export default {
   async scheduled(event, env) {
