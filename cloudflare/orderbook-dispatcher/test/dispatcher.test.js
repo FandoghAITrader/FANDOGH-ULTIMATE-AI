@@ -474,3 +474,42 @@ test("known GitHub App authentication failure does not become an ambiguous stuck
     globalThis.fetch = originalFetch;
   }
 });
+
+test("scheduled handler refuses to dispatch when required monitoring secrets are missing", async () => {
+  const calls = [];
+  const env = {
+    GITHUB_APP_ID: "123",
+    GITHUB_APP_INSTALLATION_ID: "456",
+    GITHUB_APP_PRIVATE_KEY: "not-used-in-this-test",
+    GITHUB_REPOSITORY: "FandoghAITrader/FANDOGH-ULTIMATE-AI",
+    HEALTHCHECKS_WORKER_URL: "https://hc.example/worker-check-id",
+    // HEALTHCHECKS_RUN_URL deliberately absent.
+    ORDERBOOK_LEDGER: {
+      idFromName: () => "ledger-id",
+      get: () => ({
+        fetch: async (url) => {
+          calls.push(url);
+          return new Response("should not be called", { status: 200 });
+        },
+      }),
+    },
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    calls.push(url);
+    return new Response("ok", { status: 200 });
+  };
+  try {
+    await assert.rejects(
+      worker.scheduled({ scheduledTime: Date.parse("2027-01-01T00:50:00Z") }, env),
+      /missing_required_configuration:HEALTHCHECKS_RUN_URL/,
+    );
+    assert.deepEqual(calls, [
+      "https://hc.example/worker-check-id/start",
+      "https://hc.example/worker-check-id/fail",
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
