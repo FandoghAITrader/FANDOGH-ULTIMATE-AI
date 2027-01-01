@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 
-from paper_state_publisher import STATE_FILES, publish_encrypted_state
+from paper_state_publisher import STATE_FILES, _git, publish_encrypted_state
 
 
 class PaperStatePublisherTests(unittest.TestCase):
@@ -96,6 +96,24 @@ class PaperStatePublisherTests(unittest.TestCase):
         publish_encrypted_state(self.state, "snapshot", self.repo)
         names = set(self.git(self.remote, "ls-tree", "--name-only", "-r", "refs/heads/paper-state").splitlines())
         self.assertEqual(names, set(STATE_FILES))
+
+
+    def test_git_failure_reports_redacted_stderr(self):
+        completed = subprocess.CompletedProcess(
+            args=["git"],
+            returncode=1,
+            stdout="",
+            stderr="remote rejected request using secret-token-value",
+        )
+        with (
+            patch.dict(os.environ, {"GITHUB_TOKEN": "secret-token-value"}),
+            patch("paper_state_publisher.subprocess.run", return_value=completed),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "remote rejected") as raised:
+                _git(self.repo, "push", "origin", "paper-state")
+
+        self.assertNotIn("secret-token-value", str(raised.exception))
+        self.assertIn("[REDACTED]", str(raised.exception))
 
 
 if __name__ == "__main__":
