@@ -1,6 +1,7 @@
 name: Cloudflare Orderbook Dispatcher Tests
 
 on:
+  workflow_dispatch:
   pull_request:
     paths:
       - "cloudflare/orderbook-dispatcher/**"
