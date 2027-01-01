@@ -138,22 +138,19 @@ async function githubRequest(path, token, options = {}) {
 }
 
 async function findActiveWorkflowRuns(token, repository) {
-  const base = `/repos/${repository}/actions/workflows/archive-toobit-orderbook.yml/runs?branch=main&per_page=100`;
-  const active = [];
-  for (const status of ["in_progress", "queued"]) {
-    const response = await githubRequest(`${base}&status=${status}`, token);
-    if (!response.ok) throw new Error(`active_run_lookup_http_${response.status}`);
-    const payload = await response.json();
-    if (!Array.isArray(payload.workflow_runs)) throw new Error("active_run_lookup_invalid_payload");
-    active.push(...payload.workflow_runs.filter((run) =>
-      identifyWorkflow(run)
-      && run.head_branch === "main"
-      && ["queued", "in_progress"].includes(run.status)
-    ));
-  }
+  const path = `/repos/${repository}/actions/workflows/archive-toobit-orderbook.yml/runs?branch=main&per_page=100`;
+  const response = await githubRequest(path, token);
+  if (!response.ok) throw new Error(`active_run_lookup_http_${response.status}`);
+  const payload = await response.json();
+  if (!Array.isArray(payload.workflow_runs)) throw new Error("active_run_lookup_invalid_payload");
+  const activeStatuses = new Set(["queued", "in_progress", "waiting", "pending", "requested"]);
+  const active = payload.workflow_runs.filter((run) =>
+    identifyWorkflow(run)
+    && run.head_branch === "main"
+    && activeStatuses.has(run.status)
+  );
   return [...new Map(active.map((run) => [run.id, run])).values()];
 }
-
 async function healthcheck(env, suffix = "", kind = "worker") {
   const configuredUrl = kind === "run" ? env.HEALTHCHECKS_RUN_URL : env.HEALTHCHECKS_WORKER_URL;
   if (!configuredUrl) return null;
