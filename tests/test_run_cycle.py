@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 
 from run_cycle import (
     build_cycle_health_summary,
+    filter_best_timeframe_candidates,
     log_portfolio_risk_snapshot,
     register_approved_candidates,
     save_performance_state_or_fail,
@@ -16,6 +17,33 @@ from run_cycle import (
     _has_watch_only_slot_status,
     _send_watch_only_candidate,
 )
+
+
+class BestTimeframeCandidateFilterTests(unittest.TestCase):
+    def test_hourly_filter_keeps_only_hourly_candidates(self):
+        candidates = [
+            {"market": "BTC/USD", "timeframe": "1h", "quality_score": 88},
+            {"market": "XAU/USD", "timeframe": "4h", "quality_score": 96},
+            {"market": "XAU/USD", "timeframe": "1h", "quality_score": 91},
+        ]
+        self.assertEqual(
+            filter_best_timeframe_candidates(candidates, "1h"),
+            [candidates[0], candidates[2]],
+        )
+
+    def test_four_hour_filter_keeps_only_four_hour_candidates(self):
+        candidates = [
+            {"market": "BTC/USD", "timeframe": "1h"},
+            {"market": "XAU/USD", "timeframe": "4h"},
+        ]
+        self.assertEqual(
+            filter_best_timeframe_candidates(candidates, "4h"),
+            [candidates[1]],
+        )
+
+    def test_unknown_timeframe_fails_closed(self):
+        with self.assertRaisesRegex(ValueError, "timeframe must be 1h or 4h"):
+            filter_best_timeframe_candidates([], "15m")
 
 
 class LifecycleCandleBackfillTests(unittest.TestCase):
