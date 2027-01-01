@@ -207,8 +207,17 @@ class DecisionEngine:
         liquidity=None,
         order_blocks=None,
         multi_timeframe=None,
-        market_regime=None
+        market_regime=None,
+        minimum_timeframe_votes=None
     ):
+        required_timeframe_votes = (
+            self.minimum_timeframe_votes
+            if minimum_timeframe_votes is None
+            else int(minimum_timeframe_votes)
+        )
+        if required_timeframe_votes not in (1, 2):
+            raise ValueError("Invalid minimum_timeframe_votes")
+
         if market_regime is None:
             market_regime = {}
 
@@ -567,7 +576,7 @@ class DecisionEngine:
             else:
                 opposed_tf += 1
 
-        if valid_tf < self.minimum_timeframe_votes or aligned_tf < 1:
+        if valid_tf < required_timeframe_votes or aligned_tf < 1:
             return blocked(
                 "No valid higher-timeframe directional support",
                 "INSUFFICIENT_TIMEFRAMES"
