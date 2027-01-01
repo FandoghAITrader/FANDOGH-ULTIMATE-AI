@@ -381,7 +381,7 @@ class ExecutionWatchdogTests(unittest.TestCase):
         runs = [{
             "name": "FANDOGH ULTIMATE AI", "event": "schedule",
             "head_branch": "main", "status": "completed", "conclusion": "success",
-            "created_at": (self.now - timedelta(minutes=26)).isoformat(),
+            "created_at": (self.now - timedelta(minutes=46)).isoformat(),
             "id": 124, "html_url": "https://github.com/example/run/124",
         }]
         incident = evaluate_event("schedule", {}, runs, self.now)
@@ -414,11 +414,11 @@ class ExecutionWatchdogTests(unittest.TestCase):
                 runs = [{
                     "name": "FANDOGH ULTIMATE AI", "event": "schedule",
                     "head_branch": "main", "status": status, "conclusion": None,
-                    "created_at": (self.now - timedelta(minutes=25)).isoformat(), "id": 141,
+                    "created_at": (self.now - timedelta(minutes=50)).isoformat(), "id": 141,
                 }]
                 incident = evaluate_event("schedule", {}, runs, self.now)
                 self.assertEqual(incident["kind"], "stalled_run")
-                self.assertIn("۲۰ دقیقه", incident["detail"])
+                self.assertIn("۴۵ دقیقه", incident["detail"])
 
     def test_unrelated_and_manual_runs_are_ignored(self):
         runs = [
@@ -560,7 +560,7 @@ class ExecutionWatchdogTests(unittest.TestCase):
         self.assertIsNone(evaluate_archive_health(runs, self.now))
 
     def test_stale_scheduled_archive_run_creates_incident(self):
-        runs = [{"name": "Toobit Low-Timeframe Candle Archive", "event": "schedule", "head_branch": "main", "status": "completed", "conclusion": "success", "created_at": (self.now - timedelta(minutes=36)).isoformat(), "id": 302}]
+        runs = [{"name": "Toobit Low-Timeframe Candle Archive", "event": "schedule", "head_branch": "main", "status": "completed", "conclusion": "success", "created_at": (self.now - timedelta(minutes=61)).isoformat(), "id": 302}]
         incident = evaluate_archive_health(runs, self.now)
         self.assertEqual(incident["kind"], "archive_stale_schedule")
         self.assertEqual(incident["run_id"], 302)
@@ -569,7 +569,7 @@ class ExecutionWatchdogTests(unittest.TestCase):
         runs = [{
             "name": "Toobit Low-Timeframe Candle Archive", "event": "schedule",
             "head_branch": "main", "status": "completed", "conclusion": "success",
-            "created_at": (self.now - timedelta(minutes=36)).isoformat(), "id": 304,
+            "created_at": (self.now - timedelta(minutes=61)).isoformat(), "id": 304,
         }]
         self.assertTrue(should_dispatch_archive_recovery(runs, self.now))
 
@@ -673,7 +673,7 @@ class ExecutionWatchdogTests(unittest.TestCase):
         runs = [{
             "name": "Toobit Perpetual Order Book Archive", "event": "schedule",
             "head_branch": "main", "status": "completed", "conclusion": "success",
-            "created_at": (self.now - timedelta(minutes=21)).isoformat(), "id": 402,
+            "created_at": (self.now - timedelta(minutes=26)).isoformat(), "id": 402,
         }]
         incident = evaluate_orderbook_archive_health(runs, self.now)
         self.assertEqual(incident["kind"], "orderbook_stale_schedule")
@@ -727,7 +727,7 @@ class ExecutionWatchdogTests(unittest.TestCase):
             "name": "Toobit Perpetual Order Book Archive",
             "event": "schedule", "head_branch": "main",
             "status": "completed", "conclusion": "success",
-            "created_at": (self.now - timedelta(minutes=25)).isoformat(),
+            "created_at": (self.now - timedelta(minutes=26)).isoformat(),
         }]
         self.assertTrue(should_dispatch_orderbook_recovery(runs, self.now))
 
@@ -770,7 +770,7 @@ class ExecutionWatchdogTests(unittest.TestCase):
             "name": "Toobit Perpetual Order Book Archive",
             "event": "schedule", "head_branch": "main",
             "status": "completed", "conclusion": "success",
-            "created_at": (self.now - timedelta(minutes=9)).isoformat(),
+            "created_at": (self.now - timedelta(minutes=26)).isoformat(),
             "id": 405,
         }]
         incident = evaluate_orderbook_archive_health(runs, self.now)
@@ -783,7 +783,7 @@ class ExecutionWatchdogTests(unittest.TestCase):
             "status": "completed", "conclusion": "success",
             "created_at": (self.now - timedelta(minutes=7)).isoformat(),
         }]
-        # A successful run remains fresh through the 8-minute stale threshold.
+        # A successful run remains fresh through the 25-minute stale threshold.
         self.assertFalse(should_dispatch_orderbook_recovery(runs, self.now))
         # Once stale, the five-minute recovery cooldown has already elapsed.
         runs[0]["created_at"] = (self.now - timedelta(minutes=9)).isoformat()
