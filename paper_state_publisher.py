@@ -41,12 +41,12 @@ def _redact_git_diagnostics(value):
         if secret:
             diagnostic = diagnostic.replace(secret, "[REDACTED]")
     diagnostic = re.sub(
-        r"(?i)(authorization:\\s*bearer\\s+)[^\\s]+",
-        r"\\1[REDACTED]",
+        r"(?i)(authorization:\s*bearer\s+)[^\s]+",
+        r"\1[REDACTED]",
         diagnostic,
     )
     diagnostic = re.sub(
-        r"https://[^/\\s@]+@github\\.com",
+        r"https://[^/\s@]+@github\.com",
         "https://github.com",
         diagnostic,
         flags=re.IGNORECASE,
