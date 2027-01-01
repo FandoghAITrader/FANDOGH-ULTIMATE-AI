@@ -108,6 +108,12 @@ export class OrderbookDispatchLedger {
         latest: ledger.at(-1) || null,
       });
     }
+    if (request.method === "POST" && url.pathname === "/poll") {
+      return this.state.blockConcurrencyWhile(async () => {
+        await this.pollOutstanding();
+        return Response.json({ ok: true });
+      });
+    }
     if (request.method !== "POST" || url.pathname !== "/tick") {
       return new Response("not_found", { status: 404 });
     }
@@ -190,6 +196,41 @@ export class OrderbookDispatchLedger {
     }
   }
 
+  async pollOutstanding() {
+    const records = await this.readLedger();
+    const pending = records.filter((item) => item.runId && ["dispatched", "running"].includes(item.state));
+    if (!pending.length) return;
+    const token = await githubInstallationToken(this.env);
+    for (const record of pending) {
+      const response = await githubRequest(
+        `/repos/${this.env.GITHUB_REPOSITORY}/actions/runs/${record.runId}`, token,
+      );
+      if (!response.ok) {
+        if (response.status === 404) record.state = "run_not_visible";
+        continue;
+      }
+      const run = await response.json();
+      if (!identifyWorkflow(run)) {
+        record.state = "workflow_identity_mismatch";
+        continue;
+      }
+      record.runState = run.status;
+      if (run.status === "completed") {
+        record.state = run.conclusion === "success" ? "completed_success" : "completed_failure";
+        record.conclusion = run.conclusion;
+        record.completedAt = new Date().toISOString();
+        try {
+          await healthcheck(this.env, run.conclusion === "success" ? "" : "/fail");
+        } catch (error) {
+          record.healthcheckError = String(error).slice(0, 160);
+        }
+      } else {
+        record.state = "running";
+      }
+    }
+    await this.writeLedger(records);
+  }
+
   async alarm() {
     const records = await this.readLedger();
     const due = records.find((item) => item.state === "retry_scheduled" && item.retryAt <= Date.now());
@@ -225,57 +266,17 @@ export class OrderbookDispatchLedger {
   }
 }
 
-async function pollOutstanding(env, ledger) {
-  const records = await ledger.readLedger();
-  const token = await githubInstallationToken(env);
-  for (const record of records) {
-    if (!record.runId || !["dispatched", "running"].includes(record.state)) continue;
-    const response = await githubRequest(
-      `/repos/${env.GITHUB_REPOSITORY}/actions/runs/${record.runId}`, token,
-    );
-    if (!response.ok) {
-      if (response.status === 404) record.state = "run_not_visible";
-      continue;
-    }
-    const run = await response.json();
-    if (!identifyWorkflow(run)) {
-      record.state = "workflow_identity_mismatch";
-      continue;
-    }
-    record.runState = run.status;
-    if (run.status === "completed") {
-      record.state = run.conclusion === "success" ? "completed_success" : "completed_failure";
-      record.conclusion = run.conclusion;
-      record.completedAt = new Date().toISOString();
-      try {
-        await healthcheck(env, run.conclusion === "success" ? "" : "/fail");
-      } catch {}
-    } else {
-      record.state = "running";
-    }
-  }
-  await ledger.writeLedger(records);
-}
 
 export default {
   async scheduled(event, env) {
     const id = env.ORDERBOOK_LEDGER.idFromName("toobit-orderbook-main-v1");
     const stub = env.ORDERBOOK_LEDGER.get(id);
-    const tick = stub.fetch("https://ledger/tick", {
+    await stub.fetch("https://ledger/tick", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ scheduledTime: event.scheduledTime }),
     });
-    const ledger = {
-      readLedger: async () => {
-        const response = await stub.fetch("https://ledger/health");
-        const data = await response.json();
-        return data.records ? [data.latest].filter(Boolean) : [];
-      },
-      writeLedger: async () => {},
-    };
-    await tick;
-    await pollOutstanding(env, ledger);
+    await stub.fetch("https://ledger/poll", { method: "POST" });
   },
 
   async fetch(request, env) {
