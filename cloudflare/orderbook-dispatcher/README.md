@@ -5,7 +5,7 @@ This Worker is limited to dispatching the existing Toobit **USDT perpetual** ord
 ## Stage-1 boundary
 
 - Five-minute Cron Trigger with UTC slot identity and Durable Object serialization/idempotency.
-- A Durable Object serializes slot claims and stores a bounded three-day ledger.
+- A Durable Object serializes slot claims, blocks a new dispatch while a previous run is unresolved, and stores a bounded three-day ledger. Skipped overlapping slots are recorded; unresolved/ambiguous dispatch states fail closed and require operator reconciliation rather than risking duplicate collection.
 - The dispatcher sends only `ref: main`; it intentionally sends no workflow inputs because the current order-book workflow does not declare `workflow_dispatch.inputs`.
 - GitHub App installation tokens are minted at runtime. Use a dedicated GitHub App installed only on this repository with **Actions: read/write** and **Metadata: read-only**. Do not use a personal access token.
 - Dispatch uses `return_run_details=true`. The returned run ID is persisted and polled; dispatch acceptance is never reported as successful execution.
@@ -34,7 +34,7 @@ Never commit secret values or paste them into chat.
 
 ## Health semantics
 
-The Durable Object ledger distinguishes `dispatching`, `dispatched`, `running`, `completed_success`, `completed_failure`, `accepted_untracked`, `dispatch_unknown`, and retry failures. Only `completed_success` is a successful timer execution. A temporary GitHub run lookup 404 remains pollable and is not treated as success. Worker invocation and completed-run healthchecks use separate endpoints; an outage in the monitoring service never blocks dispatch.
+The Durable Object ledger distinguishes `dispatching`, `dispatched`, `running`, `skipped_overlap`, `completed_success`, `completed_failure`, `accepted_untracked`, `dispatch_unknown`, and retry failures. A new slot is not dispatched while any prior run is unresolved, including an ambiguous dispatch with no run ID; those cases fail closed until reconciled. Only `completed_success` is a successful timer execution. A temporary GitHub run lookup 404 remains pollable and is not treated as success. Worker invocation and completed-run healthchecks use separate endpoints; an outage in the monitoring service never blocks dispatch.
 
 ## Tests
 
