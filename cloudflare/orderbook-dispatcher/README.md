@@ -1,16 +1,24 @@
 # FANDOGH external Order Book dispatcher (staged)
 
-This Worker is deliberately limited to dispatching the existing Toobit **USDT perpetual** order-book archive workflow. It does not collect market data, read exchange credentials, place orders, mutate PAPER state, or dispatch any other workflow.
+This Worker is limited to dispatching the existing Toobit **USDT perpetual** order-book archive workflow. It does not collect market data, read exchange credentials, place orders, mutate PAPER state, or dispatch any other workflow.
 
 ## Stage-1 boundary
 
-- One cron slot every five minutes; UTC slot identity is `floor(scheduledTime / 300000) * 300000`.
+- Five-minute Cron Trigger with UTC slot identity and Durable Object serialization/idempotency.
 - A Durable Object serializes slot claims and stores a bounded three-day ledger.
 - The dispatcher sends only `ref: main`; it intentionally sends no workflow inputs because the current order-book workflow does not declare `workflow_dispatch.inputs`.
 - GitHub App installation tokens are minted at runtime. Use a dedicated GitHub App installed only on this repository with **Actions: read/write** and **Metadata: read-only**. Do not use a personal access token.
 - Dispatch uses `return_run_details=true`. The returned run ID is persisted and polled; dispatch acceptance is never reported as successful execution.
 - Explicit 429 / rate-limit 403 responses may be retried once through a Durable Object alarm. Network failures, 5xx, permission errors, and 422 are not retried because acceptance may be ambiguous or configuration is invalid.
-- The Worker has no Cloudflare deployment or live schedule activation in this PR.
+- Workflow identity is checked using the API `path`, not display `name`.
+- External Healthchecks integration is configured by secrets only; no secrets are present in this PR.
+- This PR adds code and tests only. It does not deploy the Worker or activate its Cron Trigger.
+
+## Critical cutover rule: never run both schedulers as peers
+
+The existing GitHub native `schedule` trigger remains active on `main` today. **Do not enable the Worker Cron while that native schedule remains active.** The two schedulers do not share an atomic slot-claim protocol, so enabling both can create duplicate archive runs and distort cadence evidence.
+
+Before Worker Cron activation, a separate reviewed cutover change must remove the native `schedule` trigger from the order-book workflow. Rollback must disable the Worker Cron first, then restore the native schedule. The native schedule is a rollback mode, not a simultaneous fallback. No cutover is included in this PR.
 
 ## Required Worker secrets
 
@@ -25,7 +33,7 @@ Never commit secret values or paste them into chat.
 
 ## Health semantics
 
-The health endpoint reports the latest ledger record. Ledger states distinguish `dispatching`, `dispatched`, `running`, `completed_success`, `completed_failure`, `accepted_untracked`, `dispatch_unknown`, and explicit retry failures. Only `completed_success` is a successful timer execution.
+The Durable Object ledger distinguishes `dispatching`, `dispatched`, `running`, `completed_success`, `completed_failure`, `accepted_untracked`, `dispatch_unknown`, and retry failures. Only `completed_success` is a successful timer execution. A temporary GitHub run lookup 404 remains pollable and is not treated as success.
 
 ## Tests
 
@@ -38,12 +46,13 @@ node --test cloudflare/orderbook-dispatcher/test/*.test.js
 ## Rollout gates
 
 1. Review and test code; no secrets or Cloudflare deployment in this stage.
-2. Deploy with cron disabled and exercise the health endpoint.
-3. Configure the GitHub App and Healthchecks secrets outside Git.
-4. Enable only the order-book cron after an explicit operational approval.
-5. Observe 6 hours: at least 65/72 successful completed runs; fewer than 60/72 is an automatic stop and rollback. 60–64 is inconclusive and blocks expansion.
-6. Observe 24 hours including UTC midnight: at least 260/288 successful completed runs, no gap over 15 minutes.
-7. Test deliberate Worker shutdown and confirm external missed-heartbeat alerting.
-8. Candle archive, PAPER signal workflows, `four_hour_best_paper_signal.yml`, and `paper-state-instrument-audit` remain out of scope.
+2. Configure a dedicated GitHub App with only Actions read/write and Metadata read-only on this repository; configure Worker secrets outside Git.
+3. Deploy with Cron disabled and exercise the health endpoint.
+4. Perform the separate reviewed native-to-Worker cutover; do not operate both schedulers concurrently.
+5. Enable only the order-book Cron after explicit operational approval.
+6. Six-hour observation: at least 65/72 successful completed runs; fewer than 60/72 => disable Worker and restore native schedule; 60–64 => stop expansion and investigate.
+7. Twenty-four-hour observation including UTC midnight: at least 260/288 successful completed runs and no gap over 15 minutes.
+8. Deliberately disable Worker and verify external missed-heartbeat alerting.
+9. Do not claim resolution until both observation windows pass.
 
-GitHub's native schedule remains enabled as a fallback. GitHub Actions concurrency is not changed here.
+Candle archive, PAPER signal workflows, `four_hour_best_paper_signal.yml`, and `paper-state-instrument-audit` remain out of scope.
