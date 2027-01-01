@@ -27,13 +27,14 @@ Set these with `wrangler secret put` or the Cloudflare dashboard:
 - `GITHUB_APP_ID`
 - `GITHUB_APP_INSTALLATION_ID`
 - `GITHUB_APP_PRIVATE_KEY` (PEM private key)
-- `HEALTHCHECKS_URL` (private ping URL)
+- `HEALTHCHECKS_WORKER_URL` (private ping URL for Worker invocation heartbeat)
+- `HEALTHCHECKS_RUN_URL` (private ping URL for completed workflow-run heartbeat)
 
 Never commit secret values or paste them into chat.
 
 ## Health semantics
 
-The Durable Object ledger distinguishes `dispatching`, `dispatched`, `running`, `completed_success`, `completed_failure`, `accepted_untracked`, `dispatch_unknown`, and retry failures. Only `completed_success` is a successful timer execution. A temporary GitHub run lookup 404 remains pollable and is not treated as success.
+The Durable Object ledger distinguishes `dispatching`, `dispatched`, `running`, `completed_success`, `completed_failure`, `accepted_untracked`, `dispatch_unknown`, and retry failures. Only `completed_success` is a successful timer execution. A temporary GitHub run lookup 404 remains pollable and is not treated as success. Worker invocation and completed-run healthchecks use separate endpoints; an outage in the monitoring service never blocks dispatch.
 
 ## Tests
 
