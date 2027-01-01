@@ -15,6 +15,8 @@ REQUEST_TIMEOUT = (3.05, 5.0)
 MAX_RETRY_DELAY_SECONDS = 3.0
 BOOK_LIMIT = 20
 MAX_AGE_SECONDS = 120.0
+SAMPLES_PER_RUN = 8
+SAMPLE_INTERVAL_SECONDS = 30.0
 ROOT = Path("data/order_book_history")
 MARKETS = {
     "BTC_USDT_PERPETUAL": ("BTC/USD", "BTC-SWAP-USDT"),
@@ -207,7 +209,7 @@ def collect_snapshots(
     session, root=ROOT, sample_count=1, interval_seconds=0,
     sleep_fn=time.sleep, clock_fn=None,
 ):
-    """Collect one fresh read-only depth snapshot per market per scheduled run."""
+    """Collect bounded fresh read-only depth samples per market per scheduled run."""
     if isinstance(sample_count, bool) or int(sample_count) < 1:
         raise ValueError("sample_count must be a positive integer")
     if isinstance(interval_seconds, bool) or float(interval_seconds) < 0:
@@ -246,7 +248,11 @@ def main():
     try:
         session = requests.Session()
         session.headers.update({"User-Agent": "FANDOGH-ULTIMATE-AI/2.1"})
-        results, errors = collect_snapshots(session, sample_count=1, interval_seconds=0)
+        results, errors = collect_snapshots(
+            session,
+            sample_count=SAMPLES_PER_RUN,
+            interval_seconds=SAMPLE_INTERVAL_SECONDS,
+        )
     except Exception as error:
         # Distinguish collector-wide failures (session setup, orchestration,
         # filesystem, or unexpected exceptions) from per-market fetch errors.
@@ -270,9 +276,9 @@ def main():
             "head_sha": os.environ.get("GITHUB_SHA"),
             "collector_started_at": collector_started_at.isoformat(),
             "collector_finished_at": datetime.now(timezone.utc).isoformat(),
-            "samples_per_market_target": 1,
-            "sample_interval_seconds": None,
-            "sample_cadence": "ONE_PER_WORKFLOW_RUN",
+            "samples_per_market_target": SAMPLES_PER_RUN,
+            "sample_interval_seconds": SAMPLE_INTERVAL_SECONDS,
+            "sample_cadence": "BOUNDED_30_SECOND_SAMPLES",
             "snapshots_archived": len(results),
             "feeds_failed": len(errors),
             "quantity_unit": QUANTITY_UNIT,
@@ -285,8 +291,9 @@ def main():
         )
     print(json.dumps({
         "archive": "TOOBIT_USDT_PERPETUAL_ORDER_BOOK",
-        "read_only": True, "samples_per_market_target": 1,
-        "sample_interval_seconds": None, "sample_cadence": "ONE_PER_WORKFLOW_RUN",
+        "read_only": True, "samples_per_market_target": SAMPLES_PER_RUN,
+        "sample_interval_seconds": SAMPLE_INTERVAL_SECONDS,
+        "sample_cadence": "BOUNDED_30_SECOND_SAMPLES",
         "snapshots_archived": len(results),
         "feeds_failed": len(errors), "quantity_unit": QUANTITY_UNIT,
         "run_report": "orderbook_collection_run.json",
