@@ -57,7 +57,7 @@ class SentinelIncidentEvidenceTests(unittest.TestCase):
         with zipfile.ZipFile(payload, "w", zipfile.ZIP_DEFLATED) as archive:
             archive.writestr(
                 "best-paper-signal.txt",
-                "2027-01-01T08:37:01Z SCHEDULE_CRON: 37 * * * *\\n",
+                "2027-01-01T08:37:01Z SCHEDULE_CRON: 37 * * * *\n",
             )
         cron = extract_schedule_cron_from_log_archive(payload.getvalue())
         self.assertEqual(cron, "37 * * * *")
