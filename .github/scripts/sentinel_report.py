@@ -133,9 +133,16 @@ def extract_schedule_cron_from_log_archive(payload):
     if len(payload) > 10 * 1024 * 1024:
         return None
     with zipfile.ZipFile(io.BytesIO(payload)) as archive:
-        for info in archive.infolist():
+        entries = archive.infolist()
+        if len(entries) > 100:
+            return None
+        total_uncompressed = 0
+        for info in entries:
             if not info.filename.endswith(".txt") or info.file_size > 2 * 1024 * 1024:
                 continue
+            total_uncompressed += info.file_size
+            if total_uncompressed > 8 * 1024 * 1024:
+                return None
             content = archive.read(info).decode("utf-8", errors="replace")
             matches = re.findall(r"SCHEDULE_CRON:\s*([^\r\n]+)", content)
             for match in reversed(matches):
