@@ -4,7 +4,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_run:
-    workflows: ["FANDOGH Execution Watchdog", "FANDOGH Sentinel Failure Handoff E2E"]
+    workflows: ["FANDOGH Execution Watchdog", "FANDOGH Sentinel Failure Handoff E2E", "Full Project Test Suite"]
     types: [completed]
   workflow_dispatch:
     inputs:
@@ -30,7 +30,7 @@ concurrency:
 
 jobs:
   lifecycle:
-    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.head_branch == 'main' }}
+    if: ${{ github.event_name != 'workflow_run' || (github.event.workflow_run.head_branch == 'main' && (github.event.workflow_run.name != 'Full Project Test Suite' || github.event.workflow_run.conclusion == 'success')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
