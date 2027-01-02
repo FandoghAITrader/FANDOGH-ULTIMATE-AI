@@ -10,6 +10,7 @@ from paper_watchdog import (
     evaluate_schedule_health,
     evaluate_monitored_workflows,
     should_send_alert,
+    should_dispatch_recovery,
 )
 
 
@@ -38,6 +39,7 @@ class PaperWatchdogTests(unittest.TestCase):
             encoding="utf-8"
         )
         self.assertIn("path: .paper-watchdog-alert", workflow)
+        self.assertIn("path: .paper-watchdog-recovery", workflow)
         self.assertIn("include-hidden-files: true", workflow)
         self.assertIn("push:", workflow)
         self.assertIn('"paper_watchdog.py"', workflow)
@@ -62,6 +64,18 @@ class PaperWatchdogTests(unittest.TestCase):
     def test_dedup_lookup_failure_sends_alert_instead_of_suppressing(self):
         with patch("paper_watchdog.artifact_exists", side_effect=RuntimeError("API unavailable")):
             self.assertTrue(should_send_alert("owner/repo", "token", "alert-key"))
+
+    def test_recovery_lookup_fails_closed_when_github_state_is_unavailable(self):
+        with patch("paper_watchdog.artifact_exists", side_effect=RuntimeError("API unavailable")):
+            self.assertFalse(should_dispatch_recovery("owner/repo", "token", "recovery-key"))
+
+    def test_existing_recovery_marker_suppresses_duplicate_dispatch(self):
+        with patch("paper_watchdog.artifact_exists", return_value=True):
+            self.assertFalse(should_dispatch_recovery("owner/repo", "token", "recovery-key"))
+
+    def test_missing_recovery_marker_allows_dispatch(self):
+        with patch("paper_watchdog.artifact_exists", return_value=False):
+            self.assertTrue(should_dispatch_recovery("owner/repo", "token", "recovery-key"))
 
     def test_existing_dedup_marker_suppresses_duplicate_alert(self):
         with patch("paper_watchdog.artifact_exists", return_value=True):
@@ -275,52 +289,52 @@ class PaperWatchdogTests(unittest.TestCase):
         dispatch.assert_not_called()
         send.assert_not_called()
 
-    def test_main_sends_once_and_persists_marker_before_suppressing_repeat(self):
+    def test_main_retries_failed_recovery_without_resending_alert(self):
         import os
         import tempfile
         from paper_watchdog import main
 
-        stale_runs = {
-            "workflow_runs": [{
-                "id": 1,
-                "event": "schedule",
-                "status": "completed",
-                "conclusion": "failure",
-                "created_at": "2020-01-01T00:00:00Z",
-            }]
-        }
+        stale_runs = {"workflow_runs": [{
+            "id": 1, "event": "schedule", "status": "completed",
+            "conclusion": "failure", "created_at": "2020-01-01T00:00:00Z",
+        }]}
         original_cwd = os.getcwd()
         with tempfile.TemporaryDirectory() as temp_dir:
             try:
                 os.chdir(temp_dir)
                 output_path = os.path.join(temp_dir, "github-output.txt")
-                with patch.dict(os.environ, {
-                    "GITHUB_REPOSITORY": "owner/repo",
-                    "GH_TOKEN": "github-token",
-                    "BOT_TOKEN": "telegram-token",
-                    "CHAT_ID": "chat-id",
+                env = {
+                    "GITHUB_REPOSITORY": "owner/repo", "GH_TOKEN": "github-token",
+                    "BOT_TOKEN": "telegram-token", "CHAT_ID": "chat-id",
                     "GITHUB_OUTPUT": output_path,
-                }), patch("paper_watchdog._request_json", return_value=stale_runs), \
-                     patch("paper_watchdog.artifact_exists", side_effect=[False, True]) as lookup, \
-                     patch("paper_watchdog.send_telegram_alert") as send, \
-                     patch(
-                         "paper_watchdog.dispatch_execution_watchdog",
-                         side_effect=RuntimeError("dispatch unavailable"),
-                     ) as dispatch:
-                    main()
-                    marker_path = Path(temp_dir) / ".paper-watchdog-alert"
-                    self.assertTrue(marker_path.is_file())
-                    marker_value = marker_path.read_text(encoding="utf-8").strip()
-                    self.assertTrue(marker_value.startswith("fandogh-watchdog-"))
-                    main()
-
+                }
+                with patch.dict(os.environ, env):
+                    with patch("paper_watchdog._request_json", return_value=stale_runs):
+                        with patch("paper_watchdog.artifact_exists", side_effect=[False, False, False, True]) as lookup:
+                            with patch("paper_watchdog.send_telegram_alert") as send:
+                                with patch("paper_watchdog.dispatch_execution_watchdog",
+                                           side_effect=[RuntimeError("dispatch unavailable"), None]) as dispatch:
+                                    main()
+                                    alert_marker = Path(temp_dir) / ".paper-watchdog-alert"
+                                    self.assertTrue(alert_marker.is_file())
+                                    alert_value = alert_marker.read_text(encoding="utf-8").strip()
+                                    self.assertTrue(alert_value.startswith("fandogh-watchdog-"))
+                                    # Retry recovery next poll; suppress the already-sent alert.
+                                    main()
+                                    recovery_marker = Path(temp_dir) / ".paper-watchdog-recovery"
+                                    self.assertTrue(recovery_marker.is_file())
+                                    self.assertTrue(recovery_marker.read_text(encoding="utf-8").strip().startswith(
+                                        "paper-watchdog-recovery-"
+                                    ))
                 self.assertEqual(send.call_count, 1)
                 self.assertEqual(dispatch.call_count, 2)
-                self.assertEqual(lookup.call_count, 2)
-                self.assertEqual(lookup.call_args_list[0].args[2], lookup.call_args_list[1].args[2])
+                self.assertEqual(lookup.call_count, 4)
+                self.assertEqual(lookup.call_args_list[0].args[2], lookup.call_args_list[2].args[2])
+                self.assertEqual(lookup.call_args_list[1].args[2], lookup.call_args_list[3].args[2])
                 output = Path(output_path).read_text(encoding="utf-8")
                 self.assertIn("alert=true\n", output)
-                self.assertIn(f"artifact_name={marker_value}\n", output)
+                self.assertIn("recovery=true\n", output)
+                self.assertIn("recovery_artifact_name=paper-watchdog-recovery-", output)
                 self.assertTrue(output.endswith("alert=false\n"))
             finally:
                 os.chdir(original_cwd)
