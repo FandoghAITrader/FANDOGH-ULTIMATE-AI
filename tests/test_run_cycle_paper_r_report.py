@@ -387,8 +387,8 @@ class RunCyclePaperRReportTests(unittest.TestCase):
                 "take_profits": [105, 110, 115],
                 "highest_target_hit": 0,
                 "evaluation_status": "AMBIGUOUS_SAME_CANDLE",
-                "ambiguous_candle_time": 1798113600000,
-                "last_evaluated_candle_time": 1798113600000,
+                "ambiguous_candle_time": 1798790800000,
+                "last_evaluated_candle_time": 1798790800000,
             }
         ]
 
