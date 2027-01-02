@@ -18,3 +18,16 @@ DISPATCH_MODE = "shadow"
 
 [triggers]
 crons = ["*/5 * * * *"]
+
+# Declare the Preview environment explicitly; nested tables alone are not
+# recognized by Wrangler as the top-level Preview configuration.
+[previews]
+
+# Previews use their own Durable Object namespace and never inherit production
+# variables. Keep preview behavior explicitly shadow-only; no Preview cron.
+[previews.vars]
+DISPATCH_MODE = "shadow"
+
+[[previews.durable_objects.bindings]]
+name = "ORDERBOOK_LEDGER"
+class_name = "OrderbookDispatchLedger"

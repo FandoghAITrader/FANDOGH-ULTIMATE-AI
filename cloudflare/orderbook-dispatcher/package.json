@@ -1,0 +1,16 @@
+{
+  "name": "fandogh-orderbook-dispatcher",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "wrangler": "4.135.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "deploy": "wrangler deploy --config wrangler.toml",
+    "preview": "wrangler preview --config wrangler.toml"
+  }
+}
