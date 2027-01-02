@@ -12,7 +12,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from watchdog_intelligence import diagnose_failure, assess_operational_risk, collect_independent_incidents, is_expected_synthetic_failure
+from watchdog_intelligence import diagnose_failure, assess_operational_risk, collect_independent_incidents, is_expected_synthetic_failure, is_expected_security_review_block, select_recent_security_review_runs
 from sentinel_report import apply_orderbook_quality, build_checks, build_collection_checks, fetch_orderbook_quality_report
 from watchdog_supervisor import build_supervisor_report
 
@@ -453,7 +453,7 @@ def _failed_step_labels(job):
     ]
 
 
-def fetch_failed_job_log_excerpt(repo, jobs, token):
+def fetch_failed_job_log_excerpt(repo, jobs, token, timeout=20):
     """Fetch failed-job logs under strict download, file-count and aggregate byte caps."""
     excerpts = []
     total_bytes = 0
@@ -489,7 +489,7 @@ def fetch_failed_job_log_excerpt(repo, jobs, token):
         try:
             remaining_archive_bytes = MAX_TOTAL_LOG_ARCHIVE_BYTES - total_archive_bytes
             read_limit = min(MAX_LOG_ARCHIVE_BYTES, remaining_archive_bytes)
-            with urlopen(request, timeout=20) as response:
+            with urlopen(request, timeout=timeout) as response:
                 archive_bytes = response.read(read_limit + 1)
             total_archive_bytes += len(archive_bytes)
             if len(archive_bytes) > read_limit:
@@ -523,6 +523,37 @@ def fetch_failed_job_log_excerpt(repo, jobs, token):
     # Bound encoded bytes, not Unicode code points: malformed UTF-8 can expand
     # after replacement decoding and exceed the raw archive byte budget.
     return redacted.encode("utf-8")[:MAX_TOTAL_LOG_BYTES].decode("utf-8", errors="ignore")
+
+def collect_security_review_gate_blocks(recent_runs, token, repo):
+    """Collect only log-proven manual-review policy blocks, with bounded API work."""
+    blocks = []
+    for run in select_recent_security_review_runs(recent_runs, limit=10):
+        if not (
+            isinstance(run, dict)
+            and run.get("name") == "FANDOGH Pull Request Security Gate"
+            and run.get("event") == "workflow_run"
+            and run.get("head_branch") == "main"
+            and run.get("status") == "completed"
+            and run.get("conclusion") == "failure"
+        ):
+            continue
+        run_id = run.get("id")
+        if not isinstance(run_id, int) or isinstance(run_id, bool) or run_id <= 0:
+            continue
+        try:
+            jobs_data = api_request(
+                "GET", f"/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100", token, timeout=5
+            )
+            jobs = jobs_data.get("jobs", []) if isinstance(jobs_data, dict) else []
+            jobs = jobs if isinstance(jobs, list) else []
+            excerpt = fetch_failed_job_log_excerpt(repo, jobs, token, timeout=5)
+            report = is_expected_security_review_block(run, excerpt)
+        except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError):
+            continue
+        if report:
+            blocks.append({"run": run, "report": report})
+    return blocks
+
 
 def build_repair_evidence_envelope(incident, run, jobs=(), log_excerpt=''):
     """Build a bounded, machine-readable handoff for the guarded repair workflow."""
@@ -619,7 +650,7 @@ def write_repair_evidence_envelope(incidents, recent_runs, output_path="sentinel
     return True
 
 
-def api_request(method, path, token, payload=None):
+def api_request(method, path, token, payload=None, timeout=15):
     body = json.dumps(payload).encode("utf-8") if payload is not None else None
     request = Request(
         API_ROOT + path, data=body, method=method,
@@ -631,7 +662,7 @@ def api_request(method, path, token, payload=None):
             "User-Agent": "FANDOGH-execution-watchdog",
         },
     )
-    with urlopen(request, timeout=15) as response:
+    with urlopen(request, timeout=timeout) as response:
         raw = response.read()
     return json.loads(raw.decode("utf-8")) if raw else {}
 
@@ -912,7 +943,12 @@ def main():
         "GET", f"/repos/{repo}/actions/runs?branch=main&per_page=50", token
     )
     recent_runs = _workflow_runs(recent_data)
-    risk = assess_operational_risk(recent_runs)
+    # A deliberate PR policy block remains a failed required PR check, but is
+    # not an Actions infrastructure outage. Suppress it only with exact log proof.
+    security_review_blocks = collect_security_review_gate_blocks(recent_runs, token, repo)
+    security_review_run_ids = {item["run"].get("id") for item in security_review_blocks}
+    risk_runs = [run for run in recent_runs if run.get("id") not in security_review_run_ids]
+    risk = assess_operational_risk(risk_runs)
 
     # Include other failed workflows independently, not only the three heartbeat monitors.
     known_run_ids = {item.get("run_id") for item in incidents}
@@ -920,6 +956,7 @@ def main():
         run_created = parse_timestamp(run.get("created_at"))
         run_is_recent = run_created is not None and timedelta(0) <= datetime.now(timezone.utc) - run_created <= timedelta(hours=6)
         if (run_is_recent
+                and run.get("id") not in security_review_run_ids
                 and run.get("status") == "completed"
                 and is_actionable_workflow_failure(run)
                 and run.get("id") not in known_run_ids
@@ -938,6 +975,39 @@ def main():
             break
 
     incidents = collect_independent_incidents(incidents)
+    if security_review_blocks:
+        # Collapse repeated upstream completions for each protected diff into
+        # one stable manual-review incident. Never send these to repair automation.
+        unique_blocks = {}
+        for item in security_review_blocks:
+            unique_blocks[item["report"]["diff_sha256"]] = item
+        latest_block = max(
+            unique_blocks.values(),
+            key=lambda item: str(item["run"].get("created_at") or ""),
+        )
+        latest_run = latest_block["run"]
+        latest_report = latest_block["report"]
+        incidents.append({
+            "kind": "security_review_required",
+            "workflow_name": "FANDOGH Pull Request Security Gate",
+            "run_id": None,
+            "created_at": latest_run.get("created_at"),
+            "conclusion": "manual_review_required",
+            "url": latest_run.get("html_url", ""),
+            "detail": (
+                f"{len(unique_blocks)} distinct PR diff(s) are correctly blocked "
+                "for manual security review; the required PR check remains blocked. "
+                f"Latest protected paths: {', '.join(latest_report.get('changed_files', [])[:5])}."
+            ),
+            "diagnosis": {
+                "category": "policy_gate",
+                "confidence": "high",
+                "evidence": ["trusted PR security-gate report: manual_security_review_required"],
+                "recommended_action": "Manually review the protected workflow/watchdog changes; do not bypass the required check.",
+                "is_heuristic": False,
+                "repair_allowed": False,
+            },
+        })
     # A high operational-risk score is an early warning, not a trading signal.
     if risk["level"] == "high" and not any(item["kind"] == "operational_risk_high" for item in incidents):
         incidents.append({

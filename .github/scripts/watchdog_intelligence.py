@@ -4,6 +4,7 @@ Classifications are deterministic heuristics, never probabilities or trading sig
 Ambiguous or weak evidence stays low-confidence and cannot authorize a repair proposal.
 This module never executes remediation.
 """
+import json
 from datetime import datetime, timedelta, timezone
 
 FAILED_CONCLUSIONS = {"failure", "timed_out", "action_required"}
@@ -53,6 +54,101 @@ def is_expected_synthetic_failure(run):
         and run.get("conclusion") in FAILED_CONCLUSIONS
     )
 
+
+def is_expected_security_review_block(run, log_excerpt):
+    """Recognize a policy block only when the trusted gate log proves it."""
+    if not (
+        isinstance(run, dict)
+        and run.get("name") == "FANDOGH Pull Request Security Gate"
+        and run.get("event") == "workflow_run"
+        and run.get("head_branch") == "main"
+        and run.get("status") == "completed"
+        and run.get("conclusion") == "failure"
+        and isinstance(log_excerpt, str)
+        and log_excerpt
+    ):
+        return None
+
+    for line in log_excerpt.splitlines():
+        start = line.find("{")
+        if start < 0:
+            continue
+        try:
+            report = json.loads(line[start:])
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(report, dict):
+            continue
+        reasons = report.get("reasons")
+        changed_files = report.get("changed_files")
+        valid_changed_files = (
+            isinstance(changed_files, list)
+            and bool(changed_files)
+            and all(
+                isinstance(path, str) and path and path == path.strip()
+                and not path.startswith("/")
+                and "\\" not in path
+                and ".." not in path.split("/")
+                for path in changed_files
+            )
+        )
+        valid_reasons = (
+            isinstance(reasons, list)
+            and bool(reasons)
+            and valid_changed_files
+            and all(
+                isinstance(reason, str)
+                and reason.startswith("manual_security_review_required:")
+                and reason.partition(":")[2] in changed_files
+                for reason in reasons
+            )
+        )
+        digest = report.get("diff_sha256")
+        if (
+            report.get("status") == "blocked"
+            and report.get("base_ref") == "main"
+            and valid_reasons
+            and report.get("automatic_merge") is False
+            and report.get("paper_only") is True
+            and report.get("exchange_orders") is False
+            and isinstance(digest, str)
+            and len(digest) == 64
+            and all(char in "0123456789abcdef" for char in digest.lower())
+        ):
+            return report
+    return None
+
+
+
+def select_recent_security_review_runs(runs, now=None, limit=2):
+    """Select a tiny, recent, newest-first set before making log API requests."""
+    if not isinstance(runs, (list, tuple)) or not isinstance(limit, int) or limit <= 0:
+        return []
+    now = now or datetime.now(timezone.utc)
+    if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
+        return []
+    candidates = []
+    for run in runs:
+        if not (
+            isinstance(run, dict)
+            and run.get("name") == "FANDOGH Pull Request Security Gate"
+            and run.get("event") == "workflow_run"
+            and run.get("head_branch") == "main"
+            and run.get("status") == "completed"
+            and run.get("conclusion") == "failure"
+        ):
+            continue
+        try:
+            created = datetime.fromisoformat(str(run.get("created_at", "")).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            continue
+        if created.tzinfo is None or created.utcoffset() is None:
+            continue
+        age = now - created
+        if timedelta(0) <= age <= timedelta(hours=6):
+            candidates.append((created, run))
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    return [run for _, run in candidates[:limit]]
 
 def _diagnostic_sources(run, jobs, log_excerpt):
     """Return bounded text sources with provenance; step labels are weak evidence."""

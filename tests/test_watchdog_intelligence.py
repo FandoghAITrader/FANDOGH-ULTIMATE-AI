@@ -4,7 +4,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".github", "scripts"))
-from watchdog_intelligence import diagnose_failure, assess_operational_risk, collect_independent_incidents, is_expected_synthetic_failure
+from watchdog_intelligence import diagnose_failure, assess_operational_risk, collect_independent_incidents, is_expected_synthetic_failure, is_expected_security_review_block, select_recent_security_review_runs
 
 
 class WatchdogIntelligenceTests(unittest.TestCase):
@@ -33,6 +33,117 @@ class WatchdogIntelligenceTests(unittest.TestCase):
             {"name": "Run unit tests", "conclusion": "failure"}
         ]}])
         self.assertTrue(any("Run unit tests" in item for item in result["evidence"]))
+
+    def test_security_review_run_selection_is_recent_bounded_and_newest_first(self):
+        now = datetime(2026, 12, 31, 22, 0, tzinfo=timezone.utc)
+        base = {
+            "name": "FANDOGH Pull Request Security Gate",
+            "event": "workflow_run", "head_branch": "main",
+            "status": "completed", "conclusion": "failure",
+        }
+        runs = [
+            dict(base, id=1, created_at="2026-12-31T21:59:00Z"),
+            dict(base, id=2, created_at="2026-12-31T21:58:00Z"),
+            dict(base, id=3, created_at="2026-12-31T21:57:00Z"),
+            dict(base, id=4, created_at="2026-12-31T10:00:00Z"),
+            dict(base, id=5, created_at="invalid"),
+            dict(base, id=6, event="schedule", created_at="2026-12-31T21:59:30Z"),
+            dict(base, id=7, created_at="2026-12-31T21:59:30"),
+        ]
+        selected = select_recent_security_review_runs(runs, now=now, limit=2)
+        self.assertEqual([run["id"] for run in selected], [1, 2])
+
+    def test_security_review_run_selection_fails_closed_on_bad_inputs(self):
+        self.assertEqual(select_recent_security_review_runs(None), [])
+        self.assertEqual(select_recent_security_review_runs([], limit=0), [])
+        self.assertEqual(
+            select_recent_security_review_runs(
+                [{"name": "FANDOGH Pull Request Security Gate"}],
+                now=datetime(2026, 12, 31, 22, 0),
+            ),
+            [],
+        )
+
+    def test_security_gate_manual_review_block_is_recognized_from_exact_report(self):
+        run = {
+            "name": "FANDOGH Pull Request Security Gate",
+            "event": "workflow_run", "head_branch": "main",
+            "status": "completed", "conclusion": "failure",
+        }
+        report = {
+            "status": "blocked",
+            "base_ref": "main",
+            "changed_files": ["paper_watchdog.py"],
+            "reasons": ["manual_security_review_required:paper_watchdog.py"],
+            "diff_sha256": "a" * 64,
+            "automatic_merge": False,
+            "paper_only": True,
+            "exchange_orders": False,
+        }
+        log = "2026-12-31T21:26:44Z " + __import__("json").dumps(report)
+        result = is_expected_security_review_block(run, log)
+        self.assertEqual(result, report)
+
+    def test_security_gate_review_block_requires_complete_consistent_trusted_report(self):
+        run = {
+            "name": "FANDOGH Pull Request Security Gate",
+            "event": "workflow_run", "head_branch": "main",
+            "status": "completed", "conclusion": "failure",
+        }
+        valid = {
+            "status": "blocked",
+            "base_ref": "main",
+            "changed_files": ["paper_watchdog.py"],
+            "reasons": ["manual_security_review_required:paper_watchdog.py"],
+            "diff_sha256": "a" * 64,
+            "automatic_merge": False,
+            "paper_only": True,
+            "exchange_orders": False,
+        }
+        invalid_reports = [
+            dict(valid, base_ref="feature"),
+            dict(valid, changed_files=[]),
+            dict(valid, changed_files=["other.py"]),
+            dict(valid, automatic_merge=True),
+            dict(valid, paper_only=False),
+            dict(valid, exchange_orders=True),
+            {key: value for key, value in valid.items() if key != "changed_files"},
+            dict(valid, changed_files=["../paper_watchdog.py"]),
+            dict(valid, changed_files=["paper" + chr(92) + "watchdog.py"]),
+        ]
+        for report in invalid_reports:
+            with self.subTest(report=report):
+                log = "trusted report " + __import__("json").dumps(report)
+                self.assertIsNone(is_expected_security_review_block(run, log))
+
+    def test_security_gate_infrastructure_failure_is_not_suppressed(self):
+        run = {
+            "name": "FANDOGH Pull Request Security Gate",
+            "event": "workflow_run", "head_branch": "main",
+            "status": "completed", "conclusion": "failure",
+        }
+        reports = [
+            {"status": "blocked", "reasons": ["candidate_diff_collection_failed:RuntimeError"],
+             "diff_sha256": "b" * 64},
+            {"status": "blocked",
+             "reasons": ["manual_security_review_required:paper_watchdog.py", "unsafe_execution_marker:eval"],
+             "diff_sha256": "c" * 64},
+            {"status": "blocked",
+             "reasons": ["manual_security_review_required:paper_watchdog.py"],
+             "diff_sha256": "g" * 64},
+        ]
+        for report in reports:
+            with self.subTest(report=report):
+                log = "timestamp " + __import__("json").dumps(report)
+                self.assertIsNone(is_expected_security_review_block(run, log))
+        self.assertIsNone(is_expected_security_review_block(
+            dict(run, name="Another workflow"),
+            "timestamp " + __import__("json").dumps({
+                "status": "blocked",
+                "reasons": ["manual_security_review_required:paper_watchdog.py"],
+                "diff_sha256": "d" * 64,
+            }),
+        ))
 
     def test_repeated_failures_raise_operational_risk(self):
         runs = [{
