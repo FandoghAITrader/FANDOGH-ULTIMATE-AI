@@ -76,6 +76,8 @@ jobs:
             "17 */4 * * *") echo "timeframe=4h" >> "$GITHUB_OUTPUT" ;;
             *) echo "timeframe=4h" >> "$GITHUB_OUTPUT" ;;
           esac
+          # Expose only the validated schedule identity for the read-only health monitor.
+          echo "SCHEDULE_CRON: $SCHEDULE_CRON"
 
       - name: Run one-winner scheduled PAPER analysis
         env:
