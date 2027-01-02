@@ -29,10 +29,10 @@ WATCHED = {
 }
 SCHEDULED_SIGNAL_COMPONENTS = {
     "FANDOGH Best PAPER Signal 1H": (
-        "FANDOGH Best 1H and 4H PAPER Signals", "37 * * * *"
+        ".github/workflows/four_hour_best_paper_signal.yml", "37 * * * *"
     ),
     "FANDOGH Best PAPER Signal 4H": (
-        "FANDOGH Best 1H and 4H PAPER Signals", "17 */4 * * *"
+        ".github/workflows/four_hour_best_paper_signal.yml", "17 */4 * * *"
     ),
 }
 WORKFLOW_EVENTS = {
@@ -259,10 +259,13 @@ def build_checks(runs, now=None):
             source_workflow, expected_cron = signal_schedule
             candidates = [
                 run for run in runs
-                if run.get("name") == source_workflow
+                # GitHub's Actions API exposes the custom run-name in
+                # both "name" and "display_title" when the workflow sets run-name.
+                # Match the stable workflow path instead of that mutable display name.
+                if run.get("path") == source_workflow
                 and run.get("head_branch") == "main"
                 and run.get("event") == "schedule"
-                and expected_cron in str(run.get("display_title") or "")
+                and expected_cron in str(run.get("display_title") or run.get("name") or "")
             ]
         else:
             candidates = [

@@ -14,14 +14,16 @@ class SentinelIncidentEvidenceTests(unittest.TestCase):
         now = datetime(2027, 1, 1, 8, 45, tzinfo=timezone.utc)
         runs = [
             {
-                "name": "FANDOGH Best 1H and 4H PAPER Signals",
+                "name": "FANDOGH Best PAPER Signal | 37 * * * *",
+                "path": ".github/workflows/four_hour_best_paper_signal.yml",
                 "display_title": "FANDOGH Best PAPER Signal | 37 * * * *",
                 "head_branch": "main", "event": "schedule",
                 "status": "completed", "conclusion": "success",
                 "created_at": (now - timedelta(minutes=30)).isoformat(), "id": 101,
             },
             {
-                "name": "FANDOGH Best 1H and 4H PAPER Signals",
+                "name": "FANDOGH Best PAPER Signal | 17 */4 * * *",
+                "path": ".github/workflows/four_hour_best_paper_signal.yml",
                 "display_title": "FANDOGH Best PAPER Signal | 17 */4 * * *",
                 "head_branch": "main", "event": "schedule",
                 "status": "completed", "conclusion": "success",

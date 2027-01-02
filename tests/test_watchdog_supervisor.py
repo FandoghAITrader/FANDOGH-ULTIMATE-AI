@@ -423,5 +423,53 @@ class SentinelSupervisorTests(unittest.TestCase):
         self.assertTrue(evaluated["stale"])
         self.assertIn("run_id=55", paper["detail"])
 
+    def test_collector_matches_dual_horizon_signal_runs_by_workflow_path(self):
+        runs = [
+            {
+                "name": "FANDOGH Best PAPER Signal | 37 * * * *",
+                "display_title": "FANDOGH Best PAPER Signal | 37 * * * *",
+                "path": ".github/workflows/four_hour_best_paper_signal.yml",
+                "event": "schedule",
+                "head_branch": "main",
+                "status": "completed",
+                "conclusion": "success",
+                "created_at": (self.now - timedelta(minutes=5)).isoformat(),
+                "id": 101,
+            },
+            {
+                "name": "FANDOGH Best PAPER Signal | 17 */4 * * *",
+                "display_title": "FANDOGH Best PAPER Signal | 17 */4 * * *",
+                "path": ".github/workflows/four_hour_best_paper_signal.yml",
+                "event": "schedule",
+                "head_branch": "main",
+                "status": "completed",
+                "conclusion": "success",
+                "created_at": (self.now - timedelta(minutes=20)).isoformat(),
+                "id": 102,
+            },
+            {
+                "name": "FANDOGH Best PAPER Signal | 37 * * * *",
+                "display_title": "FANDOGH Best PAPER Signal | 37 * * * *",
+                "path": ".github/workflows/four_hour_best_paper_signal.yml",
+                "event": "workflow_dispatch",
+                "head_branch": "main",
+                "status": "completed",
+                "conclusion": "success",
+                "created_at": self.now.isoformat(),
+                "id": 103,
+            },
+        ]
+        checks = build_checks(runs, self.now)
+        one_hour = next(
+            item for item in checks if item["name"] == "FANDOGH Best PAPER Signal 1H"
+        )
+        four_hour = next(
+            item for item in checks if item["name"] == "FANDOGH Best PAPER Signal 4H"
+        )
+        self.assertEqual(one_hour["status"], "healthy")
+        self.assertIn("run_id=101", one_hour["detail"])
+        self.assertEqual(four_hour["status"], "healthy")
+        self.assertIn("run_id=102", four_hour["detail"])
+
 if __name__ == "__main__":
     unittest.main()
