@@ -72,6 +72,75 @@ def github_get(path: str, token: str):
         return json.loads(response.read().decode("utf-8"))
 
 
+
+def fetch_workflow_runs(repository: str, token: str):
+    """Fetch the latest run window independently for every monitored workflow.
+
+    The repository-wide Actions endpoint can let high-volume workflows evict
+    low-frequency 4H evidence. Workflow-scoped endpoints keep each monitored
+    workflow's 100-run window independent. API or schema failures raise rather
+    than silently producing a partial health report.
+    """
+    workflows = []
+    page = 1
+    while page <= 10:
+        data = github_get(
+            f"/repos/{repository}/actions/workflows?per_page=100&page={page}", token
+        )
+        page_items = data.get("workflows") if isinstance(data, dict) else None
+        if not isinstance(page_items, list):
+            raise ValueError("GitHub workflow listing response is invalid")
+        workflows.extend(item for item in page_items if isinstance(item, dict))
+        if len(page_items) < 100:
+            break
+        page += 1
+    else:
+        raise RuntimeError("GitHub workflow listing exceeded the safe pagination limit")
+
+    required_names = set(WATCHED) - set(SCHEDULED_SIGNAL_COMPONENTS)
+    required_paths = {
+        source_path
+        for source_path, _cron in SCHEDULED_SIGNAL_COMPONENTS.values()
+    }
+    selected = {}
+    for workflow in workflows:
+        workflow_id = workflow.get("id")
+        if not isinstance(workflow_id, int) or isinstance(workflow_id, bool) or workflow_id <= 0:
+            continue
+        name = workflow.get("name")
+        path = workflow.get("path")
+        keys = []
+        if isinstance(name, str) and name in required_names:
+            keys.append(name)
+        if isinstance(path, str) and path in required_paths:
+            keys.append(path)
+        for key in keys:
+            previous = selected.get(key)
+            if previous is not None and previous != workflow_id:
+                raise RuntimeError(f"Ambiguous GitHub Actions workflow identity: {key}")
+            selected[key] = workflow_id
+
+    runs = []
+    for workflow_id in sorted(set(selected.values())):
+        data = github_get(
+            f"/repos/{repository}/actions/workflows/{workflow_id}/runs"
+            "?branch=main&per_page=100",
+            token,
+        )
+        workflow_runs = data.get("workflow_runs") if isinstance(data, dict) else None
+        if not isinstance(workflow_runs, list):
+            raise ValueError(f"GitHub run listing response is invalid for workflow {workflow_id}")
+        runs.extend(run for run in workflow_runs if isinstance(run, dict))
+
+    # A workflow can be selected by more than one monitored identity. Keep
+    # each Actions run once so incident and notification processing stays stable.
+    unique = {}
+    for run in runs:
+        run_id = run.get("id")
+        if isinstance(run_id, int) and not isinstance(run_id, bool) and run_id > 0:
+            unique[run_id] = run
+    return list(unique.values())
+
 def fetch_orderbook_quality_report(repository: str, run_id: int, token: str):
     """Read the order-book quality artifact; workflow success alone is insufficient."""
     artifacts = github_get(
@@ -462,8 +531,7 @@ def main():
     repository = os.environ.get("GITHUB_REPOSITORY")
     if not token or not repository or "/" not in repository:
         raise RuntimeError("GITHUB_TOKEN and GITHUB_REPOSITORY are required")
-    data = github_get(f"/repos/{repository}/actions/runs?branch=main&per_page=100", token)
-    runs = data.get("workflow_runs", [])
+    runs = fetch_workflow_runs(repository, token)
     checks = build_checks(runs) + build_collection_checks(runs)
     orderbook_check = next(
         (item for item in checks
