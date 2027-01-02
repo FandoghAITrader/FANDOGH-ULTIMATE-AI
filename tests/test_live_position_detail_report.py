@@ -1,4 +1,7 @@
 import unittest
+from datetime import datetime, timezone
+
+RECENT_CANDLE_MS = int((datetime.now(timezone.utc).timestamp() + 3600) * 1000)
 
 from run_cycle import monitoring_report
 
@@ -19,7 +22,7 @@ class LivePositionDetailReportTests(unittest.TestCase):
                 "evaluation_status": "TP1_TOUCHED",
                 "confidence": 86.5,
                 "position_size": {"risk_budget": 10.0},
-                "last_evaluated_candle_time": 1798790800000,
+                "last_evaluated_candle_time": RECENT_CANDLE_MS,
             },
             {
                 "id": 42,
@@ -30,8 +33,8 @@ class LivePositionDetailReportTests(unittest.TestCase):
                 "entry": 4300,
                 "stop_loss": 4350,
                 "take_profits": [4250, 4200, 4150],
-                "ambiguous_candle_time": 1798790800000,
-                "last_evaluated_candle_time": 1798790800000,
+                "ambiguous_candle_time": RECENT_CANDLE_MS,
+                "last_evaluated_candle_time": RECENT_CANDLE_MS,
             },
             {
                 "id": 43,
