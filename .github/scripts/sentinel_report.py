@@ -137,7 +137,7 @@ def extract_schedule_cron_from_log_archive(payload):
             if not info.filename.endswith(".txt") or info.file_size > 2 * 1024 * 1024:
                 continue
             content = archive.read(info).decode("utf-8", errors="replace")
-            matches = re.findall(r"SCHEDULE_CRON:\\s*([^\\r\\n]+)", content)
+            matches = re.findall(r"SCHEDULE_CRON:\s*([^\r\n]+)", content)
             for match in reversed(matches):
                 value = match.strip()
                 if value in {item[1] for item in SCHEDULED_SIGNAL_COMPONENTS.values()}:
