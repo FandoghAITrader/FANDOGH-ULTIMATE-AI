@@ -160,6 +160,49 @@ class PaperWatchdogTests(unittest.TestCase):
         self.assertEqual(result["max_cadence_gap_minutes"], 30.0)
         self.assertIn("cadence", result["alert_key"])
 
+    def test_new_gap_changes_alert_identity_even_when_first_gap_is_unchanged(self):
+        first_gap = [
+            {"id": 40, "event": "schedule", "status": "completed",
+             "conclusion": "success",
+             "created_at": (self.now - timedelta(minutes=120)).isoformat()},
+            {"id": 41, "event": "schedule", "status": "completed",
+             "conclusion": "success",
+             "created_at": (self.now - timedelta(minutes=90)).isoformat()},
+        ]
+        second_gap = first_gap + [
+            {"id": 42, "event": "schedule", "status": "completed",
+             "conclusion": "success",
+             "created_at": (self.now - timedelta(minutes=40)).isoformat()},
+            {"id": 43, "event": "schedule", "status": "completed",
+             "conclusion": "success",
+             "created_at": (self.now - timedelta(minutes=10)).isoformat()},
+        ]
+        first = evaluate_schedule_health(first_gap, now=self.now)
+        second = evaluate_schedule_health(second_gap, now=self.now)
+        self.assertTrue(first["stale"])
+        self.assertTrue(second["stale"])
+        self.assertNotEqual(first["alert_key"], second["alert_key"])
+
+    def test_expiring_older_gap_does_not_reissue_alert_for_newest_gap(self):
+        def run(run_id, minutes_ago):
+            return {
+                "id": run_id, "event": "schedule", "status": "completed",
+                "conclusion": "success",
+                "created_at": (self.now - timedelta(minutes=minutes_ago)).isoformat(),
+            }
+
+        runs = [run(50, 340), run(51, 310)]
+        runs.extend(
+            run(52 + index, minutes_ago)
+            for index, minutes_ago in enumerate(range(305, 124, -5))
+        )
+        runs.extend([run(90, 120), run(91, 90)])
+        first = evaluate_schedule_health(runs, now=self.now)
+        later = evaluate_schedule_health(runs, now=self.now + timedelta(hours=2))
+        self.assertTrue(first["stale"])
+        self.assertTrue(later["stale"])
+        self.assertEqual(first["alert_key"], later["alert_key"])
+
     def test_schedule_gap_crossing_six_hour_window_boundary_is_detected(self):
         runs = [{
             "id": 1, "event": "schedule", "status": "completed",
@@ -315,7 +358,7 @@ class PaperWatchdogTests(unittest.TestCase):
                     main()
 
                 self.assertEqual(send.call_count, 1)
-                self.assertEqual(dispatch.call_count, 2)
+                self.assertEqual(dispatch.call_count, 1)
                 self.assertEqual(lookup.call_count, 2)
                 self.assertEqual(lookup.call_args_list[0].args[2], lookup.call_args_list[1].args[2])
                 output = Path(output_path).read_text(encoding="utf-8")
