@@ -33,7 +33,8 @@ class RepairGateTests(unittest.TestCase):
             ".github/workflows/archive-toobit-history.yml", ".github/workflows/archive-toobit-orderbook.yml",
             ".github/workflows/toobit-archive-integrity-audit.yml", ".github/workflows/sentinel-x.yml",
             ".github/workflows/sentinel-failure-handoff-e2e.yml", "paper_watchdog.py",
-            "tests/test_repair_gate.py",
+            "tests/test_repair_gate.py", "state_store.py",
+            "durable_notification_dispatch.py", ".github/workflows/new-unreviewed.yml",
         ):
             with self.subTest(path=path):
                 report = inspect_candidate([path], "+ safe\n")
@@ -58,21 +59,21 @@ class RepairGateTests(unittest.TestCase):
 
     def test_read_only_permissions_are_allowed(self):
         report = inspect_candidate(
-            [".github/workflows/check.yml"],
+            ["ci/check.txt"],
             "+ permissions:\n+   actions: read\n+   contents: read\n",
         )
         self.assertEqual(report["status"], "passed")
 
     def test_mutable_actions_and_docker_tags_are_blocked(self):
-        unpinned = inspect_candidate([".github/workflows/check.yml"], "+ uses: attacker/action")
-        mutable_docker = inspect_candidate([".github/workflows/check.yml"], "+ uses: docker://example/action:latest")
+        unpinned = inspect_candidate(["ci/check.txt"], "+ uses: attacker/action")
+        mutable_docker = inspect_candidate(["ci/check.txt"], "+ uses: docker://example/action:latest")
         pinned_docker = inspect_candidate(
-            [".github/workflows/check.yml"],
+            ["ci/check.txt"],
             "+ uses: docker://example/action@sha256:" + "a" * 64,
         )
-        local = inspect_candidate([".github/workflows/check.yml"], "+ uses: ./local-action")
+        local = inspect_candidate(["ci/check.txt"], "+ uses: ./local-action")
         pinned = inspect_candidate(
-            [".github/workflows/check.yml"],
+            ["ci/check.txt"],
             "+ uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
         )
         self.assertEqual(unpinned["status"], "blocked")
@@ -108,33 +109,37 @@ class RepairGateTests(unittest.TestCase):
         self.assertEqual(inspect_candidate([], "", "main")["status"], "blocked")
         self.assertEqual(inspect_candidate(["src/a.py"], "+ safe\n", "develop")["status"], "blocked")
 
-    def test_collect_candidate_fetches_pr_ref_and_checks_exact_head(self):
-        head = "a" * 40
+    def test_collect_candidate_fetches_immutable_event_shas(self):
+        head, base = "a" * 40, "b" * 40
         with patch("repair_gate._git", side_effect=[
-            "", "", head + "\n", "src/engine.py\0tests/test_engine.py\0",
+            "", "", base + "\n", head + "\n", "src/engine.py\0tests/test_engine.py\0",
             "+ safe change\n", "", ":100644 100644 abcdef abcdef M\\tsrc/engine.py",
         ]) as git:
-            changed, diff, summary, raw = collect_candidate(123, "main", head)
+            changed, diff, summary, raw = collect_candidate(123, "main", head, base)
         self.assertEqual(changed, ["src/engine.py", "tests/test_engine.py"])
         self.assertEqual(diff, "+ safe change\n")
         self.assertEqual(summary, "")
         self.assertIn("100644", raw)
-        self.assertEqual(git.call_args_list[0], call("fetch", "--no-tags", "origin", "main"))
-        self.assertEqual(
-            git.call_args_list[1],
-            call("fetch", "--no-tags", "origin",
-                 "+refs/pull/123/head:refs/remotes/origin/pr/123"),
-        )
-        self.assertIn("--no-renames", git.call_args_list[3].args)
+        self.assertEqual(git.call_args_list[0], call(
+            "fetch", "--no-tags", "--depth=1", "origin",
+            f"{base}:refs/remotes/origin/fandogh-pr/123/base"))
+        self.assertEqual(git.call_args_list[1], call(
+            "fetch", "--no-tags", "--depth=1", "origin",
+            f"{head}:refs/remotes/origin/fandogh-pr/123/head"))
+        self.assertIn("--no-renames", git.call_args_list[5].args)
 
-    def test_collect_candidate_fails_closed_on_head_race_or_invalid_pr(self):
+    def test_collect_candidate_fails_closed_on_missing_sha_or_snapshot_mismatch(self):
         with self.assertRaises(ValueError):
-            collect_candidate("0", "main", "a" * 40)
+            collect_candidate("0", "main", "a" * 40, "b" * 40)
         with self.assertRaises(ValueError):
-            collect_candidate(123, "develop", "a" * 40)
-        with patch("repair_gate._git", side_effect=["", "", "b" * 40 + "\n"]):
+            collect_candidate(123, "develop", "a" * 40, "b" * 40)
+        with self.assertRaises(ValueError):
+            collect_candidate(123, "main", "a" * 40)
+        with patch("repair_gate._git", side_effect=[
+            "", "", "b" * 40 + "\n", "c" * 40 + "\n",
+        ]):
             with self.assertRaises(RuntimeError):
-                collect_candidate(123, "main", "a" * 40)
+                collect_candidate(123, "main", "a" * 40, "b" * 40)
 
     def test_publish_check_run_updates_existing_check_instead_of_duplicating(self):
         class Response:
@@ -211,7 +216,9 @@ class RepairGateTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         workflow = (root / ".github" / "workflows" / "pr-security-gate.yml").read_text(encoding="utf-8")
         self.assertIn("workflow_run:", workflow)
-        self.assertIn('workflows: ["Full Project Test Suite", "FANDOGH regression tests"]', workflow)
+        self.assertIn('workflows: ["Full Project Test Suite"]', workflow)
+        self.assertIn("fetch-depth: 1", workflow)
+        self.assertIn("PR_BASE_SHA:", workflow)
         self.assertIn("permissions:\n  checks: write\n  contents: read", workflow)
         self.assertIn("ref: main", workflow)
         self.assertIn("persist-credentials: false", workflow)
