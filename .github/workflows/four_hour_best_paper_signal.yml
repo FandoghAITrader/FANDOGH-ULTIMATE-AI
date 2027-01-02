@@ -1,4 +1,5 @@
 name: FANDOGH Best 1H and 4H PAPER Signals
+run-name: FANDOGH Best PAPER Signal | ${{ github.event.schedule }}
 
 on:
   schedule:
