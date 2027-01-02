@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -125,6 +126,52 @@ class _StripAuthorizationOnCrossHostRedirect(urllib.request.HTTPRedirectHandler)
 def _open_artifact_download(request, timeout=20):
     opener = urllib.request.build_opener(_StripAuthorizationOnCrossHostRedirect)
     return opener.open(request, timeout=timeout)
+
+
+def extract_schedule_cron_from_log_archive(payload):
+    """Extract the Actions schedule expression from a bounded job-log ZIP."""
+    if len(payload) > 10 * 1024 * 1024:
+        return None
+    with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+        entries = archive.infolist()
+        if len(entries) > 100:
+            return None
+        total_uncompressed = 0
+        for info in entries:
+            if not info.filename.endswith(".txt") or info.file_size > 2 * 1024 * 1024:
+                continue
+            total_uncompressed += info.file_size
+            if total_uncompressed > 8 * 1024 * 1024:
+                return None
+            content = archive.read(info).decode("utf-8", errors="replace")
+            matches = re.findall(r"SCHEDULE_CRON:\s*([^\r\n]+)", content)
+            for match in reversed(matches):
+                value = match.strip()
+                if value in {item[1] for item in SCHEDULED_SIGNAL_COMPONENTS.values()}:
+                    return value
+    return None
+
+
+def fetch_scheduled_signal_cron(repository, run_id, token):
+    """Read the actual cron identity from the scheduled PAPER job log."""
+    jobs = github_get(
+        f"/repos/{repository}/actions/runs/{run_id}/jobs?per_page=100", token
+    ).get("jobs", [])
+    for job in jobs:
+        if job.get("name") != "best-paper-signal" or not job.get("id"):
+            continue
+        request = urllib.request.Request(
+            f"{ROOT}/repos/{repository}/actions/jobs/{job['id']}/logs",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/vnd.github+json",
+                "User-Agent": USER_AGENT,
+            },
+        )
+        with _open_artifact_download(request, timeout=30) as response:
+            payload = response.read(10 * 1024 * 1024 + 1)
+        return extract_schedule_cron_from_log_archive(payload)
+    return None
 
 
 def fetch_previous_notification_state(runs, repository, token, current_run_id=None):
@@ -249,9 +296,10 @@ def parse_time(value):
         return None
 
 
-def build_checks(runs, now=None):
+def build_checks(runs, now=None, schedule_cron_by_run_id=None):
     """Build one freshness-aware component check per allowlisted workflow."""
     now = now or datetime.now(timezone.utc)
+    schedule_cron_by_run_id = schedule_cron_by_run_id or {}
     checks = []
     for name, max_age in WATCHED.items():
         signal_schedule = SCHEDULED_SIGNAL_COMPONENTS.get(name)
@@ -262,7 +310,10 @@ def build_checks(runs, now=None):
                 if run.get("name") == source_workflow
                 and run.get("head_branch") == "main"
                 and run.get("event") == "schedule"
-                and expected_cron in str(run.get("display_title") or "")
+                and expected_cron in (
+                    str(schedule_cron_by_run_id.get(str(run.get("id"))) or "")
+                    or str(run.get("display_title") or "")
+                )
             ]
         else:
             candidates = [
@@ -461,7 +512,26 @@ def main():
         raise RuntimeError("GITHUB_TOKEN and GITHUB_REPOSITORY are required")
     data = github_get(f"/repos/{repository}/actions/runs?branch=main&per_page=100", token)
     runs = data.get("workflow_runs", [])
-    checks = build_checks(runs) + build_collection_checks(runs)
+    # GitHub's Actions run API does not expose the schedule expression in
+    # display_title for these runs. Read the bounded job log instead; manual
+    # dispatches are excluded and cannot satisfy either schedule heartbeat.
+    schedule_runs = [
+        run for run in runs
+        if run.get("name") == "FANDOGH Best 1H and 4H PAPER Signals"
+        and run.get("head_branch") == "main"
+        and run.get("event") == "schedule"
+    ][:12]
+    schedule_cron_by_run_id = {}
+    for run in schedule_runs:
+        try:
+            cron = fetch_scheduled_signal_cron(repository, run["id"], token)
+        except (urllib.error.URLError, OSError, ValueError, zipfile.BadZipFile, KeyError):
+            cron = None
+        if cron:
+            schedule_cron_by_run_id[str(run["id"])] = cron
+    checks = build_checks(
+        runs, schedule_cron_by_run_id=schedule_cron_by_run_id
+    ) + build_collection_checks(runs)
     orderbook_check = next(
         (item for item in checks
          if item.get("name") == "Toobit Perpetual Order Book Collection"),

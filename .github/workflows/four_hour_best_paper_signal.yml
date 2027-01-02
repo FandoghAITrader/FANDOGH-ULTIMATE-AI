@@ -71,6 +71,7 @@ jobs:
         env:
           SCHEDULE_CRON: ${{ github.event.schedule }}
         run: |
+          echo "SCHEDULE_CRON: $SCHEDULE_CRON"
           case "$SCHEDULE_CRON" in
             "37 * * * *") echo "timeframe=1h" >> "$GITHUB_OUTPUT" ;;
             "17 */4 * * *") echo "timeframe=4h" >> "$GITHUB_OUTPUT" ;;
