@@ -5,7 +5,10 @@ from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".github", "scripts"))
-from sentinel_report import apply_orderbook_quality, build_checks, build_collection_checks, build_incidents
+from sentinel_report import (
+    apply_orderbook_quality, build_checks, build_collection_checks, build_incidents,
+    fetch_workflow_runs,
+)
 from watchdog_supervisor import (
     aggregate_health,
     build_supervisor_report,
@@ -470,6 +473,103 @@ class SentinelSupervisorTests(unittest.TestCase):
         self.assertIn("run_id=101", one_hour["detail"])
         self.assertEqual(four_hour["status"], "healthy")
         self.assertIn("run_id=102", four_hour["detail"])
+
+
+    @patch("sentinel_report.github_get")
+    def test_run_collection_uses_independent_workflow_windows(self, github_get_mock):
+        workflow_listing = {
+            "workflows": [
+                {
+                    "id": 501,
+                    "name": "FANDOGH Best 1H and 4H PAPER Signals",
+                    "path": ".github/workflows/four_hour_best_paper_signal.yml",
+                },
+                {
+                    "id": 502,
+                    "name": "FANDOGH SENTINEL X",
+                    "path": ".github/workflows/sentinel_x.yml",
+                },
+            ]
+        }
+        four_hour_run = {
+            "id": 404,
+            "name": "FANDOGH Best PAPER Signal | 17 */4 * * *",
+            "display_title": "FANDOGH Best PAPER Signal | 17 */4 * * *",
+            "path": ".github/workflows/four_hour_best_paper_signal.yml",
+            "event": "schedule",
+            "head_branch": "main",
+            "status": "completed",
+            "conclusion": "success",
+            "created_at": self.now.isoformat(),
+        }
+        sentinel_run = {
+            "id": 505,
+            "name": "FANDOGH SENTINEL X",
+            "event": "schedule",
+            "head_branch": "main",
+            "status": "completed",
+            "conclusion": "success",
+            "created_at": self.now.isoformat(),
+        }
+        github_get_mock.side_effect = [
+            workflow_listing,
+            {"workflow_runs": [four_hour_run]},
+            {"workflow_runs": [sentinel_run]},
+        ]
+
+        runs = fetch_workflow_runs(
+            "FandoghAITrader/FANDOGH-ULTIMATE-AI", "test-token"
+        )
+
+        self.assertEqual({run["id"] for run in runs}, {404, 505})
+        requested = [call.args[0] for call in github_get_mock.call_args_list]
+        self.assertIn(
+            "/repos/FandoghAITrader/FANDOGH-ULTIMATE-AI/actions/workflows/501/runs?branch=main&per_page=100",
+            requested,
+        )
+        self.assertIn(
+            "/repos/FandoghAITrader/FANDOGH-ULTIMATE-AI/actions/workflows/502/runs?branch=main&per_page=100",
+            requested,
+        )
+        self.assertFalse(any(path.endswith("/actions/runs?branch=main&per_page=100") for path in requested))
+
+    @patch("sentinel_report.github_get")
+    def test_run_collection_fails_closed_when_workflow_api_fails(self, github_get_mock):
+        from urllib.error import URLError
+
+        github_get_mock.side_effect = [
+            {
+                "workflows": [{
+                    "id": 501,
+                    "name": "FANDOGH Best 1H and 4H PAPER Signals",
+                    "path": ".github/workflows/four_hour_best_paper_signal.yml",
+                }]
+            },
+            URLError("temporary GitHub API outage"),
+        ]
+
+        with self.assertRaises(URLError):
+            fetch_workflow_runs(
+                "FandoghAITrader/FANDOGH-ULTIMATE-AI", "test-token"
+            )
+
+    @patch("sentinel_report.github_get")
+    def test_run_collection_rejects_malformed_workflow_run_response(self, github_get_mock):
+        github_get_mock.side_effect = [
+            {
+                "workflows": [{
+                    "id": 501,
+                    "name": "FANDOGH Best 1H and 4H PAPER Signals",
+                    "path": ".github/workflows/four_hour_best_paper_signal.yml",
+                }]
+            },
+            {"unexpected": []},
+        ]
+
+        with self.assertRaises(ValueError):
+            fetch_workflow_runs(
+                "FandoghAITrader/FANDOGH-ULTIMATE-AI", "test-token"
+            )
 
 if __name__ == "__main__":
     unittest.main()
