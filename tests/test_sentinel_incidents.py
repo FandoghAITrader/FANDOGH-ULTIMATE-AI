@@ -3,7 +3,11 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".github", "scripts"))
-from sentinel_report import build_checks, build_incidents
+from sentinel_report import (
+    build_checks,
+    build_incidents,
+    extract_schedule_cron_from_log_archive,
+)
 from watchdog_supervisor import build_supervisor_report
 
 
@@ -42,6 +46,51 @@ class SentinelIncidentEvidenceTests(unittest.TestCase):
         self.assertIn("run_id=101", hourly["detail"])
         self.assertEqual(four_hour["status"], "healthy")
         self.assertIn("run_id=102", four_hour["detail"])
+
+    def test_schedule_identity_uses_cron_extracted_from_run_logs(self):
+        from datetime import datetime, timedelta, timezone
+        import io
+        import zipfile
+
+        now = datetime(2027, 1, 1, 8, 45, tzinfo=timezone.utc)
+        payload = io.BytesIO()
+        with zipfile.ZipFile(payload, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr(
+                "best-paper-signal.txt",
+                "2027-01-01T08:37:01Z SCHEDULE_CRON: 37 * * * *\\n",
+            )
+        cron = extract_schedule_cron_from_log_archive(payload.getvalue())
+        self.assertEqual(cron, "37 * * * *")
+
+        runs = [{
+            "name": "FANDOGH Best 1H and 4H PAPER Signals",
+            "display_title": "FANDOGH Best 1H and 4H PAPER Signals",
+            "head_branch": "main", "event": "schedule",
+            "status": "completed", "conclusion": "success",
+            "created_at": (now - timedelta(minutes=8)).isoformat(), "id": 105,
+        }]
+        checks = build_checks(runs, now, schedule_cron_by_run_id={"105": cron})
+        hourly = next(c for c in checks if c["name"] == "FANDOGH Best PAPER Signal 1H")
+        four_hour = next(c for c in checks if c["name"] == "FANDOGH Best PAPER Signal 4H")
+        self.assertEqual(hourly["status"], "healthy")
+        self.assertIn("run_id=105", hourly["detail"])
+        self.assertEqual(four_hour["status"], "unknown")
+
+    def test_unknown_schedule_identity_does_not_guess_from_run_timestamp(self):
+        from datetime import datetime, timezone
+
+        now = datetime(2027, 1, 1, 8, 45, tzinfo=timezone.utc)
+        runs = [{
+            "name": "FANDOGH Best 1H and 4H PAPER Signals",
+            "display_title": "FANDOGH Best 1H and 4H PAPER Signals",
+            "head_branch": "main", "event": "schedule",
+            "status": "completed", "conclusion": "success",
+            "created_at": now.isoformat(), "id": 106,
+        }]
+        checks = build_checks(runs, now)
+        for name in ("FANDOGH Best PAPER Signal 1H", "FANDOGH Best PAPER Signal 4H"):
+            check = next(c for c in checks if c["name"] == name)
+            self.assertEqual(check["status"], "unknown")
 
     def test_missing_best_signal_schedule_is_unknown_not_hidden_by_manual_run(self):
         from datetime import datetime, timezone
