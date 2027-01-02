@@ -24,3 +24,11 @@ enabled = true
 invocation_logs = true
 persist = true
 head_sampling_rate = 1
+
+[previews.vars]
+GITHUB_REPOSITORY = "FandoghAITrader/FANDOGH-ULTIMATE-AI"
+DISPATCH_MODE = "shadow"
+
+[[previews.durable_objects.bindings]]
+name = "ORDERBOOK_LEDGER"
+class_name = "OrderbookDispatchLedger"
