@@ -5,7 +5,10 @@ from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".github", "scripts"))
-from sentinel_report import (\n    apply_orderbook_quality, build_checks, build_collection_checks, build_incidents,\n    fetch_workflow_runs,\n)
+from sentinel_report import (
+    apply_orderbook_quality, build_checks, build_collection_checks, build_incidents,
+    fetch_workflow_runs,
+)
 from watchdog_supervisor import (
     aggregate_health,
     build_supervisor_report,
