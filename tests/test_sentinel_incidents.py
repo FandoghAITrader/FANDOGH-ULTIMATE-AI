@@ -76,6 +76,18 @@ class SentinelIncidentEvidenceTests(unittest.TestCase):
         self.assertIn("run_id=105", hourly["detail"])
         self.assertEqual(four_hour["status"], "unknown")
 
+    def test_schedule_log_archive_rejects_oversized_and_unrecognized_content(self):
+        import io
+        import zipfile
+
+        oversized = b"x" * (10 * 1024 * 1024 + 1)
+        self.assertIsNone(extract_schedule_cron_from_log_archive(oversized))
+
+        payload = io.BytesIO()
+        with zipfile.ZipFile(payload, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("untrusted.txt", "SCHEDULE_CRON: 0 * * * *\\n")
+        self.assertIsNone(extract_schedule_cron_from_log_archive(payload.getvalue()))
+
     def test_unknown_schedule_identity_does_not_guess_from_run_timestamp(self):
         from datetime import datetime, timezone
 
