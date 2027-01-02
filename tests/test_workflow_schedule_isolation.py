@@ -41,7 +41,7 @@ class WorkflowScheduleIsolationTests(unittest.TestCase):
             "archive-toobit-history.yml": "2-59/5 * * * *",
             "paper_watchdog.yml": "5-59/5 * * * *",
             "run.yml": "3-59/5 * * * *",
-            "archive-toobit-orderbook.yml": "1-59/5 * * * *",
+            "archive-toobit-orderbook.yml": "4-59/5 * * * *",
         }
         self.assertEqual(len({value.split()[0] for value in schedules.values()}), len(schedules))
         for filename, expected in schedules.items():

@@ -64,7 +64,7 @@ class ToobitArchiveConcurrencyTests(unittest.TestCase):
         self.assertIn("scripts/archive_toobit_history.py", history)
         self.assertIn("scripts/archive_toobit_mark_prices.py", history)
         self.assertIn("scripts/archive_toobit_mark_prices_1m.py", history)
-        self.assertIn('cron: "1-59/5 * * * *"', orderbook)
+        self.assertIn('cron: "4-59/5 * * * *"', orderbook)
         self.assertIn("scripts/archive_toobit_orderbook.py", orderbook)
 
 

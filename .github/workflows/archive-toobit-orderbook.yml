@@ -2,7 +2,8 @@ name: Toobit Perpetual Order Book Archive
 
 on:
   schedule:
-    - cron: "1-59/5 * * * *"
+    # Stay clear of the first minutes of each hour; GitHub may delay/drop peak-load schedules.
+    - cron: "4-59/5 * * * *"
   workflow_dispatch:
   push:
     branches:

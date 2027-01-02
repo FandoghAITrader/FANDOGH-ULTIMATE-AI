@@ -12,7 +12,7 @@ class ToobitOrderBookArchiveTests(unittest.TestCase):
     def test_scheduled_collection_is_offset_from_top_of_hour(self):
         workflow = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "archive-toobit-orderbook.yml"
         content = workflow.read_text(encoding="utf-8")
-        self.assertIn('cron: "1-59/5 * * * *"', content)
+        self.assertIn('cron: "4-59/5 * * * *"', content)
         self.assertNotIn('cron: "*/5 * * * *"', content)
 
     def test_orderbook_and_candle_writers_have_independent_concurrency_groups(self):
