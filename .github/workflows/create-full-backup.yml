@@ -155,6 +155,23 @@ jobs:
           python "$GITHUB_WORKSPACE/scripts/scan_encrypted_paper_state_history.py" \
             --repository "$GITHUB_WORKSPACE/paper-state" \
             --output-dir "$RUNNER_TEMP/fandogh-decrypted-paper-state"
+
+          # Preserve the actual paper-state branch history, not only main's history.
+          mkdir -p "$GITHUB_WORKSPACE/history-backup"
+          git -C "$GITHUB_WORKSPACE/paper-state" show-ref --verify refs/heads/paper-state
+          git -C "$GITHUB_WORKSPACE/paper-state" bundle create \
+            "$GITHUB_WORKSPACE/history-backup/FANDOGH_PAPER_STATE_HISTORY.bundle" \
+            refs/heads/paper-state
+          git -C "$GITHUB_WORKSPACE/paper-state" bundle verify \
+            "$GITHUB_WORKSPACE/history-backup/FANDOGH_PAPER_STATE_HISTORY.bundle"
+          git -C "$GITHUB_WORKSPACE/paper-state" bundle list-heads \
+            "$GITHUB_WORKSPACE/history-backup/FANDOGH_PAPER_STATE_HISTORY.bundle" \
+            > "$GITHUB_WORKSPACE/history-backup/PAPER_STATE_BUNDLE_REFS.txt"
+          git clone --mirror \
+            "$GITHUB_WORKSPACE/history-backup/FANDOGH_PAPER_STATE_HISTORY.bundle" \
+            "$RUNNER_TEMP/fandogh-paper-state-restore-check"
+          git -C "$RUNNER_TEMP/fandogh-paper-state-restore-check" fsck --full
+          test -s "$GITHUB_WORKSPACE/history-backup/PAPER_STATE_BUNDLE_REFS.txt"
           rm -rf "$GITHUB_WORKSPACE/paper-state"
 
       - name: Scan all refs and Git history for secrets outside encrypted state blobs
@@ -227,7 +244,9 @@ jobs:
           git -C /tmp/fandogh-restore-check fsck --full
           printf 'Full-history bundle verified after a clean Gitleaks scan.\nCommit: %s\n' "$GITHUB_SHA" > history-backup/HISTORY_BACKUP_MANIFEST.txt
           cd history-backup
-          sha256sum FANDOGH_ULTIMATE_AI_FULL_HISTORY.bundle GIT_BUNDLE_REFS.txt HISTORY_BACKUP_MANIFEST.txt > SHA256SUMS.txt
+          test -s FANDOGH_PAPER_STATE_HISTORY.bundle
+          test -s PAPER_STATE_BUNDLE_REFS.txt
+          sha256sum FANDOGH_ULTIMATE_AI_FULL_HISTORY.bundle GIT_BUNDLE_REFS.txt HISTORY_BACKUP_MANIFEST.txt FANDOGH_PAPER_STATE_HISTORY.bundle PAPER_STATE_BUNDLE_REFS.txt > SHA256SUMS.txt
           sha256sum --check SHA256SUMS.txt
 
       - name: Upload verified full-history backup
@@ -237,3 +256,52 @@ jobs:
           path: history-backup/
           if-no-files-found: error
           retention-days: 90
+
+      - name: Publish verified bundles to the private backup repository
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.FANDOGH_BACKUP_REPO_TOKEN }}
+          BACKUP_REPOSITORY: FandoghAITrader/FANDOGH-PRIVATE-BACKUPS
+        run: |
+          set -euo pipefail
+          test -n "${GH_TOKEN:-}" || {
+            echo "FANDOGH_BACKUP_REPO_TOKEN is required; refusing to treat a 90-day artifact as a durable backup." >&2
+            exit 1
+          }
+          cd history-backup
+          for file in FANDOGH_ULTIMATE_AI_FULL_HISTORY.bundle FANDOGH_PAPER_STATE_HISTORY.bundle; do
+            size=$(stat -c '%s' "$file")
+            if [ "$size" -ge 2147483648 ]; then
+              echo "Release asset exceeds GitHub's 2 GiB per-asset limit: $file ($size bytes)" >&2
+              exit 1
+            fi
+          done
+          PAPER_STATE_SHA=$(awk '$2 == "refs/heads/paper-state" {print $1}' PAPER_STATE_BUNDLE_REFS.txt)
+          [[ "$PAPER_STATE_SHA" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "Could not identify the exact paper-state SHA in the verified bundle." >&2
+            exit 1
+          }
+          BACKUP_TAG="verified-history-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$BACKUP_TAG" \
+            FANDOGH_ULTIMATE_AI_FULL_HISTORY.bundle \
+            GIT_BUNDLE_REFS.txt \
+            HISTORY_BACKUP_MANIFEST.txt \
+            FANDOGH_PAPER_STATE_HISTORY.bundle \
+            PAPER_STATE_BUNDLE_REFS.txt \
+            SHA256SUMS.txt \
+            --repo "$BACKUP_REPOSITORY" \
+            --target main \
+            --title "Verified FANDOGH history backup ${GITHUB_RUN_ID}" \
+            --notes "Automated verified backup. Source commit: ${GITHUB_SHA}. PAPER-state branch SHA: ${PAPER_STATE_SHA}. Both Git bundles passed local bundle verification and mirror-clone fsck before upload. Checksums are included."
+          mkdir -p "$RUNNER_TEMP/fandogh-remote-backup-verification"
+          gh release download "$BACKUP_TAG" --repo "$BACKUP_REPOSITORY" \
+            --dir "$RUNNER_TEMP/fandogh-remote-backup-verification"
+          cd "$RUNNER_TEMP/fandogh-remote-backup-verification"
+          sha256sum --check SHA256SUMS.txt
+          git clone --mirror FANDOGH_PAPER_STATE_HISTORY.bundle \
+            "$RUNNER_TEMP/fandogh-remote-paper-state-restore"
+          git -C "$RUNNER_TEMP/fandogh-remote-paper-state-restore" fsck --full
+          git clone --mirror FANDOGH_ULTIMATE_AI_FULL_HISTORY.bundle \
+            "$RUNNER_TEMP/fandogh-remote-full-history-restore"
+          git -C "$RUNNER_TEMP/fandogh-remote-full-history-restore" fsck --full
+          echo "Remote private-release download, SHA-256 verification, and both restore checks passed."
