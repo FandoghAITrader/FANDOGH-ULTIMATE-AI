@@ -3,6 +3,8 @@ from datetime import datetime, timezone, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+RECENT_CANDLE_MS = int((datetime.now(timezone.utc).timestamp() + 3600) * 1000)
+
 import run_cycle
 
 
@@ -387,8 +389,8 @@ class RunCyclePaperRReportTests(unittest.TestCase):
                 "take_profits": [105, 110, 115],
                 "highest_target_hit": 0,
                 "evaluation_status": "AMBIGUOUS_SAME_CANDLE",
-                "ambiguous_candle_time": 1798790800000,
-                "last_evaluated_candle_time": 1798790800000,
+                "ambiguous_candle_time": RECENT_CANDLE_MS,
+                "last_evaluated_candle_time": RECENT_CANDLE_MS,
             }
         ]
 
