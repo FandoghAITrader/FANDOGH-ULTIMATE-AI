@@ -26,11 +26,11 @@ HEARTBEAT_WORKFLOW_NAMES = {
 WORKFLOW_FILE = "run.yml"
 ARCHIVE_WORKFLOW_NAME = "Toobit Low-Timeframe Candle Archive"
 ARCHIVE_WORKFLOW_FILE = "archive-toobit-history.yml"
-ARCHIVE_STALE_AFTER = timedelta(minutes=35)
+ARCHIVE_STALE_AFTER = timedelta(minutes=60)
 ARCHIVE_RECOVERY_COOLDOWN = timedelta(minutes=10)
 ORDERBOOK_WORKFLOW_NAME = "Toobit Perpetual Order Book Archive"
 ORDERBOOK_WORKFLOW_FILE = "archive-toobit-orderbook.yml"
-ORDERBOOK_STALE_AFTER = timedelta(minutes=8)
+ORDERBOOK_STALE_AFTER = timedelta(minutes=25)
 ORDERBOOK_RECOVERY_COOLDOWN = timedelta(minutes=5)
 ALERT_TITLE = "[WATCHDOG] FANDOGH scheduled scans need attention"
 ACTIONABLE_FAILURE_CONCLUSIONS = {"failure", "timed_out", "action_required"}
@@ -51,7 +51,7 @@ def is_actionable_workflow_failure(run):
         and run.get("conclusion") in ACTIONABLE_FAILURE_CONCLUSIONS
     )
 
-STALE_AFTER = timedelta(minutes=20)
+STALE_AFTER = timedelta(minutes=45)
 API_ROOT = "https://api.github.com"
 TELEGRAM_DELIVERY_MARKER = "<!-- fandogh-telegram-alert-delivered -->"
 
@@ -165,11 +165,11 @@ def evaluate_event(event_name, event_payload, scheduled_runs, now=None):
         if age is not None and age <= STALE_AFTER:
             return None
         detail, kind = (
-            "اجرای زمان‌بندی‌شده بیش از ۲۰ دقیقه در صف یا حالت اجرا مانده است؛ احتمال گیرکردن اجرا وجود دارد.",
+            "اجرای زمان‌بندی‌شده بیش از ۴۵ دقیقه در صف یا حالت اجرا مانده است؛ احتمال گیرکردن اجرا وجود دارد.",
             "stalled_run",
         )
     elif age is None or age > STALE_AFTER:
-        detail, kind = "از آخرین اجرای زمان‌بندی‌شده بیش از ۲۰ دقیقه گذشته است.", "stale_schedule"
+        detail, kind = "از آخرین اجرای زمان‌بندی‌شده بیش از ۴۵ دقیقه گذشته است.", "stale_schedule"
     else:
         return None
     return {
@@ -202,7 +202,7 @@ def evaluate_archive_health(archive_runs, now=None):
     if latest.get("status") == "completed" and conclusion != "success":
         kind, detail = "archive_failed_run", "آخرین اجرای زمان‌بندی‌شدهٔ آرشیو کندل‌های Toobit ناموفق بوده است."
     elif age is None or age > ARCHIVE_STALE_AFTER:
-        kind, detail = "archive_stale_schedule", "از آخرین اجرای زمان‌بندی‌شدهٔ آرشیو کندل‌های Toobit بیش از ۳۵ دقیقه گذشته است."
+        kind, detail = "archive_stale_schedule", "از آخرین اجرای زمان‌بندی‌شدهٔ آرشیو کندل‌های Toobit بیش از ۶۰ دقیقه گذشته است."
     else:
         return None
     return {"kind": kind, "run_id": latest.get("id"), "created_at": latest.get("created_at"),
@@ -315,7 +315,7 @@ def evaluate_orderbook_archive_health(archive_runs, now=None):
     if latest.get("status") == "completed" and conclusion != "success":
         kind, detail = "orderbook_failed_run", "آخرین اجرای زمان‌بندی‌شدهٔ آرشیو دفتر سفارش Futures توبیت ناموفق بوده است."
     elif age is None or age > ORDERBOOK_STALE_AFTER:
-        kind, detail = "orderbook_stale_schedule", "از آخرین اجرای زمان‌بندی‌شدهٔ آرشیو دفتر سفارش Futures توبیت بیش از ۸ دقیقه گذشته است."
+        kind, detail = "orderbook_stale_schedule", "از آخرین اجرای زمان‌بندی‌شدهٔ آرشیو دفتر سفارش Futures توبیت بیش از ۲۵ دقیقه گذشته است."
     else:
         return None
     return {
