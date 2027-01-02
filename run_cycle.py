@@ -815,6 +815,23 @@ def market_summary(market, item, bot):
         )
 
 
+STALE_QUARANTINE_REPORT_AFTER = 24 * 60 * 60
+
+
+def is_stale_quarantined_record(record, now=None):
+    """Hide old quarantined entries from recurring live reports, never delete them."""
+    if not isinstance(record, dict) or record.get("status") != "REVIEW_REQUIRED":
+        return False
+    evaluated_at = timestamp_sort_key(record.get("last_evaluated_candle_time"))
+    if not math.isfinite(evaluated_at) or evaluated_at <= 0:
+        return False
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    age_seconds = current.timestamp() - evaluated_at
+    return age_seconds > STALE_QUARANTINE_REPORT_AFTER
+
+
 def monitoring_report(bot, market_results):
     """Build a transparent status panel for unresolved paper signals."""
     performance = getattr(bot, "performance", None)
@@ -877,13 +894,25 @@ def monitoring_report(bot, market_results):
     if not isinstance(records, (list, tuple)):
         records = []
 
+    stale_quarantine = [
+        record for record in records
+        if is_stale_quarantined_record(record)
+    ]
+    stale_reserved_risk = sum(
+        float(record.get("position_size", {}).get("risk_budget", 0) or 0)
+        for record in stale_quarantine
+        if isinstance(record.get("position_size"), dict)
+        and isinstance(record.get("position_size", {}).get("risk_budget", 0), (int, float))
+        and math.isfinite(float(record.get("position_size", {}).get("risk_budget", 0) or 0))
+    )
     unresolved = [
         record for record in records
         if isinstance(record, dict)
         and record.get("status") in ("OPEN", "REVIEW_REQUIRED")
+        and not is_stale_quarantined_record(record)
     ]
 
-    if not unresolved:
+    if not unresolved and not stale_quarantine:
         return (
             "🧭 پایش معاملات آزمایشی\n"
             "در حال حاضر هیچ معامله باز یا نیازمند بررسی وجود ندارد."
@@ -893,6 +922,12 @@ def monitoring_report(bot, market_results):
         "🧭 پایش هوشمند معاملات آزمایشی",
         "━━━━━━━━━━━━━━━━━━"
     ]
+    if stale_quarantine:
+        sections.append(
+            f"🗃 سوابق قرنطینه قدیمی: {len(stale_quarantine)} مورد؛ "
+            "جزئیات قدیمی از پیام زنده حذف شده‌اند. "
+            f"ریسک PAPER همچنان محفوظ است: {number(stale_reserved_risk, 2)} دلار."
+        )
 
     for record in unresolved:
         signal_id = record.get("id", "نامشخص")

@@ -19,7 +19,7 @@ class LivePositionDetailReportTests(unittest.TestCase):
                 "evaluation_status": "TP1_TOUCHED",
                 "confidence": 86.5,
                 "position_size": {"risk_budget": 10.0},
-                "last_evaluated_candle_time": 1798390800000,
+                "last_evaluated_candle_time": 1798790800000,
             },
             {
                 "id": 42,
@@ -30,8 +30,8 @@ class LivePositionDetailReportTests(unittest.TestCase):
                 "entry": 4300,
                 "stop_loss": 4350,
                 "take_profits": [4250, 4200, 4150],
-                "ambiguous_candle_time": 1798390800000,
-                "last_evaluated_candle_time": 1798390800000,
+                "ambiguous_candle_time": 1798790800000,
+                "last_evaluated_candle_time": 1798790800000,
             },
             {
                 "id": 43,
@@ -93,6 +93,47 @@ class LivePositionDetailReportTests(unittest.TestCase):
         self.assertIn("10.00 دلار PAPER", report)
         self.assertIn("Entry contract metadata is missing.", report)
         self.assertNotIn("حد سود و حد ضرر در یک کندل لمس شده‌اند", report)
+
+    def test_stale_quarantined_records_are_summarized_not_repeated_in_live_report(self):
+        from datetime import datetime, timezone
+        from run_cycle import is_stale_quarantined_record
+
+        old = {
+            "id": 7,
+            "status": "REVIEW_REQUIRED",
+            "last_evaluated_candle_time": "2026-12-27T16:00:00+00:00",
+            "position_size": {"risk_budget": 10.0},
+        }
+        now = datetime(2027, 1, 2, tzinfo=timezone.utc)
+        self.assertTrue(is_stale_quarantined_record(old, now=now))
+
+        bot = self.Bot()
+        bot.performance.records = [old, {
+            "id": 8,
+            "status": "REVIEW_REQUIRED",
+            "last_evaluated_candle_time": "2026-12-27T19:00:00+00:00",
+            "position_size": {"risk_budget": 10.0},
+        }]
+        report = monitoring_report(
+            bot,
+            {"BTC/USD": {"status": "ERROR"}, "XAU/USD": {"status": "ERROR"}},
+        )
+        self.assertNotIn("سیگنال شماره #7", report)
+        self.assertNotIn("سیگنال شماره #8", report)
+        self.assertIn("سوابق قرنطینه قدیمی: 2 مورد", report)
+        self.assertIn("20.00 دلار", report)
+
+    def test_recent_quarantined_record_remains_visible(self):
+        from datetime import datetime, timezone
+        from run_cycle import is_stale_quarantined_record
+
+        recent = {
+            "id": 9,
+            "status": "REVIEW_REQUIRED",
+            "last_evaluated_candle_time": "2027-01-01T23:30:00+00:00",
+        }
+        now = datetime(2027, 1, 2, tzinfo=timezone.utc)
+        self.assertFalse(is_stale_quarantined_record(recent, now=now))
 
     def test_instrument_mismatch_report_includes_read_only_field_level_audit(self):
         bot = self.Bot()
